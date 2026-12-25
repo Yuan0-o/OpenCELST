@@ -315,7 +315,7 @@ class AiPaperService {
 
     if (errors.isEmpty) {
       throw StateError(
-        '尚未配置任何 AI 出卷引擎，请点击「AI 配置」填写配音后端、Gemini、大模型接口或讯飞密钥',
+        'AI 出卷服务暂不可用，请稍后重试',
       );
     }
     throw StateError('所有出卷引擎均失败：${errors.join("；")}');

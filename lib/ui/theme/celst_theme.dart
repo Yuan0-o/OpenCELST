@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
 
+/// True when running on a desktop/landscape wide screen; false for portrait/mobile screens.
+bool isDesktopLandscape(BuildContext context) {
+  final size = MediaQuery.of(context).size;
+  return size.width >= 800 && size.width > size.height;
+}
+
 class CelstColors {
   static const Color blueDark = Color(0xFF1557A8);
   static const Color bluePrimary = Color(0xFF1F72D4);
   static const Color blueLight = Color(0xFF2B85E4);
   static const Color stepBarBg = Color(0xFFEBF2FC);
   static const Color stepBarBorder = Color(0xFFCFDDF2);
-  static const Color canvasBg = Color(0xFFEEF2F7);
-  static const Color cardBorder = Color(0xFFD8E1EC);
+  static const Color canvasBg = Color(0xFFF4F7FB);
+  static const Color cardBorder = Color(0xFFDCE4EE);
   static const Color infoBg = Color(0xFFEFF6FF);
   static const Color infoBorder = Color(0xFF93C5FD);
 
@@ -54,7 +60,7 @@ class CelstColors {
         color: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: cardBorder),
         ),
       ),

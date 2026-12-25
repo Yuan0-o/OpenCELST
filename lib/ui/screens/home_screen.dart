@@ -1,0 +1,573 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../../core/ai/ai_paper_service.dart';
+import '../../core/auth/xf_key_pool.dart';
+import '../../core/models/celst_paper.dart';
+import '../../core/papers/paper_repository.dart';
+import '../theme/celst_theme.dart';
+import '../widgets/exam_chrome.dart';
+
+class ExamStartConfig {
+  final String candidateNo;
+  final String candidateName;
+  final bool practiceMode;
+  final double volume;
+  final CelstPaper paper;
+
+  const ExamStartConfig({
+    required this.candidateNo,
+    required this.candidateName,
+    required this.practiceMode,
+    required this.volume,
+    required this.paper,
+  });
+
+  ExamStartConfig copyWith({double? volume}) {
+    return ExamStartConfig(
+      candidateNo: candidateNo,
+      candidateName: candidateName,
+      practiceMode: practiceMode,
+      volume: volume ?? this.volume,
+      paper: paper,
+    );
+  }
+}
+
+/// Minimalist Home & Paper Selection screen.
+/// Zero exposed API settings, zero distracting hints, responsive desktop landscape vs mobile portrait.
+class HomeScreen extends StatefulWidget {
+  final XfKeyPool keyPool;
+  final PaperRepository paperRepository;
+  final AiPaperService? aiPaperService;
+  final ValueChanged<ExamStartConfig> onEnterSoundCheck;
+
+  const HomeScreen({
+    super.key,
+    required this.keyPool,
+    required this.paperRepository,
+    this.aiPaperService,
+    required this.onEnterSoundCheck,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  double _volume = 1.0;
+  bool _loadingPaper = false;
+  bool _generatingPaper = false;
+  String? _statusMessage;
+  String? _aiStatusText;
+
+  late CelstPaper _selectedPaper;
+  List<OnlinePaperEntry> _onlinePapers = const [];
+  OnlinePaperEntry? _selectedOnline;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedPaper = CelstPaper.demoPaper();
+    _loadOnlinePapers();
+  }
+
+  Future<void> _loadOnlinePapers() async {
+    final items = await widget.paperRepository.fetchOnlineCatalog();
+    if (!mounted) return;
+    setState(() => _onlinePapers = items);
+  }
+
+  Future<void> _importZipPaper() async {
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['zip'],
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final paper = PaperRepository.importFromZipBytes(bytes);
+      if (!mounted) return;
+      setState(() {
+        _selectedPaper = paper;
+        _selectedOnline = null;
+        _statusMessage = '已导入试卷';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _statusMessage = '导入失败，请确认文件格式');
+    }
+  }
+
+  Future<void> _selectOnlinePaper(OnlinePaperEntry entry) async {
+    setState(() {
+      _loadingPaper = true;
+      _selectedOnline = entry;
+      _statusMessage = '正在加载试卷...';
+    });
+    try {
+      final paper = await widget.paperRepository.downloadOnlinePaper(entry);
+      if (!mounted) return;
+      setState(() {
+        _selectedPaper = paper;
+        _statusMessage = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _statusMessage = '加载失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _loadingPaper = false);
+    }
+  }
+
+  Future<void> _openAiGenerateDialog() async {
+    final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
+    final topicCtrl = TextEditingController();
+    var selectedDifficulty = ExamDifficulty.standard;
+    final quickTopics = ['随机', '校园生活', '环境保护', '科技学习', '传统文化', '志愿服务'];
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !_generatingPaper,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: const Text(
+              'AI 生成模拟卷',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.textPrimary),
+            ),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: ExamDifficulty.values
+                          .map((d) => ChoiceChip(
+                                label: Text(d.label, style: const TextStyle(fontSize: 12.5)),
+                                selected: selectedDifficulty == d,
+                                selectedColor: CelstColors.infoBg,
+                                onSelected: _generatingPaper
+                                    ? null
+                                    : (sel) {
+                                        if (sel) setDlg(() => selectedDifficulty = d);
+                                      },
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: topicCtrl,
+                      enabled: !_generatingPaper,
+                      decoration: const InputDecoration(
+                        labelText: '主题（可选）',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: quickTopics
+                          .map((t) => ActionChip(
+                                label: Text(t, style: const TextStyle(fontSize: 12)),
+                                onPressed: _generatingPaper
+                                    ? null
+                                    : () => topicCtrl.text = t == '随机' ? '' : t,
+                              ))
+                          .toList(),
+                    ),
+                    if (_generatingPaper) ...[
+                      const SizedBox(height: 16),
+                      const LinearProgressIndicator(color: CelstColors.bluePrimary),
+                      if (_aiStatusText != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _aiStatusText!,
+                          style: const TextStyle(fontSize: 12, color: CelstColors.textMuted),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: _generatingPaper ? null : () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              ElevatedButton(
+                onPressed: _generatingPaper
+                    ? null
+                    : () async {
+                        setState(() {
+                          _generatingPaper = true;
+                          _aiStatusText = '正在生成...';
+                        });
+                        setDlg(() {});
+                        try {
+                          final paper = await svc.generatePaper(
+                            topic: topicCtrl.text,
+                            difficulty: selectedDifficulty,
+                            onStatus: (msg) {
+                              if (!mounted) return;
+                              setState(() => _aiStatusText = msg);
+                              setDlg(() {});
+                            },
+                          );
+                          if (!mounted) return;
+                          setState(() {
+                            _selectedPaper = paper;
+                            _selectedOnline = null;
+                            _generatingPaper = false;
+                            _statusMessage = null;
+                          });
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (_) {
+                          if (!mounted) return;
+                          setState(() {
+                            _generatingPaper = false;
+                            _aiStatusText = '生成失败，请稍后重试';
+                            _statusMessage = '生成失败，请稍后重试';
+                          });
+                          setDlg(() {});
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.bluePrimary,
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(_generatingPaper ? '生成中...' : '立即生成'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    topicCtrl.dispose();
+  }
+
+  void _enterSoundCheck() {
+    widget.onEnterSoundCheck(
+      ExamStartConfig(
+        candidateNo: '202600010088',
+        candidateName: '考生',
+        practiceMode: false,
+        volume: _volume,
+        paper: _selectedPaper,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = isDesktopLandscape(context);
+
+    return Scaffold(
+      body: Column(
+        children: [
+          CelstTopBar(
+            title: 'OpenCELST',
+            activePart: 0,
+            volume: _volume,
+            onVolumeChanged: (v) => setState(() => _volume = v),
+          ),
+          Expanded(
+            child: desktop ? _buildDesktopBody() : _buildMobileBody(),
+          ),
+          if (!desktop) _buildMobileBottomCta(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopBody() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'OpenCELST',
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        color: CelstColors.blueDark,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      '广东省普通高考英语听说模拟',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w600,
+                        color: CelstColors.textBody,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    _buildStructureList(compact: false),
+                    const SizedBox(height: 28),
+                    SizedBox(
+                      width: 220,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: _enterSoundCheck,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: CelstColors.bluePrimary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        icon: const Icon(Icons.mic_none_rounded, size: 20),
+                        label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 40),
+              Expanded(
+                flex: 6,
+                child: _buildPaperCard(compact: false),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileBody() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            '广东省普通高考英语听说模拟',
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              color: CelstColors.blueDark,
+            ),
+          ),
+          const SizedBox(height: 16),
+          _buildStructureList(compact: true),
+          const SizedBox(height: 16),
+          _buildPaperCard(compact: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStructureList({required bool compact}) {
+    const items = [
+      ('Part A', '模仿朗读', '20分'),
+      ('Part B', '角色扮演', '16分'),
+      ('Part C', '故事复述', '24分'),
+    ];
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 18, vertical: compact ? 10 : 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: CelstColors.cardBorder),
+      ),
+      child: Column(
+        children: List.generate(items.length, (i) {
+          final (code, name, score) = items[i];
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: CelstColors.infoBg,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        code,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: CelstColors.blueDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: CelstColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      score,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: CelstColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (i < items.length - 1) const Divider(height: 1, color: Color(0xFFEEF2F7)),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildPaperCard({required bool compact}) {
+    return Container(
+      padding: EdgeInsets.all(compact ? 16 : 24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: CelstColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            '当前试卷',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: CelstColors.textMuted),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _selectedPaper.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: compact ? 16 : 18,
+              fontWeight: FontWeight.w700,
+              color: CelstColors.textPrimary,
+            ),
+          ),
+          if (_onlinePapers.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            DropdownButtonFormField<OnlinePaperEntry>(
+              initialValue: _selectedOnline,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '选择在线试卷',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              items: _onlinePapers
+                  .map((e) => DropdownMenuItem(
+                        value: e,
+                        child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
+                      ))
+                  .toList(),
+              onChanged: _loadingPaper
+                  ? null
+                  : (v) {
+                      if (v != null) _selectOnlinePaper(v);
+                    },
+            ),
+          ],
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CelstColors.infoBg,
+                    foregroundColor: CelstColors.blueDark,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: const BorderSide(color: CelstColors.infoBorder),
+                    ),
+                  ),
+                  icon: const Icon(Icons.auto_awesome, size: 17),
+                  label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: CelstColors.textBody,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    side: const BorderSide(color: CelstColors.cardBorder),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.folder_open_outlined, size: 17),
+                  label: Text(compact ? '导入试卷' : '导入本地试卷', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+          if (_loadingPaper) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(color: CelstColors.bluePrimary),
+          ],
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _statusMessage!,
+              style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileBottomCta() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
+      ),
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: ElevatedButton.icon(
+          onPressed: _enterSoundCheck,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: CelstColors.bluePrimary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          icon: const Icon(Icons.mic_none_rounded, size: 20),
+          label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        ),
+      ),
+    );
+  }
+}

@@ -7,8 +7,9 @@ import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'ui/screens/exam_flow_screen.dart';
-import 'ui/screens/login_test_screen.dart';
+import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
+import 'ui/screens/sound_check_screen.dart';
 import 'ui/theme/celst_theme.dart';
 
 void main() {
@@ -23,7 +24,7 @@ class OpenCelstApp extends StatefulWidget {
   State<OpenCelstApp> createState() => _OpenCelstAppState();
 }
 
-enum _AppRoute { loginTest, exam, report }
+enum _AppRoute { home, soundCheck, exam, report }
 
 class _OpenCelstAppState extends State<OpenCelstApp> {
   final XfKeyPool _keyPool = XfKeyPool();
@@ -43,7 +44,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     },
   );
 
-  _AppRoute _route = _AppRoute.loginTest;
+  _AppRoute _route = _AppRoute.home;
   ExamStartConfig? _activeConfig;
   ExamRecord? _lastRecord;
 
@@ -65,13 +66,26 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       debugShowCheckedModeBanner: false,
       theme: CelstColors.theme(),
       home: switch (_route) {
-        _AppRoute.loginTest => LoginTestScreen(
+        _AppRoute.home => HomeScreen(
             keyPool: _keyPool,
             paperRepository: _paperRepo,
             aiPaperService: _aiPaperService,
-            onStartExam: (cfg) {
+            onEnterSoundCheck: (cfg) {
               setState(() {
                 _activeConfig = cfg;
+                _route = _AppRoute.soundCheck;
+              });
+            },
+          ),
+        _AppRoute.soundCheck => SoundCheckScreen(
+            initialVolume: _activeConfig!.volume,
+            onVolumeChanged: (v) {
+              _activeConfig = _activeConfig!.copyWith(volume: v);
+            },
+            onBack: () => setState(() => _route = _AppRoute.home),
+            onConfirmed: (vol) {
+              setState(() {
+                _activeConfig = _activeConfig!.copyWith(volume: vol);
                 _route = _AppRoute.exam;
               });
             },
@@ -85,7 +99,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 _route = _AppRoute.report;
               });
             },
-            onExit: () => setState(() => _route = _AppRoute.loginTest),
+            onExit: () => setState(() => _route = _AppRoute.home),
           ),
         _AppRoute.report => ScoreReportScreen(
             paper: _activeConfig!.paper,
@@ -94,7 +108,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
             evaluator: _evaluator,
             onRecordUpdated: (updated) => setState(() => _lastRecord = updated),
             onRetry: () => setState(() => _route = _AppRoute.exam),
-            onHome: () => setState(() => _route = _AppRoute.loginTest),
+            onHome: () => setState(() => _route = _AppRoute.home),
           ),
       },
     );

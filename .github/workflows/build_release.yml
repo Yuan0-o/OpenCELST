@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -165,3 +165,36 @@ jobs:
         with:
           name: OpenCELST-Windows-x64
           path: build/windows/x64/runner/Release/
+
+  publish-release:
+    name: 5. Publish Native Release
+    needs: [build-android-apk, build-windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-Android-APK
+          path: dist/apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-Windows-x64
+          path: dist/windows
+      - name: Package Windows native archive
+        run: |
+          mkdir -p dist/out
+          cp dist/apk/*.apk dist/out/
+          (cd dist/windows && zip -qr ../out/OpenCELST-Windows-x64.zip .)
+          ls -lh dist/out/
+      - name: Create or update rolling latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload latest dist/out/* --clobber --repo "$REPO"
+          else
+            gh release create latest dist/out/* \
+              --repo "$REPO" \
+              --title "OpenCELST 最新原生客户端 (Android APK / Windows EXE)" \
+              --notes "由 Flutter 编译生成的原生 Android APK 与原生 Windows x64 EXE（非网页套壳）。下载对应安装包后可直接运行。"
+          fi

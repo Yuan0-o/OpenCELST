@@ -3,14 +3,15 @@ import 'package:flutter/material.dart';
 import '../theme/celst_theme.dart';
 import 'live_waveform.dart';
 
-/// Clean, compact single top bar (48px on exam screens, zero clutter).
+/// Clean, minimalist single top bar adapting to desktop landscape vs mobile portrait.
 class CelstTopBar extends StatelessWidget {
   final String title;
-  final int activePart; // 0=setup, 1=A, 2=B, 3=C, 4=report
+  final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
   final double volume;
   final ValueChanged<double>? onVolumeChanged;
   final VoidCallback? onExit;
   final bool showExit;
+  final VoidCallback? onSkipStep;
 
   const CelstTopBar({
     super.key,
@@ -20,16 +21,16 @@ class CelstTopBar extends StatelessWidget {
     this.onVolumeChanged,
     this.onExit,
     this.showExit = false,
+    this.onSkipStep,
   });
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final compact = width < 720;
+    final desktop = isDesktopLandscape(context);
 
     return Container(
-      height: compact ? 48 : 54,
-      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
+      height: desktop ? 54 : 48,
+      padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           colors: [CelstColors.blueDark, CelstColors.bluePrimary],
@@ -52,14 +53,14 @@ class CelstTopBar extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: const Text(
                 'GD',
                 style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
               ),
             ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               title,
@@ -67,14 +68,14 @@ class CelstTopBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: Colors.white,
-                fontSize: compact ? 15 : 17,
+                fontSize: desktop ? 17 : 15,
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
           if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),
-          if (!compact && onVolumeChanged != null) ...[
-            const SizedBox(width: 12),
+          if (desktop && onVolumeChanged != null) ...[
+            const SizedBox(width: 14),
             Container(
               height: 28,
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -106,6 +107,16 @@ class CelstTopBar extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ],
+          if (onSkipStep != null) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              onPressed: onSkipStep,
+              icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 22),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              tooltip: '下一步',
             ),
           ],
         ],
@@ -150,38 +161,32 @@ class CelstTopBar extends StatelessWidget {
 
 enum ExamFooterState { listen, prep, record }
 
-/// Responsive bottom status bar.
-/// Mobile (<720px): clean 2-row bar showing status, LIVE waveform, countdown, and progress (never hidden!).
-/// Desktop (>=720px): sleek single row.
+/// Minimal responsive bottom status bar.
+/// Desktop landscape: sleek single-row 74px bar.
+/// Mobile portrait: compact 2-row bar (status + waveform/stage + timer, thin progress bar).
 class CelstExamFooter extends StatelessWidget {
   final ExamFooterState state;
   final String statusTitle;
-  final String progressLeft;
+  final String stageText;
   final String progressRight;
   final double progressPct;
-  final String timerLabel;
   final int remainingSec;
   final List<double> waveLevels;
-  final bool showSkipButton;
-  final VoidCallback? onSkip;
 
   const CelstExamFooter({
     super.key,
     required this.state,
     required this.statusTitle,
-    required this.progressLeft,
+    required this.stageText,
     required this.progressRight,
     required this.progressPct,
-    required this.timerLabel,
     required this.remainingSec,
     this.waveLevels = const [],
-    this.showSkipButton = false,
-    this.onSkip,
   });
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.of(context).size.width < 720;
+    final desktop = isDesktopLandscape(context);
     final (bg, bd, fg, barColor) = switch (state) {
       ExamFooterState.record => (
           CelstColors.redBg,
@@ -205,8 +210,8 @@ class CelstExamFooter extends StatelessWidget {
 
     final statusPill = Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 14,
-        vertical: compact ? 5 : 8,
+        horizontal: desktop ? 14 : 9,
+        vertical: desktop ? 8 : 5,
       ),
       decoration: BoxDecoration(
         color: bg,
@@ -235,7 +240,7 @@ class CelstExamFooter extends StatelessWidget {
           Text(
             statusTitle,
             style: TextStyle(
-              fontSize: compact ? 12.5 : 14.5,
+              fontSize: desktop ? 14 : 12.5,
               fontWeight: FontWeight.w700,
               color: fg,
             ),
@@ -247,19 +252,19 @@ class CelstExamFooter extends StatelessWidget {
     final timerWidget = Text(
       formatMmSs(remainingSec),
       style: TextStyle(
-        fontSize: compact ? 22 : 28,
+        fontSize: desktop ? 26 : 22,
         fontWeight: FontWeight.w800,
         color: barColor,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
 
-    if (compact) {
+    if (!desktop) {
       return Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         decoration: const BoxDecoration(
           color: Colors.white,
-          border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
+          border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -275,46 +280,37 @@ class CelstExamFooter extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 6),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(5),
+                            borderRadius: BorderRadius.circular(6),
                             border: Border.all(color: CelstColors.greenBorder),
                           ),
                           child: LiveWaveform(
                             levels: waveLevels,
-                            barCount: 16,
+                            barCount: 18,
                             height: 22,
                             active: true,
                           ),
                         )
                       : Text(
-                          progressLeft,
+                          stageText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: CelstColors.textMuted),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: CelstColors.textMuted,
+                          ),
                         ),
                 ),
-                if (showSkipButton && onSkip != null) ...[
-                  const SizedBox(width: 6),
-                  TextButton(
-                    onPressed: onSkip,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      minimumSize: const Size(0, 30),
-                      backgroundColor: CelstColors.infoBg,
-                      foregroundColor: CelstColors.blueDark,
-                    ),
-                    child: const Text('跳过', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  ),
-                ],
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 timerWidget,
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 7),
             ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: LinearProgressIndicator(
                 value: progressPct.clamp(0.0, 1.0),
-                minHeight: 6,
+                minHeight: 5,
                 backgroundColor: const Color(0xFFE2E8F0),
                 valueColor: AlwaysStoppedAnimation<Color>(barColor),
               ),
@@ -325,16 +321,16 @@ class CelstExamFooter extends StatelessWidget {
     }
 
     return Container(
-      height: 78,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      height: 74,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
+        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
       ),
       child: Row(
         children: [
           statusPill,
-          const SizedBox(width: 16),
+          const SizedBox(width: 18),
           Expanded(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -343,11 +339,11 @@ class CelstExamFooter extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        progressLeft,
+                        stageText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: CelstColors.textBody,
                         ),
@@ -360,12 +356,12 @@ class CelstExamFooter extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 7),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: LinearProgressIndicator(
                     value: progressPct.clamp(0.0, 1.0),
-                    minHeight: 8,
+                    minHeight: 7,
                     backgroundColor: const Color(0xFFE2E8F0),
                     valueColor: AlwaysStoppedAnimation<Color>(barColor),
                   ),
@@ -373,10 +369,10 @@ class CelstExamFooter extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 18),
           Container(
             width: 220,
-            height: 42,
+            height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
@@ -396,7 +392,7 @@ class CelstExamFooter extends StatelessWidget {
                         child: LiveWaveform(
                           levels: waveLevels,
                           barCount: 24,
-                          height: 28,
+                          height: 26,
                           active: true,
                         ),
                       ),
@@ -404,33 +400,17 @@ class CelstExamFooter extends StatelessWidget {
                   )
                 : const Center(
                     child: Text(
-                      '麦克风待命中',
+                      '麦克风待机',
                       style: TextStyle(fontSize: 12, color: CelstColors.textMuted, fontWeight: FontWeight.w600),
                     ),
                   ),
           ),
-          if (showSkipButton && onSkip != null) ...[
-            const SizedBox(width: 12),
-            OutlinedButton(
-              onPressed: onSkip,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: CelstColors.blueDark,
-                side: const BorderSide(color: CelstColors.infoBorder),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              ),
-              child: const Text('跳过此步', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-            ),
-          ],
-          const SizedBox(width: 14),
+          const SizedBox(width: 18),
           SizedBox(
-            width: 96,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(timerLabel, style: const TextStyle(fontSize: 11, color: CelstColors.textMuted)),
-                timerWidget,
-              ],
+            width: 86,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: timerWidget,
             ),
           ),
         ],

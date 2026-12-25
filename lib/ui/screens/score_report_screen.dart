@@ -160,7 +160,8 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.of(context).size.width < 720;
+    final desktop = isDesktopLandscape(context);
+    final compact = !desktop;
     final rec = widget.record;
 
     return Scaffold(
@@ -259,14 +260,9 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '卷面 ${rec.rawTotal60.toStringAsFixed(1)} / 60（除以 3 取整）',
+                      '卷面 ${rec.rawTotal60.toStringAsFixed(1)} / 60',
                       style: const TextStyle(color: Color(0xFFE0F2FE), fontSize: 12),
                     ),
-                    if (rec.hasDemoScore)
-                      const Text(
-                        '当前为演示评分结果',
-                        style: TextStyle(color: Color(0xFFFDE68A), fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
                   ],
                 ),
               ),
@@ -345,7 +341,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   Widget _buildPartATab(bool compact) {
     final pa = widget.record.partA;
-    final wide = MediaQuery.of(context).size.width >= 900;
+    final wide = isDesktopLandscape(context);
 
     return Container(
       padding: EdgeInsets.all(compact ? 14 : 18),
