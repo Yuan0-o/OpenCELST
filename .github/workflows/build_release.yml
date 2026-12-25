@@ -25,7 +25,9 @@ jobs:
           channel: stable
           cache: true
       - name: Generate platform scaffolding (temp check)
-        run: flutter create --platforms=web --org org.opencelst --project-name opencelst .
+        run: |
+          flutter create --platforms=web --org org.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
@@ -46,6 +48,7 @@ jobs:
       - name: Generate Web platform files
         run: |
           flutter create --platforms=web --org org.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
           sed -i 's|<title>opencelst</title>|<title>OpenCELST · 广东省普通高考英语听说模拟考试</title>|g' web/index.html || true
       - run: flutter pub get
       - name: Build Web for GitHub Pages
@@ -95,6 +98,7 @@ jobs:
       - name: Generate Android files & inject permissions
         run: |
           flutter create --platforms=android --org org.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
           python3 -c '
           from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
@@ -125,7 +129,9 @@ jobs:
           channel: stable
           cache: true
       - name: Generate Windows platform files
-        run: flutter create --platforms=windows --org org.opencelst --project-name opencelst .
+        run: |
+          flutter create --platforms=windows --org org.opencelst --project-name opencelst .
+          Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
       - run: flutter pub get
       - name: Build Windows Release EXE
         run: |

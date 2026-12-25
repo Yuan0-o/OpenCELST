@@ -170,17 +170,12 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
 
   Future<void> _importZipPaper() async {
     try {
-      final res = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['zip'],
-        withData: true,
       );
-      if (res == null || res.files.isEmpty) return;
-      final bytes = res.files.first.bytes;
-      if (bytes == null) {
-        setState(() => _statusMessage = '未能读取题库文件字节数据');
-        return;
-      }
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
       final paper = PaperRepository.importFromZipBytes(bytes);
       setState(() {
         _selectedPaper = paper;
