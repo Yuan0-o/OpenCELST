@@ -1,0 +1,135 @@
+name: Build & Deploy OpenCELST (Web + APK + EXE)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  lint-and-test:
+    name: 1. Lint & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform scaffolding (temp check)
+        run: flutter create --platforms=web --org org.opencelst --project-name opencelst .
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build-web-and-deploy:
+    name: 2. Build Web & Deploy GitHub Pages
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Web platform files
+        run: |
+          flutter create --platforms=web --org org.opencelst --project-name opencelst .
+          sed -i 's|<title>opencelst</title>|<title>OpenCELST · 广东省普通高考英语听说模拟考试</title>|g' web/index.html || true
+      - run: flutter pub get
+      - name: Build Web for GitHub Pages
+        run: |
+          flutter build web --release --no-web-resources-cdn \
+            --base-href="/OpenCELST/" \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+          if [ -d papers ]; then cp -r papers build/web/papers; fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Optional deploy to Cloudflare Pages (opencelst.cv)
+        if: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+        run: |
+          flutter build web --release --no-web-resources-cdn \
+            --base-href="/" \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+          if [ -d papers ]; then cp -r papers build/web/papers; fi
+      - if: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          command: pages deploy build/web --project-name=opencelst
+
+  build-android-apk:
+    name: 3. Build Android APK
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android files & inject permissions
+        run: |
+          flutter create --platforms=android --org org.opencelst --project-name opencelst .
+          python3 - << 'EOF'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          perms = (
+              '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+              '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n'
+          )
+          if "RECORD_AUDIO" not in txt:
+              txt = txt.replace("<application", perms + "    <application", 1)
+              p.write_text(txt, encoding="utf-8")
+          EOF
+      - run: flutter pub get
+      - name: Build Release APK
+        run: |
+          flutter build apk --release --split-per-abi \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-Android-APK
+          path: build/app/outputs/flutter-apk/*.apk
+
+  build-windows-exe:
+    name: 4. Build Windows EXE
+    needs: lint-and-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows platform files
+        run: flutter create --platforms=windows --org org.opencelst --project-name opencelst .
+      - run: flutter pub get
+      - name: Build Windows Release EXE
+        run: |
+          flutter build windows --release `
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-Windows-x64
+          path: build/windows/x64/runner/Release/

@@ -1,0 +1,29 @@
+# Local secrets & keys (NEVER commit)
+keys.json
+*.jks
+*.keystore
+key.properties
+
+# Flutter / Dart build artifacts
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+
+# Platform folders are generated dynamically in CI via `flutter create`
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/web/
+
+# Misc
+.DS_Store
+Thumbs.db

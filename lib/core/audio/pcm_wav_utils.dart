@@ -1,0 +1,187 @@
+import 'dart:math';
+import 'dart:typed_data';
+
+/// Splits variable-size PCM microphone chunks into exact 1280-byte (40ms @ 16kHz/16bit/mono) frames.
+class PcmChunkFramer {
+  static const int frameBytes = 1280;
+  final BytesBuilder _stash = BytesBuilder(copy: false);
+
+  List<Uint8List> push(Uint8List chunk) {
+    if (chunk.isEmpty) return const [];
+    _stash.add(chunk);
+    if (_stash.length < frameBytes) return const [];
+
+    final all = _stash.takeBytes();
+    final frames = <Uint8List>[];
+    var offset = 0;
+    while (offset + frameBytes <= all.length) {
+      frames.add(Uint8List.fromList(all.sublist(offset, offset + frameBytes)));
+      offset += frameBytes;
+    }
+    if (offset < all.length) {
+      _stash.add(all.sublist(offset));
+    }
+    return frames;
+  }
+
+  Uint8List flushRemainder() => _stash.takeBytes();
+}
+
+/// Wraps raw 16kHz / 16-bit signed LE / mono PCM into a standard 44-byte RIFF/WAV buffer.
+Uint8List wrapPcm16kMonoAsWav(Uint8List pcmBytes) {
+  final header = ByteData(44)
+    ..setUint32(0, 0x52494646, Endian.big) // "RIFF"
+    ..setUint32(4, 36 + pcmBytes.length, Endian.little)
+    ..setUint32(8, 0x57415645, Endian.big) // "WAVE"
+    ..setUint32(12, 0x666d7420, Endian.big) // "fmt "
+    ..setUint32(16, 16, Endian.little)
+    ..setUint16(20, 1, Endian.little) // PCM
+    ..setUint16(22, 1, Endian.little) // Mono
+    ..setUint32(24, 16000, Endian.little)
+    ..setUint32(28, 32000, Endian.little) // byteRate = 16000 * 1 * 2
+    ..setUint16(32, 2, Endian.little) // blockAlign
+    ..setUint16(34, 16, Endian.little) // bitsPerSample
+    ..setUint32(36, 0x64617461, Endian.big) // "data"
+    ..setUint32(40, pcmBytes.length, Endian.little);
+
+  final wav = Uint8List(44 + pcmBytes.length);
+  wav.setRange(0, 44, header.buffer.asUint8List());
+  wav.setRange(44, wav.length, pcmBytes);
+  return wav;
+}
+
+/// Extracts raw PCM bytes from a standard WAV buffer (strips 44-byte header).
+Uint8List stripWavHeader(Uint8List wavBytes) {
+  if (wavBytes.length <= 44) return Uint8List(0);
+  final isRiff = wavBytes[0] == 0x52 &&
+      wavBytes[1] == 0x49 &&
+      wavBytes[2] == 0x46 &&
+      wavBytes[3] == 0x46;
+  return isRiff ? Uint8List.fromList(wavBytes.sublist(44)) : wavBytes;
+}
+
+/// Slices a 16kHz/16-bit/mono WAV using iFlytek ISE 10ms frame indices.
+/// 1 frame = 10ms = 160 samples = 320 bytes.
+Uint8List sliceWavBy10msFrames(
+  Uint8List wavBytes,
+  int begFrame,
+  int endFrame, {
+  int padFrames = 8,
+}) {
+  final pcm = stripWavHeader(wavBytes);
+  if (pcm.isEmpty) return Uint8List(0);
+
+  const bytesPerFrame = 320;
+  final startByte = max(0, (begFrame - padFrames) * bytesPerFrame);
+  final endByte = min(pcm.length, (endFrame + padFrames) * bytesPerFrame);
+  if (endByte <= startByte) {
+    return Uint8List(0);
+  }
+  final alignedStart = startByte - (startByte % 2);
+  final alignedEnd = endByte - (endByte % 2);
+  if (alignedEnd <= alignedStart) return Uint8List(0);
+  return wrapPcm16kMonoAsWav(Uint8List.fromList(pcm.sublist(alignedStart, alignedEnd)));
+}
+
+/// Computes normalized RMS loudness (0.0..1.0) from 16-bit signed LE PCM bytes.
+double computeRmsLevel(Uint8List pcmBytes) {
+  if (pcmBytes.length < 2) return 0;
+  final bd = ByteData.sublistView(pcmBytes);
+  final sampleCount = pcmBytes.length ~/ 2;
+  double sumSq = 0;
+  for (var i = 0; i < sampleCount; i++) {
+    final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+    sumSq += s * s;
+  }
+  final rms = sqrt(sumSq / sampleCount);
+  // Amplify gently so normal speech spans ~0.25..0.90 visually.
+  return (rms * 4.0).clamp(0.0, 1.0);
+}
+
+/// Splits long 16k/16bit/mono PCM (>50s) along quiet valleys so iFlytek IAT never exceeds 60s or cuts words.
+List<Uint8List> splitPcmBySilence(
+  Uint8List pcmBytes, {
+  int minChunkSec = 42,
+  int maxChunkSec = 55,
+}) {
+  const bytesPerSec = 32000;
+  if (pcmBytes.length <= maxChunkSec * bytesPerSec) {
+    return [pcmBytes];
+  }
+  final segments = <Uint8List>[];
+  var start = 0;
+  const windowBytes = 6400; // 200ms
+  while (start < pcmBytes.length) {
+    final remaining = pcmBytes.length - start;
+    if (remaining <= maxChunkSec * bytesPerSec) {
+      segments.add(Uint8List.fromList(pcmBytes.sublist(start)));
+      break;
+    }
+    final searchStart = start + minChunkSec * bytesPerSec;
+    final searchEnd = min(pcmBytes.length - windowBytes, start + maxChunkSec * bytesPerSec);
+    var bestPos = searchEnd;
+    double bestRms = double.infinity;
+    for (var pos = searchStart; pos <= searchEnd; pos += windowBytes) {
+      final lvl = computeRmsLevel(
+        Uint8List.sublistView(pcmBytes, pos, min(pos + windowBytes, pcmBytes.length)),
+      );
+      if (lvl < bestRms) {
+        bestRms = lvl;
+        bestPos = pos + (windowBytes ~/ 2);
+      }
+    }
+    final aligned = bestPos - (bestPos % 2);
+    segments.add(Uint8List.fromList(pcmBytes.sublist(start, aligned)));
+    start = aligned;
+  }
+  return segments;
+}
+
+/// Generates a clean exam "beep" prompt WAV entirely in memory.
+Uint8List generateBeepWav({int freqHz = 880, int durationMs = 360}) {
+  const sampleRate = 16000;
+  final totalSamples = (sampleRate * durationMs) ~/ 1000;
+  final pcm = Uint8List(totalSamples * 2);
+  final bd = ByteData.sublistView(pcm);
+  final fadeSamples = min(480, totalSamples ~/ 6);
+  for (var i = 0; i < totalSamples; i++) {
+    double env = 1.0;
+    if (i < fadeSamples) {
+      env = i / fadeSamples;
+    } else if (i > totalSamples - fadeSamples) {
+      env = (totalSamples - i) / fadeSamples;
+    }
+    final sample = (sin(2 * pi * freqHz * i / sampleRate) * 0.45 * env * 32767)
+        .round()
+        .clamp(-32768, 32767);
+    bd.setInt16(i * 2, sample, Endian.little);
+  }
+  return wrapPcm16kMonoAsWav(pcm);
+}
+
+/// Generates a pleasant two-tone headset verification chime WAV in memory.
+Uint8List generateHeadsetTestWav() {
+  const sampleRate = 16000;
+  final notes = [
+    (523.25, 220), // C5
+    (659.25, 220), // E5
+    (783.99, 320), // G5
+    (1046.5, 420), // C6
+  ];
+  final builder = BytesBuilder(copy: false);
+  for (final (freq, ms) in notes) {
+    final samples = (sampleRate * ms) ~/ 1000;
+    final chunk = Uint8List(samples * 2);
+    final bd = ByteData.sublistView(chunk);
+    for (var i = 0; i < samples; i++) {
+      final attack = min(1.0, i / 320.0);
+      final decay = max(0.0, 1.0 - (i / samples) * 0.72);
+      final val = (sin(2 * pi * freq * i / sampleRate) * 0.42 * attack * decay * 32767)
+          .round()
+          .clamp(-32768, 32767);
+      bd.setInt16(i * 2, val, Endian.little);
+    }
+    builder.add(chunk);
+  }
+  return wrapPcm16kMonoAsWav(builder.takeBytes());
+}
