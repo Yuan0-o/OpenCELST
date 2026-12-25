@@ -1,20 +1,98 @@
-import '../auth/xf_key_pool.dart';
+import '../ai/gemini_client.dart';
 import '../audio/dual_track_recorder.dart';
+import '../auth/xf_key_pool.dart';
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
 import 'xf_iat_client.dart';
 import 'xf_ise_client.dart';
 import 'xf_spark_grader.dart';
 
-/// Unified evaluator that automatically uses XfKeyPool failover when keys exist,
-/// or produces realistic interactive demo diagnostics before keys are configured.
+/// Unified evaluator that:
+/// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
+/// 2) Uses iFlytek ISE/IAT + Gemini/Spark Lite dual LLM grading with XfKeyPool automatic failover
+/// 3) Falls back cleanly to local demo scoring when no keys are configured
 class CelstEvaluator {
   final XfKeyPool keyPool;
+  final String Function()? geminiKeyProvider;
   final XfIseClient _ise = XfIseClient();
   final XfIatClient _iat = XfIatClient();
   final XfSparkGrader _spark = XfSparkGrader();
 
-  CelstEvaluator(this.keyPool);
+  CelstEvaluator(this.keyPool, {this.geminiKeyProvider});
+
+  /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting.
+  Future<ExamRecord> evaluateFullExamBatch({
+    required CelstPaper paper,
+    required ExamRecordingBundle bundle,
+    required String candidateNo,
+    required int elapsedMs,
+    void Function(int completed, int total, String stageLabel)? onProgress,
+  }) async {
+    final total = bundle.totalItems;
+    var done = 0;
+
+    onProgress?.call(done, total, '正在上传评分：Part A 模仿朗读...');
+    final partA = await evaluatePartA(
+      partA: paper.partA,
+      audio: bundle.partAAudio,
+    );
+    done += 1;
+    onProgress?.call(done, total, 'Part A 评分完成');
+
+    final partBResults = List<OpenQuestionResult?>.filled(bundle.partBItems.length, null);
+    // Keep concurrency <= 2 when multiple keys exist, or strictly 1 for single key to avoid 10114.
+    final concurrency = keyPool.activeKeyCount >= 2 ? 2 : 1;
+    var nextIdx = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        final idx = nextIdx;
+        if (idx >= bundle.partBItems.length) break;
+        nextIdx += 1;
+        final item = bundle.partBItems[idx];
+        onProgress?.call(done, total, '正在上传评分：${item.label}...');
+        partBResults[idx] = await evaluateOpenQuestion(
+          label: item.label,
+          taskType: item.taskType,
+          prompt: item.prompt,
+          keyPoints: item.keyPoints,
+          fullScore: item.fullScore,
+          referenceAnswer: item.referenceAnswer,
+          audio: item.audio,
+        );
+        done += 1;
+        onProgress?.call(done, total, '${item.label} 评分完成');
+      }
+    }
+
+    await Future.wait(List.generate(concurrency, (_) => worker()));
+
+    onProgress?.call(done, total, '正在上传评分：Part C 故事复述（长语音分段听写）...');
+    final partC = await evaluateOpenQuestion(
+      label: bundle.partCItem.label,
+      taskType: bundle.partCItem.taskType,
+      prompt: bundle.partCItem.prompt,
+      keyPoints: bundle.partCItem.keyPoints,
+      fullScore: bundle.partCItem.fullScore,
+      referenceAnswer: bundle.partCItem.referenceAnswer,
+      audio: bundle.partCItem.audio,
+    );
+    done += 1;
+    onProgress?.call(done, total, '全部 $total 项评分完成，正在生成诊断成绩单');
+
+    return ExamRecord(
+      id: 'exam-${DateTime.now().millisecondsSinceEpoch}',
+      paperId: paper.id,
+      paperTitle: paper.title,
+      candidateNo: candidateNo,
+      finishedAt: DateTime.now(),
+      elapsedMs: elapsedMs,
+      partA: partA,
+      partBQuestions: partBResults.whereType<OpenQuestionResult>().toList(),
+      partC: partC,
+      recordingBundle: bundle,
+    );
+  }
 
   Future<PartAResult> evaluatePartA({
     required PartAData partA,
@@ -36,14 +114,16 @@ class CelstEvaluator {
         return _demoPartA(
           partA,
           audio,
-          note: '讯飞评测暂不可用（$e），已切换本地演示评分',
+          note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
+          hasError: true,
         );
       }
     }
     return _demoPartA(
       partA,
       audio,
-      note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动切换真实评测）',
+      note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
+      hasError: false,
     );
   }
 
@@ -61,7 +141,24 @@ class CelstEvaluator {
         final transcript = await keyPool.runWithFailover(
           (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
         );
-        final grade = await keyPool.runWithFailover(
+
+        SparkGradeResult? grade;
+        final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
+        if (gemKey.isNotEmpty) {
+          try {
+            grade = await GeminiClient(apiKey: gemKey).gradeOpenAnswer(
+              taskType: taskType,
+              prompt: prompt,
+              studentTranscript: transcript,
+              keyPoints: keyPoints,
+              fullScore: fullScore,
+              referenceAnswer: referenceAnswer,
+            );
+          } catch (_) {
+            // Fall through smoothly to Spark Lite WSS.
+          }
+        }
+        grade ??= await keyPool.runWithFailover(
           (cred) => _spark.gradeOpenAnswer(
             cred: cred,
             taskType: taskType,
@@ -72,6 +169,7 @@ class CelstEvaluator {
             referenceAnswer: referenceAnswer,
           ),
         );
+
         return OpenQuestionResult(
           label: label,
           prompt: prompt,
@@ -83,6 +181,7 @@ class CelstEvaluator {
           feedback: grade.feedback,
           referenceAnswer: referenceAnswer,
           isDemoScore: false,
+          hasError: false,
           recordingWav: audio.wavBytes,
         );
       } catch (e) {
@@ -93,7 +192,8 @@ class CelstEvaluator {
           fullScore: fullScore,
           referenceAnswer: referenceAnswer,
           audio: audio,
-          note: '真实评卷异常（$e），暂以演示评分展示',
+          note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
+          hasError: true,
         );
       }
     }
@@ -104,7 +204,8 @@ class CelstEvaluator {
       fullScore: fullScore,
       referenceAnswer: referenceAnswer,
       audio: audio,
-      note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Lite 判分',
+      note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Lite / Gemini 判分',
+      hasError: false,
     );
   }
 
@@ -112,13 +213,16 @@ class CelstEvaluator {
     PartAData partA,
     RecordedAudio audio, {
     required String note,
+    required bool hasError,
   }) {
     final rawWords = partA.text
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .toList();
-    final totalFrames = audio.durationMs > 0 ? audio.durationMs ~/ 10 : rawWords.length * 42;
-    final perWord = rawWords.isEmpty ? 40 : (totalFrames / rawWords.length).clamp(20, 80).round();
+    final totalFrames =
+        audio.durationMs > 0 ? audio.durationMs ~/ 10 : rawWords.length * 42;
+    final perWord =
+        rawWords.isEmpty ? 40 : (totalFrames / rawWords.length).clamp(20, 80).round();
     final words = <WordEvalResult>[];
 
     for (var i = 0; i < rawWords.length; i++) {
@@ -169,11 +273,12 @@ class CelstEvaluator {
     }
 
     return PartAResult(
-      score20: 18.0,
-      accuracy: 89.2,
-      fluency: 91.5,
-      integrity: 94.0,
+      score20: hasError ? 0.0 : 18.0,
+      accuracy: hasError ? 0.0 : 89.2,
+      fluency: hasError ? 0.0 : 91.5,
+      integrity: hasError ? 0.0 : 94.0,
       isDemoScore: true,
+      hasError: hasError,
       statusNote: note,
       words: words,
       recordingWav: audio.wavBytes,
@@ -188,17 +293,22 @@ class CelstEvaluator {
     required String referenceAnswer,
     required RecordedAudio audio,
     required String note,
+    required bool hasError,
   }) {
-    final hitCount = keyPoints.isEmpty ? 0 : (keyPoints.length * 0.75).ceil().clamp(1, keyPoints.length);
-    final hit = keyPoints.take(hitCount).toList();
-    final missed = keyPoints.skip(hitCount).toList();
-    final score = ((fullScore * 0.85) * 2).round() / 2.0;
+    final hitCount = keyPoints.isEmpty
+        ? 0
+        : (keyPoints.length * 0.75).ceil().clamp(1, keyPoints.length);
+    final hit = hasError ? const <String>[] : keyPoints.take(hitCount).toList();
+    final missed = hasError ? keyPoints : keyPoints.skip(hitCount).toList();
+    final score = hasError ? 0.0 : ((fullScore * 0.85) * 2).round() / 2.0;
     return OpenQuestionResult(
       label: label,
       prompt: prompt,
-      transcript: referenceAnswer.isNotEmpty
-          ? '（演示模式示例转写）$referenceAnswer'
-          : '（演示模式：未接入真实听写）',
+      transcript: hasError
+          ? ''
+          : (referenceAnswer.isNotEmpty
+              ? '（演示模式示例转写）$referenceAnswer'
+              : '（演示模式：未接入真实听写）'),
       score: score.clamp(0.0, fullScore),
       fullScore: fullScore,
       keyPointsHit: hit,
@@ -206,6 +316,7 @@ class CelstEvaluator {
       feedback: note,
       referenceAnswer: referenceAnswer,
       isDemoScore: true,
+      hasError: hasError,
       recordingWav: audio.wavBytes,
     );
   }

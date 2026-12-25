@@ -3,9 +3,13 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencelst/core/ai/ai_paper_service.dart';
+import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
+import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
+import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 
 void main() {
@@ -133,6 +137,99 @@ void main() {
       expect(ExamRecord.computeGaokaoScore20(56.0), 19);
       expect(ExamRecord.computeGaokaoScore20(60.0), 20);
       expect(ExamRecord.computeGaokaoScore20(0.0), 0);
+    });
+  });
+
+  group('Phase 2: AI paper parser & batch grading bundle', () {
+    test('parseAndValidateAiPaperJson strips brackets and validates counts', () {
+      final raw = jsonEncode({
+        'manifest': {
+          'schemaVersion': 1,
+          'id': 'ai-test-1',
+          'title': 'AI 模拟卷',
+          'partA': {
+            'text': 'Hello world (pause) [note].',
+            'modelAudio': 'wrong.mp3',
+          },
+          'partB': {
+            'scenarioZh': '场景',
+            'dialogueAudio': 'wrong.mp3',
+            'threeQuestions': List.generate(
+              3,
+              (i) => {'promptZh': 'Q${i + 1}?', 'computerReplyTranscript': 'Ans'},
+            ),
+            'fiveAnswers': List.generate(
+              5,
+              (i) => {'questionEn': 'What is ${i + 1}?'},
+            ),
+          },
+          'partC': {
+            'storyHintZh': '梗概',
+            'keywords': [
+              {'en': 'one', 'zh': '一'},
+              {'en': 'two', 'zh': '二'},
+            ],
+            'storyTranscript': 'Story (smile) here.',
+            'keyPoints': ['pt1'],
+          },
+        },
+      });
+      final paper = AiPaperService.parseAndValidateAiPaperJson(
+        '```json\n$raw\n```',
+        fallbackId: 'fallback',
+        topic: '测试',
+      );
+      expect(paper.partA.text, 'Hello world .');
+      expect(paper.partA.modelAudio, 'audio/partA.mp3');
+      expect(paper.partB.threeQuestions.length, 3);
+      expect(paper.partB.threeQuestions[2].computerReplyAudio, 'audio/partB_reply3.mp3');
+      expect(paper.partB.fiveAnswers.length, 5);
+      expect(paper.partC.storyTranscript, 'Story here.');
+    });
+
+    test('evaluateFullExamBatch reports progress for all items and keeps bundle', () async {
+      final paper = CelstPaper.demoPaper();
+      final empty = RecordedAudio(
+        pcmBytes: Uint8List(0),
+        wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
+        durationMs: 0,
+      );
+      final bundle = ExamRecordingBundle(
+        partAAudio: empty,
+        partBItems: [
+          RecordedOpenItem(
+            label: '三问 第 1 题',
+            taskType: '角色扮演-提问',
+            prompt: 'Q1',
+            keyPoints: ['when'],
+            fullScore: 2,
+            referenceAnswer: 'When?',
+            audio: empty,
+          ),
+        ],
+        partCItem: RecordedOpenItem(
+          label: 'Part C 故事复述',
+          taskType: '故事复述',
+          prompt: 'Hint',
+          keyPoints: ['k1'],
+          fullScore: 24,
+          referenceAnswer: 'Ref',
+          audio: empty,
+        ),
+      );
+
+      final seen = <int>[];
+      final evaluator = CelstEvaluator(XfKeyPool());
+      final record = await evaluator.evaluateFullExamBatch(
+        paper: paper,
+        bundle: bundle,
+        candidateNo: '20260001',
+        elapsedMs: 1200,
+        onProgress: (done, total, _) => seen.add(done),
+      );
+      expect(record.recordingBundle, isNotNull);
+      expect(record.partBQuestions.length, 1);
+      expect(seen.last, bundle.totalItems);
     });
   });
 }

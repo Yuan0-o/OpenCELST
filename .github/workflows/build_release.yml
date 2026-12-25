@@ -55,7 +55,10 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/OpenCELST/" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -69,7 +72,10 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
       - name: Push to Cloudflare Pages
         if: ${{ env.HAS_CF == 'true' }}
@@ -112,7 +118,10 @@ jobs:
       - name: Build Release APK
         run: |
           flutter build apk --release --split-per-abi \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Android-APK
@@ -136,7 +145,10 @@ jobs:
       - name: Build Windows Release EXE
         run: |
           flutter build windows --release `
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" `
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" `
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Windows-x64

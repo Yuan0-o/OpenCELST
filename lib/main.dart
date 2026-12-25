@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'core/ai/ai_paper_service.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
@@ -26,7 +27,11 @@ enum _AppRoute { loginTest, exam, report }
 class _OpenCelstAppState extends State<OpenCelstApp> {
   final XfKeyPool _keyPool = XfKeyPool();
   final PaperRepository _paperRepo = PaperRepository();
-  late final CelstEvaluator _evaluator = CelstEvaluator(_keyPool);
+  late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
+  late final CelstEvaluator _evaluator = CelstEvaluator(
+    _keyPool,
+    geminiKeyProvider: () => _aiPaperService.config.geminiApiKey,
+  );
 
   _AppRoute _route = _AppRoute.loginTest;
   ExamStartConfig? _activeConfig;
@@ -35,7 +40,10 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   @override
   void initState() {
     super.initState();
-    _keyPool.loadPersistedState().then((_) {
+    Future.wait([
+      _keyPool.loadPersistedState(),
+      _aiPaperService.loadConfig(),
+    ]).then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -50,6 +58,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         _AppRoute.loginTest => LoginTestScreen(
             keyPool: _keyPool,
             paperRepository: _paperRepo,
+            aiPaperService: _aiPaperService,
             onStartExam: (cfg) {
               setState(() {
                 _activeConfig = cfg;
@@ -72,6 +81,8 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
             paper: _activeConfig!.paper,
             record: _lastRecord!,
             volume: _activeConfig!.volume,
+            evaluator: _evaluator,
+            onRecordUpdated: (updated) => setState(() => _lastRecord = updated),
             onRetry: () => setState(() => _route = _AppRoute.exam),
             onHome: () => setState(() => _route = _AppRoute.loginTest),
           ),

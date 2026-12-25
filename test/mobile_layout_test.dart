@@ -36,6 +36,7 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('开始模拟考试'), findsOneWidget);
+    expect(find.text('AI 一键生成新卷'), findsOneWidget);
     expect(find.text('电平表'), findsOneWidget);
   });
 

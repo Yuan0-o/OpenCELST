@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/ai/ai_paper_service.dart';
 import '../../core/audio/dual_track_recorder.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/auth/xf_key_pool.dart';
@@ -34,12 +35,14 @@ class ExamStartConfig {
 class LoginTestScreen extends StatefulWidget {
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
+  final AiPaperService? aiPaperService;
   final ValueChanged<ExamStartConfig> onStartExam;
 
   const LoginTestScreen({
     super.key,
     required this.keyPool,
     required this.paperRepository,
+    this.aiPaperService,
     required this.onStartExam,
   });
 
@@ -61,6 +64,8 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
   bool _headsetTested = false;
   bool _isRecording = false;
   bool _loadingPaper = false;
+  bool _generatingPaper = false;
+  String? _aiStatusHint;
   Uint8List? _testWav;
   int _testDurationMs = 0;
   String? _statusMessage;
@@ -206,6 +211,209 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
+  }
+
+  Future<void> _openAiGenerateDialog() async {
+    final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
+    final topicCtrl = TextEditingController();
+    final quickTopics = ['随机高考话题', '校园生活', '环境保护', '科技与学习', '传统文化', '志愿服务'];
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !_generatingPaper,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.auto_awesome, color: CelstColors.bluePrimary, size: 20),
+                SizedBox(width: 8),
+                Text('AI 一键生成新卷', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ],
+            ),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '当前可用引擎：${svc.activeEngineSummary}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: svc.hasAnyEngine ? CelstColors.greenDark : CelstColors.orangeDark,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: topicCtrl,
+                      enabled: !_generatingPaper,
+                      decoration: const InputDecoration(
+                        labelText: '输入试卷主题（留空则随机）',
+                        hintText: '例如：校园阅读节、低碳出行',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: quickTopics
+                          .map((t) => ActionChip(
+                                label: Text(t, style: const TextStyle(fontSize: 12)),
+                                onPressed: _generatingPaper
+                                    ? null
+                                    : () => topicCtrl.text = t == '随机高考话题' ? '' : t,
+                              ))
+                          .toList(),
+                    ),
+                    if (_generatingPaper) ...[
+                      const SizedBox(height: 14),
+                      const LinearProgressIndicator(color: CelstColors.bluePrimary),
+                      const SizedBox(height: 8),
+                      Text(
+                        _aiStatusHint ?? '正在生成全套模拟卷...',
+                        style: const TextStyle(fontSize: 12, color: CelstColors.blueDark),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: _generatingPaper ? null : () => _openAiConfigDialog(svc, () => setDlg(() {})),
+                child: const Text('AI 配置'),
+              ),
+              TextButton(
+                onPressed: _generatingPaper ? null : () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              ElevatedButton.icon(
+                onPressed: _generatingPaper
+                    ? null
+                    : () async {
+                        setState(() {
+                          _generatingPaper = true;
+                          _aiStatusHint = '正在连接大模型...';
+                        });
+                        setDlg(() {});
+                        try {
+                          final paper = await svc.generatePaper(
+                            topic: topicCtrl.text,
+                            onStatus: (msg) {
+                              if (!mounted) return;
+                              setState(() => _aiStatusHint = msg);
+                              setDlg(() {});
+                            },
+                          );
+                          if (!mounted) return;
+                          setState(() {
+                            _selectedPaper = paper;
+                            _generatingPaper = false;
+                            _statusMessage = '已生成新卷：${paper.title}（${paper.audioAssets.isNotEmpty ? "含 ${paper.audioAssets.length} 段真人级配音" : "纯文本卷"}）';
+                          });
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (e) {
+                          if (!mounted) return;
+                          setState(() {
+                            _generatingPaper = false;
+                            _aiStatusHint = '生成失败：$e';
+                            _statusMessage = 'AI 出卷失败：$e';
+                          });
+                          setDlg(() {});
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.bluePrimary,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.auto_awesome, size: 16),
+                label: Text(_generatingPaper ? '生成中...' : '立即生成'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openAiConfigDialog(AiPaperService svc, VoidCallback onSaved) async {
+    final baseCtrl = TextEditingController(text: svc.config.apiBaseUrl);
+    final tokCtrl = TextEditingController(text: svc.config.apiToken);
+    final gemCtrl = TextEditingController(text: svc.config.geminiApiKey);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('AI 出卷引擎配置', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+        content: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '优先级：配音后端(api.opencelst.cv) / Gemini / 星火 Lite。只填你想启用的项即可。',
+                  style: TextStyle(fontSize: 12, color: CelstColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: baseCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '配音后端地址',
+                    hintText: 'https://api.opencelst.cv',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tokCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: '后端访问口令（可选）',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: gemCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Gemini API Key（可选）',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          ElevatedButton(
+            onPressed: () async {
+              await svc.saveConfig(AiPaperConfig(
+                apiBaseUrl: baseCtrl.text,
+                apiToken: tokCtrl.text,
+                geminiApiKey: gemCtrl.text,
+              ));
+              onSaved();
+              if (mounted) setState(() {});
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openKeyPoolDialog() async {
@@ -437,6 +645,16 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              ElevatedButton.icon(
+                onPressed: _generatingPaper ? null : _openAiGenerateDialog,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.bluePrimary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.auto_awesome, size: 16),
+                label: const Text('AI 一键生成新卷', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
               OutlinedButton.icon(
                 onPressed: _loadingPaper ? null : _importZipPaper,
                 icon: const Icon(Icons.folder_zip_outlined, size: 16),

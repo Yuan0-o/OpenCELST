@@ -6,14 +6,17 @@ import 'package:flutter/material.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
 import '../widgets/exam_chrome.dart';
 
-/// Screen 5: Responsive, overflow-proof score report screen.
+/// Screen 5: Responsive, overflow-proof score report screen with per-item re-upload retry.
 class ScoreReportScreen extends StatefulWidget {
   final CelstPaper paper;
   final ExamRecord record;
   final double volume;
+  final CelstEvaluator? evaluator;
+  final ValueChanged<ExamRecord>? onRecordUpdated;
   final VoidCallback onRetry;
   final VoidCallback onHome;
 
@@ -22,6 +25,8 @@ class ScoreReportScreen extends StatefulWidget {
     required this.paper,
     required this.record,
     required this.volume,
+    this.evaluator,
+    this.onRecordUpdated,
     required this.onRetry,
     required this.onHome,
   });
@@ -36,6 +41,79 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   double _volume = 1.0;
   WordEvalResult? _selectedWord;
   String? _toast;
+  bool _retrying = false;
+
+  Future<void> _retryPartA() async {
+    final ev = widget.evaluator;
+    final bundle = widget.record.recordingBundle;
+    if (ev == null || bundle == null || _retrying) return;
+    setState(() {
+      _retrying = true;
+      _toast = '正在重新上传 Part A 评分...';
+    });
+    final res = await ev.evaluatePartA(
+      partA: widget.paper.partA,
+      audio: bundle.partAAudio,
+    );
+    if (!mounted) return;
+    final updated = widget.record.copyWith(partA: res);
+    widget.onRecordUpdated?.call(updated);
+    setState(() {
+      _retrying = false;
+      _toast = res.hasError ? 'Part A 重试仍失败，录音已保留' : 'Part A 评分已更新';
+    });
+  }
+
+  Future<void> _retryOpenItem(OpenQuestionResult q) async {
+    final ev = widget.evaluator;
+    final bundle = widget.record.recordingBundle;
+    if (ev == null || bundle == null || _retrying) return;
+    setState(() {
+      _retrying = true;
+      _toast = '正在重新上传 ${q.label} 评分...';
+    });
+    if (q.label == bundle.partCItem.label) {
+      final res = await ev.evaluateOpenQuestion(
+        label: bundle.partCItem.label,
+        taskType: bundle.partCItem.taskType,
+        prompt: bundle.partCItem.prompt,
+        keyPoints: bundle.partCItem.keyPoints,
+        fullScore: bundle.partCItem.fullScore,
+        referenceAnswer: bundle.partCItem.referenceAnswer,
+        audio: bundle.partCItem.audio,
+      );
+      if (!mounted) return;
+      widget.onRecordUpdated?.call(widget.record.copyWith(partC: res));
+      setState(() {
+        _retrying = false;
+        _toast = res.hasError ? 'Part C 重试仍失败' : 'Part C 评分已更新';
+      });
+      return;
+    }
+    final idx = bundle.partBItems.indexWhere((it) => it.label == q.label);
+    if (idx != -1) {
+      final it = bundle.partBItems[idx];
+      final res = await ev.evaluateOpenQuestion(
+        label: it.label,
+        taskType: it.taskType,
+        prompt: it.prompt,
+        keyPoints: it.keyPoints,
+        fullScore: it.fullScore,
+        referenceAnswer: it.referenceAnswer,
+        audio: it.audio,
+      );
+      if (!mounted) return;
+      final list = List<OpenQuestionResult>.from(widget.record.partBQuestions);
+      if (idx < list.length) list[idx] = res;
+      widget.onRecordUpdated?.call(widget.record.copyWith(partBQuestions: list));
+      setState(() {
+        _retrying = false;
+        _toast = res.hasError ? '${it.label} 重试仍失败' : '${it.label} 评分已更新';
+      });
+      return;
+    }
+    if (mounted) setState(() => _retrying = false);
+  }
 
   @override
   void initState() {
@@ -279,7 +357,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (pa.isRejected || pa.exceptInfo != 0)
+          if (pa.isRejected || pa.exceptInfo != 0 || pa.hasError)
             Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(10),
@@ -288,7 +366,18 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: CelstColors.redBorder),
               ),
-              child: Text(pa.statusNote, style: const TextStyle(color: CelstColors.redDark, fontWeight: FontWeight.w700, fontSize: 12.5)),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(pa.statusNote, style: const TextStyle(color: CelstColors.redDark, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  ),
+                  if (pa.hasError && widget.evaluator != null && widget.record.recordingBundle != null)
+                    TextButton(
+                      onPressed: _retrying ? null : _retryPartA,
+                      child: const Text('重新评分'),
+                    ),
+                ],
+              ),
             ),
           Row(
             children: [
@@ -524,10 +613,22 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             Text('参考：${q.referenceAnswer}', style: const TextStyle(fontSize: 12, color: CelstColors.greenDark, fontWeight: FontWeight.w600)),
           ],
           const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => _playBytes(q.recordingWav, 'audio/wav', '${q.label} 录音'),
-            icon: const Icon(Icons.play_arrow, size: 16),
-            label: const Text('回放录音', style: TextStyle(fontSize: 12)),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _playBytes(q.recordingWav, 'audio/wav', '${q.label} 录音'),
+                icon: const Icon(Icons.play_arrow, size: 16),
+                label: const Text('回放录音', style: TextStyle(fontSize: 12)),
+              ),
+              if (widget.evaluator != null && widget.record.recordingBundle != null)
+                OutlinedButton.icon(
+                  onPressed: _retrying ? null : () => _retryOpenItem(q),
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: Text(q.hasError ? '重新上传评分' : '重评此题', style: const TextStyle(fontSize: 12)),
+                ),
+            ],
           ),
         ],
       ),

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../audio/dual_track_recorder.dart';
+
 class WordEvalResult {
   final String word;
   final double score; // 0..100
@@ -36,6 +38,7 @@ class PartAResult {
   final int exceptInfo;
   final String statusNote;
   final bool isDemoScore;
+  final bool hasError;
   final List<WordEvalResult> words;
   final Uint8List? recordingWav;
 
@@ -48,6 +51,7 @@ class PartAResult {
     this.exceptInfo = 0,
     this.statusNote = '',
     this.isDemoScore = false,
+    this.hasError = false,
     this.words = const [],
     this.recordingWav,
   });
@@ -64,6 +68,7 @@ class OpenQuestionResult {
   final String feedback;
   final String referenceAnswer;
   final bool isDemoScore;
+  final bool hasError;
   final Uint8List? recordingWav;
 
   const OpenQuestionResult({
@@ -77,8 +82,46 @@ class OpenQuestionResult {
     this.feedback = '',
     this.referenceAnswer = '',
     this.isDemoScore = false,
+    this.hasError = false,
     this.recordingWav,
   });
+}
+
+/// Captures a single open-ended question's metadata and locally buffered audio
+/// so all grading happens AFTER the entire exam finishes (zero mid-exam interruptions).
+class RecordedOpenItem {
+  final String label;
+  final String taskType;
+  final String prompt;
+  final List<String> keyPoints;
+  final double fullScore;
+  final String referenceAnswer;
+  final RecordedAudio audio;
+
+  const RecordedOpenItem({
+    required this.label,
+    required this.taskType,
+    required this.prompt,
+    required this.keyPoints,
+    required this.fullScore,
+    required this.referenceAnswer,
+    required this.audio,
+  });
+}
+
+/// Holds ALL recorded audios from one complete CELST sitting for batch upload & per-item retry.
+class ExamRecordingBundle {
+  final RecordedAudio partAAudio;
+  final List<RecordedOpenItem> partBItems;
+  final RecordedOpenItem partCItem;
+
+  const ExamRecordingBundle({
+    required this.partAAudio,
+    required this.partBItems,
+    required this.partCItem,
+  });
+
+  int get totalItems => 1 + partBItems.length + 1;
 }
 
 class ExamRecord {
@@ -93,6 +136,7 @@ class ExamRecord {
   final PartAResult partA;
   final List<OpenQuestionResult> partBQuestions; // 3 ask + 5 answer = 8 items
   final OpenQuestionResult partC;
+  final ExamRecordingBundle? recordingBundle;
 
   const ExamRecord({
     required this.id,
@@ -106,7 +150,29 @@ class ExamRecord {
     required this.partA,
     required this.partBQuestions,
     required this.partC,
+    this.recordingBundle,
   });
+
+  ExamRecord copyWith({
+    PartAResult? partA,
+    List<OpenQuestionResult>? partBQuestions,
+    OpenQuestionResult? partC,
+  }) {
+    return ExamRecord(
+      id: id,
+      userId: userId,
+      synced: synced,
+      paperId: paperId,
+      paperTitle: paperTitle,
+      candidateNo: candidateNo,
+      finishedAt: finishedAt,
+      elapsedMs: elapsedMs,
+      partA: partA ?? this.partA,
+      partBQuestions: partBQuestions ?? this.partBQuestions,
+      partC: partC ?? this.partC,
+      recordingBundle: recordingBundle,
+    );
+  }
 
   double get partBScore16 {
     final sum = partBQuestions.fold<double>(0, (a, b) => a + b.score);

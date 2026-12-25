@@ -73,11 +73,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int _totalSec = 12;
   int _remainSec = 12;
   bool _advancing = false;
-  String _gradingHint = '正在汇总并评卷...';
+  int _gradeDone = 0;
+  int _gradeTotal = 10;
+  String _gradingHint = '正在汇总全部录音...';
 
-  Future<PartAResult>? _partAFuture;
-  final List<Future<OpenQuestionResult>> _partBFutures = [];
-  Future<OpenQuestionResult>? _partCFuture;
+  // Local audio buffers: ZERO uploads happen during the exam; everything uploads in one batch at the end!
+  RecordedAudio? _partAAudio;
+  final List<RecordedOpenItem> _partBItems = [];
+  RecordedOpenItem? _partCItem;
 
   CelstPaper get paper => widget.config.paper;
   double _volume = 1.0;
@@ -221,8 +224,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.aPrep:
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
-          final rec = await _recorder.stop();
-          _partAFuture = widget.evaluator.evaluatePartA(partA: paper.partA, audio: rec);
+          _partAAudio = await _recorder.stop();
           await _enterStage(_Stage.bDialogue1);
         case _Stage.bDialogue1:
           await _enterStage(_Stage.bDialogue2);
@@ -240,8 +242,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bAskRecord:
           final item = paper.partB.threeQuestions[_bIndex];
           final rec = await _recorder.stop();
-          _partBFutures.add(widget.evaluator.evaluateOpenQuestion(
-            label: '三问 · 第 ${_bIndex + 1} 题',
+          _partBItems.add(RecordedOpenItem(
+            label: '三问 第 ${_bIndex + 1} 题',
             taskType: '角色扮演-提问',
             prompt: item.promptZh,
             keyPoints: item.keyPoints,
@@ -269,8 +271,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bAnsRecord:
           final item = paper.partB.fiveAnswers[_bIndex];
           final rec = await _recorder.stop();
-          _partBFutures.add(widget.evaluator.evaluateOpenQuestion(
-            label: '五答 · 第 ${_bIndex + 1} 题',
+          _partBItems.add(RecordedOpenItem(
+            label: '五答 第 ${_bIndex + 1} 题',
             taskType: '角色扮演-盲听回答',
             prompt: item.questionEn,
             keyPoints: item.keyPoints,
@@ -292,7 +294,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.cRecord);
         case _Stage.cRecord:
           final rec = await _recorder.stop();
-          _partCFuture = widget.evaluator.evaluateOpenQuestion(
+          _partCItem = RecordedOpenItem(
             label: 'Part C 故事复述',
             taskType: '故事复述',
             prompt: paper.partC.storyHintZh,
@@ -311,47 +313,45 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Future<void> _finishAndGradeAll() async {
-    setState(() => _gradingHint = '正在完成 Part A 评卷...');
-    final partA = await (_partAFuture ??
-        widget.evaluator.evaluatePartA(
-          partA: paper.partA,
-          audio: RecordedAudio(
-            pcmBytes: Uint8List(0),
-            wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
-            durationMs: 0,
+    final emptyAudio = RecordedAudio(
+      pcmBytes: Uint8List(0),
+      wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
+      durationMs: 0,
+    );
+    final bundle = ExamRecordingBundle(
+      partAAudio: _partAAudio ?? emptyAudio,
+      partBItems: List<RecordedOpenItem>.from(_partBItems),
+      partCItem: _partCItem ??
+          RecordedOpenItem(
+            label: 'Part C 故事复述',
+            taskType: '故事复述',
+            prompt: paper.partC.storyHintZh,
+            keyPoints: paper.partC.keyPoints,
+            fullScore: paper.partC.fullScore,
+            referenceAnswer: paper.partC.sampleAnswer ?? '',
+            audio: emptyAudio,
           ),
-        ));
-    if (!mounted) return;
-    setState(() => _gradingHint = '正在完成 Part B 评卷...');
-    final partBList = await Future.wait(_partBFutures);
-    if (!mounted) return;
-    setState(() => _gradingHint = '正在完成 Part C 评卷...');
-    final partC = await (_partCFuture ??
-        widget.evaluator.evaluateOpenQuestion(
-          label: 'Part C 故事复述',
-          taskType: '故事复述',
-          prompt: paper.partC.storyHintZh,
-          keyPoints: paper.partC.keyPoints,
-          fullScore: paper.partC.fullScore,
-          referenceAnswer: paper.partC.sampleAnswer ?? '',
-          audio: RecordedAudio(
-            pcmBytes: Uint8List(0),
-            wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
-            durationMs: 0,
-          ),
-        ));
+    );
+    setState(() {
+      _gradeDone = 0;
+      _gradeTotal = bundle.totalItems;
+      _gradingHint = '全部录音已完成，正在统一上传至讯飞评分...';
+    });
 
     final elapsedMs = DateTime.now().difference(_startedAt).inMilliseconds;
-    final record = ExamRecord(
-      id: 'exam-${DateTime.now().millisecondsSinceEpoch}',
-      paperId: paper.id,
-      paperTitle: paper.title,
+    final record = await widget.evaluator.evaluateFullExamBatch(
+      paper: paper,
+      bundle: bundle,
       candidateNo: widget.config.candidateNo,
-      finishedAt: DateTime.now(),
       elapsedMs: elapsedMs,
-      partA: partA,
-      partBQuestions: partBList,
-      partC: partC,
+      onProgress: (done, total, msg) {
+        if (!mounted) return;
+        setState(() {
+          _gradeDone = done;
+          _gradeTotal = total;
+          _gradingHint = msg;
+        });
+      },
     );
     if (mounted) widget.onFinished(record);
   }
@@ -924,11 +924,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildGradingView() {
+    final pct = _gradeTotal > 0 ? (_gradeDone / _gradeTotal).clamp(0.0, 1.0) : 0.0;
     return Center(
       child: Container(
         margin: const EdgeInsets.all(20),
-        padding: const EdgeInsets.all(28),
-        constraints: const BoxConstraints(maxWidth: 380),
+        padding: const EdgeInsets.all(26),
+        constraints: const BoxConstraints(maxWidth: 400),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(10),
@@ -936,13 +937,38 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const CircularProgressIndicator(color: CelstColors.bluePrimary),
+            const Center(child: CircularProgressIndicator(color: CelstColors.bluePrimary)),
             const SizedBox(height: 16),
-            const Text('正在评卷', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-            const SizedBox(height: 6),
-            Text(_gradingHint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: CelstColors.textMuted)),
+            const Text(
+              '全部录音完成，正在统一上传评分',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+            ),
             const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: pct,
+                minHeight: 8,
+                backgroundColor: const Color(0xFFE2E8F0),
+                valueColor: const AlwaysStoppedAnimation<Color>(CelstColors.bluePrimary),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '已完成 $_gradeDone / $_gradeTotal 项',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _gradingHint,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5, color: CelstColors.textMuted),
+            ),
+            const SizedBox(height: 10),
             TextButton(onPressed: widget.onExit, child: const Text('返回首页')),
           ],
         ),
