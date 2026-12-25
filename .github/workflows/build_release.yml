@@ -60,13 +60,18 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@v4
       - name: Optional deploy to Cloudflare Pages (opencelst.cv)
-        if: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+        if: ${{ env.HAS_CF == 'true' }}
+        env:
+          HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
-      - if: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+      - name: Push to Cloudflare Pages
+        if: ${{ env.HAS_CF == 'true' }}
+        env:
+          HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CF_API_TOKEN }}
@@ -90,18 +95,15 @@ jobs:
       - name: Generate Android files & inject permissions
         run: |
           flutter create --platforms=android --org org.opencelst --project-name opencelst .
-          python3 - << 'EOF'
+          python3 -c '
           from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
           txt = p.read_text(encoding="utf-8")
-          perms = (
-              '    <uses-permission android:name="android.permission.INTERNET"/>\n'
-              '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n'
-          )
+          perms = "    <uses-permission android:name=\"android.permission.INTERNET\"/>\n    <uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>\n"
           if "RECORD_AUDIO" not in txt:
               txt = txt.replace("<application", perms + "    <application", 1)
               p.write_text(txt, encoding="utf-8")
-          EOF
+          '
       - run: flutter pub get
       - name: Build Release APK
         run: |
