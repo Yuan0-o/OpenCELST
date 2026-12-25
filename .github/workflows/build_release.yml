@@ -57,6 +57,9 @@ jobs:
             --base-href="/OpenCELST/" \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
@@ -74,6 +77,9 @@ jobs:
             --base-href="/" \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
@@ -120,6 +126,9 @@ jobs:
           flutter build apk --release --split-per-abi \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - uses: actions/upload-artifact@v4
@@ -147,6 +156,9 @@ jobs:
           flutter build windows --release `
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" `
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" `
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" `
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" `
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - uses: actions/upload-artifact@v4

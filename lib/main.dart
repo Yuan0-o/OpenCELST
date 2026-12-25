@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'core/ai/ai_paper_service.dart';
+import 'core/ai/openai_compat_client.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
@@ -31,6 +32,15 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
     geminiKeyProvider: () => _aiPaperService.config.geminiApiKey,
+    openAiClientProvider: () {
+      final cfg = _aiPaperService.config;
+      if (!cfg.hasOpenAiCompat) return null;
+      return OpenAiCompatClient(
+        baseUrl: cfg.llmBaseUrl,
+        apiKey: cfg.llmApiKey,
+        model: cfg.effectiveLlmModel,
+      );
+    },
   );
 
   _AppRoute _route = _AppRoute.loginTest;

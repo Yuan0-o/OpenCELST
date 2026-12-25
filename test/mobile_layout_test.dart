@@ -40,6 +40,33 @@ void main() {
     expect(find.text('电平表'), findsOneWidget);
   });
 
+  testWidgets('AI generate dialog shows 3 Gaokao difficulty choices at 360x640',
+      (tester) async {
+    await setPhoneViewport(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: LoginTestScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onStartExam: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('AI 一键生成新卷'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('基础巩固'), findsOneWidget);
+    expect(find.text('高考标准'), findsOneWidget);
+    expect(find.text('拔高冲刺'), findsOneWidget);
+
+    await tester.tap(find.text('拔高冲刺'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Part C fits ALL info simultaneously inside 360x640 without scrolling',
       (tester) async {
     await setPhoneViewport(tester);

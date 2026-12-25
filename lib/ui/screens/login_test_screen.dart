@@ -216,6 +216,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
   Future<void> _openAiGenerateDialog() async {
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
     final topicCtrl = TextEditingController();
+    var selectedDifficulty = ExamDifficulty.standard;
     final quickTopics = ['随机高考话题', '校园生活', '环境保护', '科技与学习', '传统文化', '志愿服务'];
 
     await showDialog<void>(
@@ -245,6 +246,38 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                         fontWeight: FontWeight.w600,
                         color: svc.hasAnyEngine ? CelstColors.greenDark : CelstColors.orangeDark,
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      '高考模拟难度',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: CelstColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ExamDifficulty.values
+                          .map((d) => ChoiceChip(
+                                label: Text(d.label, style: const TextStyle(fontSize: 12)),
+                                selected: selectedDifficulty == d,
+                                onSelected: _generatingPaper
+                                    ? null
+                                    : (sel) {
+                                        if (sel) {
+                                          setDlg(() => selectedDifficulty = d);
+                                        }
+                                      },
+                              ))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      selectedDifficulty.description,
+                      style: const TextStyle(fontSize: 11.5, color: CelstColors.textMuted),
                     ),
                     const SizedBox(height: 10),
                     TextField(
@@ -304,6 +337,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                         try {
                           final paper = await svc.generatePaper(
                             topic: topicCtrl.text,
+                            difficulty: selectedDifficulty,
                             onStatus: (msg) {
                               if (!mounted) return;
                               setState(() => _aiStatusHint = msg);
@@ -314,7 +348,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                           setState(() {
                             _selectedPaper = paper;
                             _generatingPaper = false;
-                            _statusMessage = '已生成新卷：${paper.title}（${paper.audioAssets.isNotEmpty ? "含 ${paper.audioAssets.length} 段真人级配音" : "纯文本卷"}）';
+                            _statusMessage = '已生成「${selectedDifficulty.label}」新卷：${paper.title}（${paper.audioAssets.isNotEmpty ? "含 ${paper.audioAssets.length} 段真人级配音" : "纯文本卷"}）';
                           });
                           if (ctx.mounted) Navigator.pop(ctx);
                         } catch (e) {
@@ -345,6 +379,9 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
     final baseCtrl = TextEditingController(text: svc.config.apiBaseUrl);
     final tokCtrl = TextEditingController(text: svc.config.apiToken);
     final gemCtrl = TextEditingController(text: svc.config.geminiApiKey);
+    final llmBaseCtrl = TextEditingController(text: svc.config.llmBaseUrl);
+    final llmKeyCtrl = TextEditingController(text: svc.config.llmApiKey);
+    final llmModelCtrl = TextEditingController(text: svc.config.llmModel);
 
     await showDialog<void>(
       context: context,
@@ -358,7 +395,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  '优先级：配音后端(api.opencelst.cv) / Gemini / 星火 Lite。只填你想启用的项即可。',
+                  '优先级：配音后端 / Gemini / OpenAI兼容大模型 / 星火 Lite。只填你想启用的项即可。',
                   style: TextStyle(fontSize: 12, color: CelstColors.textMuted),
                 ),
                 const SizedBox(height: 10),
@@ -391,6 +428,36 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
+                const Divider(height: 18),
+                TextField(
+                  controller: llmBaseCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '大模型地址 LLM_BASE_URL',
+                    hintText: 'https://api.deepseek.com/v1',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: llmKeyCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: '大模型 API Key',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: llmModelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '模型名 LLM_MODEL',
+                    hintText: 'deepseek-chat',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
               ],
             ),
           ),
@@ -403,6 +470,9 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                 apiBaseUrl: baseCtrl.text,
                 apiToken: tokCtrl.text,
                 geminiApiKey: gemCtrl.text,
+                llmBaseUrl: llmBaseCtrl.text,
+                llmApiKey: llmKeyCtrl.text,
+                llmModel: llmModelCtrl.text,
               ));
               onSaved();
               if (mounted) setState(() {});

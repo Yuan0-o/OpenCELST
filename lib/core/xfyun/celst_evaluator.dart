@@ -1,4 +1,5 @@
 import '../ai/gemini_client.dart';
+import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
 import '../auth/xf_key_pool.dart';
 import '../models/celst_paper.dart';
@@ -9,16 +10,21 @@ import 'xf_spark_grader.dart';
 
 /// Unified evaluator that:
 /// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
-/// 2) Uses iFlytek ISE/IAT + Gemini/Spark Lite dual LLM grading with XfKeyPool automatic failover
+/// 2) Uses iFlytek ISE/IAT + Gemini/OpenAI-compat/Spark Lite grading with XfKeyPool automatic failover
 /// 3) Falls back cleanly to local demo scoring when no keys are configured
 class CelstEvaluator {
   final XfKeyPool keyPool;
   final String Function()? geminiKeyProvider;
+  final OpenAiCompatClient? Function()? openAiClientProvider;
   final XfIseClient _ise = XfIseClient();
   final XfIatClient _iat = XfIatClient();
   final XfSparkGrader _spark = XfSparkGrader();
 
-  CelstEvaluator(this.keyPool, {this.geminiKeyProvider});
+  CelstEvaluator(
+    this.keyPool, {
+    this.geminiKeyProvider,
+    this.openAiClientProvider,
+  });
 
   /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting.
   Future<ExamRecord> evaluateFullExamBatch({
@@ -155,7 +161,32 @@ class CelstEvaluator {
               referenceAnswer: referenceAnswer,
             );
           } catch (_) {
-            // Fall through smoothly to Spark Lite WSS.
+            // Fall through smoothly to OpenAI-compat / Spark Lite WSS.
+          }
+        }
+        if (grade == null) {
+          final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
+              ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
+                      OpenAiCompatClient.envApiKey.isNotEmpty)
+                  ? OpenAiCompatClient(
+                      baseUrl: OpenAiCompatClient.envBaseUrl,
+                      apiKey: OpenAiCompatClient.envApiKey,
+                      model: OpenAiCompatClient.envModel,
+                    )
+                  : null);
+          if (llmClient != null && llmClient.isConfigured) {
+            try {
+              grade = await llmClient.gradeOpenAnswer(
+                taskType: taskType,
+                prompt: prompt,
+                studentTranscript: transcript,
+                keyPoints: keyPoints,
+                fullScore: fullScore,
+                referenceAnswer: referenceAnswer,
+              );
+            } catch (_) {
+              // Fall through smoothly to Spark Lite WSS.
+            }
           }
         }
         final SparkGradeResult finalGrade = grade ??

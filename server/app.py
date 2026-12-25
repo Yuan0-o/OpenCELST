@@ -56,9 +56,26 @@ app.add_middleware(
 GEN_SEMAPHORE = asyncio.Semaphore(2)
 
 
+DIFFICULTY_GUIDANCE = {
+    "easy": (
+        "基础巩固",
+        "保持广东省高考英语听说题型结构不变，优先选用高考核心基础高频词，句子结构简明，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。",
+    ),
+    "standard": (
+        "高考标准",
+        "严格对标广东省普通高考英语听说真题难度、语篇长度、词频与设问逻辑，兼顾基础题与区分度题。",
+    ),
+    "hard": (
+        "拔高冲刺",
+        "在广东省高考考纲范围内适度提高挑战性，自然融入复合长难句、同义替换、数字/时间干扰信息与轻微推理设问，适合冲刺高分。",
+    ),
+}
+
+
 class GenerateRequest(BaseModel):
     topic: str = "高中校园与科技生活"
     paper_id: Optional[str] = None
+    difficulty: str = "standard"
 
 
 def _check_token(x_access_token: Optional[str]) -> None:
@@ -78,7 +95,17 @@ def _active_providers() -> list[str]:
     return out
 
 
-async def _call_gemini(topic: str, paper_id: str) -> str:
+def _normalize_difficulty(raw: Optional[str]) -> str:
+    key = (raw or "standard").strip().lower()
+    return key if key in DIFFICULTY_GUIDANCE else "standard"
+
+
+def _build_user_prompt(topic: str, paper_id: str, difficulty: str) -> str:
+    label, guidance = DIFFICULTY_GUIDANCE[difficulty]
+    return f"主题：{topic}\n难度要求（{label}）：{guidance}\n试卷ID：{paper_id}\n请命制完整模拟卷，只输出 JSON。"
+
+
+async def _call_gemini(topic: str, paper_id: str, difficulty: str) -> str:
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
@@ -87,7 +114,7 @@ async def _call_gemini(topic: str, paper_id: str) -> str:
         "contents": [
             {
                 "role": "user",
-                "parts": [{"text": f"主题：{topic}\n试卷ID：{paper_id}\n请命制完整模拟卷，只输出 JSON。"}],
+                "parts": [{"text": _build_user_prompt(topic, paper_id, difficulty)}],
             }
         ],
         "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
@@ -99,13 +126,22 @@ async def _call_gemini(topic: str, paper_id: str) -> str:
     return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
-async def _call_openai_compat(base_url: str, api_key: str, model: str, topic: str, paper_id: str) -> str:
-    url = base_url.rstrip("/") + "/chat/completions"
+async def _call_openai_compat(
+    base_url: str,
+    api_key: str,
+    model: str,
+    topic: str,
+    paper_id: str,
+    difficulty: str,
+) -> str:
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions"
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": apg.SYSTEM_PROMPT},
-            {"role": "user", "content": f"主题：{topic}\n试卷ID：{paper_id}\n请命制完整模拟卷，只输出 JSON。"},
+            {"role": "user", "content": _build_user_prompt(topic, paper_id, difficulty)},
         ],
         "temperature": 0.7,
     }
@@ -117,12 +153,12 @@ async def _call_openai_compat(base_url: str, api_key: str, model: str, topic: st
     return data["choices"][0]["message"]["content"]
 
 
-async def _generate_raw_with_failover(topic: str, paper_id: str) -> tuple[str, str]:
+async def _generate_raw_with_failover(topic: str, paper_id: str, difficulty: str) -> tuple[str, str]:
     errors = []
 
     if os.environ.get("GEMINI_API_KEY", "").strip():
         try:
-            return await _call_gemini(topic, paper_id), "gemini"
+            return await _call_gemini(topic, paper_id, difficulty), "gemini"
         except Exception as e:
             errors.append(f"gemini: {e}")
 
@@ -131,7 +167,10 @@ async def _generate_raw_with_failover(topic: str, paper_id: str) -> tuple[str, s
     llm_model = os.environ.get("LLM_MODEL", "deepseek-chat").strip()
     if llm_base and llm_key:
         try:
-            return await _call_openai_compat(llm_base, llm_key, llm_model, topic, paper_id), f"openai:{llm_model}"
+            return (
+                await _call_openai_compat(llm_base, llm_key, llm_model, topic, paper_id, difficulty),
+                f"openai:{llm_model}",
+            )
         except Exception as e:
             errors.append(f"openai_compat: {e}")
 
@@ -140,7 +179,7 @@ async def _generate_raw_with_failover(topic: str, paper_id: str) -> tuple[str, s
         try:
             return (
                 await _call_openai_compat(
-                    "https://spark-api-open.xf-yun.com/v1", spark_pw, "lite", topic, paper_id
+                    "https://spark-api-open.xf-yun.com/v1", spark_pw, "lite", topic, paper_id, difficulty
                 ),
                 "spark_lite",
             )
@@ -204,10 +243,11 @@ async def generate_paper(
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
     topic = (req.topic or "").strip() or "高中校园与科技生活"
+    difficulty = _normalize_difficulty(req.difficulty)
     paper_id = _sanitize_id(req.paper_id)
 
     async with GEN_SEMAPHORE:
-        raw, provider = await _generate_raw_with_failover(topic, paper_id)
+        raw, provider = await _generate_raw_with_failover(topic, paper_id, difficulty)
         try:
             parsed = apg.extract_json(raw)
             manifest = parsed["manifest"]
@@ -275,6 +315,7 @@ async def generate_paper(
                     "Content-Disposition": f'attachment; filename="{paper_id}.celst.zip"',
                     "X-Paper-Id": paper_id,
                     "X-LLM-Provider": provider,
+                    "X-Paper-Difficulty": difficulty,
                 },
             )
         finally:

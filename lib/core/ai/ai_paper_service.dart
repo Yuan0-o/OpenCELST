@@ -10,26 +10,71 @@ import '../models/celst_paper.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_signer.dart';
 import 'gemini_client.dart';
+import 'openai_compat_client.dart';
+
+enum ExamDifficulty {
+  easy(
+    'easy',
+    '基础巩固',
+    '围绕广东高考核心基础高频词，句式清晰、信息点直接，适合夯实基础',
+  ),
+  standard(
+    'standard',
+    '高考标准',
+    '严格对标广东省普通高考英语听说真题难度与词频',
+  ),
+  hard(
+    'hard',
+    '拔高冲刺',
+    '适度增加复合长难句、同义替换与细节干扰项，适合高分冲刺',
+  );
+
+  final String code;
+  final String label;
+  final String description;
+
+  const ExamDifficulty(this.code, this.label, this.description);
+
+  String get promptInstruction => switch (this) {
+        ExamDifficulty.easy =>
+          '难度要求（基础巩固）：保持广东省高考英语听说题型结构不变，优先选用高考核心基础高频词，句子结构简明，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。',
+        ExamDifficulty.standard =>
+          '难度要求（高考标准）：严格对标广东省普通高考英语听说真题难度、语篇长度、词频与设问逻辑，兼顾基础题与区分度题。',
+        ExamDifficulty.hard =>
+          '难度要求（拔高冲刺）：在广东省高考考纲范围内适度提高挑战性，自然融入复合长难句、同义替换、数字/时间干扰信息与轻微推理设问，适合冲刺高分。',
+      };
+}
 
 class AiPaperConfig {
   final String apiBaseUrl;
   final String apiToken;
   final String geminiApiKey;
+  final String llmBaseUrl;
+  final String llmApiKey;
+  final String llmModel;
 
   const AiPaperConfig({
     this.apiBaseUrl = '',
     this.apiToken = '',
     this.geminiApiKey = '',
+    this.llmBaseUrl = '',
+    this.llmApiKey = '',
+    this.llmModel = '',
   });
 
   bool get hasBackendServer => apiBaseUrl.trim().isNotEmpty;
   bool get hasGemini => geminiApiKey.trim().isNotEmpty;
+  bool get hasOpenAiCompat =>
+      llmBaseUrl.trim().isNotEmpty && llmApiKey.trim().isNotEmpty;
+  String get effectiveLlmModel =>
+      llmModel.trim().isEmpty ? 'deepseek-chat' : llmModel.trim();
 }
 
 /// Unified one-click AI paper generator supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .celst.zip with 11 real edge-tts MP3s
 /// 2) Embedded Google Gemini REST API (JSON paper)
-/// 3) Embedded iFlytek Spark Lite WebSocket (JSON paper, zero CORS, uses XfKeyPool failover)
+/// 3) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
+/// 4) Embedded iFlytek Spark Lite WebSocket (JSON paper, zero CORS, uses XfKeyPool failover)
 class AiPaperService {
   static const String _envBaseUrl = String.fromEnvironment('AI_API_BASE_URL');
   static const String _envToken = String.fromEnvironment('AI_API_TOKEN');
@@ -42,18 +87,27 @@ class AiPaperService {
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
     geminiApiKey: _envGemini.trim(),
+    llmBaseUrl: OpenAiCompatClient.envBaseUrl,
+    llmApiKey: OpenAiCompatClient.envApiKey,
+    llmModel: OpenAiCompatClient.envModel,
   );
 
   AiPaperService(this.keyPool);
 
   AiPaperConfig get config => _config;
   bool get hasAnyEngine =>
-      _config.hasBackendServer || _config.hasGemini || keyPool.hasKeys;
+      _config.hasBackendServer ||
+      _config.hasGemini ||
+      _config.hasOpenAiCompat ||
+      keyPool.hasKeys;
 
   String get activeEngineSummary {
     final parts = <String>[];
     if (_config.hasBackendServer) parts.add('配音出卷后端');
     if (_config.hasGemini) parts.add('Gemini');
+    if (_config.hasOpenAiCompat) {
+      parts.add('通用大模型 (${_config.effectiveLlmModel})');
+    }
     if (keyPool.hasKeys) parts.add('星火 Lite');
     return parts.isEmpty ? '未配置出卷引擎' : parts.join(' / ');
   }
@@ -64,10 +118,15 @@ class AiPaperService {
       final raw = prefs.getString(_prefsKey);
       if (raw == null || raw.isEmpty) return;
       final obj = jsonDecode(raw) as Map<String, dynamic>;
+      String pick(String key, String fallback) =>
+          obj.containsKey(key) ? ((obj[key] as String?) ?? fallback).trim() : fallback.trim();
       _config = AiPaperConfig(
-        apiBaseUrl: ((obj['apiBaseUrl'] as String?) ?? _envBaseUrl).trim(),
-        apiToken: ((obj['apiToken'] as String?) ?? _envToken).trim(),
-        geminiApiKey: ((obj['geminiApiKey'] as String?) ?? _envGemini).trim(),
+        apiBaseUrl: pick('apiBaseUrl', _envBaseUrl),
+        apiToken: pick('apiToken', _envToken),
+        geminiApiKey: pick('geminiApiKey', _envGemini),
+        llmBaseUrl: pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl),
+        llmApiKey: pick('llmApiKey', OpenAiCompatClient.envApiKey),
+        llmModel: pick('llmModel', OpenAiCompatClient.envModel),
       );
     } catch (_) {}
   }
@@ -77,6 +136,9 @@ class AiPaperService {
       apiBaseUrl: next.apiBaseUrl.trim(),
       apiToken: next.apiToken.trim(),
       geminiApiKey: next.geminiApiKey.trim(),
+      llmBaseUrl: next.llmBaseUrl.trim(),
+      llmApiKey: next.llmApiKey.trim(),
+      llmModel: next.llmModel.trim(),
     );
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -86,6 +148,9 @@ class AiPaperService {
           'apiBaseUrl': _config.apiBaseUrl,
           'apiToken': _config.apiToken,
           'geminiApiKey': _config.geminiApiKey,
+          'llmBaseUrl': _config.llmBaseUrl,
+          'llmApiKey': _config.llmApiKey,
+          'llmModel': _config.llmModel,
         }),
       );
     } catch (_) {}
@@ -157,20 +222,26 @@ class AiPaperService {
 硬性要求：threeQuestions 正好3题、fiveAnswers 正好5题、partC.keywords 正好5个；partA.text 与 storyTranscript 禁止出现圆括号和方括号；全卷人名必须前后一致。
 ''';
 
-  /// One-click generation with automatic fallback: Backend (with real MP3s) -> Gemini -> Spark Lite.
+  /// One-click generation with automatic fallback:
+  /// Backend (with real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark Lite.
   Future<CelstPaper> generatePaper({
     required String topic,
+    ExamDifficulty difficulty = ExamDifficulty.standard,
     void Function(String status)? onStatus,
   }) async {
     final effectiveTopic = topic.trim().isEmpty ? '高中校园与科技生活' : topic.trim();
     final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}';
     final errors = <String>[];
+    final promptText =
+        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。';
 
     // 1. Prefer backend VPS returning full .celst.zip with 11 real edge-tts MP3 files
     if (_config.hasBackendServer) {
       try {
-        onStatus?.call('正在请求 AI 配音出卷服务（含 11 段真人级英音配音，约 15~30 秒）...');
-        return await _generateViaBackend(effectiveTopic, paperId);
+        onStatus?.call(
+          '正在请求 AI 配音出卷服务（${difficulty.label}，含 11 段真人级英音配音，约 15~30 秒）...',
+        );
+        return await _generateViaBackend(effectiveTopic, paperId, difficulty);
       } catch (e) {
         errors.add('出卷后端: $e');
       }
@@ -179,34 +250,63 @@ class AiPaperService {
     // 2. Embedded Gemini fallback (text-only pack, immediately brushable)
     if (_config.hasGemini) {
       try {
-        onStatus?.call('正在调用 Gemini 实时命制整套模拟卷...');
+        onStatus?.call('正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...');
         final gemini = GeminiClient(apiKey: _config.geminiApiKey);
         final raw = await gemini.generateJsonText(
           systemInstruction: paperSystemPrompt,
-          prompt: '主题：$effectiveTopic\n试卷ID：$paperId\n请生成完整模拟卷 JSON。',
+          prompt: promptText,
           temperature: 0.7,
         );
         return parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
+          difficulty: difficulty,
         );
       } catch (e) {
         errors.add('Gemini: $e');
       }
     }
 
-    // 3. Embedded Spark Lite WSS fallback (zero CORS, uses XfKeyPool failover)
-    if (keyPool.hasKeys) {
+    // 3. Embedded OpenAI-compatible LLM fallback (DeepSeek / GLM / SiliconFlow / proxy)
+    if (_config.hasOpenAiCompat) {
       try {
-        onStatus?.call('正在调用讯飞星火 Lite 实时命制整套模拟卷...');
-        final raw = await keyPool.runWithFailover(
-          (cred) => _generateViaSparkLite(cred, effectiveTopic, paperId),
+        onStatus?.call(
+          '正在调用 ${_config.effectiveLlmModel} 实时命制「${difficulty.label}」模拟卷...',
+        );
+        final client = OpenAiCompatClient(
+          baseUrl: _config.llmBaseUrl,
+          apiKey: _config.llmApiKey,
+          model: _config.effectiveLlmModel,
+        );
+        final raw = await client.generateJsonText(
+          systemInstruction: paperSystemPrompt,
+          prompt: promptText,
+          temperature: 0.7,
         );
         return parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
+          difficulty: difficulty,
+        );
+      } catch (e) {
+        errors.add('${_config.effectiveLlmModel}: $e');
+      }
+    }
+
+    // 4. Embedded Spark Lite WSS fallback (zero CORS, uses XfKeyPool failover)
+    if (keyPool.hasKeys) {
+      try {
+        onStatus?.call('正在调用讯飞星火 Lite 实时命制「${difficulty.label}」模拟卷...');
+        final raw = await keyPool.runWithFailover(
+          (cred) => _generateViaSparkLite(cred, effectiveTopic, paperId, difficulty),
+        );
+        return parseAndValidateAiPaperJson(
+          raw,
+          fallbackId: paperId,
+          topic: effectiveTopic,
+          difficulty: difficulty,
         );
       } catch (e) {
         errors.add('星火 Lite: $e');
@@ -214,12 +314,18 @@ class AiPaperService {
     }
 
     if (errors.isEmpty) {
-      throw StateError('尚未配置任何 AI 出卷引擎，请点击「AI 配置」填写 api.opencelst.cv、Gemini Key 或讯飞密钥');
+      throw StateError(
+        '尚未配置任何 AI 出卷引擎，请点击「AI 配置」填写配音后端、Gemini、大模型接口或讯飞密钥',
+      );
     }
     throw StateError('所有出卷引擎均失败：${errors.join("；")}');
   }
 
-  Future<CelstPaper> _generateViaBackend(String topic, String paperId) async {
+  Future<CelstPaper> _generateViaBackend(
+    String topic,
+    String paperId,
+    ExamDifficulty difficulty,
+  ) async {
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
         : _config.apiBaseUrl;
@@ -232,7 +338,11 @@ class AiPaperService {
         .post(
           uri,
           headers: headers,
-          body: jsonEncode({'topic': topic, 'paper_id': paperId}),
+          body: jsonEncode({
+            'topic': topic,
+            'paper_id': paperId,
+            'difficulty': difficulty.code,
+          }),
         )
         .timeout(const Duration(seconds: 180));
 
@@ -247,6 +357,7 @@ class AiPaperService {
     XfCredential cred,
     String topic,
     String paperId,
+    ExamDifficulty difficulty,
   ) async {
     final uri = buildXfSignedUri(
       host: 'spark-api.xf-yun.com',
@@ -311,7 +422,8 @@ class AiPaperService {
               {'role': 'system', 'content': paperSystemPrompt},
               {
                 'role': 'user',
-                'content': '主题：$topic\n试卷ID：$paperId\n只输出合法 JSON 对象。',
+                'content':
+                    '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n只输出合法 JSON 对象。',
               },
             ],
           },
@@ -329,6 +441,7 @@ class AiPaperService {
     String raw, {
     required String fallbackId,
     required String topic,
+    ExamDifficulty difficulty = ExamDifficulty.standard,
   }) {
     var cleaned = raw.trim();
     cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*'), '');
@@ -348,7 +461,7 @@ class AiPaperService {
         : fallbackId;
     manifest['title'] = (manifest['title'] as String?)?.trim().isNotEmpty == true
         ? manifest['title']
-        : '广东高考英语听说模拟卷（AI：$topic）';
+        : '广东高考英语听说模拟卷（AI：$topic [${difficulty.label}]）';
 
     String stripBrackets(String s) => s
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')

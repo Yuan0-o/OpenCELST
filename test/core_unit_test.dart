@@ -231,5 +231,28 @@ void main() {
       expect(record.partBQuestions.length, 1);
       expect(seen.last, bundle.totalItems);
     });
+
+    test('ExamDifficulty and OpenAI-compatible AI config work correctly', () async {
+      expect(ExamDifficulty.easy.code, 'easy');
+      expect(ExamDifficulty.easy.label, '基础巩固');
+      expect(ExamDifficulty.standard.code, 'standard');
+      expect(ExamDifficulty.standard.label, '高考标准');
+      expect(ExamDifficulty.hard.code, 'hard');
+      expect(ExamDifficulty.hard.label, '拔高冲刺');
+      expect(ExamDifficulty.hard.promptInstruction, contains('拔高冲刺'));
+
+      const cfg = AiPaperConfig(
+        llmBaseUrl: 'https://api.deepseek.com/v1',
+        llmApiKey: 'sk-test-123',
+        llmModel: 'deepseek-chat',
+      );
+      expect(cfg.hasOpenAiCompat, isTrue);
+      expect(cfg.effectiveLlmModel, 'deepseek-chat');
+
+      final svc = AiPaperService(XfKeyPool());
+      await svc.saveConfig(cfg);
+      expect(svc.hasAnyEngine, isTrue);
+      expect(svc.activeEngineSummary, contains('deepseek-chat'));
+    });
   });
 }
