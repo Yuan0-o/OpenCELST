@@ -18,13 +18,18 @@ class RecordedAudio {
 }
 
 /// Cross-platform in-memory recorder (Web / Windows / Android) capturing 16kHz/16-bit/mono PCM.
+/// Uses both PCM stream RMS and an 80ms getAmplitude() fallback timer so level meters animate
+/// reliably even on mobile browsers where stream chunks arrive in large bursts.
 class DualTrackRecorder {
   final AudioRecorder _recorder = AudioRecorder();
   StreamSubscription<Uint8List>? _sub;
+  Timer? _ampTimer;
   final BytesBuilder _buffer = BytesBuilder(copy: false);
   final StreamController<double> _levelCtrl = StreamController<double>.broadcast();
   DateTime? _startedAt;
+  DateTime? _lastStreamLevelAt;
   bool _isRecording = false;
+  bool _pollingAmp = false;
 
   bool get isRecording => _isRecording;
   Stream<double> get levelStream => _levelCtrl.stream;
@@ -44,6 +49,7 @@ class DualTrackRecorder {
 
     _buffer.clear();
     _startedAt = DateTime.now();
+    _lastStreamLevelAt = null;
     try {
       final stream = await _recorder.startStream(
         const RecordConfig(
@@ -56,17 +62,42 @@ class DualTrackRecorder {
       _sub = stream.listen(
         (chunk) {
           _buffer.add(chunk);
+          _lastStreamLevelAt = DateTime.now();
           if (!_levelCtrl.isClosed) {
             _levelCtrl.add(computeRmsLevel(chunk));
           }
         },
         onError: (_) {},
       );
+      _startAmplitudeFallback();
       return true;
     } catch (_) {
       _isRecording = false;
       return false;
     }
+  }
+
+  void _startAmplitudeFallback() {
+    _ampTimer?.cancel();
+    _ampTimer = Timer.periodic(const Duration(milliseconds: 80), (_) async {
+      if (!_isRecording || _pollingAmp || _levelCtrl.isClosed) return;
+      final last = _lastStreamLevelAt;
+      if (last != null &&
+          DateTime.now().difference(last).inMilliseconds < 120) {
+        return;
+      }
+      _pollingAmp = true;
+      try {
+        final amp = await _recorder.getAmplitude();
+        if (_isRecording && !_levelCtrl.isClosed) {
+          _levelCtrl.add(dbToLevel(amp.current));
+        }
+      } catch (_) {
+        // Ignore platforms where getAmplitude is temporarily unavailable during stream mode.
+      } finally {
+        _pollingAmp = false;
+      }
+    });
   }
 
   Future<RecordedAudio> stop() async {
@@ -78,6 +109,8 @@ class DualTrackRecorder {
       );
     }
     _isRecording = false;
+    _ampTimer?.cancel();
+    _ampTimer = null;
     try {
       await _sub?.cancel();
     } catch (_) {}

@@ -3,145 +3,108 @@ import 'package:flutter/material.dart';
 import '../theme/celst_theme.dart';
 import 'live_waveform.dart';
 
-/// 56px deep blue top header matching docs/ui-preview/*.png
+/// Clean, compact single top bar (48px on exam screens, zero clutter).
 class CelstTopBar extends StatelessWidget {
-  final String modeLabel;
+  final String title;
+  final int activePart; // 0=setup, 1=A, 2=B, 3=C, 4=report
   final double volume;
-  final ValueChanged<double> onVolumeChanged;
-  final String? candidateText;
+  final ValueChanged<double>? onVolumeChanged;
+  final VoidCallback? onExit;
+  final bool showExit;
 
   const CelstTopBar({
     super.key,
-    required this.modeLabel,
-    required this.volume,
-    required this.onVolumeChanged,
-    this.candidateText,
+    required this.title,
+    required this.activePart,
+    this.volume = 1.0,
+    this.onVolumeChanged,
+    this.onExit,
+    this.showExit = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.of(context).size.width < 920;
+    final width = MediaQuery.of(context).size.width;
+    final compact = width < 720;
+
     return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      height: compact ? 48 : 54,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           colors: [CelstColors.blueDark, CelstColors.bluePrimary],
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x360F2D5A),
-            blurRadius: 6,
-            offset: Offset(0, 2),
-          ),
-        ],
       ),
       child: Row(
         children: [
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+          if (showExit && onExit != null)
+            IconButton(
+              onPressed: onExit,
+              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 17),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              tooltip: '返回',
+            )
+          else
+            Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Text(
+                'GD',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+              ),
             ),
-            child: const Text(
-              'GD',
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              compact ? '广东高考英语听说模拟' : '广东省普通高考英语听说模拟考试',
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 17,
+                fontSize: compact ? 15 : 17,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
               ),
             ),
           ),
-          if (!compact) ...[
+          if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),
+          if (!compact && onVolumeChanged != null) ...[
             const SizedBox(width: 12),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-              ),
-              child: Text(
-                modeLabel,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ],
-          const Spacer(),
-          if (!compact)
-            Container(
-              height: 30,
+              height: 28,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.18),
+                color: Colors.black.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.headphones, color: Colors.white, size: 15),
-                  const SizedBox(width: 6),
-                  const Text(
-                    '耳机音量',
-                    style: TextStyle(color: Colors.white, fontSize: 12),
-                  ),
+                  const Icon(Icons.volume_up, color: Colors.white, size: 15),
                   SizedBox(
-                    width: 84,
+                    width: 80,
                     child: SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         trackHeight: 3,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
                         overlayShape: SliderComponentShape.noOverlay,
                         activeTrackColor: Colors.white,
                         inactiveTrackColor: Colors.white38,
                         thumbColor: Colors.white,
                       ),
-                      child: Slider(
-                        value: volume,
-                        onChanged: onVolumeChanged,
-                      ),
+                      child: Slider(value: volume, onChanged: onVolumeChanged),
                     ),
                   ),
                   Text(
                     '${(volume * 100).round()}%',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
                   ),
                 ],
-              ),
-            ),
-          if (candidateText != null && !compact) ...[
-            const SizedBox(width: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
-              ),
-              child: Text(
-                candidateText!,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
             ),
           ],
@@ -149,142 +112,47 @@ class CelstTopBar extends StatelessWidget {
       ),
     );
   }
-}
 
-/// 40px 5-step exam stage bar matching docs/ui-preview/*.png
-class CelstStepBar extends StatelessWidget {
-  final int activeIndex;
-  final String metaText;
-  final bool showSkipBadge;
-
-  const CelstStepBar({
-    super.key,
-    required this.activeIndex,
-    this.metaText = '卷面 60 分 · 按总分 ÷ 3 折算 20 分',
-    this.showSkipBadge = false,
-  });
-
-  static const List<String> _labels = [
-    '试音准备',
-    'Part A 模仿朗读 (20分)',
-    'Part B 角色扮演 (16分)',
-    'Part C 故事复述 (24分)',
-    '交卷评卷',
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final compact = MediaQuery.of(context).size.width < 1020;
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: const BoxDecoration(
-        color: CelstColors.stepBarBg,
-        border: Border(bottom: BorderSide(color: CelstColors.stepBarBorder)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: List.generate(_labels.length, (i) {
-                  final done = i < activeIndex;
-                  final active = i == activeIndex;
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: active
-                            ? BoxDecoration(
-                                color: CelstColors.bluePrimary,
-                                borderRadius: BorderRadius.circular(999),
-                              )
-                            : null,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 18,
-                              height: 18,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: done
-                                    ? CelstColors.green
-                                    : (active ? Colors.white : const Color(0xFFCBD5E1)),
-                              ),
-                              child: done
-                                  ? const Icon(Icons.check, size: 12, color: Colors.white)
-                                  : Text(
-                                      '${i + 1}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: active ? CelstColors.blueDark : Colors.white,
-                                      ),
-                                    ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _labels[i],
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                color: done
-                                    ? CelstColors.greenDark
-                                    : (active ? Colors.white : CelstColors.textMuted),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (i < _labels.length - 1)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 4),
-                          child: Text('›', style: TextStyle(color: CelstColors.textSubtle)),
-                        ),
-                    ],
-                  );
-                }),
-              ),
-            ),
+  Widget _buildPartDots(int current) {
+    const labels = ['A', 'B', 'C'];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: List.generate(3, (i) {
+        final idx = i + 1;
+        final done = idx < current;
+        final active = idx == current;
+        return Container(
+          margin: const EdgeInsets.only(left: 5),
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: done
+                ? CelstColors.green
+                : (active ? Colors.white : Colors.white.withValues(alpha: 0.22)),
           ),
-          if (!compact) ...[
-            Text(
-              metaText,
-              style: const TextStyle(fontSize: 12, color: CelstColors.textBody),
-            ),
-            if (showSkipBadge) ...[
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: CelstColors.infoBorder),
-                ),
-                child: const Text(
-                  '练习辅助：可跳过等待',
+          child: done
+              ? const Icon(Icons.check, size: 13, color: Colors.white)
+              : Text(
+                  labels[i],
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: CelstColors.blueDark,
+                    color: active ? CelstColors.blueDark : Colors.white,
                   ),
                 ),
-              ),
-            ],
-          ],
-        ],
-      ),
+        );
+      }),
     );
   }
 }
 
 enum ExamFooterState { listen, prep, record }
 
-/// 84px fixed exam bottom status/progress/waveform/timer bar.
+/// Responsive bottom status bar.
+/// Mobile (<720px): clean 2-row bar showing status, LIVE waveform, countdown, and progress (never hidden!).
+/// Desktop (>=720px): sleek single row.
 class CelstExamFooter extends StatelessWidget {
   final ExamFooterState state;
   final String statusTitle;
@@ -313,7 +181,7 @@ class CelstExamFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.of(context).size.width < 920;
+    final compact = MediaQuery.of(context).size.width < 720;
     final (bg, bd, fg, barColor) = switch (state) {
       ExamFooterState.record => (
           CelstColors.redBg,
@@ -335,58 +203,137 @@ class CelstExamFooter extends StatelessWidget {
         ),
     };
 
+    final statusPill = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 14,
+        vertical: compact ? 5 : 8,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: bd),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (state == ExamFooterState.record)
+            Container(
+              width: 9,
+              height: 9,
+              decoration: const BoxDecoration(
+                color: CelstColors.red,
+                shape: BoxShape.circle,
+              ),
+            )
+          else
+            Icon(
+              state == ExamFooterState.prep ? Icons.schedule : Icons.volume_up,
+              size: 14,
+              color: fg,
+            ),
+          const SizedBox(width: 5),
+          Text(
+            statusTitle,
+            style: TextStyle(
+              fontSize: compact ? 12.5 : 14.5,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final timerWidget = Text(
+      formatMmSs(remainingSec),
+      style: TextStyle(
+        fontSize: compact ? 22 : 28,
+        fontWeight: FontWeight.w800,
+        color: barColor,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+
+    if (compact) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                statusPill,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: state == ExamFooterState.record
+                      ? Container(
+                          height: 30,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: CelstColors.greenBorder),
+                          ),
+                          child: LiveWaveform(
+                            levels: waveLevels,
+                            barCount: 16,
+                            height: 22,
+                            active: true,
+                          ),
+                        )
+                      : Text(
+                          progressLeft,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: CelstColors.textMuted),
+                        ),
+                ),
+                if (showSkipButton && onSkip != null) ...[
+                  const SizedBox(width: 6),
+                  TextButton(
+                    onPressed: onSkip,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: const Size(0, 30),
+                      backgroundColor: CelstColors.infoBg,
+                      foregroundColor: CelstColors.blueDark,
+                    ),
+                    child: const Text('跳过', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+                const SizedBox(width: 8),
+                timerWidget,
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: progressPct.clamp(0.0, 1.0),
+                minHeight: 6,
+                backgroundColor: const Color(0xFFE2E8F0),
+                valueColor: AlwaysStoppedAnimation<Color>(barColor),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
-      height: 84,
+      height: 78,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 2)),
+        border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: bd, width: 1.2),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (state == ExamFooterState.record)
-                  Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      color: CelstColors.red,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: CelstColors.red.withValues(alpha: 0.25),
-                          spreadRadius: 3,
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Icon(
-                    state == ExamFooterState.prep ? Icons.schedule : Icons.volume_up,
-                    size: 16,
-                    color: fg,
-                  ),
-                const SizedBox(width: 8),
-                Text(
-                  statusTitle,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          statusPill,
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -397,6 +344,7 @@ class CelstExamFooter extends StatelessWidget {
                     Expanded(
                       child: Text(
                         progressLeft,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 12.5,
@@ -408,20 +356,16 @@ class CelstExamFooter extends StatelessWidget {
                     const SizedBox(width: 8),
                     Text(
                       progressRight,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: barColor,
-                      ),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
                     ),
                   ],
                 ),
-                const SizedBox(height: 7),
+                const SizedBox(height: 6),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: LinearProgressIndicator(
                     value: progressPct.clamp(0.0, 1.0),
-                    minHeight: 10,
+                    minHeight: 8,
                     backgroundColor: const Color(0xFFE2E8F0),
                     valueColor: AlwaysStoppedAnimation<Color>(barColor),
                   ),
@@ -429,62 +373,42 @@ class CelstExamFooter extends StatelessWidget {
               ],
             ),
           ),
-          if (!compact) ...[
-            const SizedBox(width: 16),
-            Container(
-              width: state == ExamFooterState.record ? 270 : 210,
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: state == ExamFooterState.record
-                      ? CelstColors.greenBorder
-                      : CelstColors.cardBorder,
-                ),
+          const SizedBox(width: 16),
+          Container(
+            width: 220,
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: state == ExamFooterState.record
+                    ? CelstColors.greenBorder
+                    : CelstColors.cardBorder,
               ),
-              child: state == ExamFooterState.record
-                  ? Row(
-                      children: [
-                        const Icon(Icons.mic, size: 15, color: CelstColors.green),
-                        const SizedBox(width: 4),
-                        const Text(
-                          '收音正常',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: CelstColors.greenDark,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: LiveWaveform(
-                            levels: waveLevels,
-                            barCount: 28,
-                            height: 30,
-                            active: true,
-                          ),
-                        ),
-                      ],
-                    )
-                  : const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.mic_off_outlined, size: 15, color: CelstColors.textSubtle),
-                        SizedBox(width: 6),
-                        Text(
-                          '麦克风待命中（嘀声后开启）',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: CelstColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
             ),
-          ],
+            child: state == ExamFooterState.record
+                ? Row(
+                    children: [
+                      const Icon(Icons.mic, size: 15, color: CelstColors.green),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: LiveWaveform(
+                          levels: waveLevels,
+                          barCount: 24,
+                          height: 28,
+                          active: true,
+                        ),
+                      ),
+                    ],
+                  )
+                : const Center(
+                    child: Text(
+                      '麦克风待命中',
+                      style: TextStyle(fontSize: 12, color: CelstColors.textMuted, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+          ),
           if (showSkipButton && onSkip != null) ...[
             const SizedBox(width: 12),
             OutlinedButton(
@@ -498,30 +422,14 @@ class CelstExamFooter extends StatelessWidget {
             ),
           ],
           const SizedBox(width: 14),
-          Container(
-            width: 118,
-            padding: const EdgeInsets.only(left: 14),
-            decoration: const BoxDecoration(
-              border: Border(left: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
+          SizedBox(
+            width: 96,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  timerLabel,
-                  style: const TextStyle(fontSize: 11.5, color: CelstColors.textMuted),
-                ),
-                Text(
-                  formatMmSs(remainingSec),
-                  style: TextStyle(
-                    fontSize: 29,
-                    fontWeight: FontWeight.w800,
-                    color: barColor,
-                    height: 1.1,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+                Text(timerLabel, style: const TextStyle(fontSize: 11, color: CelstColors.textMuted)),
+                timerWidget,
               ],
             ),
           ),

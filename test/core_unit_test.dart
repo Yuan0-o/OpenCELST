@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -32,7 +33,7 @@ void main() {
     });
   });
 
-  group('PCM/WAV utils', () {
+  group('PCM/WAV utils & audio loudness', () {
     test('PcmChunkFramer slices exact 1280B frames with remainder', () {
       final framer = PcmChunkFramer();
       final out1 = framer.push(Uint8List(1000));
@@ -46,11 +47,38 @@ void main() {
     });
 
     test('wrapPcm16kMonoAsWav and sliceWavBy10msFrames work correctly', () {
-      final pcm = Uint8List(32000); // 1 second
+      final pcm = Uint8List(32000);
       final wav = wrapPcm16kMonoAsWav(pcm);
       expect(wav.length, 32044);
       final sliced = sliceWavBy10msFrames(wav, 10, 40, padFrames: 0);
       expect(sliced.length, 44 + 30 * 320);
+    });
+
+    test('computeRmsLevel responds sensitively to normal phone speech', () {
+      final silent = Uint8List(3200);
+      expect(computeRmsLevel(silent), lessThan(0.05));
+
+      // -20 dBFS sine wave (~0.1 amplitude) should show clearly on meter
+      final speech = Uint8List(3200);
+      final bd = ByteData.sublistView(speech);
+      for (var i = 0; i < 1600; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 0.1 * 32767).round();
+        bd.setInt16(i * 2, s, Endian.little);
+      }
+      final level = computeRmsLevel(speech);
+      expect(level, greaterThan(0.55));
+    });
+
+    test('generateBeepWav has high peak amplitude for mobile speakers', () {
+      final wav = generateBeepWav();
+      final pcm = stripWavHeader(wav);
+      final bd = ByteData.sublistView(pcm);
+      int peak = 0;
+      for (var i = 0; i < pcm.length ~/ 2; i++) {
+        final v = bd.getInt16(i * 2, Endian.little).abs();
+        if (v > peak) peak = v;
+      }
+      expect(peak, greaterThan(28000)); // ~0.85+ full scale
     });
   });
 
@@ -66,7 +94,7 @@ void main() {
       );
     });
 
-    test('parseIseXmlResult extracts scores and rejects乱读', () {
+    test('parseIseXmlResult extracts scores and rejects 乱读', () {
       const normalXml = '''
 <?xml version="1.0" encoding="UTF-8"?>
 <xml_result>

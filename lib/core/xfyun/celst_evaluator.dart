@@ -133,8 +133,8 @@ class CelstEvaluator {
           dpMessage: 0,
           begPosFrames: beg,
           endPosFrames: end,
-          ipaHint: '/ˈhɪstəri/',
-          phonemeNote: '首音 /h/ 送气偏弱，尾音节 /ə/ 含糊不清，建议放慢语速重读第一音节。',
+          ipaHint: 'HIS-tuh-ree',
+          phonemeNote: '首音 h 送气偏弱，尾音节含糊不清，建议放慢语速重读第一音节。',
         ));
       } else if (clean == 'thousands' || clean == 'medicine') {
         words.add(WordEvalResult(
@@ -143,7 +143,7 @@ class CelstEvaluator {
           dpMessage: 0,
           begPosFrames: beg,
           endPosFrames: end,
-          ipaHint: clean == 'thousands' ? '/ˈθaʊzəndz/' : '/ˈmedɪsn/',
+          ipaHint: clean == 'thousands' ? 'THOW-zundz' : 'MED-i-sin',
           phonemeNote: '基本准确，可进一步打磨重音与尾音清晰度。',
         ));
       } else if (clean == 'still' && i > 20) {
@@ -153,7 +153,7 @@ class CelstEvaluator {
           dpMessage: 16,
           begPosFrames: beg,
           endPosFrames: end,
-          ipaHint: '/stɪl/',
+          ipaHint: 'STIL',
           phonemeNote: '漏读示例：请完整朗读每个单词。',
         ));
       } else {

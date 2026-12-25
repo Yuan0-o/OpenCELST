@@ -36,7 +36,8 @@ enum _Stage {
   grading,
 }
 
-/// Screens 2, 3, 4: Full Guangdong CELST exam flow state machine matching 02/03/04 PNG mockups.
+/// Screens 2, 3, 4: Clean, distraction-free CELST exam flow.
+/// Part C is explicitly laid out to fit ALL info (steps + synopsis + all keywords + footer) on a 360x640 phone screen!
 class ExamFlowScreen extends StatefulWidget {
   final ExamStartConfig config;
   final CelstEvaluator evaluator;
@@ -61,24 +62,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   StreamSubscription<double>? _levelSub;
   Timer? _tickTimer;
 
-  final List<double> _waveLevels = List.filled(40, 0.14, growable: true);
+  final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
   late final Uint8List _beepWav;
   late final DateTime _startedAt;
 
   _Stage _stage = _Stage.aListen;
-  int _bIndex = 0; // 0..2 for threeQuestions, 0..4 for fiveAnswers
+  int _bIndex = 0;
   int _totalSec = 12;
   int _remainSec = 12;
   bool _advancing = false;
   String _gradingHint = '正在汇总并评卷...';
 
-  // Background grading futures so transitions stay snappy
   Future<PartAResult>? _partAFuture;
   final List<Future<OpenQuestionResult>> _partBFutures = [];
   Future<OpenQuestionResult>? _partCFuture;
 
   CelstPaper get paper => widget.config.paper;
-  double _volume = 0.74;
+  double _volume = 1.0;
 
   @override
   void initState() {
@@ -90,7 +90,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (!mounted) return;
       setState(() {
         _waveLevels.add(lvl);
-        if (_waveLevels.length > 60) _waveLevels.removeAt(0);
+        if (_waveLevels.length > 48) _waveLevels.removeAt(0);
       });
     });
     _enterStage(_Stage.aListen);
@@ -145,13 +145,19 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     });
   }
 
+  /// Plays the loud beep at FULL volume (1.0) and waits 500ms BEFORE opening the mic
+  /// so mobile devices never route/duck the beep into the quiet earpiece or cut it off.
   Future<void> _playBeepAndRecord(int recordSec) async {
+    final expectedStage = _stage;
     try {
-      await _player.setVolume(_volume);
+      await _player.setVolume(1.0);
       await _player.stop();
       await _player.play(BytesSource(_beepWav, mimeType: 'audio/wav'));
+      await Future.delayed(const Duration(milliseconds: 500));
     } catch (_) {}
+    if (!mounted || _stage != expectedStage) return;
     await _recorder.start();
+    if (!mounted || _stage != expectedStage) return;
     _startCountdown(recordSec);
   }
 
@@ -172,23 +178,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bDialogue2:
         await _playPaperAudio(paper.partB.dialogueAudio, fallbackSec: 10);
       case _Stage.bAskPrep:
-        final item = paper.partB.threeQuestions[_bIndex];
-        _startCountdown(item.prepareSec);
+        _startCountdown(paper.partB.threeQuestions[_bIndex].prepareSec);
       case _Stage.bAskRecord:
-        final item = paper.partB.threeQuestions[_bIndex];
-        await _playBeepAndRecord(item.recordSec);
+        await _playBeepAndRecord(paper.partB.threeQuestions[_bIndex].recordSec);
       case _Stage.bAskReply:
-        final item = paper.partB.threeQuestions[_bIndex];
-        await _playPaperAudio(item.computerReplyAudio, fallbackSec: 6);
+        await _playPaperAudio(
+          paper.partB.threeQuestions[_bIndex].computerReplyAudio,
+          fallbackSec: 6,
+        );
       case _Stage.bAnsListen:
-        final item = paper.partB.fiveAnswers[_bIndex];
-        await _playPaperAudio(item.questionAudio, fallbackSec: 5);
+        await _playPaperAudio(
+          paper.partB.fiveAnswers[_bIndex].questionAudio,
+          fallbackSec: 5,
+        );
       case _Stage.bAnsPrep:
-        final item = paper.partB.fiveAnswers[_bIndex];
-        _startCountdown(item.prepareSec);
+        _startCountdown(paper.partB.fiveAnswers[_bIndex].prepareSec);
       case _Stage.bAnsRecord:
-        final item = paper.partB.fiveAnswers[_bIndex];
-        await _playBeepAndRecord(item.recordSec);
+        await _playBeepAndRecord(paper.partB.fiveAnswers[_bIndex].recordSec);
       case _Stage.cListen1:
       case _Stage.cListen2:
         await _playPaperAudio(paper.partC.storyAudio, fallbackSec: 12);
@@ -213,10 +219,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
           final rec = await _recorder.stop();
-          _partAFuture = widget.evaluator.evaluatePartA(
-            partA: paper.partA,
-            audio: rec,
-          );
+          _partAFuture = widget.evaluator.evaluatePartA(partA: paper.partA, audio: rec);
           await _enterStage(_Stage.bDialogue1);
         case _Stage.bDialogue1:
           await _enterStage(_Stage.bDialogue2);
@@ -305,7 +308,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Future<void> _finishAndGradeAll() async {
-    setState(() => _gradingHint = '正在完成 Part A 模仿朗读评测...');
+    setState(() => _gradingHint = '正在完成 Part A 评卷...');
     final partA = await (_partAFuture ??
         widget.evaluator.evaluatePartA(
           partA: paper.partA,
@@ -316,10 +319,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ),
         ));
     if (!mounted) return;
-    setState(() => _gradingHint = '正在完成 Part B 角色扮演三问五答评卷...');
+    setState(() => _gradingHint = '正在完成 Part B 评卷...');
     final partBList = await Future.wait(_partBFutures);
     if (!mounted) return;
-    setState(() => _gradingHint = '正在完成 Part C 故事复述要点与语法诊断...');
+    setState(() => _gradingHint = '正在完成 Part C 评卷...');
     final partC = await (_partCFuture ??
         widget.evaluator.evaluateOpenQuestion(
           label: 'Part C 故事复述',
@@ -350,7 +353,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     if (mounted) widget.onFinished(record);
   }
 
-  int get _stepIndex {
+  int get _partNumber {
     return switch (_stage) {
       _Stage.aListen || _Stage.aPrep || _Stage.aRecord => 1,
       _Stage.bDialogue1 ||
@@ -367,8 +370,18 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     };
   }
 
+  String get _headerTitle {
+    return switch (_partNumber) {
+      1 => 'Part A 模仿朗读 (20分)',
+      2 => 'Part B 角色扮演 (16分)',
+      3 => 'Part C 故事复述 (24分)',
+      _ => '正在评卷',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.of(context).size.width < 720;
     final (fState, fTitle, fLeft, tLabel) = _footerMeta();
     final elapsed = _totalSec - _remainSec;
     final pct = _totalSec > 0 ? elapsed / _totalSec : 0.0;
@@ -377,29 +390,41 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       body: Column(
         children: [
           CelstTopBar(
-            modeLabel: widget.config.practiceMode ? '练习模拟模式 · OpenCELST' : '全真机考模式 · OpenCELST',
+            title: _headerTitle,
+            activePart: _partNumber,
             volume: _volume,
-            candidateText: '考号：${widget.config.candidateNo}  |  机位：A-01',
+            showExit: true,
+            onExit: widget.onExit,
             onVolumeChanged: (v) async {
               setState(() => _volume = v);
               await _player.setVolume(v);
             },
           ),
-          CelstStepBar(
-            activeIndex: _stepIndex,
-            showSkipBadge: widget.config.practiceMode && _stage != _Stage.grading,
-          ),
           Expanded(
             child: _stage == _Stage.grading
                 ? _buildGradingView()
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: switch (_stepIndex) {
-                      1 => _buildPartAView(),
-                      2 => _buildPartBView(),
-                      _ => _buildPartCView(),
-                    },
-                  ),
+                : (_partNumber == 3
+                    // Part C uses non-scrolling tight layout so ALL info fits inside 360x640 mobile viewport!
+                    ? Padding(
+                        padding: EdgeInsets.all(compact ? 10 : 20),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 880),
+                            child: _buildPartCView(compact),
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        padding: EdgeInsets.all(compact ? 12 : 20),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 880),
+                            child: _partNumber == 1
+                                ? _buildPartAView(compact)
+                                : _buildPartBView(compact),
+                          ),
+                        ),
+                      )),
           ),
           if (_stage != _Stage.grading)
             CelstExamFooter(
@@ -421,211 +446,75 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   (ExamFooterState, String, String, String) _footerMeta() {
     return switch (_stage) {
-      _Stage.aListen => (ExamFooterState.listen, '听原音', '请仔细观看/聆听示范音频，感受语音语调', '剩余播放时间'),
-      _Stage.aPrep => (ExamFooterState.prep, '准备时间', '请小声练习朗读，熟悉生词与意群停顿', '剩余准备时间'),
-      _Stage.aRecord => (ExamFooterState.record, '正在录音', '正式朗读进度（请均匀保持正常音量朗读）', '剩余作答时间'),
-      _Stage.bDialogue1 => (ExamFooterState.listen, '听对话', '正在播放情景对话录音（第 1 / 2 遍），请在草稿纸记要点', '剩余播放时间'),
-      _Stage.bDialogue2 => (ExamFooterState.listen, '听对话', '正在播放情景对话录音（第 2 / 2 遍），补全关键信息', '剩余播放时间'),
-      _Stage.bAskPrep => (ExamFooterState.prep, '准备时间', '三问第 ${_bIndex + 1} 题准备（请组织疑问句语序与时态）', '剩余准备时间'),
-      _Stage.bAskRecord => (ExamFooterState.record, '正在录音', '请用英语提出第 ${_bIndex + 1} 个问题', '剩余作答时间'),
-      _Stage.bAskReply => (ExamFooterState.listen, '电脑回答', '正在播放电脑对第 ${_bIndex + 1} 题的回答（请记下关键信息）', '剩余播放时间'),
-      _Stage.bAnsListen => (ExamFooterState.listen, '盲听提问', '五答第 ${_bIndex + 1} 题：请仔细听电脑提问', '剩余播放时间'),
-      _Stage.bAnsPrep => (ExamFooterState.prep, '准备时间', '五答第 ${_bIndex + 1} 题准备（建议用完整句子作答）', '剩余准备时间'),
-      _Stage.bAnsRecord => (ExamFooterState.record, '正在录音', '请回答五答第 ${_bIndex + 1} 个问题', '剩余作答时间'),
-      _Stage.cListen1 => (ExamFooterState.listen, '听故事', '正在播放故事独白（第 1 / 2 遍），主抓人物与主线', '剩余播放时间'),
-      _Stage.cListen2 => (ExamFooterState.listen, '听故事', '正在播放故事独白（第 2 / 2 遍），补全时间原因细节', '剩余播放时间'),
-      _Stage.cPrep => (ExamFooterState.prep, '准备时间', '请在草稿纸结合关键词梳理故事复述框架', '剩余准备时间'),
-      _Stage.cRecord => (ExamFooterState.record, '正在录音', 'Part C 正式复述（讲完可用 "That\'s all. Thank you!" 收尾）', '剩余作答时间'),
-      _Stage.grading => (ExamFooterState.listen, '正在评卷', '正在生成全真诊断报告', '剩余时间'),
+      _Stage.aListen => (ExamFooterState.listen, '听原音', '聆听示范音频，注意语音语调', '剩余时间'),
+      _Stage.aPrep => (ExamFooterState.prep, '准备', '自由熟悉短文与断句', '剩余时间'),
+      _Stage.aRecord => (ExamFooterState.record, '录音中', '请均匀保持正常音量朗读', '剩余时间'),
+      _Stage.bDialogue1 => (ExamFooterState.listen, '听对话', '第 1 / 2 遍，请记录要点', '剩余时间'),
+      _Stage.bDialogue2 => (ExamFooterState.listen, '听对话', '第 2 / 2 遍，补全细节', '剩余时间'),
+      _Stage.bAskPrep => (ExamFooterState.prep, '准备', '三问第 ${_bIndex + 1} 题准备', '剩余时间'),
+      _Stage.bAskRecord => (ExamFooterState.record, '录音中', '请用英语提问', '剩余时间'),
+      _Stage.bAskReply => (ExamFooterState.listen, '电脑答', '请听并记下关键信息', '剩余时间'),
+      _Stage.bAnsListen => (ExamFooterState.listen, '盲听', '五答第 ${_bIndex + 1} 题听提问', '剩余时间'),
+      _Stage.bAnsPrep => (ExamFooterState.prep, '准备', '准备完整句子作答', '剩余时间'),
+      _Stage.bAnsRecord => (ExamFooterState.record, '录音中', '请回答第 ${_bIndex + 1} 题', '剩余时间'),
+      _Stage.cListen1 => (ExamFooterState.listen, '听故事', '第 1 / 2 遍', '剩余时间'),
+      _Stage.cListen2 => (ExamFooterState.listen, '听故事', '第 2 / 2 遍', '剩余时间'),
+      _Stage.cPrep => (ExamFooterState.prep, '准备', '梳理复述要点', '剩余时间'),
+      _Stage.cRecord => (ExamFooterState.record, '录音中', '请复述故事要点', '剩余时间'),
+      _Stage.grading => (ExamFooterState.listen, '评卷中', '正在汇总', '剩余时间'),
     };
   }
 
-  Widget _sectionHeader(String title, String badge, String rightHint) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: CelstColors.cardBorder),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 6,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(title, style: const TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: CelstColors.stepBarBg,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: const Color(0xFFBFDBFE)),
-                ),
-                child: Text(badge, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
+  Widget _stepRow(List<(String, bool, bool)> items) {
+    return Row(
+      children: List.generate(items.length, (i) {
+        final (label, active, done) = items[i];
+        return Expanded(
+          child: Container(
+            margin: EdgeInsets.only(right: i < items.length - 1 ? 6 : 0),
+            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+            decoration: BoxDecoration(
+              color: active
+                  ? CelstColors.bluePrimary
+                  : (done ? CelstColors.greenBg : Colors.white),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: active
+                    ? CelstColors.blueDark
+                    : (done ? CelstColors.greenBorder : CelstColors.cardBorder),
               ),
-            ],
+            ),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: active
+                    ? Colors.white
+                    : (done ? CelstColors.greenDark : CelstColors.textMuted),
+              ),
+            ),
           ),
-          Text(rightHint, style: const TextStyle(fontSize: 12.5, color: CelstColors.textBody)),
-        ],
-      ),
+        );
+      }),
     );
   }
 
-  Widget _buildPartAView() {
-    final wide = MediaQuery.of(context).size.width >= 940;
-    final hasMp3 = paper.audioAssets.containsKey(paper.partA.modelAudio);
-
-    final videoBox = Container(
-      height: 280,
-      decoration: BoxDecoration(
-        color: const Color(0xFF0B1220),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFF1E3A8A), width: 2),
-      ),
-      child: Stack(
-        children: [
-          Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 76,
-                  height: 76,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xFF38BDF8).withValues(alpha: 0.16),
-                    border: Border.all(color: const Color(0xFF38BDF8), width: 2),
-                  ),
-                  child: Icon(
-                    _stage == _Stage.aRecord ? Icons.mic : Icons.person,
-                    color: const Color(0xFFE0F2FE),
-                    size: 40,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  paper.partA.speakerHint ?? 'Standard English · 约 135 词/分钟',
-                  style: const TextStyle(color: Color(0xFF93C5FD), fontWeight: FontWeight.w600, fontSize: 13),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hasMp3 ? '已载入题库包示范音频' : '当前为内置示范卷（无外置 MP3）',
-                  style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 12,
-            left: 12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: Colors.white24),
-              ),
-              child: const Text('原声示范播映区 (16:9)', style: TextStyle(color: Colors.white, fontSize: 11.5)),
-            ),
-          ),
-          if (_stage == _Stage.aRecord)
-            Positioned(
-              top: 12,
-              right: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: CelstColors.red,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Text('● 同步录音中', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
-              ),
-            ),
-          if ((paper.partA.highlightSentence ?? '').isNotEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 14,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(5),
-                ),
-                child: Text(
-                  paper.partA.highlightSentence!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-
-    final guideCard = Container(
-      height: wide ? 280 : null,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: CelstColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('当前作答指令与流程', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              SizedBox(height: 6),
-              Text(
-                '本大题采用“听原音 → 60秒准备 → 正式朗读”自动推进机制。听到“嘀”声后再开口朗读。',
-                style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted, height: 1.5),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _phaseTile('1. 观看原声示范并熟悉意群停顿', _stage == _Stage.aListen, _stage != _Stage.aListen),
-          const SizedBox(height: 8),
-          _phaseTile('2. 自由练习准备时间（${paper.partA.prepareSec} 秒）', _stage == _Stage.aPrep, _stage == _Stage.aRecord),
-          const SizedBox(height: 8),
-          _phaseTile('3. “嘀”声后正式模仿朗读录音', _stage == _Stage.aRecord, false, isRecord: true),
-        ],
-      ),
-    );
-
+  Widget _buildPartAView(bool compact) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHeader(
-          paper.partA.title,
-          '卷面 ${paper.partA.fullScore.toInt()} 分',
-          '请严格模仿原声的语音、语调、重音与意群停顿',
-        ),
-        const SizedBox(height: 14),
-        if (wide)
-          Row(
-            children: [
-              SizedBox(width: 500, child: videoBox),
-              const SizedBox(width: 16),
-              Expanded(child: guideCard),
-            ],
-          )
-        else ...[
-          videoBox,
-          const SizedBox(height: 12),
-          guideCard,
-        ],
-        const SizedBox(height: 14),
+        _stepRow([
+          ('1 听原音', _stage == _Stage.aListen, _stage != _Stage.aListen),
+          ('2 准备', _stage == _Stage.aPrep, _stage == _Stage.aRecord),
+          ('3 朗读录音', _stage == _Stage.aRecord, false),
+        ]),
+        const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.all(22),
+          padding: EdgeInsets.all(compact ? 16 : 26),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
@@ -639,18 +528,24 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('朗读原文', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  Text(
-                    '评测模式：read_chapter（百分制折算 20 分）',
-                    style: const TextStyle(fontSize: 12, color: CelstColors.textMuted),
-                  ),
-                ],
+              Text(
+                _stage == _Stage.aListen
+                    ? '正在播放示范音频，请专注看短文模仿语调'
+                    : (_stage == _Stage.aPrep
+                        ? '请抓紧时间小声练读一遍'
+                        : '请清晰朗读下方全文（听到「滴」声后开口）'),
+                style: TextStyle(
+                  fontSize: compact ? 12.5 : 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.blueDark,
+                ),
               ),
               const Divider(height: 20),
-              _buildHighlightedPassage(paper.partA.text, paper.partA.highlightSentence),
+              _buildHighlightedPassage(
+                paper.partA.text,
+                paper.partA.highlightSentence,
+                compact ? 17.5 : 21,
+              ),
             ],
           ),
         ),
@@ -658,14 +553,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     );
   }
 
-  Widget _buildHighlightedPassage(String text, String? hl) {
+  Widget _buildHighlightedPassage(String text, String? hl, double fontSize) {
     if (hl == null || hl.isEmpty || !text.contains(hl)) {
-      return Text(text, style: const TextStyle(fontSize: 20, height: 1.75, color: CelstColors.textPrimary));
+      return Text(text, style: TextStyle(fontSize: fontSize, height: 1.75, color: CelstColors.textPrimary));
     }
     final idx = text.indexOf(hl);
     return RichText(
       text: TextSpan(
-        style: const TextStyle(fontSize: 20, height: 1.75, color: CelstColors.textPrimary),
+        style: TextStyle(
+          fontSize: fontSize,
+          height: 1.75,
+          color: CelstColors.textPrimary,
+          fontFamily: 'NotoSansSC',
+          fontFamilyFallback: CelstColors.fontFallback,
+        ),
         children: [
           TextSpan(text: text.substring(0, idx)),
           TextSpan(
@@ -683,34 +584,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     );
   }
 
-  Widget _phaseTile(String label, bool active, bool done, {bool isRecord = false}) {
-    final bg = done
-        ? CelstColors.greenBg
-        : (active ? (isRecord ? CelstColors.redBg : CelstColors.infoBg) : const Color(0xFFF8FAFC));
-    final bd = done
-        ? CelstColors.greenBorder
-        : (active ? (isRecord ? CelstColors.red : CelstColors.bluePrimary) : const Color(0xFFE2E8F0));
-    final fg = done
-        ? CelstColors.greenDark
-        : (active ? (isRecord ? CelstColors.redDark : CelstColors.blueDark) : CelstColors.textMuted);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: bd, width: active ? 1.5 : 1),
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: fg, fontWeight: active ? FontWeight.w700 : FontWeight.w500))),
-          Text(done ? '已完成 ✓' : (active ? '● 正在进行' : '等待中'), style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w700)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPartBView() {
+  Widget _buildPartBView(bool compact) {
     final inDialogue = _stage == _Stage.bDialogue1 || _stage == _Stage.bDialogue2;
     final inAsk = _stage == _Stage.bAskPrep || _stage == _Stage.bAskRecord || _stage == _Stage.bAskReply;
     final inAns = _stage == _Stage.bAnsListen || _stage == _Stage.bAnsPrep || _stage == _Stage.bAnsRecord;
@@ -718,72 +592,51 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHeader(
-          paper.partB.title,
-          '卷面 16 分（三问 6 + 五答 10）',
-          '按 2023+ 广东新考纲：取消视频，直接听两遍对话录音',
-        ),
-        const SizedBox(height: 12),
+        _stepRow([
+          ('1 听对话', inDialogue, !inDialogue),
+          ('2 三问', inAsk, inAns),
+          ('3 五答盲听', inAns, false),
+        ]),
+        const SizedBox(height: 10),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(compact ? 12 : 14),
           decoration: BoxDecoration(
             color: CelstColors.infoBg,
             borderRadius: BorderRadius.circular(8),
-            border: const Border(
-              left: BorderSide(color: CelstColors.blueDark, width: 5),
-              top: BorderSide(color: CelstColors.infoBorder),
-              right: BorderSide(color: CelstColors.infoBorder),
-              bottom: BorderSide(color: CelstColors.infoBorder),
-            ),
+            border: Border.all(color: CelstColors.infoBorder),
           ),
-          child: Row(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('【情景介绍】', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                    const SizedBox(height: 4),
-                    Text(paper.partB.scenarioZh, style: const TextStyle(fontSize: 14.5, height: 1.55, color: CelstColors.textPrimary)),
-                  ],
-                ),
+              Text(
+                paper.partB.scenarioZh,
+                style: TextStyle(fontSize: compact ? 13 : 14, height: 1.45, color: CelstColors.textPrimary),
               ),
               if (paper.partB.vocabHints.isNotEmpty) ...[
-                const SizedBox(width: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFBFDBFE)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('生词提示：', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                      ...paper.partB.vocabHints.map((v) => Text(v, style: const TextStyle(fontSize: 12, color: CelstColors.textBody))),
-                    ],
-                  ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: paper.partB.vocabHints
+                      .map((v) => Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: Text(v, style: const TextStyle(fontSize: 11.5, color: CelstColors.textBody)),
+                          ))
+                      .toList(),
                 ),
               ],
             ],
           ),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(child: _subPhasePill('1. 听对话录音（2遍）', inDialogue ? (_stage == _Stage.bDialogue1 ? '第 1 / 2 遍' : '第 2 / 2 遍') : '已完成 ✓', inDialogue, !inDialogue)),
-            const SizedBox(width: 10),
-            Expanded(child: _subPhasePill('2. 三问 Asking', inAsk ? '第 ${_bIndex + 1} / ${paper.partB.threeQuestions.length} 题' : (inAns ? '已完成 ✓' : '待开始'), inAsk, inAns)),
-            const SizedBox(width: 10),
-            Expanded(child: _subPhasePill('3. 五答（盲听）', inAns ? '第 ${_bIndex + 1} / ${paper.partB.fiveAnswers.length} 题' : '0 / ${paper.partB.fiveAnswers.length}', inAns, false)),
-          ],
-        ),
-        const SizedBox(height: 14),
         if (inDialogue)
           Container(
-            padding: const EdgeInsets.all(36),
+            padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 16),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(8),
@@ -791,90 +644,78 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             ),
             child: Column(
               children: [
-                const Icon(Icons.headphones, size: 54, color: CelstColors.bluePrimary),
-                const SizedBox(height: 12),
+                const Icon(Icons.headphones, size: 46, color: CelstColors.bluePrimary),
+                const SizedBox(height: 10),
                 Text(
-                  _stage == _Stage.bDialogue1 ? '正在播放对话录音（第 1 / 2 遍）' : '正在播放对话录音（第 2 / 2 遍）',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+                  _stage == _Stage.bDialogue1 ? '正在播放对话（第 1 / 2 遍）' : '正在播放对话（第 2 / 2 遍）',
+                  style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
                 ),
                 const SizedBox(height: 6),
-                const Text('请仔细听对话内容并在草稿纸记录时间、地点、数字与原因等要点', style: TextStyle(fontSize: 13.5, color: CelstColors.textMuted)),
+                const Text('请在草稿纸记下关键时间、地点与原因', style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted)),
               ],
             ),
           )
         else if (inAsk)
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: CelstColors.cardBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('三问 · 请根据中文提示用正确的英语疑问句提问', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 12),
-                ...List.generate(paper.partB.threeQuestions.length, (i) {
-                  final q = paper.partB.threeQuestions[i];
-                  final done = i < _bIndex;
-                  final active = i == _bIndex;
-                  final stateTxt = done
-                      ? '已完成'
-                      : (!active
-                          ? '等待中'
-                          : (_stage == _Stage.bAskPrep
-                              ? '● 准备中'
-                              : (_stage == _Stage.bAskRecord ? '● 提问录音中' : '● 播放电脑回答')));
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: done ? CelstColors.greenBg : (active ? CelstColors.infoBg : const Color(0xFFF8FAFC)),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: done ? CelstColors.greenBorder : (active ? CelstColors.bluePrimary : const Color(0xFFDCE5F0)),
-                        width: active ? 2 : 1,
+          Column(
+            children: List.generate(paper.partB.threeQuestions.length, (i) {
+              final q = paper.partB.threeQuestions[i];
+              final done = i < _bIndex;
+              final active = i == _bIndex;
+              final stateTxt = done
+                  ? '已完成'
+                  : (!active
+                      ? '等待'
+                      : (_stage == _Stage.bAskPrep
+                          ? '准备中'
+                          : (_stage == _Stage.bAskRecord ? '提问录音中' : '电脑回答')));
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: EdgeInsets.all(compact ? 12 : 14),
+                decoration: BoxDecoration(
+                  color: done ? CelstColors.greenBg : (active ? CelstColors.infoBg : Colors.white),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: done ? CelstColors.greenBorder : (active ? CelstColors.bluePrimary : CelstColors.cardBorder),
+                    width: active ? 1.8 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 13,
+                      backgroundColor: done ? CelstColors.green : (active ? CelstColors.bluePrimary : const Color(0xFFCBD5E1)),
+                      child: done
+                          ? const Icon(Icons.check, size: 14, color: Colors.white)
+                          : Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        q.promptZh,
+                        style: TextStyle(
+                          fontSize: compact ? 14.5 : 16,
+                          fontWeight: FontWeight.w700,
+                          color: active ? CelstColors.blueDark : CelstColors.textPrimary,
+                        ),
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 15,
-                          backgroundColor: done ? CelstColors.green : (active ? CelstColors.bluePrimary : const Color(0xFFCBD5E1)),
-                          child: done
-                              ? const Icon(Icons.check, size: 16, color: Colors.white)
-                              : Text('${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            '${i + 1}. ${q.promptZh}',
-                            style: TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w700,
-                              color: active ? CelstColors.blueDark : CelstColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          stateTxt,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: done ? CelstColors.greenDark : (active ? CelstColors.orangeDark : CelstColors.textMuted),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(width: 6),
+                    Text(
+                      stateTxt,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: done ? CelstColors.greenDark : (active ? CelstColors.orangeDark : CelstColors.textMuted),
+                      ),
                     ),
-                  );
-                }),
-              ],
-            ),
+                  ],
+                ),
+              );
+            }),
           )
         else
           Container(
-            padding: const EdgeInsets.all(28),
+            padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 16),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(8),
@@ -882,17 +723,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             ),
             child: Column(
               children: [
-                const Text('五答 · 严格还原真考盲听（屏幕不显示电脑问句文字）', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                const Text('五答 · 盲听（屏幕不显示问句）', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  alignment: WrapAlignment.center,
                   children: List.generate(paper.partB.fiveAnswers.length, (i) {
                     final done = i < _bIndex;
                     final active = i == _bIndex;
                     return Container(
-                      width: 38,
-                      height: 38,
-                      margin: const EdgeInsets.symmetric(horizontal: 8),
+                      width: 34,
+                      height: 34,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
@@ -903,23 +744,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         ),
                       ),
                       child: done
-                          ? const Icon(Icons.check, color: Colors.white, size: 18)
+                          ? const Icon(Icons.check, color: Colors.white, size: 16)
                           : Text('${i + 1}', style: TextStyle(fontWeight: FontWeight.bold, color: active ? Colors.white : CelstColors.textMuted)),
                     );
                   }),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 Icon(
                   _stage == _Stage.bAnsRecord ? Icons.mic : Icons.headphones,
-                  size: 48,
+                  size: 40,
                   color: _stage == _Stage.bAnsRecord ? CelstColors.red : CelstColors.bluePrimary,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Text(
                   _stage == _Stage.bAnsListen
-                      ? '第 ${_bIndex + 1} 题：正在播放电脑提问...'
-                      : (_stage == _Stage.bAnsPrep ? '第 ${_bIndex + 1} 题：请思考并用完整句子准备作答' : '第 ${_bIndex + 1} 题：请对着麦克风正式作答'),
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      ? '第 ${_bIndex + 1} 题：正在播放提问'
+                      : (_stage == _Stage.bAnsPrep ? '第 ${_bIndex + 1} 题：请思考作答' : '第 ${_bIndex + 1} 题：请开口作答'),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                 ),
               ],
             ),
@@ -928,39 +769,26 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     );
   }
 
-  Widget _subPhasePill(String label, String status, bool active, bool done) {
-    final bg = active ? CelstColors.bluePrimary : (done ? CelstColors.greenBg : Colors.white);
-    final bd = active ? CelstColors.blueDark : (done ? CelstColors.greenBorder : CelstColors.cardBorder);
-    final fg = active ? Colors.white : (done ? CelstColors.greenDark : CelstColors.textMuted);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6), border: Border.all(color: bd)),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: fg))),
-          Text(status, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPartCView() {
+  /// Compact, ZERO-SCROLL Part C view designed so ALL info (steps + synopsis + all keywords)
+  /// fits comfortably inside a 360x640 phone screen!
+  Widget _buildPartCView(bool compact) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _sectionHeader(
-          paper.partC.title,
-          '卷面 ${paper.partC.fullScore.toInt()} 分（全卷分值最高）',
-          '梗概与关键词全程常驻屏幕，请用自己的话完整复述故事要点',
-        ),
-        const SizedBox(height: 14),
+        _stepRow([
+          ('听第1遍', _stage == _Stage.cListen1, _stage != _Stage.cListen1),
+          ('听第2遍', _stage == _Stage.cListen2, _stage == _Stage.cPrep || _stage == _Stage.cRecord),
+          ('准备', _stage == _Stage.cPrep, _stage == _Stage.cRecord),
+          ('复述', _stage == _Stage.cRecord, false),
+        ]),
+        SizedBox(height: compact ? 8 : 14),
         Container(
-          padding: const EdgeInsets.all(18),
+          padding: EdgeInsets.all(compact ? 11 : 18),
           decoration: BoxDecoration(
             color: CelstColors.infoBg,
             borderRadius: BorderRadius.circular(8),
             border: const Border(
-              left: BorderSide(color: CelstColors.blueDark, width: 5),
+              left: BorderSide(color: CelstColors.blueDark, width: 4),
               top: BorderSide(color: CelstColors.infoBorder),
               right: BorderSide(color: CelstColors.infoBorder),
               bottom: BorderSide(color: CelstColors.infoBorder),
@@ -968,82 +796,108 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('【故事梗概】', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                  Text('常驻提示 · 复述全程可见', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.bluePrimary)),
-                ],
+              Text(
+                '故事梗概',
+                style: TextStyle(
+                  fontSize: compact ? 12.5 : 14,
+                  fontWeight: FontWeight.w700,
+                  color: CelstColors.blueDark,
+                ),
               ),
-              const SizedBox(height: 8),
-              Text(paper.partC.storyHintZh, style: const TextStyle(fontSize: 16.5, height: 1.65, color: CelstColors.textPrimary)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: CelstColors.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('【关键词提示】（复述时请尽量覆盖下列 ${paper.partC.keywords.length} 个词汇）', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: paper.partC.keywords
-                    .map(
-                      (k) => Container(
-                        width: 196,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFBFDBFE), width: 1.3),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(k.en, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                            if (k.zh.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(k.zh, style: const TextStyle(fontSize: 12.5, color: CelstColors.textMuted)),
-                            ],
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(),
+              SizedBox(height: compact ? 4 : 6),
+              Text(
+                paper.partC.storyHintZh,
+                style: TextStyle(
+                  fontSize: compact ? 13.5 : 16,
+                  height: compact ? 1.4 : 1.6,
+                  color: CelstColors.textPrimary,
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: CelstColors.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('当前环节进度', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
-              _phaseTile('1. 听故事独白第 1 遍（抓主线）', _stage == _Stage.cListen1, _stage != _Stage.cListen1),
-              const SizedBox(height: 8),
-              _phaseTile('2. 听故事独白第 2 遍（补细节）', _stage == _Stage.cListen2, _stage == _Stage.cPrep || _stage == _Stage.cRecord),
-              const SizedBox(height: 8),
-              _phaseTile('3. 准备时间（${paper.partC.prepareSec} 秒）', _stage == _Stage.cPrep, _stage == _Stage.cRecord),
-              const SizedBox(height: 8),
-              _phaseTile('4. 正式复述录音（${paper.partC.recordSec} 秒）', _stage == _Stage.cRecord, false, isRecord: true),
-            ],
+        SizedBox(height: compact ? 8 : 14),
+        Expanded(
+          child: Container(
+            padding: EdgeInsets.all(compact ? 11 : 18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: CelstColors.cardBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '关键词提示（${paper.partC.keywords.length} 个）',
+                  style: TextStyle(
+                    fontSize: compact ? 12.5 : 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: CelstColors.textPrimary,
+                  ),
+                ),
+                SizedBox(height: compact ? 8 : 12),
+                Wrap(
+                  spacing: compact ? 6 : 12,
+                  runSpacing: compact ? 6 : 10,
+                  children: paper.partC.keywords
+                      .map(
+                        (k) => Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 9 : 14,
+                            vertical: compact ? 6 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: RichText(
+                            text: TextSpan(
+                              style: const TextStyle(
+                                fontFamily: 'NotoSansSC',
+                                fontFamilyFallback: CelstColors.fontFallback,
+                              ),
+                              children: [
+                                TextSpan(
+                                  text: k.en,
+                                  style: TextStyle(
+                                    fontSize: compact ? 13.5 : 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: CelstColors.blueDark,
+                                  ),
+                                ),
+                                if (k.zh.isNotEmpty)
+                                  TextSpan(
+                                    text: '  ${k.zh}',
+                                    style: TextStyle(
+                                      fontSize: compact ? 11.5 : 13,
+                                      color: CelstColors.textMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const Spacer(),
+                Text(
+                  _stage == _Stage.cRecord
+                      ? '提示：请用自己的话串联上述关键词，说完可用 "That\'s all. Thank you!" 收尾'
+                      : (_stage == _Stage.cPrep
+                          ? '提示：可在草稿纸快速写下连接词 First / Then / However / Finally'
+                          : '提示：梗概与关键词将全程保留在屏幕内'),
+                  style: TextStyle(
+                    fontSize: compact ? 11.5 : 12.5,
+                    color: _stage == _Stage.cRecord ? CelstColors.redDark : CelstColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -1053,8 +907,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   Widget _buildGradingView() {
     return Center(
       child: Container(
-        width: 420,
-        padding: const EdgeInsets.all(32),
+        margin: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(28),
+        constraints: const BoxConstraints(maxWidth: 380),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(10),
@@ -1064,12 +919,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const CircularProgressIndicator(color: CelstColors.bluePrimary),
-            const SizedBox(height: 18),
-            const Text('正在评卷并生成诊断成绩单', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-            const SizedBox(height: 8),
-            Text(_gradingHint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, color: CelstColors.textMuted)),
-            const SizedBox(height: 14),
-            TextButton(onPressed: widget.onExit, child: const Text('取消并返回首页')),
+            const SizedBox(height: 16),
+            const Text('正在评卷', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
+            const SizedBox(height: 6),
+            Text(_gradingHint, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: CelstColors.textMuted)),
+            const SizedBox(height: 12),
+            TextButton(onPressed: widget.onExit, child: const Text('返回首页')),
           ],
         ),
       ),

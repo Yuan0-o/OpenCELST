@@ -30,7 +30,7 @@ class ExamStartConfig {
   });
 }
 
-/// Screen 1: Candidate Login & Headset/Microphone Pre-test matching 01_login_test.png
+/// Screen 1: Clean, distraction-free Login & Device Check screen for both mobile and desktop.
 class LoginTestScreen extends StatefulWidget {
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
@@ -49,17 +49,16 @@ class LoginTestScreen extends StatefulWidget {
 
 class _LoginTestScreenState extends State<LoginTestScreen> {
   final TextEditingController _noCtrl = TextEditingController(text: '202600010088');
-  final TextEditingController _nameCtrl = TextEditingController(text: '模拟考生');
   final AudioPlayer _player = AudioPlayer();
   final DualTrackRecorder _recorder = DualTrackRecorder();
 
   StreamSubscription<double>? _levelSub;
-  final List<double> _waveLevels = List.filled(42, 0.14, growable: true);
+  final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
 
-  double _volume = 0.74;
+  double _volume = 1.0;
+  double _currentLevel = 0.0;
   bool _practiceMode = true;
   bool _headsetTested = false;
-  bool _isPlaying = false;
   bool _isRecording = false;
   bool _loadingPaper = false;
   Uint8List? _testWav;
@@ -76,8 +75,9 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
     _levelSub = _recorder.levelStream.listen((lvl) {
       if (!mounted) return;
       setState(() {
+        _currentLevel = lvl;
         _waveLevels.add(lvl);
-        if (_waveLevels.length > 60) {
+        if (_waveLevels.length > 48) {
           _waveLevels.removeAt(0);
         }
       });
@@ -97,32 +97,34 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
     _recorder.dispose();
     _player.dispose();
     _noCtrl.dispose();
-    _nameCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _playHeadsetTest() async {
     try {
-      await _player.setVolume(_volume);
+      await _player.setVolume(1.0);
       await _player.stop();
-      setState(() => _isPlaying = true);
       final wav = generateHeadsetTestWav();
       await _player.play(BytesSource(wav, mimeType: 'audio/wav'));
       setState(() {
         _headsetTested = true;
-        _statusMessage = '已播放标准测试提示音，请确认耳机清晰有声';
+        _statusMessage = '已播放测试音，请确认耳机或扬声器清晰有声';
       });
     } catch (e) {
-      setState(() {
-        _isPlaying = false;
-        _statusMessage = '播放提示音失败：$e';
-      });
+      setState(() => _statusMessage = '播放失败：$e');
     }
   }
 
-  Future<void> _stopAudio() async {
-    await _player.stop();
-    if (mounted) setState(() => _isPlaying = false);
+  Future<void> _playBeepTest() async {
+    try {
+      await _player.setVolume(1.0);
+      await _player.stop();
+      final wav = generateBeepWav();
+      await _player.play(BytesSource(wav, mimeType: 'audio/wav'));
+      setState(() => _statusMessage = '已播放开录「滴」声提示音');
+    } catch (e) {
+      setState(() => _statusMessage = '提示音播放失败：$e');
+    }
   }
 
   Future<void> _toggleMicTest() async {
@@ -131,38 +133,38 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
       if (!mounted) return;
       setState(() {
         _isRecording = false;
+        _currentLevel = 0;
         _testWav = recorded.wavBytes;
         _testDurationMs = recorded.durationMs;
-        _statusMessage = '试音已录制 ${(recorded.durationMs / 1000).toStringAsFixed(1)} 秒，可点击“试听我的录音”核对';
+        _statusMessage = '已录制 ${(recorded.durationMs / 1000).toStringAsFixed(1)} 秒，可点击「试听」检查清晰度';
       });
     } else {
-      await _stopAudio();
+      await _player.stop();
       final ok = await _recorder.start();
       if (!mounted) return;
       if (!ok) {
         setState(() {
-          _statusMessage = '无法开启麦克风：请确认已授予录音权限（网页端需使用 HTTPS 或 localhost）';
+          _statusMessage = '无法开启麦克风：请允许录音权限（网页端需使用 HTTPS 或 localhost）';
         });
         return;
       }
       setState(() {
         _isRecording = true;
-        _statusMessage = '正在试音录音，请朗读试音句后再次点击停止';
+        _statusMessage = '正在录音，请朗读试音句并观察下方绿色电平条跳动';
       });
     }
   }
 
   Future<void> _playMyTestWav() async {
     final wav = _testWav;
-    if (wav == null || wav.isEmpty) {
-      setState(() => _statusMessage = '请先录制一段试音再试听');
+    if (wav == null || wav.length <= 44) {
+      setState(() => _statusMessage = '请先录制一段试音');
       return;
     }
     try {
       await _player.setVolume(_volume);
       await _player.stop();
       await _player.play(BytesSource(wav, mimeType: 'audio/wav'));
-      setState(() => _isPlaying = true);
     } catch (e) {
       setState(() => _statusMessage = '回放失败：$e');
     }
@@ -179,7 +181,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
       final paper = PaperRepository.importFromZipBytes(bytes);
       setState(() {
         _selectedPaper = paper;
-        _statusMessage = '已导入题库包：${paper.title}（包含 ${paper.audioAssets.length} 个音频文件）';
+        _statusMessage = '已导入：${paper.title}';
       });
     } catch (e) {
       setState(() => _statusMessage = '导入题库失败：$e');
@@ -189,18 +191,18 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
   Future<void> _selectOnlinePaper(OnlinePaperEntry entry) async {
     setState(() {
       _loadingPaper = true;
-      _statusMessage = '正在下载试卷：${entry.title}...';
+      _statusMessage = '正在加载：${entry.title}';
     });
     try {
       final paper = await widget.paperRepository.downloadOnlinePaper(entry);
       if (!mounted) return;
       setState(() {
         _selectedPaper = paper;
-        _statusMessage = '已加载在线试卷：${paper.title}';
+        _statusMessage = '已加载：${paper.title}';
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _statusMessage = '下载在线试卷失败：$e');
+      setState(() => _statusMessage = '加载失败：$e');
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
@@ -218,9 +220,9 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
         builder: (ctx, setDlgState) {
           final keys = widget.keyPool.allKeys;
           return AlertDialog(
-            title: const Text('讯飞多账号密钥池管理', style: TextStyle(fontWeight: FontWeight.w700)),
+            title: const Text('讯飞密钥池设置', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
             content: SizedBox(
-              width: 480,
+              width: 360,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -228,15 +230,15 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                   children: [
                     Text(
                       keys.isEmpty
-                          ? '当前未检测到内置或本地密钥，处于【本地演示评分模式】。添加密钥后立即开启讯飞 ISE/IAT/Spark 真实评分。'
-                          : '当前共 ${keys.length} 组账号（可用 ${widget.keyPool.activeKeyCount} 组），遇 11200/11201 自动切换下一组。',
+                          ? '当前未配置密钥（本地演示模式）。添加后自动启用真实评测。'
+                          : '共 ${keys.length} 组账号（可用 ${widget.keyPool.activeKeyCount} 组），额度耗尽自动切换。',
                       style: const TextStyle(fontSize: 12.5, color: CelstColors.textBody),
                     ),
                     const SizedBox(height: 10),
                     ...keys.map(
                       (k) => Container(
                         margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(6),
@@ -246,12 +248,11 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                '${k.name}  (${k.appId})  ${k.isLocal ? "[本机]" : "[内置]"}',
+                                '${k.name} (${k.appId})',
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                               ),
                             ),
-                            if (widget.keyPool.isCoolingDown(k))
-                              const Text('冷却中', style: TextStyle(fontSize: 11, color: CelstColors.orangeDark)),
                             if (k.isLocal)
                               IconButton(
                                 icon: const Icon(Icons.delete_outline, size: 18, color: CelstColors.red),
@@ -265,9 +266,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                         ),
                       ),
                     ),
-                    const Divider(height: 20),
-                    const Text('追加本机讯飞密钥（仅存当前浏览器/设备）：', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 8),
+                    const Divider(height: 18),
                     TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '备注名', isDense: true, border: OutlineInputBorder())),
                     const SizedBox(height: 8),
                     TextField(controller: appIdCtrl, decoration: const InputDecoration(labelText: 'AppID', isDense: true, border: OutlineInputBorder())),
@@ -286,7 +285,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
                   setDlgState(() {});
                   if (mounted) setState(() {});
                 },
-                child: const Text('重置冷却状态'),
+                child: const Text('重置冷却'),
               ),
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
               ElevatedButton(
@@ -325,7 +324,7 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
     widget.onStartExam(
       ExamStartConfig(
         candidateNo: _noCtrl.text.trim().isEmpty ? '202600010088' : _noCtrl.text.trim(),
-        candidateName: _nameCtrl.text.trim().isEmpty ? '模拟考生' : _nameCtrl.text.trim(),
+        candidateName: '模拟考生',
         practiceMode: _practiceMode,
         volume: _volume,
         paper: _selectedPaper,
@@ -335,54 +334,81 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 960;
+    final compact = MediaQuery.of(context).size.width < 760;
     final hasKeys = widget.keyPool.hasKeys;
+
     return Scaffold(
       body: Column(
         children: [
           CelstTopBar(
-            modeLabel: '考前登录与设备检测 · OpenCELST',
+            title: compact ? 'OpenCELST 听说模拟' : 'OpenCELST · 广东高考英语听说模拟',
+            activePart: 0,
             volume: _volume,
             onVolumeChanged: (v) async {
               setState(() => _volume = v);
               await _player.setVolume(v);
             },
           ),
-          CelstStepBar(
-            activeIndex: 0,
-            metaText: '当前试卷：${_selectedPaper.title}',
-            showSkipBadge: false,
-          ),
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
-              child: wide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(width: 360, child: _buildProfileCard(hasKeys)),
-                        const SizedBox(width: 18),
-                        Expanded(child: _buildDeviceTestCard()),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(compact ? 12 : 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildPaperAndModeCard(hasKeys, compact),
+                      const SizedBox(height: 12),
+                      _buildMicAndAudioCard(compact),
+                      if (_statusMessage != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _statusMessage!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
+                        ),
                       ],
-                    )
-                  : Column(
-                      children: [
-                        _buildProfileCard(hasKeys),
-                        const SizedBox(height: 16),
-                        _buildDeviceTestCard(),
-                      ],
-                    ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-          _buildBottomCta(),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 24, vertical: 12),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: _handleStartExam,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: CelstColors.bluePrimary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.play_arrow, size: 22),
+                    label: const Text('开始模拟考试', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildProfileCard(bool hasKeys) {
+  Widget _buildPaperAndModeCard(bool hasKeys, bool compact) {
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(compact ? 14 : 18),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(8),
@@ -393,514 +419,221 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
         children: [
           Row(
             children: [
-              Container(
-                width: 4,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: CelstColors.bluePrimary,
-                  borderRadius: BorderRadius.circular(2),
+              const Icon(Icons.assignment_outlined, color: CelstColors.blueDark, size: 19),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _selectedPaper.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
                 ),
-              ),
-              const SizedBox(width: 8),
-              const Text(
-                '考生身份确认',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Center(
-            child: Container(
-              width: 118,
-              height: 146,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE5EFFA),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: const Color(0xFFB9CEE6), width: 2),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _loadingPaper ? null : _importZipPaper,
+                icon: const Icon(Icons.folder_zip_outlined, size: 16),
+                label: const Text('导入模拟卷', style: TextStyle(fontSize: 12.5)),
               ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+              OutlinedButton.icon(
+                onPressed: _openKeyPoolDialog,
+                icon: Icon(
+                  hasKeys ? Icons.key : Icons.tune,
+                  size: 16,
+                  color: hasKeys ? CelstColors.greenDark : CelstColors.orangeDark,
+                ),
+                label: Text(
+                  hasKeys ? '密钥池 (${widget.keyPool.activeKeyCount})' : '演示模式 · 配 Key',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: hasKeys ? CelstColors.greenDark : CelstColors.orangeDark,
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.person, size: 62, color: Color(0xFF9BB5D4)),
-                  SizedBox(height: 4),
-                  Text('考生电子照片', style: TextStyle(fontSize: 11.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600)),
+                  const Text('允许跳过等待', style: TextStyle(fontSize: 12.5, color: CelstColors.textBody)),
+                  Switch(
+                    value: _practiceMode,
+                    activeThumbColor: CelstColors.bluePrimary,
+                    onChanged: (v) => setState(() => _practiceMode = v),
+                  ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            '请核对准考证号与姓名，确认无误后进入试音',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11.5, color: CelstColors.textMuted),
-          ),
-          const Divider(height: 24),
-          _labeledField('考生考号', _noCtrl),
-          const SizedBox(height: 10),
-          _labeledField('考生姓名', _nameCtrl),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('机位编号', style: TextStyle(fontSize: 13.5, color: CelstColors.textMuted)),
-              const Text('A-01（第 1 考场）', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
             ],
           ),
-          const SizedBox(height: 10),
+          if (_onlinePapers.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            DropdownButtonFormField<OnlinePaperEntry>(
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '切换在线题库',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              items: _onlinePapers
+                  .map((e) => DropdownMenuItem(
+                        value: e,
+                        child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) _selectOnlinePaper(v);
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMicAndAudioCard(bool compact) {
+    final pct = (_currentLevel * 100).round();
+    return Container(
+      padding: EdgeInsets.all(compact ? 14 : 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: CelstColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('评测引擎', style: TextStyle(fontSize: 13.5, color: CelstColors.textMuted)),
-              InkWell(
-                onTap: _openKeyPoolDialog,
-                borderRadius: BorderRadius.circular(5),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: hasKeys ? const Color(0xFFDCFCE7) : CelstColors.orangeBg,
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: hasKeys ? CelstColors.greenBorder : CelstColors.orangeBorder,
-                    ),
-                  ),
-                  child: Text(
-                    hasKeys
-                        ? '讯飞密钥池 (${widget.keyPool.activeKeyCount}/${widget.keyPool.keyCount})'
-                        : '演示模式 · 点击配 Key',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: hasKeys ? CelstColors.greenDark : CelstColors.orangeDark,
-                    ),
-                  ),
+              const Icon(Icons.headphones, color: CelstColors.blueDark, size: 19),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  '设备试音（建议先测声音和麦克风）',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
                 ),
+              ),
+              if (_headsetTested && _testWav != null)
+                const Icon(Icons.check_circle, color: CelstColors.green, size: 19),
+            ],
+          ),
+          const Divider(height: 20),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ElevatedButton.icon(
+                onPressed: _playHeadsetTest,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.bluePrimary,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.volume_up, size: 18),
+                label: const Text('测试耳机声音', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              ),
+              OutlinedButton.icon(
+                onPressed: _playBeepTest,
+                icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                label: const Text('试听「滴」声', style: TextStyle(fontSize: 13)),
               ),
             ],
           ),
           const SizedBox(height: 14),
           Container(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: CelstColors.cardBorder),
+              border: const Border(
+                left: BorderSide(color: CelstColors.bluePrimary, width: 3.5),
+                top: BorderSide(color: CelstColors.cardBorder),
+                right: BorderSide(color: CelstColors.cardBorder),
+                bottom: BorderSide(color: CelstColors.cardBorder),
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('当前题库包', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CelstColors.textBody)),
-                const SizedBox(height: 4),
-                Text(_selectedPaper.title, style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _loadingPaper ? null : _importZipPaper,
-                  icon: const Icon(Icons.folder_zip_outlined, size: 16),
-                  label: const Text('导入 .celst.zip 模拟卷', style: TextStyle(fontSize: 12)),
-                ),
-                if (_onlinePapers.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<OnlinePaperEntry>(
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '或选择在线题库',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    items: _onlinePapers
-                        .map((e) => DropdownMenuItem(
-                              value: e,
-                              child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                            ))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) _selectOnlinePaper(v);
-                    },
-                  ),
-                ],
-              ],
+            child: const Text(
+              '试音句："Welcome to the English listening and speaking test."',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: CelstColors.textPrimary),
             ),
           ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0F6FF),
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: const Color(0xFFBFDBFE)),
-            ),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '练习辅助模式（允许跳过等待）',
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF1E3A8A)),
-                      ),
-                      Text(
-                        '关闭后严格按高考时间自动推进',
-                        style: TextStyle(fontSize: 11, color: CelstColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch(
-                  value: _practiceMode,
-                  activeThumbColor: CelstColors.bluePrimary,
-                  onChanged: (v) => setState(() => _practiceMode = v),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _labeledField(String label, TextEditingController ctrl) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 72,
-          child: Text(label, style: const TextStyle(fontSize: 13.5, color: CelstColors.textMuted)),
-        ),
-        Expanded(
-          child: TextField(
-            controller: ctrl,
-            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              filled: true,
-              fillColor: const Color(0xFFF8FAFC),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(5)),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDeviceTestCard() {
-    final ready = _headsetTested && _testWav != null;
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: CelstColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+          const SizedBox(height: 12),
           Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
+            spacing: 8,
             runSpacing: 8,
             children: [
-              const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.headphones, color: CelstColors.blueDark),
-                  SizedBox(width: 8),
-                  Text(
-                    '考前设备检测与试音（请先佩戴好耳麦）',
-                    style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: ready ? const Color(0xFFDCFCE7) : CelstColors.infoBg,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: ready ? CelstColors.greenBorder : CelstColors.infoBorder),
+              ElevatedButton.icon(
+                onPressed: _toggleMicTest,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _isRecording ? CelstColors.redDark : CelstColors.red,
+                  foregroundColor: Colors.white,
                 ),
-                child: Text(
-                  ready ? '✓ 耳机与麦克风已核验' : '建议先完成耳机与录音试音',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: ready ? CelstColors.greenDark : CelstColors.blueDark,
-                  ),
+                icon: Icon(_isRecording ? Icons.stop : Icons.mic, size: 18),
+                label: Text(_isRecording ? '停止录音' : '开始试音录音', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              ),
+              ElevatedButton.icon(
+                onPressed: _testWav == null ? null : _playMyTestWav,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.green,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: Text(
+                  _testWav == null ? '试听录音' : '试听 (${(_testDurationMs / 1000).toStringAsFixed(1)}s)',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
           ),
-          const Divider(height: 24),
-          // Step 1: Headset
+          const SizedBox(height: 12),
+          // Prominent, always-visible live input level meter
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFDCE5F0)),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: _isRecording ? CelstColors.greenBorder : CelstColors.cardBorder,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    _numCircle('1'),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '耳机测试：确认能清晰听到标准原音',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(
-                      _headsetTested ? '● 已播放验证' : '待测试',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _headsetTested ? CelstColors.green : CelstColors.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: _playHeadsetTest,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: CelstColors.bluePrimary,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('播放原音', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _isPlaying ? _stopAudio : null,
-                      icon: const Icon(Icons.stop),
-                      label: const Text('停止'),
-                    ),
-                    SizedBox(
-                      width: 220,
-                      child: Row(
-                        children: [
-                          const Text('音量', style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted)),
-                          Expanded(
-                            child: Slider(
-                              value: _volume,
-                              onChanged: (v) async {
-                                setState(() => _volume = v);
-                                await _player.setVolume(v);
-                              },
-                            ),
-                          ),
-                          Text('${(_volume * 100).round()}%', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '提示：若听不到声音，请检查浏览器音频权限或系统默认输出设备是否选对耳机。',
-                  style: TextStyle(fontSize: 12, color: CelstColors.textMuted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          // Step 2: Mic
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFDCE5F0)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _numCircle('2'),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '麦克风测试：请清晰朗读下方英文试音句',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(
-                      _isRecording
-                          ? '● 正在录音...'
-                          : (_testWav != null
-                              ? '● 已录制 ${(_testDurationMs / 1000).toStringAsFixed(1)} 秒'
-                              : '待测试'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _isRecording
-                            ? CelstColors.red
-                            : (_testWav != null ? CelstColors.green : CelstColors.textMuted),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    border: const Border(
-                      left: BorderSide(color: CelstColors.bluePrimary, width: 4),
-                      top: BorderSide(color: Color(0xFFDCE5F0)),
-                      right: BorderSide(color: Color(0xFFDCE5F0)),
-                      bottom: BorderSide(color: Color(0xFFDCE5F0)),
-                    ),
-                  ),
-                  child: const Text(
-                    '"Welcome to the English listening and speaking test."',
-                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: CelstColors.textPrimary),
+                Text(
+                  _isRecording ? '实时电平' : '电平表',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _isRecording ? CelstColors.greenDark : CelstColors.textMuted,
                   ),
                 ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: _toggleMicTest,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _isRecording ? const Color(0xFF991B1B) : CelstColors.red,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                      label: Text(_isRecording ? '停止试音录音' : '开始试音录音', style: const TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: _testWav == null ? null : _playMyTestWav,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: CelstColors.green,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.volume_up),
-                      label: const Text('试听我的录音', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                    const Text(
-                      '建议麦克风距嘴角 2~3 cm，略低于下唇避免喷麦',
-                      style: TextStyle(fontSize: 12, color: CelstColors.textMuted),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFBBF7D0)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: LiveWaveform(
+                    levels: _waveLevels,
+                    barCount: compact ? 20 : 34,
+                    height: 30,
+                    active: _isRecording || _testWav != null,
                   ),
-                  child: Row(
-                    children: [
-                      const Text('实时输入电平：', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: CelstColors.textBody)),
-                      Expanded(
-                        child: LiveWaveform(
-                          levels: _waveLevels,
-                          barCount: 42,
-                          height: 30,
-                          active: _isRecording || _testWav != null,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          _isRecording ? '正在拾音' : (_testWav != null ? '录音就绪' : '待机中'),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: CelstColors.greenDark),
-                        ),
-                      ),
-                    ],
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 38,
+                  child: Text(
+                    _isRecording ? '$pct%' : '待机',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _isRecording ? CelstColors.greenDark : CelstColors.textMuted,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _statusMessage!,
-              style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: CelstColors.infoBg,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: const Color(0xFFDBEAFE)),
-            ),
-            child: const Text(
-              '考试须知：正式考试包含 Part A 模仿朗读（20分）、Part B 角色扮演（16分）、Part C 故事复述（24分），卷面满分 60 分，最终按 总分 ÷ 3 四舍五入 折算为高考 20 分。听到“嘀”声提示音并看到底部红色“正在录音”后方可开口。',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF1E3A8A), height: 1.55),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _numCircle(String n) {
-    return Container(
-      width: 24,
-      height: 24,
-      alignment: Alignment.center,
-      decoration: const BoxDecoration(color: CelstColors.bluePrimary, shape: BoxShape.circle),
-      child: Text(n, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-    );
-  }
-
-  Widget _buildBottomCta() {
-    return Container(
-      height: 76,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 2)),
-      ),
-      child: Row(
-        children: [
-          if (MediaQuery.of(context).size.width >= 900)
-            const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.lock_outline, size: 15, color: CelstColors.greenDark),
-                SizedBox(width: 6),
-                Text('HTTPS 安全录音通道 · OpenCELST', style: TextStyle(fontSize: 12, color: CelstColors.textBody)),
-              ],
-            ),
-          const Spacer(),
-          ElevatedButton(
-            onPressed: _handleStartExam,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: CelstColors.bluePrimary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 38, vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: const Text('确认设备正常，开始考试  →', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
-          ),
-          const Spacer(),
-          if (MediaQuery.of(context).size.width >= 900)
-            const Text('无密钥也可直接体验全流程演示', style: TextStyle(fontSize: 12, color: CelstColors.textMuted)),
         ],
       ),
     );

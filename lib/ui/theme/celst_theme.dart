@@ -32,9 +32,18 @@ class CelstColors {
   static const Color orangeBorder = Color(0xFFFDBA74);
   static const Color amber = Color(0xFFF59E0B);
 
+  static const List<String> fontFallback = [
+    'NotoSansSC',
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans SC',
+    'sans-serif',
+  ];
+
   static ThemeData theme() {
-    return ThemeData(
+    final base = ThemeData(
       useMaterial3: true,
+      fontFamily: 'NotoSansSC',
       scaffoldBackgroundColor: canvasBg,
       colorScheme: ColorScheme.fromSeed(
         seedColor: bluePrimary,
@@ -48,6 +57,12 @@ class CelstColors {
           borderRadius: BorderRadius.circular(8),
           side: const BorderSide(color: cardBorder),
         ),
+      ),
+    );
+    return base.copyWith(
+      textTheme: base.textTheme.apply(
+        fontFamily: 'NotoSansSC',
+        fontFamilyFallback: fontFallback,
       ),
     );
   }

@@ -83,7 +83,8 @@ Uint8List sliceWavBy10msFrames(
   return wrapPcm16kMonoAsWav(Uint8List.fromList(pcm.sublist(alignedStart, alignedEnd)));
 }
 
-/// Computes normalized RMS loudness (0.0..1.0) from 16-bit signed LE PCM bytes.
+/// Computes normalized loudness (0.0..1.0) using logarithmic dBFS mapping (-55dB..-6dB).
+/// Far more responsive to normal phone/laptop speech than linear RMS.
 double computeRmsLevel(Uint8List pcmBytes) {
   if (pcmBytes.length < 2) return 0;
   final bd = ByteData.sublistView(pcmBytes);
@@ -94,8 +95,15 @@ double computeRmsLevel(Uint8List pcmBytes) {
     sumSq += s * s;
   }
   final rms = sqrt(sumSq / sampleCount);
-  // Amplify gently so normal speech spans ~0.25..0.90 visually.
-  return (rms * 4.0).clamp(0.0, 1.0);
+  return dbToLevel(20.0 * log(rms + 1e-6) / ln10);
+}
+
+/// Maps dBFS (typically -160..0) into visual level meter range 0.0..1.0.
+double dbToLevel(double dbfs) {
+  if (dbfs.isNaN || dbfs.isInfinite) return 0.0;
+  // Treat -55 dBFS as silence floor and -6 dBFS as full scale for natural voice speech.
+  final normalized = (dbfs + 55.0) / 49.0;
+  return normalized.clamp(0.0, 1.0);
 }
 
 /// Splits long 16k/16bit/mono PCM (>50s) along quiet valleys so iFlytek IAT never exceeds 60s or cuts words.
@@ -137,35 +145,38 @@ List<Uint8List> splitPcmBySilence(
   return segments;
 }
 
-/// Generates a clean exam "beep" prompt WAV entirely in memory.
-Uint8List generateBeepWav({int freqHz = 880, int durationMs = 360}) {
+/// Generates a loud, crisp dual-harmonic exam "beep" prompt WAV (1046Hz + 2092Hz, peak 0.95)
+/// tuned to cut through phone speakers clearly at normal media volume.
+Uint8List generateBeepWav({int freqHz = 1046, int durationMs = 460}) {
   const sampleRate = 16000;
   final totalSamples = (sampleRate * durationMs) ~/ 1000;
   final pcm = Uint8List(totalSamples * 2);
   final bd = ByteData.sublistView(pcm);
-  final fadeSamples = min(480, totalSamples ~/ 6);
+  final fadeIn = min(240, totalSamples ~/ 10);
+  final fadeOut = min(640, totalSamples ~/ 6);
   for (var i = 0; i < totalSamples; i++) {
     double env = 1.0;
-    if (i < fadeSamples) {
-      env = i / fadeSamples;
-    } else if (i > totalSamples - fadeSamples) {
-      env = (totalSamples - i) / fadeSamples;
+    if (i < fadeIn) {
+      env = i / fadeIn;
+    } else if (i > totalSamples - fadeOut) {
+      env = (totalSamples - i) / fadeOut;
     }
-    final sample = (sin(2 * pi * freqHz * i / sampleRate) * 0.45 * env * 32767)
-        .round()
-        .clamp(-32768, 32767);
+    final wave =
+        sin(2 * pi * freqHz * i / sampleRate) * 0.72 +
+        sin(2 * pi * freqHz * 2 * i / sampleRate) * 0.28;
+    final sample = (wave * 0.95 * env * 32767).round().clamp(-32768, 32767);
     bd.setInt16(i * 2, sample, Endian.little);
   }
   return wrapPcm16kMonoAsWav(pcm);
 }
 
-/// Generates a pleasant two-tone headset verification chime WAV in memory.
+/// Generates a bright, loud headset verification chime WAV in memory (peak 0.92).
 Uint8List generateHeadsetTestWav() {
   const sampleRate = 16000;
   final notes = [
     (523.25, 220), // C5
     (659.25, 220), // E5
-    (783.99, 320), // G5
+    (783.99, 300), // G5
     (1046.5, 420), // C6
   ];
   final builder = BytesBuilder(copy: false);
@@ -174,9 +185,11 @@ Uint8List generateHeadsetTestWav() {
     final chunk = Uint8List(samples * 2);
     final bd = ByteData.sublistView(chunk);
     for (var i = 0; i < samples; i++) {
-      final attack = min(1.0, i / 320.0);
-      final decay = max(0.0, 1.0 - (i / samples) * 0.72);
-      final val = (sin(2 * pi * freq * i / sampleRate) * 0.42 * attack * decay * 32767)
+      final attack = min(1.0, i / 200.0);
+      final decay = max(0.0, 1.0 - (i / samples) * 0.55);
+      final wave = sin(2 * pi * freq * i / sampleRate) * 0.8 +
+          sin(2 * pi * freq * 2 * i / sampleRate) * 0.2;
+      final val = (wave * 0.92 * attack * decay * 32767)
           .round()
           .clamp(-32768, 32767);
       bd.setInt16(i * 2, val, Endian.little);
