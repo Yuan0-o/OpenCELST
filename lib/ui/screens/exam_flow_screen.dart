@@ -43,6 +43,7 @@ class ExamFlowScreen extends StatefulWidget {
   final CelstEvaluator evaluator;
   final ValueChanged<ExamRecord> onFinished;
   final VoidCallback onExit;
+  final bool startAtPartC;
 
   const ExamFlowScreen({
     super.key,
@@ -50,6 +51,7 @@ class ExamFlowScreen extends StatefulWidget {
     required this.evaluator,
     required this.onFinished,
     required this.onExit,
+    this.startAtPartC = false,
   });
 
   @override
@@ -93,7 +95,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (_waveLevels.length > 48) _waveLevels.removeAt(0);
       });
     });
-    _enterStage(_Stage.aListen);
+    _stage = widget.startAtPartC ? _Stage.cListen1 : _Stage.aListen;
+    _enterStage(_stage);
   }
 
   @override

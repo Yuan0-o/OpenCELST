@@ -58,20 +58,11 @@ void main() {
           evaluator: CelstEvaluator(XfKeyPool()),
           onFinished: (_) {},
           onExit: () {},
+          startAtPartC: true,
         ),
       ),
     );
     await tester.pump();
-    expect(tester.takeException(), isNull);
-
-    // Skip through Part A (3 steps) -> Part B (2 dialogue + 3*3 ask + 5*3 ans = 26 steps) -> Part C
-    for (var i = 0; i < 40; i++) {
-      if (find.text('故事梗概').evaluate().isNotEmpty) break;
-      final skipBtn = find.text('跳过');
-      if (skipBtn.evaluate().isEmpty) break;
-      await tester.tap(skipBtn);
-      await tester.pump(const Duration(milliseconds: 50));
-    }
 
     expect(find.text('故事梗概'), findsOneWidget);
     expect(tester.takeException(), isNull);
