@@ -27,3 +27,8 @@ build/
 # Misc
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
+server/.env
+server/.venv/
+server/generated_papers/
