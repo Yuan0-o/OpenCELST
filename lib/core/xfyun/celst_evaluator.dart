@@ -158,27 +158,28 @@ class CelstEvaluator {
             // Fall through smoothly to Spark Lite WSS.
           }
         }
-        grade ??= await keyPool.runWithFailover(
-          (cred) => _spark.gradeOpenAnswer(
-            cred: cred,
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: transcript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          ),
-        );
+        final finalGrade = grade ??
+            await keyPool.runWithFailover(
+              (cred) => _spark.gradeOpenAnswer(
+                cred: cred,
+                taskType: taskType,
+                prompt: prompt,
+                studentTranscript: transcript,
+                keyPoints: keyPoints,
+                fullScore: fullScore,
+                referenceAnswer: referenceAnswer,
+              ),
+            );
 
         return OpenQuestionResult(
           label: label,
           prompt: prompt,
           transcript: transcript,
-          score: grade.score,
+          score: finalGrade.score,
           fullScore: fullScore,
-          keyPointsHit: grade.keyPointsHit,
-          keyPointsMissed: grade.keyPointsMissed,
-          feedback: grade.feedback,
+          keyPointsHit: finalGrade.keyPointsHit,
+          keyPointsMissed: finalGrade.keyPointsMissed,
+          feedback: finalGrade.feedback,
           referenceAnswer: referenceAnswer,
           isDemoScore: false,
           hasError: false,
