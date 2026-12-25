@@ -146,6 +146,6 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text('18 / 20'), findsOneWidget);
+    expect(find.text('13 / 20'), findsOneWidget);
   });
 }

@@ -514,39 +514,45 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ]),
         const SizedBox(height: 12),
         Container(
-          padding: EdgeInsets.all(compact ? 16 : 26),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
-            border: const Border(
-              top: BorderSide(color: CelstColors.bluePrimary, width: 3),
-              left: BorderSide(color: CelstColors.cardBorder),
-              right: BorderSide(color: CelstColors.cardBorder),
-              bottom: BorderSide(color: CelstColors.cardBorder),
-            ),
+            border: Border.all(color: CelstColors.cardBorder),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _stage == _Stage.aListen
-                    ? '正在播放示范音频，请专注看短文模仿语调'
-                    : (_stage == _Stage.aPrep
-                        ? '请抓紧时间小声练读一遍'
-                        : '请清晰朗读下方全文（听到「滴」声后开口）'),
-                style: TextStyle(
-                  fontSize: compact ? 12.5 : 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.blueDark,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(height: 3, color: CelstColors.bluePrimary),
+                Padding(
+                  padding: EdgeInsets.all(compact ? 16 : 26),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _stage == _Stage.aListen
+                            ? '正在播放示范音频，请专注看短文模仿语调'
+                            : (_stage == _Stage.aPrep
+                                ? '请抓紧时间小声练读一遍'
+                                : '请清晰朗读下方全文（听到「滴」声后开口）'),
+                        style: TextStyle(
+                          fontSize: compact ? 12.5 : 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.blueDark,
+                        ),
+                      ),
+                      const Divider(height: 20),
+                      _buildHighlightedPassage(
+                        paper.partA.text,
+                        paper.partA.highlightSentence,
+                        compact ? 17.5 : 21,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const Divider(height: 20),
-              _buildHighlightedPassage(
-                paper.partA.text,
-                paper.partA.highlightSentence,
-                compact ? 17.5 : 21,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -783,39 +789,49 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ]),
         SizedBox(height: compact ? 8 : 14),
         Container(
-          padding: EdgeInsets.all(compact ? 11 : 18),
           decoration: BoxDecoration(
             color: CelstColors.infoBg,
             borderRadius: BorderRadius.circular(8),
-            border: const Border(
-              left: BorderSide(color: CelstColors.blueDark, width: 4),
-              top: BorderSide(color: CelstColors.infoBorder),
-              right: BorderSide(color: CelstColors.infoBorder),
-              bottom: BorderSide(color: CelstColors.infoBorder),
-            ),
+            border: Border.all(color: CelstColors.infoBorder),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '故事梗概',
-                style: TextStyle(
-                  fontSize: compact ? 12.5 : 14,
-                  fontWeight: FontWeight.w700,
-                  color: CelstColors.blueDark,
-                ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(width: 4, color: CelstColors.blueDark),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.all(compact ? 11 : 18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '故事梗概',
+                            style: TextStyle(
+                              fontSize: compact ? 12.5 : 14,
+                              fontWeight: FontWeight.w700,
+                              color: CelstColors.blueDark,
+                            ),
+                          ),
+                          SizedBox(height: compact ? 4 : 6),
+                          Text(
+                            paper.partC.storyHintZh,
+                            style: TextStyle(
+                              fontSize: compact ? 13.5 : 16,
+                              height: compact ? 1.4 : 1.6,
+                              color: CelstColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              SizedBox(height: compact ? 4 : 6),
-              Text(
-                paper.partC.storyHintZh,
-                style: TextStyle(
-                  fontSize: compact ? 13.5 : 16,
-                  height: compact ? 1.4 : 1.6,
-                  color: CelstColors.textPrimary,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
         SizedBox(height: compact ? 8 : 14),

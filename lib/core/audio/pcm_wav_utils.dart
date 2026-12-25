@@ -145,13 +145,13 @@ List<Uint8List> splitPcmBySilence(
   return segments;
 }
 
-/// Generates a loud, crisp dual-harmonic exam "beep" prompt WAV (1046Hz + 2092Hz, peak 0.95)
+/// Generates a loud, crisp dual-harmonic exam "beep" prompt WAV (1046Hz + 2092Hz, peak ~0.95)
 /// tuned to cut through phone speakers clearly at normal media volume.
 Uint8List generateBeepWav({int freqHz = 1046, int durationMs = 460}) {
   const sampleRate = 16000;
   final totalSamples = (sampleRate * durationMs) ~/ 1000;
-  final pcm = Uint8List(totalSamples * 2);
-  final bd = ByteData.sublistView(pcm);
+  final raw = Float64List(totalSamples);
+  double maxAbs = 0.0001;
   final fadeIn = min(240, totalSamples ~/ 10);
   final fadeOut = min(640, totalSamples ~/ 6);
   for (var i = 0; i < totalSamples; i++) {
@@ -162,9 +162,18 @@ Uint8List generateBeepWav({int freqHz = 1046, int durationMs = 460}) {
       env = (totalSamples - i) / fadeOut;
     }
     final wave =
-        sin(2 * pi * freqHz * i / sampleRate) * 0.72 +
-        sin(2 * pi * freqHz * 2 * i / sampleRate) * 0.28;
-    final sample = (wave * 0.95 * env * 32767).round().clamp(-32768, 32767);
+        (sin(2 * pi * freqHz * i / sampleRate) * 0.72 +
+            sin(2 * pi * freqHz * 2 * i / sampleRate) * 0.28) *
+        env;
+    raw[i] = wave;
+    final a = wave.abs();
+    if (a > maxAbs) maxAbs = a;
+  }
+  final pcm = Uint8List(totalSamples * 2);
+  final bd = ByteData.sublistView(pcm);
+  final gain = 0.95 / maxAbs;
+  for (var i = 0; i < totalSamples; i++) {
+    final sample = (raw[i] * gain * 32767).round().clamp(-32768, 32767);
     bd.setInt16(i * 2, sample, Endian.little);
   }
   return wrapPcm16kMonoAsWav(pcm);

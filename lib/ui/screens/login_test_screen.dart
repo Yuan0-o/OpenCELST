@@ -544,20 +544,31 @@ class _LoginTestScreenState extends State<LoginTestScreen> {
           ),
           const SizedBox(height: 14),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            width: double.infinity,
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(6),
-              border: const Border(
-                left: BorderSide(color: CelstColors.bluePrimary, width: 3.5),
-                top: BorderSide(color: CelstColors.cardBorder),
-                right: BorderSide(color: CelstColors.cardBorder),
-                bottom: BorderSide(color: CelstColors.cardBorder),
-              ),
+              border: Border.all(color: const Color(0xFFDCE5F0)),
             ),
-            child: const Text(
-              '试音句："Welcome to the English listening and speaking test."',
-              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: CelstColors.textPrimary),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(width: 4, color: CelstColors.bluePrimary),
+                    const Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Text(
+                          '试音句："Welcome to the English listening and speaking test."',
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: CelstColors.textPrimary),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 12),
