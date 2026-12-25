@@ -1,0 +1,80 @@
+name: Generate CELST Paper（AI 一键出卷）
+
+# 手动触发：在 GitHub 网页 Actions 页填主题和试卷 ID，即可生成一套带配音的模拟卷
+# 并自动提交到 papers/。需要在仓库 Settings → Secrets and variables → Actions 配置：
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（OpenAI 兼容接口，如 DeepSeek、智谱）
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "试卷主题，例如：校园环保"
+        required: true
+        type: string
+      paper_id:
+        description: "试卷 ID，例如：celst-ai-004"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# 串行执行，避免两次出卷同时 push 冲突；请在非 main 分支上触发本 workflow，
+# 生成后走 PR 合并回 main，不要直接在 main 上触发。
+concurrency:
+  group: generate-paper
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装 ffmpeg 与 edge-tts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install -r tools/requirements.txt
+
+      - name: AI 出卷（生成 manifest 与对话稿）
+        env:
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          INPUT_TOPIC: ${{ inputs.topic }}
+          INPUT_PAPER_ID: ${{ inputs.paper_id }}
+        run: |
+          python tools/ai_paper_generator.py \
+            --topic "$INPUT_TOPIC" \
+            --id "$INPUT_PAPER_ID" \
+            --out "work/$INPUT_PAPER_ID"
+
+      - name: 合成配音并打包题库包
+        env:
+          INPUT_TOPIC: ${{ inputs.topic }}
+          INPUT_PAPER_ID: ${{ inputs.paper_id }}
+        run: |
+          python tools/tts_packager.py \
+            --in "work/$INPUT_PAPER_ID" \
+            --topic "$INPUT_TOPIC"
+
+      - name: 校验题库包
+        env:
+          INPUT_PAPER_ID: ${{ inputs.paper_id }}
+        run: python tools/validate_pack.py "papers/$INPUT_PAPER_ID.celst.zip"
+
+      - name: 提交新卷与索引
+        env:
+          INPUT_TOPIC: ${{ inputs.topic }}
+          INPUT_PAPER_ID: ${{ inputs.paper_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "papers/$INPUT_PAPER_ID.celst.zip" papers/index.json
+          git commit -m "feat(papers): add AI paper $INPUT_PAPER_ID ($INPUT_TOPIC)"
+          git push
