@@ -158,8 +158,8 @@ class CelstEvaluator {
             // Fall through smoothly to Spark Lite WSS.
           }
         }
-        final finalGrade = grade ??
-            await keyPool.runWithFailover(
+        final SparkGradeResult finalGrade = grade ??
+            await keyPool.runWithFailover<SparkGradeResult>(
               (cred) => _spark.gradeOpenAnswer(
                 cred: cred,
                 taskType: taskType,
