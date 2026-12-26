@@ -40,7 +40,7 @@ OpenCELST/
 │   ├── build_release.yml     # 检查测试、Web 部署、APK/EXE 构建与 latest Release 发布
 │   └── generate_paper.yml    # GitHub Actions 手动 AI 出卷并提交至 papers/
 ├── assets/
-│   ├── audio/                # 内置试音音频 soundcheck.mp3 与开场导语 exam_intro.mp3
+│   ├── audio/                # 内置试音、开场导语与 Part A/B/C 引导音频
 │   └── fonts/                # 内置 NotoSansSC-Regular.otf 中文字体
 ├── docs/
 │   ├── ARCHITECTURE.md       # 早期架构设计方案
@@ -49,7 +49,7 @@ OpenCELST/
 ├── lib/
 │   ├── core/
 │   │   ├── ai/               # AI 实时出卷服务、Gemini 与 OpenAI 兼容客户端
-│   │   ├── audio/            # 双轨内存录音与 PCM/WAV 工具
+│   │   ├── audio/            # 双轨内存录音、增益播放与视频源辅助
 │   │   ├── auth/             # XfKeyPool 讯飞多账号密钥池与故障转移
 │   │   ├── models/           # 试卷与考试成绩数据模型
 │   │   ├── papers/           # 在线卷库加载与 .celst.zip 内存解压
@@ -57,7 +57,7 @@ OpenCELST/
 │   ├── ui/
 │   │   ├── screens/          # 首页、试音、机考流程、成绩单 4 个页面
 │   │   ├── theme/            # 配色与主题
-│   │   └── widgets/          # 通用考试框架与实时波形组件
+│   │   └── widgets/          # 考试框架、实时波形与 Part A 视频播放组件
 │   └── main.dart             # 应用入口与路由
 ├── papers/                   # 内置 3 套 AI 模拟卷（celst-ai-001~003）与 index.json
 ├── server/                   # 可选 FastAPI 实时配音出卷后端与 VPS 部署脚本
