@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
@@ -28,6 +26,7 @@ class DifficultySpectrumBar extends StatefulWidget {
 class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _flowCtrl;
+  final GlobalKey _trackKey = GlobalKey();
 
   @override
   void initState() {
@@ -93,29 +92,33 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final trackWidth = constraints.maxWidth;
-            final segWidth = trackWidth / levels.length;
-            final fillRatio = (selectedIdx + 1) / levels.length;
-            const trackHeight = 14.0;
-            const thumbSize = 24.0;
-            final thumbCenterX = (trackWidth * fillRatio).clamp(
-              thumbSize / 2,
-              math.max(thumbSize / 2, trackWidth - thumbSize / 2),
-            );
-
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: widget.enabled
-                  ? (d) => _selectAtDx(d.localPosition.dx, trackWidth)
-                  : null,
-              onHorizontalDragUpdate: widget.enabled
-                  ? (d) => _selectAtDx(d.localPosition.dx, trackWidth)
-                  : null,
-              child: SizedBox(
-                height: 30,
-                child: AnimatedBuilder(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.enabled
+              ? (d) {
+                  final box = _trackKey.currentContext?.findRenderObject()
+                      as RenderBox?;
+                  _selectAtDx(d.localPosition.dx, box?.size.width ?? 0);
+                }
+              : null,
+          onHorizontalDragUpdate: widget.enabled
+              ? (d) {
+                  final box = _trackKey.currentContext?.findRenderObject()
+                      as RenderBox?;
+                  _selectAtDx(d.localPosition.dx, box?.size.width ?? 0);
+                }
+              : null,
+          child: SizedBox(
+            key: _trackKey,
+            height: 30,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: (selectedIdx + 1) / levels.length),
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              builder: (context, fillRatio, _) {
+                const trackHeight = 14.0;
+                const thumbSize = 24.0;
+                return AnimatedBuilder(
                   animation: _flowCtrl,
                   builder: (context, _) {
                     final shift = _flowCtrl.value * 2.0;
@@ -131,46 +134,58 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                                 BorderRadius.circular(IosRadius.capsule),
                           ),
                         ),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                          width: (trackWidth * fillRatio)
-                              .clamp(trackHeight, trackWidth),
-                          height: trackHeight,
-                          decoration: BoxDecoration(
-                            borderRadius:
-                                BorderRadius.circular(IosRadius.capsule),
-                            gradient: LinearGradient(
-                              begin: Alignment(-1.0 + shift, 0),
-                              end: Alignment(1.0 + shift, 0),
-                              tileMode: TileMode.mirror,
-                              colors: colors,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: accent.withValues(alpha: 0.30),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
+                        FractionallySizedBox(
+                          widthFactor: fillRatio.clamp(0.05, 1.0),
+                          child: Container(
+                            height: trackHeight,
+                            decoration: BoxDecoration(
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                              gradient: LinearGradient(
+                                begin: Alignment(-1.0 + shift, 0),
+                                end: Alignment(1.0 + shift, 0),
+                                tileMode: TileMode.mirror,
+                                colors: colors,
                               ),
-                            ],
+                              boxShadow: [
+                                BoxShadow(
+                                  color: accent.withValues(alpha: 0.30),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        for (var i = 1; i < levels.length; i++)
-                          Positioned(
-                            left: segWidth * i - 0.75,
-                            child: IgnorePointer(
-                              child: Container(
-                                width: 1.5,
-                                height: trackHeight,
-                                color: (p.isDark ? Colors.black : Colors.white)
-                                    .withValues(alpha: p.isDark ? 0.55 : 0.85),
-                              ),
-                            ),
+                        IgnorePointer(
+                          child: Row(
+                            children: List.generate(levels.length, (i) {
+                              if (i == levels.length - 1) {
+                                return const Expanded(child: SizedBox.shrink());
+                              }
+                              return Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Container(
+                                    width: 1.5,
+                                    height: trackHeight,
+                                    color: (p.isDark
+                                            ? Colors.black
+                                            : Colors.white)
+                                        .withValues(
+                                      alpha: p.isDark ? 0.55 : 0.85,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }),
                           ),
-                        AnimatedPositioned(
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          left: thumbCenterX - thumbSize / 2,
+                        ),
+                        Align(
+                          alignment: Alignment(
+                            (-1.0 + 2.0 * fillRatio).clamp(-1.0, 1.0),
+                            0.0,
+                          ),
                           child: Container(
                             width: thumbSize,
                             height: thumbSize,
@@ -199,10 +214,10 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                       ],
                     );
                   },
-                ),
-              ),
-            );
-          },
+                );
+              },
+            ),
+          ),
         ),
         const SizedBox(height: IosSpacing.s8),
         Row(

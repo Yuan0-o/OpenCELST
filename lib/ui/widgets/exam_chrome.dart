@@ -417,7 +417,7 @@ class CelstTopBar extends StatelessWidget {
         elevated: false,
         child: Container(
           width: double.infinity,
-          decoration: BoxDecoration(
+          foregroundDecoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(color: p.separator, width: 0.5),
             ),
