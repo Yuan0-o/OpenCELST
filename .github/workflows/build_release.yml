@@ -10,10 +10,6 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 env:
   APP_ID: cv.opencelst.app
 
@@ -21,6 +17,10 @@ jobs:
   lint-and-test:
     name: 1. Lint & Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-lint-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -44,6 +44,10 @@ jobs:
     name: 2. Build Web & Deploy GitHub Pages
     needs: lint-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -79,7 +83,7 @@ jobs:
           fi
           mkdir -p build/web/papers/real
           if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.zip" -D build/web/papers/real --clobber
           fi
           python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
       - uses: actions/upload-artifact@v4
@@ -123,7 +127,7 @@ jobs:
           fi
           mkdir -p build/web/papers/real
           if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.zip" -D build/web/papers/real --clobber
           fi
           python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
       - name: Push to Cloudflare Pages
@@ -140,12 +144,25 @@ jobs:
     name: 3. Build Android APK
     needs: lint-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-android-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -284,6 +301,10 @@ jobs:
     name: 4. Build Windows EXE
     needs: lint-and-test
     runs-on: windows-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-windows-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -338,6 +359,10 @@ jobs:
     name: 5. Build Linux AppImage
     needs: lint-and-test
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    concurrency:
+      group: ci-linux-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -345,34 +370,92 @@ jobs:
           channel: stable
           cache: true
       - name: Install Linux build & multimedia dependencies
+        timeout-minutes: 8
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_SUSPEND: "1"
+          NEEDRESTART_MODE: l
         run: |
-          sudo apt-get update
-          CONFLICTING_UNWIND=$(dpkg-query -W -f='${Status}\t${Package}\n' 'libunwind-*-dev' 2>/dev/null | awk -F'\t' '$1 == "install ok installed" {print $2}' || true)
-          if [ -n "$CONFLICTING_UNWIND" ]; then
-            echo "Removing conflicting LLVM libunwind dev packages: $CONFLICTING_UNWIND"
-            sudo apt-get remove -y $CONFLICTING_UNWIND
+          set -euo pipefail
+          APT_OPTS=(
+            -o Acquire::Retries=3
+            -o Acquire::http::Timeout=20
+            -o Acquire::https::Timeout=20
+            -o Acquire::ForceIPv4=true
+            -o Acquire::Languages=none
+            -o Dpkg::Options::="--force-confdef"
+            -o Dpkg::Options::="--force-confold"
+          )
+          PKGS=(
+            clang cmake ninja-build pkg-config
+            libgtk-3-dev liblzma-dev libunwind-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+            libmpv-dev mpv ffmpeg patchelf file desktop-file-utils
+          )
+          switch_ubuntu_mirror() {
+            local mirror="$1"
+            echo "Switching Ubuntu APT mirror to ${mirror} ..."
+            if [ -f /etc/apt/apt-mirrors.txt ]; then
+              printf '%s\n' "$mirror" | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+            fi
+            if [ -f /etc/apt/sources.list ]; then
+              sudo sed -i -E "s|https?://[^/ ]+/ubuntu/?|${mirror}|g" /etc/apt/sources.list
+            fi
+          }
+          FALLBACK_MIRRORS=(
+            ""
+            "http://archive.ubuntu.com/ubuntu/"
+            "https://mirrors.edge.kernel.org/ubuntu/"
+          )
+          installed=false
+          for idx in 0 1 2; do
+            attempt=$((idx + 1))
+            mirror="${FALLBACK_MIRRORS[$idx]}"
+            if [ -n "$mirror" ]; then
+              switch_ubuntu_mirror "$mirror"
+            fi
+            if ! timeout 60 sudo -E apt-get update "${APT_OPTS[@]}" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0"; then
+              echo "apt-get update failed or timed out (attempt $attempt/3)"
+              continue
+            fi
+            CONFLICTING_UNWIND=$(dpkg-query -W -f='${Status}\t${Package}\n' 'libunwind-*-dev' 2>/dev/null | awk -F'\t' '$1 == "install ok installed" {print $2}' || true)
+            if [ -n "$CONFLICTING_UNWIND" ]; then
+              echo "Removing conflicting LLVM libunwind dev packages: $CONFLICTING_UNWIND"
+              timeout 120 sudo -E apt-get remove -y "${APT_OPTS[@]}" $CONFLICTING_UNWIND
+            fi
+            install_timeout=120
+            [ "$attempt" -gt 1 ] && install_timeout=150
+            if timeout "$install_timeout" sudo -E apt-get install -y "${APT_OPTS[@]}" "${PKGS[@]}"; then
+              installed=true
+              break
+            fi
+            echo "apt-get install failed or timed out (attempt $attempt/3), repairing dpkg..."
+            sudo -E dpkg --configure -a || true
+          done
+          if [ "$installed" != "true" ]; then
+            echo "ERROR: Failed to install Linux dependencies across all APT mirrors" >&2
+            exit 1
           fi
-          sudo apt-get install -y \
-            clang \
-            cmake \
-            ninja-build \
-            pkg-config \
-            libgtk-3-dev \
-            liblzma-dev \
-            libunwind-dev \
-            libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad \
-            gstreamer1.0-plugins-ugly \
-            gstreamer1.0-libav \
-            libmpv-dev \
-            mpv \
-            ffmpeg \
-            patchelf \
-            file \
-            desktop-file-utils
+      - name: Cache appimagetool
+        id: cache-appimagetool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/opencelst/appimagetool
+          key: appimagetool-x86_64-v1
+      - name: Ensure appimagetool binary
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$HOME/.cache/opencelst/appimagetool"
+          TOOL="$HOME/.cache/opencelst/appimagetool/appimagetool-x86_64.AppImage"
+          if [ ! -s "$TOOL" ]; then
+            curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
+              -o "${TOOL}.tmp" \
+              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            chmod +x "${TOOL}.tmp"
+            mv "${TOOL}.tmp" "$TOOL"
+          fi
       - name: Generate Linux platform files
         run: |
           flutter create --platforms=linux --org cv.opencelst --project-name opencelst .
@@ -394,12 +477,14 @@ jobs:
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
+        timeout-minutes: 5
         run: |
           python3 tools/build_linux_appimage.py \
             --root . \
             --bundle build/linux/x64/release/bundle \
             --output build/linux/appimage/OpenCELST-x86_64.AppImage \
             --app-id "${{ env.APP_ID }}" \
+            --appimagetool "$HOME/.cache/opencelst/appimagetool/appimagetool-x86_64.AppImage" \
             --verify
           ls -lh build/linux/appimage/OpenCELST-x86_64.AppImage
       - uses: actions/upload-artifact@v4
@@ -407,23 +492,35 @@ jobs:
           name: OpenCELST-Linux-AppImage
           path: build/linux/appimage/OpenCELST-x86_64.AppImage
 
-  build-ios-ipa:
-    name: 6. Build iOS IPA (Unsigned)
+  build-apple:
+    name: 6. Build iOS IPA & macOS DMG
     needs: lint-and-test
     runs-on: macos-latest
+    timeout-minutes: 25
+    concurrency:
+      group: ci-apple-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Generate iOS platform files, Bundle ID, mic permission & brand icons
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            cocoapods-${{ runner.os }}-
+      - name: Generate iOS & macOS platform files, Bundle ID, entitlements & brand icons
         run: |
-          flutter create --platforms=ios --org cv.opencelst --project-name opencelst .
+          flutter config --enable-macos-desktop
+          flutter create --platforms=ios,macos --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
-          python3 tools/apply_brand_icons.py --root . --platforms ios --verify
+          python3 tools/apply_brand_icons.py --root . --platforms ios macos --verify
       - run: flutter pub get
       - name: Ensure Podfile targets iOS 13.0
         run: |
@@ -472,26 +569,6 @@ jobs:
         with:
           name: OpenCELST-iOS-IPA
           path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
-
-  build-macos-dmg:
-    name: 7. Build macOS DMG (Universal)
-    needs: lint-and-test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Generate macOS platform files, Bundle ID, entitlements & brand icons
-        run: |
-          flutter config --enable-macos-desktop
-          flutter create --platforms=macos --org cv.opencelst --project-name opencelst .
-          rm -f test/widget_test.dart
-          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
-          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
-          python3 tools/apply_brand_icons.py --root . --platforms macos --verify
-      - run: flutter pub get
       - name: Ensure Podfile targets macOS 11.0
         run: |
           flutter build macos --config-only --release
@@ -586,9 +663,13 @@ jobs:
           path: build/macos/dmg/OpenCELST-macOS-Universal.dmg
 
   publish-release:
-    name: 8. Publish Native Release
-    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-ios-ipa, build-macos-dmg]
+    name: 7. Publish Native Release
+    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-apple]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:

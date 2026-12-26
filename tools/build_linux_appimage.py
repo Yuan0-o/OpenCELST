@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
@@ -726,7 +727,28 @@ def _resolve_appimagetool(explicit: str | None) -> Path:
     dst = Path(tempfile.gettempdir()) / "appimagetool-x86_64.AppImage"
     if not dst.is_file() or dst.stat().st_size < 100_000:
         print(f"[pack] Downloading appimagetool from {APPIMAGETOOL_URL} ...")
-        urllib.request.urlretrieve(APPIMAGETOOL_URL, dst)
+        tmp = dst.with_suffix(".tmp")
+        last_err: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                with urllib.request.urlopen(APPIMAGETOOL_URL, timeout=60) as resp:
+                    with tmp.open("wb") as out:
+                        shutil.copyfileobj(resp, out)
+                tmp.replace(dst)
+                last_err = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                print(f"[pack] appimagetool download failed (attempt {attempt}/3): {exc}", file=sys.stderr)
+                if attempt < 3:
+                    time.sleep(2)
+        if last_err is not None:
+            raise RuntimeError(f"Failed to download appimagetool after 3 attempts: {last_err}") from last_err
     dst.chmod(0o755)
     return dst
 
