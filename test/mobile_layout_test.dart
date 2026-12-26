@@ -66,8 +66,8 @@ void main() {
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('生活就像海洋'), findsOneWidget);
-      expect(find.textContaining('for our health'), findsOneWidget);
+      expect(find.textContaining('生活就像海洋'), findsNothing);
+      expect(find.textContaining('for our health'), findsNothing);
       expect(find.text('再听一次'), findsOneWidget);
       expect(find.text('开始录音'), findsOneWidget);
     });

@@ -36,10 +36,6 @@ class SoundCheckScreen extends StatefulWidget {
 }
 
 class _SoundCheckScreenState extends State<SoundCheckScreen> {
-  static const String _passageZh = '生活就像海洋，只有意志坚强的人，才能到达彼岸。';
-  static const String _passageEn =
-      'This is an apple. I like apples. Apples are good for our health.';
-
   final AudioPlayer _player = AudioPlayer();
   final DualTrackRecorder _recorder = DualTrackRecorder();
 
@@ -262,7 +258,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         children: [
           Expanded(
             flex: 6,
-            child: _buildPassageSection(desktop: true),
+            child: _buildStatusSection(desktop: true),
           ),
           Container(
             width: 1,
@@ -290,7 +286,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: CelstColors.cardBorder),
           ),
-          child: _buildPassageSection(desktop: false),
+          child: _buildStatusSection(desktop: false),
         ),
         const SizedBox(height: 14),
         Container(
@@ -306,8 +302,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     );
   }
 
-  Widget _buildPassageSection({required bool desktop}) {
-    final (badgeText, badgeColor, badgeBg, badgeIcon) = switch (_phase) {
+  Widget _buildStatusSection({required bool desktop}) {
+    final (statusText, statusColor, statusBg, statusIcon) = switch (_phase) {
       SoundCheckPhase.listening => (
           '正在播放试音音频',
           CelstColors.blueDark,
@@ -335,54 +331,39 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     };
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          width: desktop ? 84 : 72,
+          height: desktop ? 84 : 72,
           decoration: BoxDecoration(
-            color: badgeBg,
-            borderRadius: BorderRadius.circular(999),
+            color: statusBg,
+            shape: BoxShape.circle,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(badgeIcon, size: 15, color: badgeColor),
-              const SizedBox(width: 6),
-              Text(
-                badgeText,
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: badgeColor),
-              ),
-            ],
-          ),
+          child: Icon(statusIcon, size: desktop ? 42 : 36, color: statusColor),
         ),
-        SizedBox(height: desktop ? 24 : 18),
+        SizedBox(height: desktop ? 22 : 16),
         Text(
-          _passageZh,
+          statusText,
+          textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: desktop ? 21 : 18,
-            height: 1.55,
+            fontSize: desktop ? 22 : 18.5,
             fontWeight: FontWeight.w700,
-            color: CelstColors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Text(
-          _passageEn,
-          style: TextStyle(
-            fontSize: desktop ? 19 : 16.5,
-            height: 1.55,
-            fontWeight: FontWeight.w600,
-            color: CelstColors.blueDark,
+            color: statusColor,
           ),
         ),
         if (_phase == SoundCheckPhase.listening) ...[
-          const SizedBox(height: 22),
-          const ClipRRect(
-            borderRadius: BorderRadius.all(Radius.circular(999)),
-            child: LinearProgressIndicator(
-              minHeight: 4,
-              color: CelstColors.bluePrimary,
-              backgroundColor: Color(0xFFE2E8F0),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: desktop ? 240 : 180,
+            child: const ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(999)),
+              child: LinearProgressIndicator(
+                minHeight: 4,
+                color: CelstColors.bluePrimary,
+                backgroundColor: Color(0xFFE2E8F0),
+              ),
             ),
           ),
         ],
