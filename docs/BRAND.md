@@ -34,7 +34,7 @@ python3 tools/apply_brand_icons.py --root . --platforms web android ios macos wi
 ```
 
 覆盖范围：
-- **Web**：`favicon.png`、`favicon.ico`、`Icon-192/512.png`、`Icon-maskable-192/512.png`、`apple-touch-icon.png`、`logo.png`、`og-card.png`、`index.html`、`manifest.json`
+- **Web**：`favicon.png`、`favicon.ico`、`icons/favicon-16x16.png`、`icons/favicon-48x48.png`、`Icon-192/512.png`、`Icon-maskable-192/512.png`、`icons/apple-touch-icon.png`、根目录兜底 `apple-touch-icon.png`、`logo.png`、`og-card.png`、`index.html` 与 `manifest.json`（图标与 manifest 引用自动附带 `?v=<hash>` 缓存破除参数）
 - **Android**：`mdpi`～`xxxhdpi` 的 `ic_launcher`、`ic_launcher_round`、自适应前景（60% 安全区）与 Android 13+ Material You 单色图标 `ic_launcher_monochrome`，以及 `ic_launcher_background.xml` / `mipmap-anydpi-v26/*.xml` / `AndroidManifest.xml`
 - **iOS**：`AppIcon.appiconset` 全部 15 张无透明通道 RGB PNG 与 `Contents.json`（若存在 `LaunchImage.imageset` 同步生成）
 - **macOS**：`AppIcon.appiconset` 全部 7 张带 Big Sur+ 圆角白底矩形的 RGBA PNG（16～1024px）与 `Contents.json`

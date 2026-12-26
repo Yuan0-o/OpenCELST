@@ -86,6 +86,7 @@ jobs:
           if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
           fi
+          python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
@@ -119,6 +120,7 @@ jobs:
           if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
           fi
+          python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
       - name: Push to Cloudflare Pages
         if: ${{ env.HAS_CF == 'true' }}
         env:

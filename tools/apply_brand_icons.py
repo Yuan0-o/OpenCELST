@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -412,6 +413,13 @@ def _upsert_meta(html: str, marker_re: str, tag: str) -> str:
     return html.replace("</head>", f"  {tag}\n</head>", 1)
 
 
+def get_brand_version(root: Path) -> str:
+    """Return short SHA-256 hash of assets/brand/logo.png for cache-busting icon URLs."""
+    logo_path = root / "assets" / "brand" / "logo.png"
+    digest = hashlib.sha256(logo_path.read_bytes()).hexdigest()
+    return digest[:8]
+
+
 def apply_web(root: Path, logo_rgba: Image.Image) -> None:
     web_dir = root / "web"
     if not web_dir.exists():
@@ -419,13 +427,20 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
         return
     icons_dir = web_dir / "icons"
     icons_dir.mkdir(parents=True, exist_ok=True)
+    ver = get_brand_version(root)
 
     # Favicons & icons
     fit_centered(logo_rgba, 32, 0.94, (0, 0, 0, 0), trim=True).save(
         web_dir / "favicon.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 48, 0.94, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 256, 0.94, (0, 0, 0, 0), trim=True).save(
         web_dir / "favicon.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48)]
+    )
+    fit_centered(logo_rgba, 16, 0.94, (0, 0, 0, 0), trim=True).save(
+        icons_dir / "favicon-16x16.png", format="PNG", optimize=True
+    )
+    fit_centered(logo_rgba, 48, 0.94, (0, 0, 0, 0), trim=True).save(
+        icons_dir / "favicon-48x48.png", format="PNG", optimize=True
     )
     fit_centered(logo_rgba, 192, 0.90, (0, 0, 0, 0), trim=True).save(
         icons_dir / "Icon-192.png", format="PNG", optimize=True
@@ -439,9 +454,11 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
     fit_centered(logo_rgba, 512, 0.72, (255, 255, 255, 255), trim=True).convert("RGB").save(
         icons_dir / "Icon-maskable-512.png", format="PNG", optimize=True
     )
+    apple_icon_path = icons_dir / "apple-touch-icon.png"
     fit_centered(logo_rgba, 180, 0.80, (255, 255, 255, 255), trim=True).convert("RGB").save(
-        icons_dir / "apple-touch-icon.png", format="PNG", optimize=True
+        apple_icon_path, format="PNG", optimize=True
     )
+    shutil.copy2(apple_icon_path, web_dir / "apple-touch-icon.png")
 
     shutil.copy2(root / "assets" / "brand" / "logo.png", web_dir / "logo.png")
     shutil.copy2(root / "assets" / "brand" / "og-card.png", web_dir / "og-card.png")
@@ -467,20 +484,12 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
                 f'<meta name="description" content="{APP_DESCRIPTION}">',
             ),
             (
+                r'<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*/?>',
+                f'<meta name="apple-mobile-web-app-title" content="{APP_SHORT_NAME}">',
+            ),
+            (
                 r'<meta\s+name="theme-color"\s+content="[^"]*"\s*/?>',
                 f'<meta name="theme-color" content="{THEME_COLOR}">',
-            ),
-            (
-                r'<link\s+rel="icon"\s+type="image/png"\s+href="[^"]*"\s*/?>',
-                '<link rel="icon" type="image/png" href="favicon.png">',
-            ),
-            (
-                r'<link\s+rel="shortcut icon"\s+href="[^"]*"\s*/?>',
-                '<link rel="shortcut icon" href="favicon.ico">',
-            ),
-            (
-                r'<link\s+rel="apple-touch-icon"\s+href="[^"]*"\s*/?>',
-                '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">',
             ),
             (
                 r'<meta\s+property="og:title"\s+content="[^"]*"\s*/?>',
@@ -517,6 +526,25 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
         ]
         for pat, tag in meta_updates:
             html = _upsert_meta(html, pat, tag)
+
+        # Strip all existing icon/manifest <link> tags regardless of attribute order
+        html = re.sub(
+            r'[ \t]*<link\b(?=[^>]*\brel\s*=\s*["\'](?:shortcut\s+icon|icon|apple-touch-icon|manifest)["\'])[^>]*>\s*\r?\n?',
+            "",
+            html,
+            flags=re.IGNORECASE,
+        )
+        icon_links = (
+            f'  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png?v={ver}">\n'
+            f'  <link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48x48.png?v={ver}">\n'
+            f'  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png?v={ver}">\n'
+            f'  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png?v={ver}">\n'
+            f'  <link rel="icon" sizes="any" href="favicon.ico?v={ver}">\n'
+            f'  <link rel="shortcut icon" href="favicon.ico?v={ver}">\n'
+            f'  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v={ver}">\n'
+            f'  <link rel="manifest" href="manifest.json?v={ver}">\n'
+        )
+        html = html.replace("</head>", f"{icon_links}</head>", 1)
         index_path.write_text(html, encoding="utf-8")
 
     # Patch web/manifest.json idempotently
@@ -531,23 +559,23 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
     manifest["theme_color"] = THEME_COLOR
     manifest["background_color"] = CANVAS_BG
     manifest["icons"] = [
-        {"src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png"},
-        {"src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png"},
+        {"src": f"icons/Icon-192.png?v={ver}", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": f"icons/Icon-512.png?v={ver}", "sizes": "512x512", "type": "image/png", "purpose": "any"},
         {
-            "src": "icons/Icon-maskable-192.png",
+            "src": f"icons/Icon-maskable-192.png?v={ver}",
             "sizes": "192x192",
             "type": "image/png",
             "purpose": "maskable",
         },
         {
-            "src": "icons/Icon-maskable-512.png",
+            "src": f"icons/Icon-maskable-512.png?v={ver}",
             "sizes": "512x512",
             "type": "image/png",
             "purpose": "maskable",
         },
     ]
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print("[web] Applied favicons, PWA icons, og-card, index.html, and manifest.json")
+    print(f"[web] Applied multi-size favicons, PWA icons, og-card, index.html, and manifest.json (v={ver})")
 
 
 def _circle_mask(img_rgba: Image.Image) -> Image.Image:
@@ -817,24 +845,92 @@ def _check_xml(path: Path) -> None:
     ET.parse(path)
 
 
+def _check_ico(path: Path, required_sizes: Iterable[tuple[int, int]]) -> None:
+    if not path.exists():
+        raise AssertionError(f"Missing ICO: {path}")
+    with Image.open(path) as im:
+        im.verify()
+    with Image.open(path) as im:
+        if im.format != "ICO":
+            raise AssertionError(f"{path}: expected ICO format, got {im.format}")
+        sizes = set(im.info.get("sizes") or ())
+        missing = [s for s in required_sizes if s not in sizes]
+        if missing:
+            raise AssertionError(f"{path}: missing ICO sizes {missing}, found {sorted(sizes)}")
+
+
+def _check_has_brand_green(path: Path) -> None:
+    with Image.open(path) as im:
+        rgba = im.convert("RGBA")
+        green_px = sum(
+            1 for r, g, b, a in rgba.getdata() if a > 128 and g > r + 40 and g > b + 10
+        )
+    if green_px == 0:
+        raise AssertionError(
+            f"{path}: no OpenCELST green waveform pixels detected (possible default Flutter icon)"
+        )
+
+
+def verify_web_dir(web_dir: Path, expected_version: str) -> None:
+    """Verify web icons, manifest, and index.html metadata in a source web/ or build/web/ directory."""
+    _check_img(web_dir / "favicon.png", (32, 32), "RGBA")
+    _check_ico(web_dir / "favicon.ico", [(16, 16), (32, 32), (48, 48)])
+    _check_img(web_dir / "apple-touch-icon.png", (180, 180), "RGB")
+    _check_img(web_dir / "icons" / "favicon-16x16.png", (16, 16), "RGBA")
+    _check_img(web_dir / "icons" / "favicon-48x48.png", (48, 48), "RGBA")
+    _check_img(web_dir / "icons" / "Icon-192.png", (192, 192), "RGBA")
+    _check_img(web_dir / "icons" / "Icon-512.png", (512, 512), "RGBA")
+    _check_img(web_dir / "icons" / "Icon-maskable-192.png", (192, 192), "RGB")
+    _check_img(web_dir / "icons" / "Icon-maskable-512.png", (512, 512), "RGB")
+    _check_img(web_dir / "icons" / "apple-touch-icon.png", (180, 180), "RGB")
+    _check_img(web_dir / "logo.png", (1024, 1024), "RGBA")
+    _check_img(web_dir / "og-card.png", (1280, 640), "RGB")
+
+    # Pixel signature guard against Flutter's blue-only default icons
+    _check_has_brand_green(web_dir / "favicon.png")
+    _check_has_brand_green(web_dir / "icons" / "Icon-192.png")
+    _check_has_brand_green(web_dir / "icons" / "apple-touch-icon.png")
+
+    manifest = json.loads((web_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest.get("short_name") == APP_SHORT_NAME
+    icons = manifest.get("icons", [])
+    assert len(icons) == 4, f"Expected 4 manifest icons, got {len(icons)}"
+    expected_suffix = f"?v={expected_version}"
+    for entry in icons:
+        src = entry.get("src", "")
+        assert src.endswith(expected_suffix), f"Manifest icon missing version suffix {expected_suffix}: {src}"
+        assert entry.get("purpose"), f"Manifest icon missing purpose: {entry}"
+
+    html = (web_dir / "index.html").read_text(encoding="utf-8")
+    required_snippets = [
+        f"favicon.png?v={expected_version}",
+        f"favicon.ico?v={expected_version}",
+        f"icons/favicon-48x48.png?v={expected_version}",
+        f"icons/favicon-16x16.png?v={expected_version}",
+        f"icons/Icon-192.png?v={expected_version}",
+        f"icons/apple-touch-icon.png?v={expected_version}",
+        f"manifest.json?v={expected_version}",
+        f'<meta name="apple-mobile-web-app-title" content="{APP_SHORT_NAME}">',
+        "og-card.png",
+    ]
+    for snippet in required_snippets:
+        assert snippet in html, f"{web_dir / 'index.html'} missing required snippet: {snippet}"
+
+    forbidden_snippets = [
+        'href="favicon.png"',
+        'href="icons/Icon-192.png"',
+        'href="icons/apple-touch-icon.png"',
+    ]
+    for snippet in forbidden_snippets:
+        assert snippet not in html, f"{web_dir / 'index.html'} contains unversioned icon link: {snippet}"
+
+    print(f"[verify] web OK ({web_dir}, v={expected_version})")
+
+
 def verify_platforms(root: Path, platforms: Iterable[str]) -> None:
     for p in platforms:
         if p == "web" and (root / "web").exists():
-            _check_img(root / "web" / "favicon.png", (32, 32), "RGBA")
-            _check_img(root / "web" / "favicon.ico")
-            _check_img(root / "web" / "icons" / "Icon-192.png", (192, 192), "RGBA")
-            _check_img(root / "web" / "icons" / "Icon-512.png", (512, 512), "RGBA")
-            _check_img(root / "web" / "icons" / "Icon-maskable-192.png", (192, 192), "RGB")
-            _check_img(root / "web" / "icons" / "Icon-maskable-512.png", (512, 512), "RGB")
-            _check_img(root / "web" / "icons" / "apple-touch-icon.png", (180, 180), "RGB")
-            _check_img(root / "web" / "logo.png", (1024, 1024), "RGBA")
-            _check_img(root / "web" / "og-card.png", (1280, 640), "RGB")
-            manifest = json.loads((root / "web" / "manifest.json").read_text(encoding="utf-8"))
-            assert manifest.get("short_name") == APP_SHORT_NAME
-            assert len(manifest.get("icons", [])) == 4
-            html = (root / "web" / "index.html").read_text(encoding="utf-8")
-            assert "favicon.png" in html and "apple-touch-icon.png" in html and "og-card.png" in html
-            print("[verify] web OK")
+            verify_web_dir(root / "web", get_brand_version(root))
 
         elif p == "android" and (root / "android").exists():
             res = root / "android" / "app" / "src" / "main" / "res"
@@ -899,6 +995,7 @@ def main() -> int:
     ap.add_argument("--source", help="--generate-brand 使用的原始图片路径")
     ap.add_argument("--platforms", nargs="*", choices=ALL_PLATFORMS, default=[], help="目标平台列表")
     ap.add_argument("--verify", action="store_true", help="校验已生成的图标与元数据")
+    ap.add_argument("--verify-web-dir", help="校验指定 Web 目录（如 build/web）的品牌图标、manifest 与 HTML 引用")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -932,6 +1029,10 @@ def main() -> int:
             verify_platforms(root, args.platforms)
     elif args.verify and not args.generate_brand:
         verify_platforms(root, ALL_PLATFORMS)
+
+    if args.verify_web_dir:
+        web_dir = Path(args.verify_web_dir).resolve()
+        verify_web_dir(web_dir, get_brand_version(root))
 
     return 0
 
