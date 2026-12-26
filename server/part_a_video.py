@@ -15,8 +15,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Mapping, Optional, Sequence
 
 try:
     import httpx
@@ -35,6 +36,17 @@ PARTA_VOICES = {
 DEFAULT_EDGE_VOICE = PARTA_VOICE_MALE
 PARTA_VOICE_RATE = "-6%"
 LOUDNORM_FILTER = "loudnorm=I=-11:TP=-1.0:LRA=7"
+
+DEFAULT_COVERR_COOLDOWN_SEC = 300.0
+_COVERR_KEY_INDEXED_RE = re.compile(r"^COVERR_API_KEY_(\d+)$")
+_COVERR_RATE_LIMIT_PATTERNS = (
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "too many requests",
+    "quota",
+    "limit exceeded",
+)
 
 DOCUMENTARY_SEED_THEMES: list[tuple[str, list[str]]] = [
     ("urban morning park", ["city park morning", "people walking trees", "sunlight leaves", "bench pond", "jogging path"]),
@@ -83,10 +95,157 @@ def active_voice_engine() -> str:
     return f"edge_tts ({resolve_part_a_voice()})"
 
 
+def _normalize_coverr_key(raw: str) -> str:
+    token = str(raw or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token
+
+
+def resolve_coverr_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Coverr API Key。
+
+    收集顺序：
+      1. COVERR_API_KEY
+      2. COVERR_API_KEY_2, COVERR_API_KEY_3, ...（按数字下标升序）
+      3. COVERR_API_KEYS（支持逗号、分号、空白分隔）
+    """
+    source = os.environ if env is None else env
+    candidates: list[str] = []
+
+    primary = _normalize_coverr_key(str(source.get("COVERR_API_KEY", "") or ""))
+    if primary:
+        candidates.append(primary)
+
+    indexed: list[tuple[int, str]] = []
+    for k, v in source.items():
+        m = _COVERR_KEY_INDEXED_RE.match(str(k))
+        if m:
+            val = _normalize_coverr_key(str(v or ""))
+            if val:
+                indexed.append((int(m.group(1)), val))
+    indexed.sort(key=lambda item: item[0])
+    candidates.extend(val for _, val in indexed)
+
+    multi_raw = str(source.get("COVERR_API_KEYS", "") or "").strip()
+    if multi_raw:
+        for segment in re.split(r"[,;\r\n]+", multi_raw):
+            parts = segment.split()
+            idx = 0
+            while idx < len(parts):
+                if parts[idx].lower() == "bearer" and idx + 1 < len(parts):
+                    token = _normalize_coverr_key(parts[idx + 1])
+                    idx += 2
+                else:
+                    token = _normalize_coverr_key(parts[idx])
+                    idx += 1
+                if token:
+                    candidates.append(token)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for key in candidates:
+        if key not in seen:
+            seen.add(key)
+            deduped.append(key)
+    return deduped
+
+
+class CoverrKeyRotator:
+    """Coverr 多 Key 轮询与限流/鉴权失败冷却器。"""
+
+    def __init__(self, cooldown_sec: float = DEFAULT_COVERR_COOLDOWN_SEC) -> None:
+        self.cooldown_sec = cooldown_sec
+        self._cursor = 0
+        self._cooldown_until: dict[str, float] = {}
+
+    def reset(self) -> None:
+        self._cursor = 0
+        self._cooldown_until.clear()
+
+    def mark_cooldown(
+        self,
+        api_key: str,
+        *,
+        cooldown_sec: Optional[float] = None,
+        now: Optional[float] = None,
+    ) -> None:
+        key = _normalize_coverr_key(api_key)
+        if not key:
+            return
+        current = time.monotonic() if now is None else now
+        dur = self.cooldown_sec if cooldown_sec is None else max(1.0, float(cooldown_sec))
+        self._cooldown_until[key] = current + dur
+
+    def is_cooling_down(self, api_key: str, *, now: Optional[float] = None) -> bool:
+        key = _normalize_coverr_key(api_key)
+        if not key:
+            return False
+        until = self._cooldown_until.get(key)
+        if until is None:
+            return False
+        current = time.monotonic() if now is None else now
+        return current < until
+
+    def ordered_keys(self, keys: Sequence[str], *, now: Optional[float] = None) -> list[str]:
+        if not keys:
+            return []
+        current = time.monotonic() if now is None else now
+        active = [k for k in keys if self._cooldown_until.get(k, -1.0) <= current]
+        if not active:
+            return []
+        start = self._cursor % len(active)
+        rotated = active[start:] + active[:start]
+        self._cursor = (self._cursor + 1) % max(len(keys), 1)
+        return rotated
+
+
+_DEFAULT_COVERR_ROTATOR = CoverrKeyRotator()
+
+
+def reset_coverr_rotator() -> None:
+    """重置全局 Coverr 轮询与冷却状态（主要供单元测试使用）。"""
+    _DEFAULT_COVERR_ROTATOR.reset()
+
+
+def _is_coverr_rate_limit(status_code: int, response: Any) -> bool:
+    if status_code == 429:
+        return True
+    if status_code < 400:
+        return False
+    body_text = str(getattr(response, "text", "") or "").lower()
+    return any(pat in body_text for pat in _COVERR_RATE_LIMIT_PATTERNS)
+
+
+def _parse_retry_after_sec(response: Any) -> Optional[float]:
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw_val: Any = None
+    try:
+        items = headers.items()
+    except Exception:
+        return None
+    for k, v in items:
+        if str(k).lower() == "retry-after":
+            raw_val = v
+            break
+    if raw_val is None:
+        return None
+    try:
+        sec = float(str(raw_val).strip())
+    except (TypeError, ValueError):
+        return None
+    if sec <= 0:
+        return None
+    return min(max(sec, 1.0), 3600.0)
+
+
 def active_video_source() -> str:
     sources = []
-    if os.environ.get("COVERR_API_KEY", "").strip():
-        sources.append("coverr")
+    coverr_keys = resolve_coverr_keys()
+    if coverr_keys:
+        sources.append("coverr" if len(coverr_keys) == 1 else f"coverr x{len(coverr_keys)}")
     if os.environ.get("PIXABAY_API_KEY", "").strip():
         sources.append("pixabay")
     sources.append("wikimedia_free")
@@ -197,27 +356,78 @@ async def _fetch_coverr_meta(
     query: str,
     used: set[str],
     out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
+    *,
+    rotator: Optional[CoverrKeyRotator] = None,
 ) -> Optional[dict]:
     del out_path
-    key = os.environ.get("COVERR_API_KEY", "").strip()
-    if not key or httpx is None:
+    keys = resolve_coverr_keys()
+    if not keys or httpx is None:
         return None
-    headers = {"Authorization": f"Bearer {key}"}
+    active_rotator = _DEFAULT_COVERR_ROTATOR if rotator is None else rotator
+    attempt_keys = active_rotator.ordered_keys(keys)
+    if not attempt_keys:
+        return None
+
     queries = [query.strip()]
     first_word = query.strip().split()[0] if query.strip() else ""
     if first_word and first_word != query.strip():
         queries.append(first_word)
 
+    failed_in_call: set[str] = set()
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
             for q in queries:
-                r = await client.get(
-                    "https://api.coverr.co/videos",
-                    params={"query": q, "urls": "true", "page_size": 12},
-                    headers=headers,
-                )
-                r.raise_for_status()
-                hits = list(r.json().get("hits", []))
+                hits: Optional[list[dict]] = None
+                winning_headers: Optional[dict[str, str]] = None
+                for key in attempt_keys:
+                    if key in failed_in_call or active_rotator.is_cooling_down(key):
+                        continue
+                    headers = {"Authorization": f"Bearer {key}"}
+                    try:
+                        r = await client.get(
+                            "https://api.coverr.co/videos",
+                            params={"query": q, "urls": "true", "page_size": 12},
+                            headers=headers,
+                        )
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+
+                    status_code = int(getattr(r, "status_code", 200))
+                    if _is_coverr_rate_limit(status_code, r):
+                        active_rotator.mark_cooldown(key, cooldown_sec=_parse_retry_after_sec(r))
+                        failed_in_call.add(key)
+                        continue
+                    if status_code in (401, 403):
+                        active_rotator.mark_cooldown(key)
+                        failed_in_call.add(key)
+                        continue
+                    if status_code >= 400:
+                        failed_in_call.add(key)
+                        continue
+
+                    try:
+                        r.raise_for_status()
+                        payload = r.json()
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+                    if not isinstance(payload, dict):
+                        failed_in_call.add(key)
+                        continue
+
+                    hits = list(payload.get("hits") or [])
+                    winning_headers = headers
+                    break
+
+                if hits is None:
+                    if all(
+                        k in failed_in_call or active_rotator.is_cooling_down(k)
+                        for k in attempt_keys
+                    ):
+                        return None
+                    continue
+
                 random.shuffle(hits)
                 for hit in hits:
                     if hit.get("is_vertical") is True:
@@ -232,11 +442,11 @@ async def _fetch_coverr_meta(
                         continue
                     used.add(dedup_key)
                     used.add(link)
-                    if vid_id:
+                    if vid_id and winning_headers is not None:
                         try:
                             await client.patch(
                                 f"https://api.coverr.co/videos/{vid_id}/stats/downloads",
-                                headers=headers,
+                                headers=winning_headers,
                             )
                         except Exception:
                             pass
