@@ -255,33 +255,37 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(13),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                flex: 5,
-                child: Container(
-                  color: const Color(0xFFF8FAFC),
-                  padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
-                  child: Center(
-                    child: _buildStatusSection(desktop: true),
-                  ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              flex: 5,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 360),
+                color: const Color(0xFFF8FAFC),
+                padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
+                child: Center(
+                  child: _buildStatusSection(desktop: true),
                 ),
               ),
-              Container(width: 1, color: const Color(0xFFE5ECF4)),
-              Expanded(
-                flex: 6,
-                child: Container(
+            ),
+            Expanded(
+              flex: 6,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 360),
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
-                  child: Center(
-                    child: _buildControlSection(desktop: true),
+                  border: Border(
+                    left: BorderSide(color: Color(0xFFE5ECF4)),
                   ),
                 ),
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+                child: Center(
+                  child: _buildControlSection(desktop: true),
+                ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
