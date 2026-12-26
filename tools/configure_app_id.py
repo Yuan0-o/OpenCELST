@@ -444,8 +444,31 @@ def _configure_macos(root: Path, app_id: str) -> None:
             print(f"[macOS] {main_menu.relative_to(root)} updated (menu titles -> OpenCELST)")
 
 
+def _configure_linux(root: Path, app_id: str) -> None:
+    linux_dir = root / "linux"
+    if not linux_dir.exists():
+        return
+
+    cmake_path = linux_dir / "CMakeLists.txt"
+    if not cmake_path.exists():
+        return
+
+    txt = cmake_path.read_text(encoding="utf-8")
+    new_txt, count = re.subn(
+        r'(set\(\s*APPLICATION_ID\s+")[^"]+("\s*\))',
+        rf"\g<1>{app_id}\g<2>",
+        txt,
+    )
+    if count == 0:
+        raise RuntimeError(f"{cmake_path} 未匹配到 set(APPLICATION_ID \"...\")")
+    if f'set(APPLICATION_ID "{app_id}")' not in new_txt:
+        raise RuntimeError(f"{cmake_path} 写入校验失败: {app_id}")
+    cmake_path.write_text(new_txt, encoding="utf-8")
+    print(f"[Linux] {cmake_path.relative_to(root)} updated (APPLICATION_ID = {app_id})")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="统一配置 Android 包名、iOS Bundle ID 与 macOS 应用/沙盒配置")
+    ap = argparse.ArgumentParser(description="统一配置 Android 包名、iOS Bundle ID 与 macOS/Linux 应用配置")
     ap.add_argument("--id", dest="app_id", default=DEFAULT_APP_ID, help=f"目标应用 ID（默认 {DEFAULT_APP_ID}）")
     ap.add_argument("--root", default=".", help="Flutter 项目根目录（默认当前目录）")
     args = ap.parse_args()
@@ -459,6 +482,7 @@ def main() -> int:
     _configure_android(root, app_id)
     _configure_ios(root, app_id)
     _configure_macos(root, app_id)
+    _configure_linux(root, app_id)
     return 0
 
 

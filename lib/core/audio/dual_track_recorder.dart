@@ -23,7 +23,7 @@ class RecordedAudio {
 /// Uses both PCM stream RMS and an 80ms getAmplitude() fallback timer so level meters animate
 /// reliably even on mobile browsers where stream chunks arrive in large bursts.
 class DualTrackRecorder {
-  final AudioRecorder _recorder = AudioRecorder();
+  AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _sub;
   Timer? _ampTimer;
   final BytesBuilder _buffer = BytesBuilder(copy: false);
@@ -35,6 +35,8 @@ class DualTrackRecorder {
   bool _pollingAmp = false;
   double _recordVolume = 0.85;
 
+  AudioRecorder _ensureRecorder() => _recorder ??= AudioRecorder();
+
   bool get isRecording => _isRecording;
   bool get isPaused => _isPaused;
   double get recordVolume => _recordVolume;
@@ -44,7 +46,9 @@ class DualTrackRecorder {
 
   Future<bool> hasPermission() async {
     try {
-      return await _recorder.hasPermission();
+      return await _ensureRecorder()
+          .hasPermission()
+          .timeout(const Duration(milliseconds: 200));
     } catch (_) {
       return false;
     }
@@ -55,12 +59,13 @@ class DualTrackRecorder {
     final ok = await hasPermission();
     if (!ok) return false;
 
+    final rec = _ensureRecorder();
     _buffer.clear();
     _startedAt = DateTime.now();
     _lastStreamLevelAt = null;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final stream = await _recorder.startStream(
+        final stream = await rec.startStream(
           const RecordConfig(
             encoder: AudioEncoder.pcm16bits,
             sampleRate: 16000,
@@ -105,9 +110,13 @@ class DualTrackRecorder {
           DateTime.now().difference(last).inMilliseconds < 120) {
         return;
       }
+      final rec = _recorder;
+      if (rec == null) return;
       _pollingAmp = true;
       try {
-        final amp = await _recorder.getAmplitude();
+        final amp = await rec
+            .getAmplitude()
+            .timeout(const Duration(milliseconds: 200));
         if (_isRecording && !_levelCtrl.isClosed) {
           if (gain <= 0.001) {
             _levelCtrl.add(0.0);
@@ -129,16 +138,20 @@ class DualTrackRecorder {
     if (!_levelCtrl.isClosed) {
       _levelCtrl.add(0.0);
     }
+    final rec = _recorder;
+    if (rec == null) return;
     try {
-      await _recorder.pause();
+      await rec.pause().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 
   Future<void> resume() async {
     if (!_isRecording || !_isPaused) return;
     _isPaused = false;
+    final rec = _recorder;
+    if (rec == null) return;
     try {
-      await _recorder.resume();
+      await rec.resume().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 
@@ -155,9 +168,12 @@ class DualTrackRecorder {
     _isPaused = false;
     _ampTimer?.cancel();
     _ampTimer = null;
-    try {
-      await _recorder.stop();
-    } catch (_) {}
+    final rec = _recorder;
+    if (rec != null) {
+      try {
+        await rec.stop().timeout(const Duration(milliseconds: 200));
+      } catch (_) {}
+    }
     await Future.delayed(const Duration(milliseconds: 30));
     try {
       await _sub?.cancel();
@@ -181,8 +197,11 @@ class DualTrackRecorder {
   Future<void> dispose() async {
     await stop();
     await _levelCtrl.close();
+    final rec = _recorder;
+    _recorder = null;
+    if (rec == null) return;
     try {
-      await _recorder.dispose();
+      await rec.dispose().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 }

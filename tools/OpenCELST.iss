@@ -7,15 +7,26 @@
 #ifndef AppVersion
   #define AppVersion "0.0.1"
 #endif
+#ifndef BuildNumber
+  #define BuildNumber "1"
+#endif
 
 [Setup]
 AppId={{7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F}
 AppName=OpenCELST
 AppVersion={#AppVersion}
+AppVerName=OpenCELST {#AppVersion}
+VersionInfoVersion={#AppVersion}.{#BuildNumber}
+VersionInfoProductVersion={#AppVersion}.{#BuildNumber}
+VersionInfoProductTextVersion={#AppVersion}
+UninstallDisplayName=OpenCELST
 AppPublisher=OpenCELST
 AppPublisherURL=https://github.com/Yuan0-o/OpenCELST
 DefaultDirName={autopf}\OpenCELST
 DefaultGroupName=OpenCELST
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+UsePreviousTasks=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -26,7 +37,8 @@ OutputBaseFilename=OpenCELST-Setup-x64
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 SetupIconFile=..\assets\brand\app_icon.ico
 UninstallDisplayIcon={app}\opencelst.exe

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import collections
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -33,7 +34,9 @@ from pathlib import Path
 DEFAULT_APP_ID = "cv.opencelst.app"
 DEFAULT_APP_NAME = "OpenCELST"
 DEFAULT_VERSION = "0.0.1"
+DEFAULT_BUILD_NUMBER = 1
 _PUBSPEC_VERSION_RE = re.compile(r"^version:\s*([0-9A-Za-z._-]+)", re.MULTILINE)
+_PUBSPEC_BUILD_RE = re.compile(r"^version:\s*[0-9A-Za-z._-]+\+(\d+)", re.MULTILINE)
 APPIMAGETOOL_URL = (
     "https://github.com/AppImage/appimagetool/releases/download/continuous/"
     "appimagetool-x86_64.AppImage"
@@ -369,12 +372,19 @@ def _install_icon(root: Path, appdir: Path, app_id: str) -> None:
     dir_icon.symlink_to(f"{app_id}.png")
 
 
-def _write_desktop_entry(root: Path, appdir: Path, app_id: str, app_name: str) -> Path:
+def _write_desktop_entry(
+    root: Path,
+    appdir: Path,
+    app_id: str,
+    app_name: str,
+    version: str,
+    build_number: int,
+) -> Path:
     src_desktop = root / "linux" / "packaging" / f"{app_id}.desktop"
     if src_desktop.is_file():
         lines = src_desktop.read_text(encoding="utf-8").splitlines()
         out_lines: list[str] = []
-        seen_exec = seen_icon = seen_wm = False
+        seen_exec = seen_icon = seen_wm = seen_ver = seen_vc = False
         for line in lines:
             if line.startswith("Exec="):
                 out_lines.append("Exec=opencelst")
@@ -385,6 +395,12 @@ def _write_desktop_entry(root: Path, appdir: Path, app_id: str, app_name: str) -
             elif line.startswith("StartupWMClass="):
                 out_lines.append("StartupWMClass=opencelst")
                 seen_wm = True
+            elif line.startswith("X-AppImage-Version="):
+                out_lines.append(f"X-AppImage-Version={version}")
+                seen_ver = True
+            elif line.startswith("X-OpenCELST-VersionCode="):
+                out_lines.append(f"X-OpenCELST-VersionCode={build_number}")
+                seen_vc = True
             else:
                 out_lines.append(line)
         if not seen_exec:
@@ -393,6 +409,10 @@ def _write_desktop_entry(root: Path, appdir: Path, app_id: str, app_name: str) -
             out_lines.append(f"Icon={app_id}")
         if not seen_wm:
             out_lines.append("StartupWMClass=opencelst")
+        if not seen_ver:
+            out_lines.append(f"X-AppImage-Version={version}")
+        if not seen_vc:
+            out_lines.append(f"X-OpenCELST-VersionCode={build_number}")
         content = "\n".join(out_lines).rstrip() + "\n"
     else:
         content = (
@@ -406,6 +426,8 @@ def _write_desktop_entry(root: Path, appdir: Path, app_id: str, app_name: str) -
             "Terminal=false\n"
             "Categories=Education;Languages;\n"
             "StartupWMClass=opencelst\n"
+            f"X-AppImage-Version={version}\n"
+            f"X-OpenCELST-VersionCode={build_number}\n"
         )
 
     root_desktop = appdir / f"{app_id}.desktop"
@@ -430,7 +452,13 @@ def _write_desktop_entry(root: Path, appdir: Path, app_id: str, app_name: str) -
     return root_desktop
 
 
-def _write_appdata_xml(appdir: Path, app_id: str, app_name: str, version: str) -> Path:
+def _write_appdata_xml(
+    appdir: Path,
+    app_id: str,
+    app_name: str,
+    version: str,
+    build_number: int,
+) -> Path:
     metainfo_path = appdir / "usr" / "share" / "metainfo" / f"{app_id}.appdata.xml"
     metainfo_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -451,11 +479,32 @@ def _write_appdata_xml(appdir: Path, app_id: str, app_name: str, version: str) -
     url_el.text = "https://github.com/Yuan0-o/OpenCELST"
     releases = ET.SubElement(root_el, "releases")
     ET.SubElement(releases, "release", {"version": version, "date": "2026-12-26"})
+    custom = ET.SubElement(root_el, "custom")
+    vc_el = ET.SubElement(custom, "value", {"key": "opencelst::versionCode"})
+    vc_el.text = str(build_number)
 
     ET.indent(root_el, space="  ")
     xml_text = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root_el, encoding="unicode") + "\n"
     metainfo_path.write_text(xml_text, encoding="utf-8")
     return metainfo_path
+
+
+def _write_build_meta(appdir: Path, app_id: str, version: str, build_number: int) -> Path:
+    meta_path = appdir / "usr" / "share" / "opencelst" / "build-meta.json"
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(
+        json.dumps(
+            {
+                "app_id": app_id,
+                "version": version,
+                "version_code": build_number,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return meta_path
 
 
 def _write_apprun(appdir: Path, libmpv_soname: str | None) -> Path:
@@ -672,6 +721,7 @@ def assemble_appdir(
     app_id: str,
     app_name: str,
     version: str,
+    build_number: int,
     require_patchelf: bool,
 ) -> None:
     if not bundle.is_dir():
@@ -705,10 +755,11 @@ def assemble_appdir(
     # 4. Patch RPATHs with $ORIGIN (avoids exporting LD_LIBRARY_PATH)
     _patch_rpaths(appdir, required=require_patchelf)
 
-    # 5. Icon, .desktop, and AppStream metadata
+    # 5. Icon, .desktop, AppStream metadata, and build metadata
     _install_icon(root, appdir, app_id)
-    _write_desktop_entry(root, appdir, app_id, app_name)
-    _write_appdata_xml(appdir, app_id, app_name, version)
+    _write_desktop_entry(root, appdir, app_id, app_name, version, build_number)
+    _write_appdata_xml(appdir, app_id, app_name, version, build_number)
+    _write_build_meta(appdir, app_id, version, build_number)
 
     # 6. AppRun entrypoint
     _write_apprun(appdir, libmpv_soname)
@@ -841,6 +892,20 @@ def _detect_version(root: Path, explicit: str | None) -> str:
     return DEFAULT_VERSION
 
 
+def _detect_build_number(root: Path, explicit: int | None) -> int:
+    """Resolve monotonic build number: explicit CLI flag > pubspec.yaml '+<N>' > 1."""
+    if explicit is not None:
+        if explicit < 1:
+            raise ValueError(f"--build-number must be >= 1, got {explicit}")
+        return explicit
+    pubspec = root / "pubspec.yaml"
+    if pubspec.is_file():
+        m = _PUBSPEC_BUILD_RE.search(pubspec.read_text(encoding="utf-8"))
+        if m:
+            return int(m.group(1))
+    return DEFAULT_BUILD_NUMBER
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Build self-contained Linux x86_64 AppImage for OpenCELST")
     ap.add_argument("--root", default=".", help="Repository root directory")
@@ -850,6 +915,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--app-id", default=DEFAULT_APP_ID, help=f"Desktop/AppStream ID (default {DEFAULT_APP_ID})")
     ap.add_argument("--app-name", default=DEFAULT_APP_NAME, help=f"Display name (default {DEFAULT_APP_NAME})")
     ap.add_argument("--version", default=None, help="Application version (defaults to pubspec.yaml version)")
+    ap.add_argument("--build-number", type=int, default=None, help="Monotonic build number / versionCode")
     ap.add_argument("--appimagetool", default=None, help="Optional explicit path to appimagetool binary")
     ap.add_argument("--skip-pack", action="store_true", help="Assemble AppDir only without invoking appimagetool")
     ap.add_argument("--verify", action="store_true", help="Verify generated AppImage header, extraction, and ldd")
@@ -869,6 +935,7 @@ def main(argv: list[str] | None = None) -> int:
     if not output.is_absolute():
         output = root / output
     version = _detect_version(root, args.version)
+    build_number = _detect_build_number(root, args.build_number)
 
     assemble_appdir(
         root=root,
@@ -877,6 +944,7 @@ def main(argv: list[str] | None = None) -> int:
         app_id=args.app_id,
         app_name=args.app_name,
         version=version,
+        build_number=build_number,
         require_patchelf=not args.skip_pack,
     )
 

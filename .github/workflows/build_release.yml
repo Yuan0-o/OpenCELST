@@ -12,17 +12,30 @@ permissions:
 
 env:
   APP_ID: cv.opencelst.app
+  APP_VERSION: '0.0.1'
 
 jobs:
   lint-and-test:
     name: 1. Lint & Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      build_number: ${{ steps.build_ver.outputs.build_number }}
+      prev_build_number: ${{ steps.build_ver.outputs.prev_build_number }}
     concurrency:
       group: ci-lint-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve monotonic build number
+        id: build_ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 tools/resolve_build_number.py \
+            --run-number "${{ github.run_number }}" \
+            --repo "${{ github.repository }}" \
+            --github-output "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -98,6 +111,8 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           grep -q '<base href="/">' build/web/index.html
@@ -113,6 +128,10 @@ jobs:
             gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.zip" -D build/web/papers/real --clobber
           fi
           python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
+          python3 tools/verify_upgrade_compat.py web \
+            --web-dir build/web \
+            --expected-version "${{ env.APP_VERSION }}" \
+            --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Web-Bundle
@@ -143,6 +162,8 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
@@ -282,9 +303,13 @@ jobs:
       - name: Build Release APK
         run: |
           flutter build apk --release --split-per-abi \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
-      - name: Verify APK package name & release certificate
+      - name: Verify APK package name, release certificate & overwrite upgrade
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           grep -E "namespace|applicationId" android/app/build.gradle*
@@ -292,29 +317,20 @@ jobs:
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
           if [ -z "$AAPT2" ]; then echo "ERROR: aapt2 not found"; exit 1; fi
           if [ -z "$APKSIGNER" ]; then echo "ERROR: apksigner not found"; exit 1; fi
-          for apk in build/app/outputs/flutter-apk/*.apk; do
-            echo "=== $apk ==="
-            BADGING=$("$AAPT2" dump badging "$apk" | head -n 2)
-            echo "$BADGING"
-            echo "$BADGING" | grep -q "name='cv.opencelst.app'"
-            echo "$BADGING" | grep -q "versionName='0.0.1'"
-            SIG_OUT=$("$APKSIGNER" verify --verbose --print-certs "$apk")
-            echo "$SIG_OUT"
-            if echo "$SIG_OUT" | grep -qi "Android Debug"; then
-              echo "ERROR: $apk is signed with Android Debug key!"
-              exit 1
-            fi
-            ACTUAL_SHA=$(echo "$SIG_OUT" | sed -nE 's/.*Signer[^:]*:?[[:space:]]+certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]+).*/\1/p' | head -n1 | tr 'A-F' 'a-f')
-            if [ -z "$ACTUAL_SHA" ]; then
-              echo "ERROR: Could not extract Signer #1 SHA-256 digest from apksigner output"
-              exit 1
-            fi
-            if [ "$ACTUAL_SHA" != "$EXPECTED_CERT_SHA256" ]; then
-              echo "ERROR: Cert SHA-256 mismatch! actual=$ACTUAL_SHA expected=$EXPECTED_CERT_SHA256"
-              exit 1
-            fi
-            echo "OK: Verified release cert SHA-256=$ACTUAL_SHA"
-          done
+          rm -rf /tmp/prev-apk
+          mkdir -p /tmp/prev-apk
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download latest --repo "${{ github.repository }}" --pattern "*.apk" -D /tmp/prev-apk --clobber || true
+          fi
+          python3 tools/verify_upgrade_compat.py android \
+            --apk-dir build/app/outputs/flutter-apk \
+            --prev-apk-dir /tmp/prev-apk \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ env.APP_VERSION }}" \
+            --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}" \
+            --expected-cert-sha256 "$EXPECTED_CERT_SHA256" \
+            --aapt2 "$AAPT2" \
+            --apksigner "$APKSIGNER"
       - name: Cleanup keystore & key.properties
         if: always()
         run: |
@@ -347,6 +363,8 @@ jobs:
       - name: Build Windows Release EXE
         run: |
           flutter build windows --release `
+            --build-name="${{ env.APP_VERSION }}" `
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Build single-file Windows installer (Inno Setup)
@@ -374,9 +392,107 @@ jobs:
           New-Item -ItemType Directory -Force -Path build/windows/installer | Out-Null
           $src = (Resolve-Path "build/windows/x64/runner/Release").Path
           $out = (Resolve-Path "build/windows/installer").Path
-          & $iscc "/DSourceDir=$src" "/DOutputDir=$out" "tools\OpenCELST.iss"
+          & $iscc "/DSourceDir=$src" "/DOutputDir=$out" "/DAppVersion=${{ env.APP_VERSION }}" "/DBuildNumber=${{ needs.lint-and-test.outputs.build_number }}" "tools\OpenCELST.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
           Get-Item "build/windows/installer/OpenCELST-Setup-x64.exe" | Select-Object Name, Length
+      - name: Verify Windows PE version & real silent overwrite upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $buildNum = [int]$env:BUILD_NUMBER
+          $appVer = "${{ env.APP_VERSION }}"
+          $exePath = (Resolve-Path "build/windows/x64/runner/Release/opencelst.exe").Path
+          $setupPath = (Resolve-Path "build/windows/installer/OpenCELST-Setup-x64.exe").Path
+
+          $exeVi = (Get-Item $exePath).VersionInfo
+          Write-Host "opencelst.exe PE version: $($exeVi.FileMajorPart).$($exeVi.FileMinorPart).$($exeVi.FileBuildPart).$($exeVi.FilePrivatePart) (ProductVersion='$($exeVi.ProductVersion)')"
+          if ($exeVi.FileMajorPart -ne 0 -or $exeVi.FileMinorPart -ne 0 -or $exeVi.FileBuildPart -ne 1 -or $exeVi.FilePrivatePart -ne $buildNum) {
+            throw "Unexpected opencelst.exe PE version: $($exeVi.FileVersion), expected 0.0.1.$buildNum"
+          }
+
+          $setupVi = (Get-Item $setupPath).VersionInfo
+          Write-Host "Setup PE version: $($setupVi.FileMajorPart).$($setupVi.FileMinorPart).$($setupVi.FileBuildPart).$($setupVi.FilePrivatePart) (ProductVersion='$($setupVi.ProductVersion)')"
+          if ($setupVi.FileMajorPart -ne 0 -or $setupVi.FileMinorPart -ne 0 -or $setupVi.FileBuildPart -ne 1 -or $setupVi.FilePrivatePart -ne $buildNum) {
+            throw "Unexpected Setup PE version: $($setupVi.FileVersion), expected 0.0.1.$buildNum"
+          }
+          if ($setupVi.ProductVersion.Trim() -ne $appVer) {
+            throw "Unexpected Setup ProductVersion: '$($setupVi.ProductVersion)', expected '$appVer'"
+          }
+
+          $prevDir = Join-Path $env:RUNNER_TEMP "opencelst-prev-win"
+          $testDir = Join-Path $env:RUNNER_TEMP "opencelst-upgrade-test"
+          $sentinelDir = Join-Path $env:APPDATA "cv.opencelst\opencelst"
+          $sentinelFile = Join-Path $sentinelDir "upgrade_sentinel.txt"
+          New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $testDir
+
+          $prevSetup = Join-Path $prevDir "OpenCELST-Setup-x64.exe"
+          gh release download latest --repo "${{ github.repository }}" --pattern "OpenCELST-Setup-x64.exe" -D $prevDir --clobber 2>$null
+          if (-not (Test-Path $prevSetup)) {
+            Write-Host "Previous Windows installer not found in latest release; compiling baseline /DBuildNumber=1 installer."
+            $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+            if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+            $src = (Resolve-Path "build/windows/x64/runner/Release").Path
+            & $iscc "/DSourceDir=$src" "/DOutputDir=$prevDir" "/DAppVersion=$appVer" "/DBuildNumber=1" "tools\OpenCELST.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Baseline Inno Setup compilation failed" }
+          }
+
+          $regKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F}_is1"
+          try {
+            $p1 = Start-Process -FilePath $prevSetup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=`"$testDir`"" -Wait -PassThru
+            if ($p1.ExitCode -ne 0) { throw "Previous installer failed with exit code $($p1.ExitCode)" }
+            if (-not (Test-Path $regKey)) { throw "Missing Uninstall registry key after initial install: $regKey" }
+            $oldReg = Get-ItemProperty $regKey
+            if ($oldReg.DisplayVersion -ne $appVer) { throw "Initial DisplayVersion mismatch: $($oldReg.DisplayVersion)" }
+
+            $installedExe = Join-Path $testDir "opencelst.exe"
+            $oldBuild = (Get-Item $installedExe).VersionInfo.FilePrivatePart
+            Write-Host "Baseline installed at $testDir (FilePrivatePart=$oldBuild, DisplayVersion=$($oldReg.DisplayVersion))"
+
+            New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
+            Set-Content -Path $sentinelFile -Value "preserve-me" -NoNewline -Encoding UTF8
+
+            # Overwrite upgrade WITHOUT /DIR= and WITHOUT uninstalling
+            $p2 = Start-Process -FilePath $setupPath -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait -PassThru
+            if ($p2.ExitCode -ne 0) { throw "Upgrade installer failed with exit code $($p2.ExitCode)" }
+
+            $newInstalledVi = (Get-Item $installedExe).VersionInfo
+            Write-Host "After upgrade at $testDir (FilePrivatePart=$($newInstalledVi.FilePrivatePart))"
+            if ($newInstalledVi.FilePrivatePart -ne $buildNum) {
+              throw "Upgrade did not update opencelst.exe! Expected FilePrivatePart=$buildNum, got $($newInstalledVi.FilePrivatePart)"
+            }
+            if ($buildNum -le $oldBuild -and $oldBuild -ne 0) {
+              throw "Build number did not increase across upgrade: $oldBuild -> $buildNum"
+            }
+
+            $entries = @(Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -eq "OpenCELST" })
+            if ($entries.Count -ne 1) {
+              throw "Expected exactly 1 OpenCELST Uninstall entry after overwrite upgrade, found $($entries.Count)"
+            }
+            if ($entries[0].DisplayVersion -ne $appVer) {
+              throw "Post-upgrade DisplayVersion mismatch: $($entries[0].DisplayVersion)"
+            }
+            $regLoc = ($entries[0].InstallLocation).TrimEnd('\')
+            if ($regLoc -ne $testDir.TrimEnd('\')) {
+              throw "Post-upgrade InstallLocation mismatch: '$regLoc' vs '$testDir'"
+            }
+
+            $sentinelAfter = Get-Content -Path $sentinelFile -Raw -Encoding UTF8
+            if ($sentinelAfter -ne "preserve-me") {
+              throw "User data sentinel was corrupted or deleted across upgrade: '$sentinelAfter'"
+            }
+            Write-Host "[windows upgrade OK] AppId={7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F} DisplayVersion=$appVer FilePrivatePart $oldBuild -> $buildNum (single registry entry, sentinel intact)"
+          } finally {
+            $unins = Join-Path $testDir "unins000.exe"
+            if (Test-Path $unins) {
+              Start-Process -FilePath $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait | Out-Null
+            }
+            Remove-Item -Force -ErrorAction SilentlyContinue $sentinelFile
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $prevDir, $testDir
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Windows-Installer
@@ -487,6 +603,7 @@ jobs:
         run: |
           flutter create --platforms=linux --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           if [ -f linux/runner/my_application.cc ]; then
             sed -i 's|gtk_window_set_title(window, "opencelst")|gtk_window_set_title(window, "OpenCELST")|g' linux/runner/my_application.cc
             sed -i 's|gtk_header_bar_set_title(header_bar, "opencelst")|gtk_header_bar_set_title(header_bar, "OpenCELST")|g' linux/runner/my_application.cc
@@ -501,6 +618,8 @@ jobs:
       - name: Build Linux Release Bundle
         run: |
           flutter build linux --release \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
@@ -511,9 +630,47 @@ jobs:
             --bundle build/linux/x64/release/bundle \
             --output build/linux/appimage/OpenCELST-x86_64.AppImage \
             --app-id "${{ env.APP_ID }}" \
+            --version "${{ env.APP_VERSION }}" \
+            --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --appimagetool "$HOME/.cache/opencelst/appimagetool/appimagetool-x86_64.AppImage" \
             --verify
           ls -lh build/linux/appimage/OpenCELST-x86_64.AppImage
+      - name: Verify Linux AppImage overwrite upgrade
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          WORK="/tmp/linux-upgrade"
+          rm -rf "$WORK"
+          mkdir -p "$WORK/prev-work" "$WORK/new-work" "$WORK/xdg-data/opencelst"
+          printf '{"sentinel":"preserve-me"}\n' > "$WORK/xdg-data/opencelst/shared_preferences.json"
+
+          PREV_ARGS=()
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download latest --repo "${{ github.repository }}" --pattern "OpenCELST-x86_64.AppImage" -D "$WORK" --clobber || true
+          fi
+          if [ -f "$WORK/OpenCELST-x86_64.AppImage" ]; then
+            chmod +x "$WORK/OpenCELST-x86_64.AppImage"
+            (cd "$WORK/prev-work" && APPIMAGE_EXTRACT_AND_RUN=1 "$WORK/OpenCELST-x86_64.AppImage" --appimage-extract >/dev/null)
+            PREV_ARGS=(--prev-appdir "$WORK/prev-work/squashfs-root")
+          else
+            echo "No previous Linux AppImage in latest release; verifying new AppImage metadata only."
+          fi
+
+          # Atomic in-place overwrite of installed AppImage
+          install -m 755 build/linux/appimage/OpenCELST-x86_64.AppImage "$WORK/OpenCELST-x86_64.AppImage"
+          (cd "$WORK/new-work" && APPIMAGE_EXTRACT_AND_RUN=1 "$WORK/OpenCELST-x86_64.AppImage" --appimage-extract >/dev/null)
+
+          python3 tools/verify_upgrade_compat.py linux \
+            --appdir "$WORK/new-work/squashfs-root" \
+            "${PREV_ARGS[@]}" \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ env.APP_VERSION }}" \
+            --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
+
+          grep -q '"preserve-me"' "$WORK/xdg-data/opencelst/shared_preferences.json"
+          echo "OK: Linux sentinel user data intact after AppImage overwrite"
+          rm -rf "$WORK"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Linux-AppImage
@@ -551,62 +708,65 @@ jobs:
       - run: flutter pub get
       - name: Ensure Podfile targets iOS 13.0
         run: |
-          flutter build ios --config-only --release --no-codesign
+          flutter build ios --config-only --release --no-codesign \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}"
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           grep -nE "platform :ios|IPHONEOS_DEPLOYMENT_TARGET" ios/Podfile || true
       - name: Build iOS Release (--no-codesign)
         run: |
           flutter build ios --release --no-codesign \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-iOS-unsigned.ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          rm -rf build/ios/ipa
-          mkdir -p build/ios/ipa/Payload
+          rm -rf build/ios/ipa /tmp/prev-ios
+          mkdir -p build/ios/ipa/Payload /tmp/prev-ios
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
           (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
           ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
-          python3 - <<'PY'
-          import plistlib, zipfile
 
-          ipa = "build/ios/ipa/OpenCELST-iOS-unsigned.ipa"
-          with zipfile.ZipFile(ipa, "r") as zf:
-              names = zf.namelist()
-              info_path = "Payload/Runner.app/Info.plist"
-              assert info_path in names, f"Missing {info_path} in IPA"
-              info = plistlib.loads(zf.read(info_path))
-              bundle_id = info.get("CFBundleIdentifier")
-              short_ver = info.get("CFBundleShortVersionString")
-              mic_desc = info.get("NSMicrophoneUsageDescription", "").strip()
-              print(f"CFBundleIdentifier={bundle_id}")
-              print(f"CFBundleShortVersionString={short_ver}")
-              print(f"NSMicrophoneUsageDescription={mic_desc}")
-              assert bundle_id == "cv.opencelst.app", f"Unexpected bundle id: {bundle_id}"
-              assert short_ver == "0.0.1", f"Unexpected version: {short_ver}"
-              assert mic_desc, "Missing NSMicrophoneUsageDescription"
-              has_icons = any(
-                  n == "Payload/Runner.app/Assets.car" or "AppIcon" in n
-                  for n in names
-              )
-              assert has_icons, "Missing Assets.car / AppIcon in IPA"
-              print("OK: Verified unsigned IPA metadata and brand icons")
-          PY
+          PREV_ARGS=()
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download latest --repo "${{ github.repository }}" --pattern "OpenCELST-iOS-unsigned.ipa" -D /tmp/prev-ios --clobber || true
+          fi
+          if [ -f /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa ]; then
+            PREV_ARGS=(--prev-ipa /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa)
+          fi
+
+          python3 tools/verify_upgrade_compat.py ios \
+            --ipa build/ios/ipa/OpenCELST-iOS-unsigned.ipa \
+            "${PREV_ARGS[@]}" \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ env.APP_VERSION }}" \
+            --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
+          rm -rf /tmp/prev-ios
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-iOS-IPA
           path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
       - name: Ensure Podfile targets macOS 11.0
         run: |
-          flutter build macos --config-only --release
+          flutter build macos --config-only --release \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}"
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           grep -nE "platform :osx|MACOSX_DEPLOYMENT_TARGET" macos/Podfile || true
       - name: Build macOS Release (Universal Binary)
         run: |
           flutter build macos --release \
+            --build-name="${{ env.APP_VERSION }}" \
+            --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
-      - name: Package & verify OpenCELST-macOS-Universal.dmg
+      - name: Package & verify OpenCELST-macOS-Universal.dmg (with overwrite upgrade)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           APP_BUNDLE="build/macos/Build/Products/Release/OpenCELST.app"
@@ -633,57 +793,70 @@ jobs:
           ls -lh build/macos/dmg/OpenCELST-macOS-Universal.dmg
 
           MNT="/tmp/opencelst-dmg-verify"
-          mkdir -p "$MNT"
+          MNT_PREV="/tmp/opencelst-dmg-prev"
+          PREV_DMG_DIR="/tmp/opencelst-prev-dmg"
+          UPGRADE_DIR="/tmp/opencelst-macos-upgrade"
+          PREV_APP_DIR="/tmp/opencelst-macos-prev"
+          rm -rf "$PREV_DMG_DIR" "$UPGRADE_DIR" "$PREV_APP_DIR"
+          mkdir -p "$MNT" "$MNT_PREV" "$PREV_DMG_DIR" "$UPGRADE_DIR/container" "$PREV_APP_DIR"
+
           cleanup() {
             hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+            hdiutil detach "$MNT_PREV" -force >/dev/null 2>&1 || true
+            rm -rf "$PREV_DMG_DIR" "$UPGRADE_DIR" "$PREV_APP_DIR"
           }
           trap cleanup EXIT
+
+          printf '{"sentinel":"preserve-me"}\n' > "$UPGRADE_DIR/container/prefs.json"
+
+          PREV_ARGS=()
+          if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download latest --repo "${{ github.repository }}" --pattern "OpenCELST-macOS-Universal.dmg" -D "$PREV_DMG_DIR" --clobber || true
+          fi
+          if [ -f "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" ]; then
+            hdiutil attach "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" -nobrowse -readonly -mountpoint "$MNT_PREV"
+            ditto "$MNT_PREV/OpenCELST.app" "$UPGRADE_DIR/OpenCELST.app"
+            ditto "$MNT_PREV/OpenCELST.app" "$PREV_APP_DIR/OpenCELST.app"
+            PREV_ARGS=(--prev-app "$PREV_APP_DIR/OpenCELST.app")
+          else
+            echo "No previous macOS DMG in latest release; verifying new DMG metadata only."
+          fi
+
           hdiutil attach build/macos/dmg/OpenCELST-macOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
+          test -d "$MNT/OpenCELST.app"
+          test "$(readlink "$MNT/Applications")" = "/Applications"
 
-          python3 - <<'PY'
-          import os, plistlib
-          from pathlib import Path
+          # Real in-place replacement simulating drag-to-Applications overwrite upgrade
+          rm -rf "$UPGRADE_DIR/OpenCELST.app"
+          ditto "$MNT/OpenCELST.app" "$UPGRADE_DIR/OpenCELST.app"
 
-          app = Path("/tmp/opencelst-dmg-verify/OpenCELST.app")
-          assert app.is_dir(), f"Missing app bundle in DMG: {app}"
-          apps_link = Path("/tmp/opencelst-dmg-verify/Applications")
-          assert apps_link.is_symlink() and os.readlink(apps_link) == "/Applications", (
-              "Applications symlink missing or wrong"
-          )
+          python3 tools/verify_upgrade_compat.py macos \
+            --app "$UPGRADE_DIR/OpenCELST.app" \
+            "${PREV_ARGS[@]}" \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ env.APP_VERSION }}" \
+            --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
 
-          info_path = app / "Contents" / "Info.plist"
-          with info_path.open("rb") as f:
-              info = plistlib.load(f)
-          bundle_id = info.get("CFBundleIdentifier")
-          short_ver = info.get("CFBundleShortVersionString")
-          mic_desc = str(info.get("NSMicrophoneUsageDescription", "")).strip()
-          print(f"CFBundleIdentifier={bundle_id}")
-          print(f"CFBundleShortVersionString={short_ver}")
-          print(f"NSMicrophoneUsageDescription={mic_desc}")
-          assert bundle_id == "cv.opencelst.app", f"Unexpected bundle id: {bundle_id}"
-          assert short_ver == "0.0.1", f"Unexpected version: {short_ver}"
-          assert mic_desc, "Missing NSMicrophoneUsageDescription"
+          codesign --verify --deep --strict "$UPGRADE_DIR/OpenCELST.app"
+          echo "OK: codesign --verify --deep --strict passed"
 
-          res_dir = app / "Contents" / "Resources"
-          has_icon = (res_dir / "AppIcon.icns").exists() or (res_dir / "Assets.car").exists()
-          assert has_icon, f"Missing AppIcon.icns / Assets.car in {res_dir}"
-          print("OK: Verified DMG app metadata, Applications link, and brand icon")
-          PY
-
-          MOUNTED_BIN="$MNT/OpenCELST.app/Contents/MacOS/OpenCELST"
+          MOUNTED_BIN="$UPGRADE_DIR/OpenCELST.app/Contents/MacOS/OpenCELST"
           LIPO_OUT=$(lipo -info "$MOUNTED_BIN")
           echo "$LIPO_OUT"
           echo "$LIPO_OUT" | grep -q "x86_64"
           echo "$LIPO_OUT" | grep -q "arm64"
           echo "OK: Verified universal binary (x86_64 + arm64)"
 
-          ENT_OUT=$(codesign -d --entitlements - --xml "$MNT/OpenCELST.app" 2>/dev/null || true)
+          ENT_OUT=$(codesign -d --entitlements - --xml "$UPGRADE_DIR/OpenCELST.app" 2>/dev/null || true)
           echo "=== Entitlements ==="
           echo "$ENT_OUT"
           echo "$ENT_OUT" | grep -q "com.apple.security.network.client"
           echo "$ENT_OUT" | grep -q "com.apple.security.device.audio-input"
           echo "$ENT_OUT" | grep -q "com.apple.security.files.user-selected.read-only"
           echo "OK: Verified macOS entitlements"
+
+          grep -q '"preserve-me"' "$UPGRADE_DIR/container/prefs.json"
+          echo "OK: macOS sentinel container data intact after overwrite"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-macOS-DMG
@@ -691,7 +864,7 @@ jobs:
 
   publish-release:
     name: 7. Publish Native Release
-    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-apple]
+    needs: [lint-and-test, build-android-apk, build-windows-exe, build-linux-appimage, build-apple]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -731,9 +904,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
         run: |
           TITLE="OpenCELST v0.0.1 全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
-          NOTES="由 Flutter 编译生成的全平台原生客户端：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+          NOTES="由 Flutter 编译生成的全平台原生客户端（Build #${BUILD_NUMBER}，显示版本保持 0.0.1，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+          NOTES="${NOTES}"$'\n\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"
           if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
             gh release upload latest dist/out/* --clobber --repo "$REPO"
             gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES"

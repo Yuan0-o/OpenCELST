@@ -263,6 +263,26 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app;", ptxt)
             self.assertIn("IPHONEOS_DEPLOYMENT_TARGET = 13.0;", ptxt)
 
+    def test_configure_linux_application_id_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-linux-cfg-") as td:
+            root = Path(td)
+            # Missing linux/ is a safe no-op
+            mod._configure_linux(root, "cv.opencelst.app")
+
+            cmake = root / "linux" / "CMakeLists.txt"
+            cmake.parent.mkdir(parents=True)
+            cmake.write_text(
+                'cmake_minimum_required(VERSION 3.13)\n'
+                'set(BINARY_NAME "opencelst")\n'
+                'set(APPLICATION_ID "cv.opencelst.opencelst")\n',
+                encoding="utf-8",
+            )
+            mod._configure_linux(root, "cv.opencelst.app")
+            first = cmake.read_text(encoding="utf-8")
+            self.assertIn('set(APPLICATION_ID "cv.opencelst.app")', first)
+            mod._configure_linux(root, "cv.opencelst.app")
+            self.assertEqual(cmake.read_text(encoding="utf-8"), first)
+
     def test_apply_macos_brand_icons_and_verify(self) -> None:
         logo_path = REPO_ROOT / "assets" / "brand" / "logo.png"
         self.assertTrue(logo_path.exists(), f"Missing canonical logo: {logo_path}")

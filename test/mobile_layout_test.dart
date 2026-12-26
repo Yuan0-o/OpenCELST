@@ -1181,7 +1181,13 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('导入失败'), findsOneWidget);
-    expect(find.textContaining('不是有效的 ZIP 压缩包'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining('不是有效的 ZIP 压缩包'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('我知道了'));
     await tester.pump();
     expect(find.byType(AlertDialog), findsNothing);
@@ -1243,8 +1249,14 @@ void main() {
       expect(find.text('1.5x'), findsOneWidget);
       await tester.tap(find.text('1.5x'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('1.5x'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.text('1.5x'),
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     }
   });

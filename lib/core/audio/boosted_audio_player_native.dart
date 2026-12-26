@@ -44,7 +44,7 @@ Future<void> configureGlobalAudioContext() async {
 /// Native audio player wrapper with global speakerphone routing, 2.0x WAV boost,
 /// and cached remote URL segment playback (for real exam Part B / Part C M4A files).
 class BoostedAudioPlayer {
-  final AudioPlayer _player = AudioPlayer();
+  AudioPlayer? _player;
   final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
   StreamSubscription<void>? _nativeCompleteSub;
   final Map<String, Future<File?>> _inFlightDownloads = {};
@@ -56,8 +56,14 @@ class BoostedAudioPlayer {
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
 
-  BoostedAudioPlayer() {
-    _nativeCompleteSub = _player.onPlayerComplete.listen((_) {
+  BoostedAudioPlayer();
+
+  AudioPlayer _ensurePlayer() {
+    final existing = _player;
+    if (existing != null) return existing;
+    final p = AudioPlayer();
+    _player = p;
+    _nativeCompleteSub = p.onPlayerComplete.listen((_) {
       _segmentTimer?.cancel();
       _segmentTimer = null;
       _segmentRemainingMs = null;
@@ -66,6 +72,7 @@ class BoostedAudioPlayer {
         _completeCtrl.add(null);
       }
     });
+    return p;
   }
 
   Stream<void> get onPlayerComplete => _completeCtrl.stream;
@@ -79,7 +86,10 @@ class BoostedAudioPlayer {
       if (gen != _playGen || _isPaused) return;
       _segmentRemainingMs = null;
       _segmentStartAt = null;
-      _player.stop();
+      final p = _player;
+      if (p != null) {
+        unawaited(p.stop().timeout(const Duration(milliseconds: 200)).catchError((_) {}));
+      }
       if (!_completeCtrl.isClosed) {
         _completeCtrl.add(null);
       }
@@ -97,8 +107,12 @@ class BoostedAudioPlayer {
 
   Future<void> setVolume(double v) async {
     _volume = v.clamp(0.0, 1.0);
+    final player = _player;
+    if (player == null) return;
     try {
-      await _player.setVolume(perceptualPlaybackGain(_volume));
+      await player
+          .setVolume(perceptualPlaybackGain(_volume))
+          .timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 
@@ -109,9 +123,14 @@ class BoostedAudioPlayer {
       _snapshotSegmentRemaining();
     }
     _playbackRate = clamped;
-    try {
-      await _player.setPlaybackRate(_playbackRate);
-    } catch (_) {}
+    final player = _player;
+    if (player != null) {
+      try {
+        await player
+            .setPlaybackRate(_playbackRate)
+            .timeout(const Duration(milliseconds: 200));
+      } catch (_) {}
+    }
     if (_segmentRemainingMs != null && !_isPaused) {
       _scheduleSegmentTimer(_playGen, _segmentRemainingMs!);
     }
@@ -125,18 +144,25 @@ class BoostedAudioPlayer {
       _segmentTimer?.cancel();
       _segmentTimer = null;
     }
+    final player = _player;
+    if (player == null) return;
     try {
-      await _player.pause();
+      await player.pause().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 
   Future<void> resume() async {
     if (!_isPaused) return;
     _isPaused = false;
-    try {
-      await _player.setPlaybackRate(_playbackRate);
-      await _player.resume();
-    } catch (_) {}
+    final player = _player;
+    if (player != null) {
+      try {
+        await player
+            .setPlaybackRate(_playbackRate)
+            .timeout(const Duration(milliseconds: 200));
+        await player.resume().timeout(const Duration(milliseconds: 200));
+      } catch (_) {}
+    }
     if (_segmentRemainingMs != null && _segmentRemainingMs! > 0) {
       _scheduleSegmentTimer(_playGen, _segmentRemainingMs!);
     }
@@ -205,23 +231,36 @@ class BoostedAudioPlayer {
     final file = await _ensureCachedFile(urls);
     if (gen != _playGen) return null;
 
-    await _player.setVolume(perceptualPlaybackGain(_volume));
-    if (file != null) {
-      await _player.play(DeviceFileSource(file.path));
-    } else {
-      final firstUrl = urls.map((e) => e.trim()).firstWhere((e) => e.isNotEmpty, orElse: () => '');
-      if (firstUrl.isEmpty) return null;
-      await _player.play(UrlSource(firstUrl));
+    final player = _ensurePlayer();
+    try {
+      await player
+          .setVolume(perceptualPlaybackGain(_volume))
+          .timeout(const Duration(milliseconds: 200));
+    } catch (_) {}
+    try {
+      if (file != null) {
+        await player.play(DeviceFileSource(file.path));
+      } else {
+        final firstUrl = urls.map((e) => e.trim()).firstWhere((e) => e.isNotEmpty, orElse: () => '');
+        if (firstUrl.isEmpty) return null;
+        await player.play(UrlSource(firstUrl));
+      }
+    } catch (_) {
+      return null;
     }
 
     if (gen != _playGen) return null;
     _isPaused = false;
     try {
-      await _player.setPlaybackRate(_playbackRate);
+      await player
+          .setPlaybackRate(_playbackRate)
+          .timeout(const Duration(milliseconds: 200));
     } catch (_) {}
     if (safeStart > 0) {
       try {
-        await _player.seek(Duration(milliseconds: (safeStart * 1000).round()));
+        await player
+            .seek(Duration(milliseconds: (safeStart * 1000).round()))
+            .timeout(const Duration(milliseconds: 200));
       } catch (_) {}
     }
 
@@ -230,7 +269,11 @@ class BoostedAudioPlayer {
       _scheduleSegmentTimer(gen, dur.inMilliseconds);
       return dur;
     }
-    return await _player.getDuration();
+    try {
+      return await player.getDuration().timeout(const Duration(milliseconds: 200));
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
@@ -246,15 +289,38 @@ class BoostedAudioPlayer {
       }
     }
     _isPaused = false;
-    await _player.setVolume(perceptualPlaybackGain(_volume));
-    await _player.play(BytesSource(playData, mimeType: mimeType));
+    final player = _ensurePlayer();
     try {
-      await _player.setPlaybackRate(_playbackRate);
+      await player
+          .setVolume(perceptualPlaybackGain(_volume))
+          .timeout(const Duration(milliseconds: 200));
     } catch (_) {}
-    return await _player.getDuration();
+    try {
+      await player.play(BytesSource(playData, mimeType: mimeType));
+    } catch (_) {
+      return null;
+    }
+    try {
+      await player
+          .setPlaybackRate(_playbackRate)
+          .timeout(const Duration(milliseconds: 200));
+    } catch (_) {}
+    try {
+      return await player.getDuration().timeout(const Duration(milliseconds: 200));
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<Duration?> getDuration() => _player.getDuration();
+  Future<Duration?> getDuration() async {
+    final player = _player;
+    if (player == null) return null;
+    try {
+      return await player.getDuration().timeout(const Duration(milliseconds: 200));
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> stop() async {
     _playGen += 1;
@@ -263,17 +329,23 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    final player = _player;
+    if (player == null) return;
     try {
-      await _player.stop();
+      await player.stop().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 
   Future<void> dispose() async {
     await stop();
     await _nativeCompleteSub?.cancel();
+    _nativeCompleteSub = null;
     await _completeCtrl.close();
+    final player = _player;
+    _player = null;
+    if (player == null) return;
     try {
-      await _player.dispose();
+      await player.dispose().timeout(const Duration(milliseconds: 200));
     } catch (_) {}
   }
 }

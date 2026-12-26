@@ -2,6 +2,7 @@
 """Unit tests for tools/build_linux_appimage.py."""
 from __future__ import annotations
 
+import json
 import os
 import stat
 import sys
@@ -59,6 +60,7 @@ class TestBuildLinuxAppImage(unittest.TestCase):
                 "--app-id", "cv.opencelst.app",
                 "--app-name", "OpenCELST",
                 "--version", "0.1.0",
+                "--build-number", "72",
                 "--skip-pack",
             ])
             self.assertEqual(rc, 0)
@@ -92,6 +94,8 @@ class TestBuildLinuxAppImage(unittest.TestCase):
                 self.assertIn("Exec=opencelst", txt)
                 self.assertIn("Icon=cv.opencelst.app", txt)
                 self.assertIn("StartupWMClass=opencelst", txt)
+                self.assertIn("X-AppImage-Version=0.1.0", txt)
+                self.assertIn("X-OpenCELST-VersionCode=72", txt)
 
             # Icon & .DirIcon checks
             icon = appdir / "cv.opencelst.app.png"
@@ -109,8 +113,16 @@ class TestBuildLinuxAppImage(unittest.TestCase):
             release = parsed.find("./releases/release")
             self.assertIsNotNone(release)
             self.assertEqual(release.attrib.get("version"), "0.1.0")
+            vc_el = parsed.find("./custom/value[@key='opencelst::versionCode']")
+            self.assertIsNotNone(vc_el)
+            self.assertEqual(vc_el.text, "72")
 
-            # Verify auto-detection from pubspec.yaml (strips '+build')
+            meta_path = appdir / "usr" / "share" / "opencelst" / "build-meta.json"
+            self.assertTrue(meta_path.is_file())
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            self.assertEqual(meta, {"app_id": "cv.opencelst.app", "version": "0.1.0", "version_code": 72})
+
+            # Verify auto-detection from pubspec.yaml (strips '+build' for version, reads '+build' for version_code)
             (root / "pubspec.yaml").write_text("name: opencelst\nversion: 0.0.1+1\n", encoding="utf-8")
             rc2 = builder.main([
                 "--root", str(root),
@@ -125,11 +137,18 @@ class TestBuildLinuxAppImage(unittest.TestCase):
             release2 = parsed2.find("./releases/release")
             self.assertIsNotNone(release2)
             self.assertEqual(release2.attrib.get("version"), "0.0.1")
+            vc_el2 = parsed2.find("./custom/value[@key='opencelst::versionCode']")
+            self.assertIsNotNone(vc_el2)
+            self.assertEqual(vc_el2.text, "1")
+            meta2 = json.loads(meta_path.read_text(encoding="utf-8"))
+            self.assertEqual(meta2, {"app_id": "cv.opencelst.app", "version": "0.0.1", "version_code": 1})
 
             # Fallback when pubspec.yaml is missing
             (root / "pubspec.yaml").unlink()
             self.assertEqual(builder._detect_version(root, None), "0.0.1")
             self.assertEqual(builder._detect_version(root, " 1.2.3 "), "1.2.3")
+            self.assertEqual(builder._detect_build_number(root, None), 1)
+            self.assertEqual(builder._detect_build_number(root, 42), 42)
 
 
 if __name__ == "__main__":
