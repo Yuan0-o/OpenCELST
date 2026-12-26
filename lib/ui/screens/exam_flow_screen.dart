@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -190,25 +189,6 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _stage == _Stage.bAskRecord ||
       _stage == _Stage.bAnsRecord ||
       _stage == _Stage.cRecord;
-
-  bool get _isGapStage =>
-      _stage == _Stage.examIntroGap ||
-      _stage == _Stage.aIntroGap ||
-      _stage == _Stage.aListenGap ||
-      _stage == _Stage.aPrepGap ||
-      _stage == _Stage.aListenAgainGap ||
-      _stage == _Stage.aEndGap ||
-      _stage == _Stage.bIntroGap ||
-      _stage == _Stage.bDialogueGap ||
-      _stage == _Stage.bAskPromptGap ||
-      _stage == _Stage.bAskPrepGap ||
-      _stage == _Stage.bAskNextGap ||
-      _stage == _Stage.bAnsPromptGap ||
-      _stage == _Stage.bAnsListenGap ||
-      _stage == _Stage.bAnsNextGap ||
-      _stage == _Stage.cIntroGap ||
-      _stage == _Stage.cListenGap ||
-      _stage == _Stage.cPrepGap;
 
   bool get _isAudioDrivenStage =>
       _stage == _Stage.examIntro ||

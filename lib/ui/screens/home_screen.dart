@@ -94,7 +94,7 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   HomeTab _activeTab = HomeTab.home;
-  double _volume = 1.0;
+  final double _volume = 1.0;
   bool _loadingPaper = false;
   bool _generatingPaper = false;
   String? _statusMessage;
