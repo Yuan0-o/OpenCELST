@@ -164,7 +164,7 @@ class AzureTtsClient {
 
     await addSingle(
       'audio/partC_story.mp3',
-      paper.partC.storyTranscript ?? '',
+      paper.partC.storyTranscript,
       voice: voiceFemale,
       label: '正在合成 Part C 故事配音...',
     );
