@@ -8,78 +8,45 @@ abstract class WebBackGuardHandle {
   void dispose();
 }
 
-const String _kGuardStateMarker = 'opencelst_back_guard';
+/// Manages browser `beforeunload` tab-close protection on Web.
+///
+/// Browser Back buttons and mobile-browser swipe-back gestures are intentionally
+/// NOT intercepted via custom `window.history.pushState` / `popstate` listeners:
+/// `MaterialApp` enables Flutter Web's `SingleEntryBrowserHistory`, which keeps
+/// `[origin, flutter]` history entries and dispatches `popRoute` -> `PopScope`
+/// natively. Pushing a custom entry on top of `{flutter: true}` causes a Back
+/// press to land on `{flutter: true}` and trigger `pushRoute("/")` instead of
+/// `popRoute`, which covers the active exam screen and suppresses the dialog.
+class _NoopWebBackGuardHandle implements WebBackGuardHandle {
+  const _NoopWebBackGuardHandle();
 
-bool _isGuardState() {
-  final state = web.window.history.state;
-  return state != null &&
-      state.isA<JSString>() &&
-      (state as JSString).toDart == _kGuardStateMarker;
-}
-
-void _pushGuardState() {
-  web.window.history.pushState(
-    _kGuardStateMarker.toJS,
-    '',
-    web.window.location.href,
-  );
+  @override
+  void dispose() {}
 }
 
 class _BrowserWebBackGuardHandle implements WebBackGuardHandle {
-  final BackRequestedCallback _onBackRequested;
-  final bool _confirmBeforeUnload;
   bool _disposed = false;
-  JSFunction? _popStateListener;
   JSFunction? _beforeUnloadListener;
 
-  _BrowserWebBackGuardHandle({
-    required BackRequestedCallback onBackRequested,
-    required bool confirmBeforeUnload,
-  })  : _onBackRequested = onBackRequested,
-        _confirmBeforeUnload = confirmBeforeUnload {
+  _BrowserWebBackGuardHandle() {
     try {
-      if (!_isGuardState()) {
-        _pushGuardState();
-      }
-      _popStateListener = ((web.Event _) {
+      _beforeUnloadListener = ((web.Event event) {
         if (_disposed) return;
+        event.preventDefault();
         try {
-          if (!_isGuardState()) {
-            _pushGuardState();
+          if (event.isA<web.BeforeUnloadEvent>()) {
+            (event as web.BeforeUnloadEvent).returnValue = '';
           }
         } catch (_) {}
-        _onBackRequested();
       }).toJS;
-      web.window.addEventListener('popstate', _popStateListener);
+      web.window.addEventListener('beforeunload', _beforeUnloadListener);
     } catch (_) {}
-
-    if (_confirmBeforeUnload) {
-      try {
-        _beforeUnloadListener = ((web.Event event) {
-          if (_disposed) return;
-          event.preventDefault();
-          try {
-            if (event.isA<web.BeforeUnloadEvent>()) {
-              (event as web.BeforeUnloadEvent).returnValue = '';
-            }
-          } catch (_) {}
-        }).toJS;
-        web.window.addEventListener('beforeunload', _beforeUnloadListener);
-      } catch (_) {}
-    }
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    final popListener = _popStateListener;
-    _popStateListener = null;
-    if (popListener != null) {
-      try {
-        web.window.removeEventListener('popstate', popListener);
-      } catch (_) {}
-    }
     final unloadListener = _beforeUnloadListener;
     _beforeUnloadListener = null;
     if (unloadListener != null) {
@@ -94,8 +61,8 @@ WebBackGuardHandle installWebBackGuard({
   required BackRequestedCallback onBackRequested,
   bool confirmBeforeUnload = false,
 }) {
-  return _BrowserWebBackGuardHandle(
-    onBackRequested: onBackRequested,
-    confirmBeforeUnload: confirmBeforeUnload,
-  );
+  if (!confirmBeforeUnload) {
+    return const _NoopWebBackGuardHandle();
+  }
+  return _BrowserWebBackGuardHandle();
 }

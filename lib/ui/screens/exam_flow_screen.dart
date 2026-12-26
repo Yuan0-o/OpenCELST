@@ -278,10 +278,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     super.dispose();
   }
 
-  void _togglePause() {
-    unlockAudioOnUserGesture();
-    if (_stage == _Stage.grading) return;
-    final nextPaused = !_isPaused;
+  void _setPaused(bool nextPaused) {
+    if (_stage == _Stage.grading || _isPaused == nextPaused) return;
     setState(() {
       _isPaused = nextPaused;
       if (!nextPaused) {
@@ -300,6 +298,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         unawaited(_recorder.resume());
       }
     }
+  }
+
+  void _togglePause() {
+    unlockAudioOnUserGesture();
+    if (_stage == _Stage.grading) return;
+    _setPaused(!_isPaused);
   }
 
   void _setPlaybackSpeed(double speed) {
@@ -1092,15 +1096,29 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   Future<bool> _confirmExitExam() async {
     if (!mounted || _exiting || _exitDialogOpen) return false;
     _exitDialogOpen = true;
+    final autoPaused = _stage != _Stage.grading && !_isPaused;
+    if (autoPaused) {
+      _setPaused(true);
+    }
+    var confirmed = false;
     try {
-      return await showExamExitConfirmDialog(
+      confirmed = await showExamExitConfirmDialog(
         context,
         isGrading: _stage == _Stage.grading,
         onDialogContextChanged: (ctx) => _exitDialogContext = ctx,
       );
+      return confirmed;
     } finally {
       _exitDialogOpen = false;
       _exitDialogContext = null;
+      if (!confirmed &&
+          autoPaused &&
+          mounted &&
+          !_exiting &&
+          _isPaused &&
+          _stage != _Stage.grading) {
+        _setPaused(false);
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -94,10 +95,12 @@ Future<bool> showExamExitConfirmDialog(
 ///
 /// Intercepts:
 /// - Android system back button & predictive back gesture (`PopScope`)
+/// - Web browser back button & mobile browser swipe-back (`PopScope` via
+///   Flutter Web's `SingleEntryBrowserHistory`) + optional `beforeunload`
+///   tab-close prompt
 /// - iOS / touch left-edge swipe-back gesture (`GestureDetector`)
 /// - Desktop / Web keyboard back shortcuts (`Esc`, `GoBack`, `BrowserBack`,
-///   `Alt+Left`, `Cmd+Left`, `Cmd+[`)
-/// - Web browser back button & optional `beforeunload` tab-close prompt
+///   `Alt+Left`, `Cmd+Left`, `Cmd+[`) and mouse back button (`kBackMouseButton`)
 /// - Desktop window close request (`AppLifecycleListener.onExitRequested`)
 class BackNavigationGuard extends StatefulWidget {
   final Widget child;
@@ -176,11 +179,14 @@ class _BackNavigationGuardState extends State<BackNavigationGuard> {
       _keyboardRegistered = false;
     }
 
-    final wantWeb = widget.enabled && widget.enableWebHistoryGuard;
+    final wantWeb =
+        widget.enabled &&
+        widget.enableWebHistoryGuard &&
+        widget.enableWebBeforeUnload;
     if (wantWeb && _webGuard == null) {
       _webGuard = installWebBackGuard(
         onBackRequested: _triggerBackIfCurrent,
-        confirmBeforeUnload: widget.enableWebBeforeUnload,
+        confirmBeforeUnload: true,
       );
     } else if (!wantWeb && _webGuard != null) {
       _webGuard?.dispose();
@@ -235,6 +241,15 @@ class _BackNavigationGuardState extends State<BackNavigationGuard> {
     }
     final allow = await cb();
     return allow ? AppExitResponse.exit : AppExitResponse.cancel;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (!widget.enabled) return;
+    if (event.kind == PointerDeviceKind.mouse &&
+        (event.buttons & kBackMouseButton) != 0 &&
+        _isCurrentRoute()) {
+      widget.onBackRequested();
+    }
   }
 
   void _onEdgeDragStart(DragStartDetails _) {
@@ -301,7 +316,11 @@ class _BackNavigationGuardState extends State<BackNavigationGuard> {
         if (didPop || !widget.enabled) return;
         widget.onBackRequested();
       },
-      child: guardedChild,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _handlePointerDown,
+        child: guardedChild,
+      ),
     );
   }
 }

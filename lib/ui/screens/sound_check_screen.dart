@@ -64,6 +64,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   Uint8List? _recordedWav;
   int _recordedDurationMs = 0;
   String? _errorMsg;
+  bool _exitDialogOpen = false;
   bool _exiting = false;
 
   @override
@@ -243,9 +244,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     widget.onConfirmed(_volume, _recordVolume);
   }
 
-  Future<void> _exitToHome() async {
-    if (!mounted || _exiting) return;
-    _exiting = true;
+  Future<void> _stopAllSoundCheckMedia() async {
     _audioOpGen += 1;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
@@ -258,8 +257,33 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     try {
       await _player.stop();
     } catch (_) {}
+  }
+
+  Future<bool> _confirmExitExam() async {
+    if (!mounted || _exiting || _exitDialogOpen) return false;
+    _exitDialogOpen = true;
+    try {
+      return await showExamExitConfirmDialog(context);
+    } finally {
+      _exitDialogOpen = false;
+    }
+  }
+
+  Future<void> _exitToHome() async {
+    final confirmed = await _confirmExitExam();
+    if (!confirmed || !mounted || _exiting) return;
+    _exiting = true;
+    await _stopAllSoundCheckMedia();
     if (!mounted) return;
     widget.onBack();
+  }
+
+  Future<bool> _confirmWindowExit() async {
+    final confirmed = await _confirmExitExam();
+    if (!confirmed || !mounted) return false;
+    _exiting = true;
+    await _stopAllSoundCheckMedia();
+    return true;
   }
 
   @override
@@ -268,6 +292,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
     return BackNavigationGuard(
       onBackRequested: _exitToHome,
+      enableWebBeforeUnload: true,
+      onConfirmAppExit: _confirmWindowExit,
       child: Scaffold(
         body: Column(
           children: [

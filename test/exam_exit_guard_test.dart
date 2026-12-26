@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -289,7 +290,7 @@ void main() {
     expect(systemPopCount, 0);
   });
 
-  testWidgets('SoundCheckScreen intercepts Android system back without exiting app',
+  testWidgets('SoundCheckScreen intercepts Android system back with confirmation dialog',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     var backCalls = 0;
@@ -305,7 +306,89 @@ void main() {
     await tester.pump();
 
     await _sendSystemBack(tester);
+    expect(find.text('退出考试？'), findsOneWidget);
+    expect(backCalls, 0);
+    expect(systemPopCount, 0);
+
+    await tester.tap(find.text('继续考试'));
+    await _pumpFrames(tester);
+    expect(find.text('退出考试？'), findsNothing);
+    expect(backCalls, 0);
+    expect(systemPopCount, 0);
+
+    await _sendSystemBack(tester);
+    expect(find.text('退出考试？'), findsOneWidget);
+    await tester.tap(find.text('退出考试'));
+    await _pumpFrames(tester);
     expect(backCalls, 1);
+    expect(systemPopCount, 0);
+  });
+
+  testWidgets('ExamFlowScreen auto-pauses while exit dialog is open and resumes on cancel',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    var exitCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: _buildConfig(),
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () => exitCalls += 1,
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+    await _sendSystemBack(tester);
+    expect(find.text('退出考试？'), findsOneWidget);
+    expect(find.text('已暂停'), findsWidgets);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+    expect(exitCalls, 0);
+
+    await tester.tap(find.text('继续考试'));
+    await _pumpFrames(tester);
+    expect(find.text('退出考试？'), findsNothing);
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    expect(exitCalls, 0);
+    expect(systemPopCount, 0);
+  });
+
+  testWidgets('Mouse back button opens exit confirmation dialog on ExamFlowScreen',
+      (tester) async {
+    await setViewport(tester, const Size(1280, 720));
+    var exitCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: _buildConfig(),
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () => exitCalls += 1,
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(
+      pointer.down(const Offset(400, 300), buttons: kBackMouseButton),
+    );
+    await tester.sendEventToBinding(pointer.up());
+    await _pumpFrames(tester);
+
+    expect(find.text('退出考试？'), findsOneWidget);
+    expect(exitCalls, 0);
+
+    await tester.tap(find.text('退出考试'));
+    await _pumpFrames(tester);
+    expect(exitCalls, 1);
     expect(systemPopCount, 0);
   });
 
@@ -382,13 +465,26 @@ void main() {
     );
     await tester.pump();
 
-    // Home -> SoundCheck -> Back -> Home
+    // Home -> SoundCheck -> Back -> Cancel stays -> Back -> Confirm -> Home
     hostSetState(() => route = _HarnessRoute.soundCheck);
     await tester.pump();
     expect(find.text('试音'), findsOneWidget);
 
     await _sendSystemBack(tester);
+    expect(find.text('退出考试？'), findsOneWidget);
+    expect(route, _HarnessRoute.soundCheck);
+    await tester.tap(find.text('继续考试'));
+    await _pumpFrames(tester);
+    expect(route, _HarnessRoute.soundCheck);
+    expect(systemPopCount, 0);
+
+    await _sendSystemBack(tester);
+    expect(find.text('退出考试？'), findsOneWidget);
+    await tester.tap(find.text('退出考试'));
+    await _pumpFrames(tester);
     expect(route, _HarnessRoute.home);
+    expect(find.text('进入考试'), findsOneWidget);
+    expect(find.text('首页'), findsOneWidget);
     expect(systemPopCount, 0);
 
     // Home -> SoundCheck -> Exam
@@ -412,6 +508,8 @@ void main() {
     await tester.tap(find.text('退出考试'));
     await _pumpFrames(tester);
     expect(route, _HarnessRoute.home);
+    expect(find.text('进入考试'), findsOneWidget);
+    expect(find.text('首页'), findsOneWidget);
     expect(systemPopCount, 0);
 
     // From Home, Android back is allowed to exit the app
