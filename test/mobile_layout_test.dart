@@ -77,7 +77,8 @@ void main() {
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
-      expect(find.text('开始试音'), findsOneWidget);
+      expect(find.text('进入考试'), findsOneWidget);
+      expect(find.text('开始试音'), findsNothing);
       expect(find.text('AI 生成新卷'), findsOneWidget);
       expect(find.text('v0.0.1'), findsOneWidget);
 
@@ -600,7 +601,7 @@ void main() {
     expect(find.textContaining('内置示范'), findsNothing);
     expect(find.textContaining('celst-demo'), findsNothing);
 
-    await tester.tap(find.text('开始试音'));
+    await tester.tap(find.text('进入考试'));
     await tester.pump();
     expect(capturedConfig, isNotNull);
     expect(capturedConfig!.paper.id, '2025-A');
@@ -879,7 +880,7 @@ void main() {
           .top,
       greaterThanOrEqualTo(48),
     );
-    expect(tester.getRect(find.text('开始试音')).bottom, lessThanOrEqualTo(844 - 34));
+    expect(tester.getRect(find.text('进入考试')).bottom, lessThanOrEqualTo(844 - 34));
     final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
       find.descendant(
         of: find.byType(CelstTopBar),
@@ -1053,7 +1054,7 @@ void main() {
     );
     expect(homeTitleRect.top, greaterThanOrEqualTo(24));
     expect(homeTitleRect.left, greaterThanOrEqualTo(48));
-    final startBtnRect = tester.getRect(find.text('开始试音'));
+    final startBtnRect = tester.getRect(find.text('进入考试'));
     expect(startBtnRect.bottom, lessThanOrEqualTo(500 - 21));
     expect(startBtnRect.right, lessThanOrEqualTo(1024 - 48));
 
