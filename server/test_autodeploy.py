@@ -254,6 +254,8 @@ class AutoDeployTests(unittest.TestCase):
         self.assertIn("deploy_remote.sh", wf)
         self.assertIn("build/web/_headers", wf)
         self.assertIn("flutter_service_worker.js", wf)
+        self.assertIn("cf-cache-status", wf)
+        self.assertIn("_verify=", wf)
         # Ensure we didn't disturb the 7 flutter build commands invariant
         build_count = len(
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)

@@ -1216,7 +1216,7 @@ jobs:
           for attempt in $(seq 1 6); do
             echo "=== Live verification attempt ${attempt}/6 ==="
             if python3 - "$BUILD_NUMBER" <<'PY'
-          import json, sys, urllib.request
+          import json, sys, time, urllib.request
 
           expected = str(sys.argv[1])
 
@@ -1224,6 +1224,10 @@ jobs:
               req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
               with urllib.request.urlopen(req, timeout=10) as resp:
                   return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+
+          def has_nocache(hdr: dict[str, str]) -> bool:
+              cc = hdr.get("cache-control", "").lower()
+              return ("no-cache" in cc) or ("no-store" in cc)
 
           st, _hdr, body = fetch("https://api.opencelst.cv/health")
           assert st == 200, f"api health status={st}"
@@ -1234,18 +1238,46 @@ jobs:
           actual = str(json.loads(body).get("build_number", ""))
           assert actual == expected, f"app version.json build_number={actual}, expected={expected}"
 
-          for url in (
-              "https://app.opencelst.cv/index.html",
-              "https://app.opencelst.cv/flutter_service_worker.js",
-          ):
-              st, hdr, body = fetch(url)
-              assert st == 200, f"{url} status={st}"
-              cc = hdr.get("cache-control", "").lower()
-              assert ("no-cache" in cc) or ("no-store" in cc), f"{url} missing no-cache/no-store Cache-Control: {cc!r}"
-              if url.endswith("/index.html"):
-                  text = body.decode("utf-8", errors="replace")
-                  for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#0B111C"):
-                      assert marker in text, f"{url} missing marker: {marker}"
+          index_url = "https://app.opencelst.cv/index.html"
+          st, hdr, body = fetch(index_url)
+          assert st == 200, f"{index_url} status={st}"
+          cc = hdr.get("cache-control", "").lower()
+          assert has_nocache(hdr), f"{index_url} missing no-cache/no-store Cache-Control: {cc!r}"
+          text = body.decode("utf-8", errors="replace")
+          for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#0B111C"):
+              assert marker in text, f"{index_url} missing marker: {marker}"
+
+          sw_url = "https://app.opencelst.cv/flutter_service_worker.js"
+          st, hdr, _body = fetch(sw_url)
+          assert st == 200, f"{sw_url} status={st}"
+          if not has_nocache(hdr):
+              cf_status = hdr.get("cf-cache-status", "").upper()
+              if cf_status == "HIT":
+                  print(
+                      f"[warn] {sw_url} returned stale Cloudflare edge HIT "
+                      f"(cf-ray={hdr.get('cf-ray', '')}, age={hdr.get('age', '')}, "
+                      f"last-modified={hdr.get('last-modified', '')}, "
+                      f"cache-control={hdr.get('cache-control', '')!r}); "
+                      "verifying origin via cache-busted request"
+                  )
+                  probe_url = f"{sw_url}?_verify={expected}-{int(time.time())}"
+                  st2, hdr2, _body2 = fetch(probe_url)
+                  assert st2 == 200, f"{probe_url} status={st2}"
+                  cf_status2 = hdr2.get("cf-cache-status", "").upper()
+                  assert cf_status2 != "HIT", f"{probe_url} unexpectedly returned cf-cache-status=HIT"
+                  assert has_nocache(hdr2), (
+                      f"{probe_url} missing no-cache/no-store Cache-Control: "
+                      f"{hdr2.get('cache-control', '')!r} (cf-cache-status={cf_status2!r})"
+                  )
+                  print(
+                      f"[origin verify OK] {probe_url} cf-cache-status={cf_status2 or 'n/a'} "
+                      f"Cache-Control={hdr2.get('cache-control', '')!r}"
+                  )
+              else:
+                  raise AssertionError(
+                      f"{sw_url} missing no-cache/no-store Cache-Control: "
+                      f"{hdr.get('cache-control', '')!r} (cf-cache-status={cf_status!r})"
+                  )
 
           for url in (
               "https://opencelst.cv/",

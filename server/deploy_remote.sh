@@ -190,6 +190,27 @@ sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${CHANGELOG_ROOT:-}
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
 
+echo "=== [D] Verify local origin no-cache headers ==="
+for path in /index.html /flutter_service_worker.js; do
+  HDRS="$(curl -skS --max-time 5 --resolve app.opencelst.cv:443:127.0.0.1 -D - -o /dev/null "https://app.opencelst.cv${path}" 2>/dev/null || true)"
+  STATUS="$(printf '%s\n' "$HDRS" | awk 'toupper($1) ~ /^HTTP\// {code=$2} END {print code}')"
+  if [ "$STATUS" != "200" ]; then
+    HDRS="$(curl -sS --max-time 5 -H "Host: app.opencelst.cv" -D - -o /dev/null "http://127.0.0.1${path}" 2>/dev/null || true)"
+    STATUS="$(printf '%s\n' "$HDRS" | awk 'toupper($1) ~ /^HTTP\// {code=$2} END {print code}')"
+  fi
+  if [ "$STATUS" = "200" ]; then
+    CC_LINE="$(printf '%s\n' "$HDRS" | tr -d '\r' | grep -i '^cache-control:' | tail -n1 || true)"
+    if ! printf '%s\n' "$CC_LINE" | grep -iqE 'no-cache|no-store'; then
+      echo "ERROR: Local origin missing no-cache/no-store for ${path}" >&2
+      printf '%s\n' "$HDRS" >&2
+      exit 1
+    fi
+    echo "Origin no-cache OK: ${path} (${CC_LINE})"
+  else
+    echo "NOTICE: Local origin probe for ${path} did not return HTTP 200 (status='${STATUS:-none}'); skipping local header check."
+  fi
+done
+
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"
 echo "  build_number: ${BUILD_NUMBER}"
