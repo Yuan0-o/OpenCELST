@@ -234,6 +234,38 @@ class AutoDeployTests(unittest.TestCase):
         self.assertIn("no-cache", headers_text)
         self.assertIn("Cloudflare-CDN-Cache-Control: no-store", headers_text)
 
+    def test_no_legacy_celst_zip_extension_anywhere(self) -> None:
+        forbidden = ".celst" + ".zip"
+        landing_html = (ROOT_DIR / "landing" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<code>.zip</code>", landing_html)
+        self.assertNotIn(forbidden, landing_html.lower())
+
+        prune_dirs = {".git", "build", ".dart_tool", "__pycache__", ".venv", "node_modules"}
+        binary_exts = {
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns",
+            ".mp3", ".mp4", ".wav", ".otf", ".ttf", ".woff", ".woff2",
+            ".zip", ".gz", ".tar", ".pdf", ".apk", ".ipa", ".exe",
+            ".dmg", ".appimage", ".so", ".dylib", ".dll", ".a", ".o",
+        }
+        hits: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
+            dirnames[:] = [d for d in dirnames if d not in prune_dirs]
+            for name in filenames:
+                path = Path(dirpath) / name
+                rel = path.relative_to(ROOT_DIR).as_posix()
+                if forbidden in rel.lower():
+                    hits.append(rel)
+                    continue
+                if path.suffix.lower() in binary_exts:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if forbidden in text.lower():
+                    hits.append(rel)
+        self.assertEqual(hits, [], f"Legacy {forbidden} extension found in: {hits}")
+
     def test_workflow_deploy_vps_contract(self) -> None:
         wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
         self.assertIn("deploy-vps:", wf)
