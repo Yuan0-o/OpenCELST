@@ -86,6 +86,25 @@ void main() {
       expect(peak, greaterThan(28000)); // ~0.85+ full scale
     });
 
+    test('applyPcmGain scales samples accurately, mutes at 0, and clamps at 2.0', () {
+      final pcm = Uint8List(8);
+      final bd = ByteData.sublistView(pcm);
+      bd.setInt16(0, 1000, Endian.little);
+      bd.setInt16(2, -1000, Endian.little);
+      bd.setInt16(4, 25000, Endian.little);
+      bd.setInt16(6, -25000, Endian.little);
+
+      final muted = ByteData.sublistView(applyPcmGain(pcm, 0.0));
+      expect(muted.getInt16(0, Endian.little), 0);
+      expect(muted.getInt16(4, Endian.little), 0);
+
+      final boosted = ByteData.sublistView(applyPcmGain(pcm, 2.0));
+      expect(boosted.getInt16(0, Endian.little), 2000);
+      expect(boosted.getInt16(2, Endian.little), -2000);
+      expect(boosted.getInt16(4, Endian.little), 32767);
+      expect(boosted.getInt16(6, Endian.little), -32768);
+    });
+
     test('applyPcmGain scales, mutes, and clamps int16 PCM samples', () {
       final pcm = Uint8List(4);
       final bd = ByteData.sublistView(pcm);

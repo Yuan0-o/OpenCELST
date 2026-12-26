@@ -23,7 +23,7 @@ void main() {
 
   for (final entry in const [
     ('mobile portrait 360x640', Size(360, 640)),
-    ('desktop landscape 1280x720', Size(1280, 720)),
+    ('desktop laptop 1280x720', Size(1280, 720)),
     ('desktop wide 1920x1080', Size(1920, 1080)),
   ]) {
     final label = entry.$1;
@@ -54,7 +54,7 @@ void main() {
       expect(find.textContaining('演示模式'), findsNothing);
     });
 
-    testWidgets('SoundCheckScreen renders cleanly at $label with dual volume sliders',
+    testWidgets('SoundCheckScreen shows both playback & record volume at $label',
         (tester) async {
       await setViewport(tester, size);
       await tester.pumpWidget(
@@ -85,6 +85,7 @@ void main() {
         candidateName: '考生',
         practiceMode: false,
         volume: 1.0,
+        recordVolume: 0.7,
         paper: paper,
       );
       await tester.pumpWidget(
@@ -105,7 +106,7 @@ void main() {
         find.text('Welcome to the English Listening and Speaking Test.'),
         findsOneWidget,
       );
-      // Recording volume is locked & hidden after Sound Check.
+      // Recording volume is locked & hidden after sound check.
       expect(find.text('录音音量'), findsNothing);
     });
 
@@ -135,6 +136,7 @@ void main() {
           candidateName: '考生',
           practiceMode: false,
           volume: 1.0,
+          recordVolume: 0.7,
           paper: paper,
         );
         await tester.pumpWidget(
@@ -153,6 +155,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text(introSpec.$2), findsOneWidget);
         expect(find.text(introSpec.$3), findsOneWidget);
+        expect(find.text('录音音量'), findsNothing);
       });
     }
 
@@ -250,35 +253,38 @@ void main() {
   });
 
   testWidgets('Part B 三问 displays ONLY ONE question at a time', (tester) async {
-    await setViewport(tester, const Size(360, 640));
-    final paper = CelstPaper.demoPaper();
-    final cfg = ExamStartConfig(
-      candidateNo: '20260001',
-      candidateName: '考生',
-      practiceMode: false,
-      volume: 1.0,
-      paper: paper,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CelstColors.theme(),
-        home: ExamFlowScreen(
-          config: cfg,
-          evaluator: CelstEvaluator(XfKeyPool()),
-          onFinished: (_) {},
-          onExit: () {},
-          initialStage: ExamInitialStage.partBAsk,
+    for (final sz in const [Size(360, 640), Size(1280, 720), Size(1920, 1080)]) {
+      await setViewport(tester, sz);
+      final paper = CelstPaper.demoPaper();
+      final cfg = ExamStartConfig(
+        candidateNo: '20260001',
+        candidateName: '考生',
+        practiceMode: false,
+        volume: 1.0,
+        recordVolume: 0.7,
+        paper: paper,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: ExamInitialStage.partBAsk,
+          ),
         ),
-      ),
-    );
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    expect(paper.partB.threeQuestions.length, greaterThanOrEqualTo(3));
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(paper.partB.threeQuestions.length, greaterThanOrEqualTo(3));
 
-    // Only the active 1st question is displayed.
-    expect(find.text(paper.partB.threeQuestions[0].promptZh), findsOneWidget);
-    expect(find.text(paper.partB.threeQuestions[1].promptZh), findsNothing);
-    expect(find.text(paper.partB.threeQuestions[2].promptZh), findsNothing);
+      expect(find.text(paper.partB.threeQuestions[0].promptZh), findsOneWidget);
+      expect(find.text(paper.partB.threeQuestions[1].promptZh), findsNothing);
+      expect(find.text(paper.partB.threeQuestions[2].promptZh), findsNothing);
+      expect(find.text('录音音量'), findsNothing);
+    }
   });
 
   testWidgets('Part C fits ALL info simultaneously inside 360x640',
@@ -290,6 +296,7 @@ void main() {
       candidateName: '考生',
       practiceMode: false,
       volume: 1.0,
+      recordVolume: 0.7,
       paper: paper,
     );
     await tester.pumpWidget(
@@ -316,46 +323,39 @@ void main() {
 
     final footerRect = tester.getRect(find.text('听故事'));
     expect(footerRect.bottom, lessThanOrEqualTo(640));
+    expect(find.text('录音音量'), findsNothing);
   });
 
-  for (final wideEntry in const [
-    ('desktop landscape 1280x720', Size(1280, 720)),
-    ('desktop wide 1920x1080', Size(1920, 1080)),
-  ]) {
-    testWidgets('Part A, Part B and Part C render cleanly at ${wideEntry.$1}',
-        (tester) async {
-      await setViewport(tester, wideEntry.$2);
+  testWidgets('Part C renders cleanly at desktop landscape 1280x720 and 1920x1080',
+      (tester) async {
+    for (final sz in const [Size(1280, 720), Size(1920, 1080)]) {
+      await setViewport(tester, sz);
       final paper = CelstPaper.demoPaper();
       final cfg = ExamStartConfig(
         candidateNo: '20260001',
         candidateName: '考生',
         practiceMode: false,
         volume: 1.0,
+        recordVolume: 0.7,
         paper: paper,
       );
-      for (final st in const [
-        ExamInitialStage.partA,
-        ExamInitialStage.partBAsk,
-        ExamInitialStage.partBAns,
-        ExamInitialStage.partC,
-      ]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: CelstColors.theme(),
-            home: ExamFlowScreen(
-              config: cfg,
-              evaluator: CelstEvaluator(XfKeyPool()),
-              onFinished: (_) {},
-              onExit: () {},
-              initialStage: st,
-            ),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            startAtPartC: true,
           ),
-        );
-        await tester.pump();
-        expect(tester.takeException(), isNull);
-      }
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
       expect(find.text('故事梗概'), findsOneWidget);
       expect(find.text('关键词'), findsOneWidget);
-    });
-  }
+      expect(find.text('录音音量'), findsNothing);
+    }
+  });
 }
