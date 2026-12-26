@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/celst_theme.dart';
+import '../theme/theme_controller.dart';
 import 'live_waveform.dart';
 
 /// Clean, minimalist single top bar adapting to desktop landscape vs mobile portrait.
@@ -42,10 +43,11 @@ class CelstTopBar extends StatelessWidget {
   void _openMobileVolumeSheet(BuildContext context) {
     final cb = onVolumeChanged;
     if (cb == null) return;
+    final p = CelstColors.of(context);
     var current = volume;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: p.dialogBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
       ),
@@ -59,24 +61,24 @@ class CelstTopBar extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.volume_up_rounded, size: 20, color: CelstColors.blueDark),
+                    Icon(Icons.volume_up_rounded, size: 20, color: p.accentDark),
                     const SizedBox(width: 8),
-                    const Text(
+                    Text(
                       '放音音量',
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w700,
-                        color: CelstColors.textPrimary,
+                        color: p.textPrimary,
                       ),
                     ),
                     const Spacer(),
                     Text(
                       '${(current * 100).round()}%',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: CelstColors.blueDark,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        color: p.accentDark,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -84,7 +86,7 @@ class CelstTopBar extends StatelessWidget {
                 const SizedBox(height: 8),
                 Slider(
                   value: current,
-                  activeColor: CelstColors.bluePrimary,
+                  activeColor: p.accent,
                   onChanged: (v) {
                     setSheet(() => current = v);
                     cb(v);
@@ -98,9 +100,21 @@ class CelstTopBar extends StatelessWidget {
     );
   }
 
+  IconData _themeModeIcon(ThemeMode mode) => switch (mode) {
+        ThemeMode.light => Icons.light_mode_rounded,
+        ThemeMode.dark => Icons.dark_mode_rounded,
+        ThemeMode.system => Icons.brightness_auto_rounded,
+      };
+
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
+    final p = CelstColors.of(context);
+    final themeCtrl = ThemeControllerScope.maybeOf(context);
+    final showThemeButton = activePart == 0 &&
+        onVolumeChanged == null &&
+        onSkipStep == null &&
+        themeCtrl != null;
 
     final row = Row(
       children: [
@@ -174,7 +188,7 @@ class CelstTopBar extends StatelessWidget {
           PopupMenuButton<double>(
             tooltip: '倍速',
             initialValue: playbackSpeed ?? 1.0,
-            color: Colors.white,
+            color: p.dialogBg,
             onSelected: onPlaybackSpeedChanged,
             itemBuilder: (_) => speedOptions.map((s) {
               final active = ((playbackSpeed ?? 1.0) - s).abs() < 0.01;
@@ -187,7 +201,7 @@ class CelstTopBar extends StatelessWidget {
                     SizedBox(
                       width: 20,
                       child: active
-                          ? const Icon(Icons.check_rounded, size: 16, color: CelstColors.bluePrimary)
+                          ? Icon(Icons.check_rounded, size: 16, color: p.accent)
                           : null,
                     ),
                     Text(
@@ -195,7 +209,7 @@ class CelstTopBar extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        color: active ? CelstColors.blueDark : CelstColors.textPrimary,
+                        color: active ? p.accentDark : p.textPrimary,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -298,6 +312,59 @@ class CelstTopBar extends StatelessWidget {
             tooltip: '放音音量',
           ),
         ],
+        if (showThemeButton) ...[
+          SizedBox(width: desktop ? 6 : 2),
+          PopupMenuButton<ThemeMode>(
+            tooltip: '外观主题',
+            initialValue: themeCtrl.mode,
+            color: p.dialogBg,
+            onSelected: (m) => themeCtrl.setMode(m),
+            itemBuilder: (_) => const [
+              (ThemeMode.system, '跟随系统', Icons.brightness_auto_rounded),
+              (ThemeMode.light, '浅色模式', Icons.light_mode_rounded),
+              (ThemeMode.dark, '深色模式', Icons.dark_mode_rounded),
+            ].map((item) {
+              final active = themeCtrl.mode == item.$1;
+              return PopupMenuItem<ThemeMode>(
+                value: item.$1,
+                height: 40,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      item.$3,
+                      size: 17,
+                      color: active ? p.accent : p.textMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        color: active ? p.accentDark : p.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            child: Container(
+              width: desktop ? 34 : 30,
+              height: desktop ? 34 : 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Icon(
+                _themeModeIcon(themeCtrl.mode),
+                color: Colors.white,
+                size: desktop ? 18 : 17,
+              ),
+            ),
+          ),
+        ],
         if (onSkipStep != null) ...[
           SizedBox(width: desktop ? 4 : 2),
           IconButton(
@@ -315,12 +382,12 @@ class CelstTopBar extends StatelessWidget {
     );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: kCelstSystemUiOverlayStyle,
+      value: celstSystemUiOverlayStyle(Theme.of(context).brightness),
       child: Container(
         width: double.infinity,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: [CelstColors.blueDark, CelstColors.bluePrimary],
+            colors: [p.topBarStart, p.topBarEnd],
           ),
         ),
         child: SafeArea(
@@ -410,24 +477,25 @@ class CelstExamFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
+    final p = CelstColors.of(context);
     final (bg, bd, fg, barColor) = switch (state) {
       ExamFooterState.record => (
-          CelstColors.redBg,
-          CelstColors.redBorder,
-          CelstColors.red,
-          CelstColors.red,
+          p.redBg,
+          p.redBorder,
+          p.redText,
+          p.red,
         ),
       ExamFooterState.prep => (
-          CelstColors.orangeBg,
-          CelstColors.orangeBorder,
-          CelstColors.orangeDark,
-          CelstColors.orange,
+          p.orangeBg,
+          p.orangeBorder,
+          p.orangeText,
+          p.orange,
         ),
       ExamFooterState.listen => (
-          CelstColors.infoBg,
-          CelstColors.infoBorder,
-          CelstColors.blueDark,
-          CelstColors.bluePrimary,
+          p.infoBg,
+          p.infoBorder,
+          p.accentDark,
+          p.accent,
         ),
     };
 
@@ -494,9 +562,9 @@ class CelstExamFooter extends StatelessWidget {
     if (!desktop) {
       return Container(
         width: double.infinity,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
+        decoration: BoxDecoration(
+          color: p.surface,
+          border: Border(top: BorderSide(color: p.border, width: 1.5)),
         ),
         child: SafeArea(
           top: false,
@@ -515,9 +583,9 @@ class CelstExamFooter extends StatelessWidget {
                               height: 30,
                               padding: const EdgeInsets.symmetric(horizontal: 6),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
+                                color: p.surfaceAlt,
                                 borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: CelstColors.greenBorder),
+                                border: Border.all(color: p.greenBorder),
                               ),
                               child: LiveWaveform(
                                 levels: waveLevels,
@@ -530,10 +598,10 @@ class CelstExamFooter extends StatelessWidget {
                               stageText,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: CelstColors.textMuted,
+                                color: p.textMuted,
                               ),
                             ),
                     ),
@@ -547,7 +615,7 @@ class CelstExamFooter extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: isLoading ? 0.0 : progressPct.clamp(0.0, 1.0),
                     minHeight: 5,
-                    backgroundColor: const Color(0xFFE2E8F0),
+                    backgroundColor: p.progressTrack,
                     valueColor: AlwaysStoppedAnimation<Color>(barColor),
                   ),
                 ),
@@ -560,9 +628,9 @@ class CelstExamFooter extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border(top: BorderSide(color: p.border, width: 1.5)),
       ),
       child: SafeArea(
         top: false,
@@ -587,10 +655,10 @@ class CelstExamFooter extends StatelessWidget {
                                 stageText,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: CelstColors.textBody,
+                                  color: p.textBody,
                                 ),
                               ),
                             ),
@@ -607,7 +675,7 @@ class CelstExamFooter extends StatelessWidget {
                           child: LinearProgressIndicator(
                             value: isLoading ? 0.0 : progressPct.clamp(0.0, 1.0),
                             minHeight: 7,
-                            backgroundColor: const Color(0xFFE2E8F0),
+                            backgroundColor: p.progressTrack,
                             valueColor: AlwaysStoppedAnimation<Color>(barColor),
                           ),
                         ),
@@ -620,18 +688,18 @@ class CelstExamFooter extends StatelessWidget {
                     height: 40,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: p.surfaceAlt,
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: state == ExamFooterState.record
-                            ? CelstColors.greenBorder
-                            : CelstColors.cardBorder,
+                            ? p.greenBorder
+                            : p.border,
                       ),
                     ),
                     child: state == ExamFooterState.record && !isPaused
                         ? Row(
                             children: [
-                              const Icon(Icons.mic, size: 15, color: CelstColors.green),
+                              Icon(Icons.mic, size: 15, color: p.green),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: LiveWaveform(
@@ -646,9 +714,9 @@ class CelstExamFooter extends StatelessWidget {
                         : Center(
                             child: Text(
                               isPaused ? '已暂停' : '麦克风待机',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: CelstColors.textMuted,
+                                color: p.textMuted,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),

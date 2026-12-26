@@ -17,6 +17,7 @@ import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
 import 'ui/screens/sound_check_screen.dart';
 import 'ui/theme/celst_theme.dart';
+import 'ui/theme/theme_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -49,6 +50,7 @@ enum _AppRoute { home, soundCheck, exam, report }
 class _OpenCelstAppState extends State<OpenCelstApp> {
   final XfKeyPool _keyPool = XfKeyPool();
   final PaperRepository _paperRepo = PaperRepository();
+  final ThemeController _themeController = ThemeController();
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
@@ -85,18 +87,36 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     Future.wait([
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),
+      _themeController.load(),
     ]).then((_) {
       if (mounted) setState(() {});
     });
   }
 
   @override
+  void dispose() {
+    _themeController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
-      debugShowCheckedModeBanner: false,
-      theme: CelstColors.theme(),
-      home: switch (_route) {
+    return AnimatedBuilder(
+      animation: _themeController,
+      builder: (context, _) => MaterialApp(
+        title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
+        debugShowCheckedModeBanner: false,
+        theme: CelstColors.theme(),
+        darkTheme: CelstColors.darkTheme(),
+        themeMode: _themeController.mode,
+        builder: (context, child) {
+          _themeController.syncPlatformChrome(Theme.of(context).brightness);
+          return ThemeControllerScope(
+            controller: _themeController,
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
+        home: switch (_route) {
         _AppRoute.home => HomeScreen(
             keyPool: _keyPool,
             paperRepository: _paperRepo,
@@ -149,6 +169,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
             onHome: () => setState(() => _route = _AppRoute.home),
           ),
       },
+      ),
     );
   }
 }

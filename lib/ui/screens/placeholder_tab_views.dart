@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/celst_theme.dart';
+import '../theme/theme_controller.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 
 class SectionTrainingPlaceholderView extends StatelessWidget {
@@ -75,6 +76,7 @@ class AccountPlaceholderView extends StatelessWidget {
       title: '账号',
       badge: '即将上线',
       subtitle: '登录同步学习进度、历史成绩与跨设备偏好设置',
+      headerExtra: _ThemePreferenceCard(),
       features: [
         _PlaceholderFeature(
           icon: Icons.cloud_sync_rounded,
@@ -96,6 +98,121 @@ class AccountPlaceholderView extends StatelessWidget {
   }
 }
 
+class _ThemePreferenceCard extends StatelessWidget {
+  const _ThemePreferenceCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    final controller = ThemeControllerScope.maybeOf(context);
+    final current = controller?.mode ??
+        (p.isDark ? ThemeMode.dark : ThemeMode.light);
+
+    const options = [
+      (ThemeMode.system, '跟随系统', Icons.brightness_auto_rounded),
+      (ThemeMode.light, '浅色', Icons.light_mode_rounded),
+      (ThemeMode.dark, '深色', Icons.dark_mode_rounded),
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 18, color: p.accent),
+              const SizedBox(width: 8),
+              Text(
+                '外观主题',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                switch (current) {
+                  ThemeMode.system => '跟随系统',
+                  ThemeMode.light => '浅色模式',
+                  ThemeMode.dark => '深色模式',
+                },
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: p.textMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: p.surfaceMuted,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: p.borderSubtle),
+            ),
+            child: Row(
+              children: options.map((opt) {
+                final active = current == opt.$1;
+                return Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: controller == null
+                        ? null
+                        : () => controller.setMode(opt.$1),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        color: active ? p.surface : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                        border: active
+                            ? Border.all(color: p.accentBorder)
+                            : Border.all(color: Colors.transparent),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            opt.$3,
+                            size: 16,
+                            color: active ? p.accentDark : p.textMuted,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            opt.$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight:
+                                  active ? FontWeight.w700 : FontWeight.w500,
+                              color: active ? p.accentDark : p.textBody,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PlaceholderFeature {
   final IconData icon;
   final String title;
@@ -113,6 +230,7 @@ class _PlaceholderTabBody extends StatelessWidget {
   final String title;
   final String badge;
   final String subtitle;
+  final Widget? headerExtra;
   final List<_PlaceholderFeature> features;
 
   const _PlaceholderTabBody({
@@ -120,12 +238,14 @@ class _PlaceholderTabBody extends StatelessWidget {
     required this.title,
     required this.badge,
     required this.subtitle,
+    this.headerExtra,
     required this.features,
   });
 
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
+    final p = CelstColors.of(context);
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -143,16 +263,16 @@ class _PlaceholderTabBody extends StatelessWidget {
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: CelstColors.cardBorder),
+                  border: Border.all(color: p.border),
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Container(height: 4, color: CelstColors.bluePrimary),
+                      Container(height: 4, color: p.accent),
                       Padding(
                         padding: EdgeInsets.all(desktop ? 28 : 20),
                         child: Row(
@@ -161,14 +281,14 @@ class _PlaceholderTabBody extends StatelessWidget {
                             Container(
                               width: desktop ? 56 : 48,
                               height: desktop ? 56 : 48,
-                              decoration: const BoxDecoration(
-                                color: CelstColors.infoBg,
+                              decoration: BoxDecoration(
+                                color: p.infoBg,
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
                                 icon,
                                 size: desktop ? 28 : 24,
-                                color: CelstColors.bluePrimary,
+                                color: p.accent,
                               ),
                             ),
                             SizedBox(width: desktop ? 18 : 14),
@@ -186,7 +306,7 @@ class _PlaceholderTabBody extends StatelessWidget {
                                         style: TextStyle(
                                           fontSize: desktop ? 22 : 18.5,
                                           fontWeight: FontWeight.w800,
-                                          color: CelstColors.textPrimary,
+                                          color: p.textPrimary,
                                         ),
                                       ),
                                       Container(
@@ -195,16 +315,16 @@ class _PlaceholderTabBody extends StatelessWidget {
                                           vertical: 3,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: CelstColors.infoBg,
+                                          color: p.infoBg,
                                           borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: CelstColors.infoBorder),
+                                          border: Border.all(color: p.infoBorder),
                                         ),
                                         child: Text(
                                           badge,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
-                                            color: CelstColors.blueDark,
+                                            color: p.accentDark,
                                           ),
                                         ),
                                       ),
@@ -216,7 +336,7 @@ class _PlaceholderTabBody extends StatelessWidget {
                                     style: TextStyle(
                                       fontSize: desktop ? 14 : 13,
                                       height: 1.45,
-                                      color: CelstColors.textMuted,
+                                      color: p.textMuted,
                                     ),
                                   ),
                                 ],
@@ -230,15 +350,16 @@ class _PlaceholderTabBody extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
+              if (headerExtra != null) headerExtra!,
               Container(
                 padding: EdgeInsets.symmetric(
                   horizontal: desktop ? 22 : 16,
                   vertical: desktop ? 10 : 6,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: p.surface,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: CelstColors.cardBorder),
+                  border: Border.all(color: p.border),
                 ),
                 child: Column(
                   children: List.generate(features.length, (i) {
@@ -254,13 +375,13 @@ class _PlaceholderTabBody extends StatelessWidget {
                                 width: 38,
                                 height: 38,
                                 decoration: BoxDecoration(
-                                  color: CelstColors.infoBg,
+                                  color: p.infoBg,
                                   borderRadius: BorderRadius.circular(9),
                                 ),
                                 child: Icon(
                                   feat.icon,
                                   size: 20,
-                                  color: CelstColors.blueDark,
+                                  color: p.accentDark,
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -270,19 +391,19 @@ class _PlaceholderTabBody extends StatelessWidget {
                                   children: [
                                     Text(
                                       feat.title,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.w700,
-                                        color: CelstColors.textPrimary,
+                                        color: p.textPrimary,
                                       ),
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
                                       feat.description,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 12.5,
                                         height: 1.4,
-                                        color: CelstColors.textMuted,
+                                        color: p.textMuted,
                                       ),
                                     ),
                                   ],
@@ -292,7 +413,7 @@ class _PlaceholderTabBody extends StatelessWidget {
                           ),
                         ),
                         if (i < features.length - 1)
-                          const Divider(height: 1, color: Color(0xFFEEF2F7)),
+                          Divider(height: 1, color: p.divider),
                       ],
                     );
                   }),

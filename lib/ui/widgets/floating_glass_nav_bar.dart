@@ -48,6 +48,7 @@ class FloatingGlassNavBar extends StatelessWidget {
 
     final safePad = MediaQuery.paddingOf(context);
     final desktop = isDesktopLandscape(context);
+    final p = CelstColors.of(context);
     final clampedIndex = selectedIndex.clamp(0, items.length - 1);
 
     final pill = Container(
@@ -56,13 +57,13 @@ class FloatingGlassNavBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(32),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF0F2D5C).withValues(alpha: 0.14),
+            color: p.glassShadow,
             blurRadius: 28,
             spreadRadius: -4,
             offset: const Offset(0, 10),
           ),
           BoxShadow(
-            color: CelstColors.bluePrimary.withValues(alpha: 0.10),
+            color: p.accent.withValues(alpha: p.isDark ? 0.16 : 0.10),
             blurRadius: 12,
             offset: const Offset(0, 2),
           ),
@@ -78,15 +79,11 @@ class FloatingGlassNavBar extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  Colors.white.withValues(alpha: 0.78),
-                  const Color(0xFFEDF5FF).withValues(alpha: 0.60),
-                  Colors.white.withValues(alpha: 0.74),
-                ],
+                colors: [p.glassStart, p.glassMid, p.glassEnd],
                 stops: const [0.0, 0.5, 1.0],
               ),
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.88),
+                color: p.glassBorder,
                 width: 1.2,
               ),
             ),
@@ -107,8 +104,8 @@ class FloatingGlassNavBar extends StatelessWidget {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Colors.white.withValues(alpha: 0.55),
-                            Colors.white.withValues(alpha: 0.0),
+                            p.glassSheen,
+                            p.glassSheen.withValues(alpha: 0.0),
                           ],
                         ),
                       ),
@@ -137,17 +134,19 @@ class FloatingGlassNavBar extends StatelessWidget {
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
                                     colors: [
-                                      CelstColors.blueLight.withValues(alpha: 0.20),
-                                      CelstColors.bluePrimary.withValues(alpha: 0.12),
+                                      p.glassPillStart,
+                                      p.glassPillEnd,
                                     ],
                                   ),
                                   border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.92),
+                                    color: p.glassPillBorder,
                                     width: 1.0,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: CelstColors.bluePrimary.withValues(alpha: 0.16),
+                                      color: p.accent.withValues(
+                                        alpha: p.isDark ? 0.24 : 0.16,
+                                      ),
                                       blurRadius: 10,
                                       offset: const Offset(0, 2),
                                     ),
@@ -161,8 +160,8 @@ class FloatingGlassNavBar extends StatelessWidget {
                               final item = items[i];
                               final selected = i == clampedIndex;
                               final fgColor = selected
-                                  ? CelstColors.blueDark
-                                  : CelstColors.textMuted;
+                                  ? p.glassActiveFg
+                                  : p.glassInactiveFg;
                               return Expanded(
                                 child: Semantics(
                                   button: true,

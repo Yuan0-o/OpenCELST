@@ -47,6 +47,7 @@ import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
 from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
+from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
@@ -76,6 +77,8 @@ app.include_router(community.router)
 
 GEN_SEMAPHORE = asyncio.Semaphore(2)
 XF_SEMAPHORE = asyncio.Semaphore(4)
+PAPER_JOBS = paper_job_store.PaperJobStore()
+_BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
 MAX_XF_PCM_BYTES = 12 * 1024 * 1024  # 12 MB (~6+ min @ 16kHz/16-bit mono)
 
 
@@ -443,6 +446,7 @@ def health():
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
+        "generate_paper_jobs": True,
         "grading_strategy": "gemini(55%)+spark(45%) -> spark(100%)",
         "community": {
             "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
@@ -607,25 +611,34 @@ async def grade_open(
     })
 
 
-@app.post("/api/generate-paper")
-async def generate_paper(
-    req: GenerateRequest,
-    x_access_token: Optional[str] = Header(default=None),
-):
-    _check_token(x_access_token)
-    if not shutil.which("ffmpeg"):
-        raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
+async def _run_paper_generation(
+    *,
+    paper_id: str,
+    difficulty: str,
+    topic: str,
+    on_step=None,
+) -> tuple[Path, dict[str, str]]:
+    def _emit(step_key: str, status: str, detail: str = "") -> None:
+        if on_step is not None:
+            on_step(step_key, status, detail)
 
-    # Always randomize topic & prefetch Part A clips first so captions match actual visuals
-    topic = random.choice(RANDOM_TOPICS)
-    difficulty = _normalize_difficulty(req.difficulty)
-    paper_id = _sanitize_id(req.paper_id)
-
+    current_step = "video_clips"
     async with GEN_SEMAPHORE:
         tmpdir = tempfile.mkdtemp(prefix="celst-srv-")
         try:
+            current_step = "video_clips"
+            _emit(current_step, "running", "正在随机抓取 Part A 高清视频素材...")
             prefetched = await part_a_video.prefetch_random_part_a_clips(clip_count=5)
+            clip_count = len(prefetched.get("clips") or [])
+            theme = str(prefetched.get("theme") or "documentary")
+            _emit(
+                current_step,
+                "done",
+                f"已获取 {clip_count} 个片段（{theme}）",
+            )
 
+            current_step = "llm_script"
+            _emit(current_step, "running", f"正在按「{DIFFICULTY_GUIDANCE[difficulty][0]}」命制全卷剧本...")
             llm_result = await _generate_with_failover(
                 topic,
                 paper_id,
@@ -635,7 +648,13 @@ async def generate_paper(
             )
             provider = llm_result.provider
             manifest, dialogue_lines = llm_result.parsed
+            llm_detail = f"引擎：{provider}"
+            if llm_result.fallback_from:
+                llm_detail += f"（由 {llm_result.fallback_from} 自动切换）"
+            _emit(current_step, "done", llm_detail)
 
+            current_step = "contract_check"
+            _emit(current_step, "running", "正在校验真题结构与各题词数...")
             # Normalize paths, title, Part C 2min record time & sanitize forbidden brackets
             manifest["id"] = paper_id
             manifest["title"] = f"AI 模拟卷 · {topic}"
@@ -665,7 +684,11 @@ async def generate_paper(
             errors = apg.check(manifest, dialogue_lines)
             if errors:
                 raise HTTPException(status_code=502, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")
+            part_a_words = count_english_words(manifest["partA"]["text"])
+            _emit(current_step, "done", f"校验通过（Part A {part_a_words} 词）")
 
+            current_step = "tts_packaging"
+            _emit(current_step, "running", "正在合成 Part B / Part C 考试配音...")
             work_dir = Path(tmpdir) / "work"
             work_dir.mkdir(parents=True, exist_ok=True)
             (work_dir / "manifest.json").write_text(
@@ -698,8 +721,11 @@ async def generate_paper(
             v_errors = validate_pack.validate(str(zip_path))
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
+            _emit(current_step, "done", "Part B/C 配音已打包")
 
             # Synthesize Part A audio narration & attach remote stock clip playlist (zero .mp4 stored on VPS)
+            current_step = "part_a_audio"
+            _emit(current_step, "running", "正在合成 Part A 朗读音频与毫秒级字幕时间轴...")
             video_meta = None
             try:
                 vid_out_dir = Path(tmpdir) / "partA_audio"
@@ -733,16 +759,29 @@ async def generate_paper(
                 repack_errors = validate_pack.validate(str(repack_path))
                 if not repack_errors:
                     shutil.move(str(repack_path), str(zip_path))
+                    _emit(
+                        current_step,
+                        "done",
+                        f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
+                    )
+                else:
+                    _emit(current_step, "done", "重打包校验未通过，已保留基础配音")
             except Exception as exc:
                 print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
+                _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
 
-            data = zip_path.read_bytes()
+            current_step = "zip_verify"
+            _emit(current_step, "running", "正在执行最终题包完整性校验...")
+            final_errors = validate_pack.validate(str(zip_path))
+            if final_errors:
+                raise HTTPException(status_code=500, detail=f"最终题包校验失败: {'; '.join(final_errors)}")
+
             resp_headers = {
                 "Content-Disposition": f'attachment; filename="{paper_id}.zip"',
                 "X-Paper-Id": paper_id,
                 "X-LLM-Provider": provider,
                 "X-Paper-Difficulty": difficulty,
-                "X-PartA-Words": str(count_english_words(manifest["partA"]["text"])),
+                "X-PartA-Words": str(part_a_words),
             }
             if llm_result.fallback_from:
                 resp_headers["X-LLM-Fallback-From"] = llm_result.fallback_from
@@ -750,10 +789,131 @@ async def generate_paper(
             if video_meta:
                 resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
                 resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source_name", ""))
-            return Response(
-                content=data,
-                media_type="application/zip",
-                headers=resp_headers,
-            )
+
+            _emit(current_step, "done", f"题包校验通过（{zip_path.name}）")
+            return zip_path, resp_headers
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+@app.post("/api/generate-paper")
+async def generate_paper(
+    req: GenerateRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
+
+    topic = random.choice(RANDOM_TOPICS)
+    difficulty = _normalize_difficulty(req.difficulty)
+    paper_id = _sanitize_id(req.paper_id)
+
+    zip_path, resp_headers = await _run_paper_generation(
+        paper_id=paper_id,
+        difficulty=difficulty,
+        topic=topic,
+    )
+    return Response(
+        content=zip_path.read_bytes(),
+        media_type="application/zip",
+        headers=resp_headers,
+    )
+
+
+async def _execute_paper_job(
+    *,
+    job_id: str,
+    paper_id: str,
+    difficulty: str,
+    topic: str,
+) -> None:
+    last_step = "video_clips"
+
+    def _on_step(step_key: str, status: str, detail: str = "") -> None:
+        nonlocal last_step
+        last_step = step_key
+        if status == "running":
+            PAPER_JOBS.start_step(job_id, step_key, detail=detail)
+        elif status == "done":
+            PAPER_JOBS.complete_step(job_id, step_key, detail=detail)
+
+    try:
+        zip_path, resp_headers = await _run_paper_generation(
+            paper_id=paper_id,
+            difficulty=difficulty,
+            topic=topic,
+            on_step=_on_step,
+        )
+        PAPER_JOBS.mark_succeeded(job_id, zip_path=zip_path, headers=resp_headers)
+    except HTTPException as exc:
+        PAPER_JOBS.mark_failed(job_id, exc.detail, step_key=last_step)
+    except Exception as exc:
+        PAPER_JOBS.mark_failed(job_id, exc, step_key=last_step)
+
+
+@app.post("/api/generate-paper/jobs", status_code=202)
+async def create_generate_paper_job(
+    req: GenerateRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
+
+    topic = random.choice(RANDOM_TOPICS)
+    difficulty = _normalize_difficulty(req.difficulty)
+    paper_id = _sanitize_id(req.paper_id)
+    snapshot = PAPER_JOBS.create_job(
+        paper_id=paper_id,
+        difficulty=difficulty,
+        topic=topic,
+    )
+    task = asyncio.create_task(
+        _execute_paper_job(
+            job_id=snapshot["job_id"],
+            paper_id=paper_id,
+            difficulty=difficulty,
+            topic=topic,
+        )
+    )
+    _BACKGROUND_JOB_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_JOB_TASKS.discard)
+    return JSONResponse(snapshot, status_code=202)
+
+
+@app.get("/api/generate-paper/jobs/{job_id}")
+def get_generate_paper_job(
+    job_id: str,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    snapshot = PAPER_JOBS.get_job(job_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    return JSONResponse(snapshot)
+
+
+@app.get("/api/generate-paper/jobs/{job_id}/download")
+def download_generate_paper_job(
+    job_id: str,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    snapshot = PAPER_JOBS.get_job(job_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    if snapshot["status"] == "failed":
+        raise HTTPException(status_code=502, detail=snapshot["error"] or "出卷任务失败")
+    if snapshot["status"] != "succeeded":
+        raise HTTPException(status_code=409, detail="出卷任务尚未完成")
+    info = PAPER_JOBS.get_download_info(job_id)
+    if info is None or not info[0].exists():
+        raise HTTPException(status_code=404, detail="生成的题包文件不存在")
+    zip_path, headers = info
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=zip_path.name,
+        headers=headers,
+    )

@@ -1434,6 +1434,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildPartIntroView(bool desktop, String heading, String body) {
+    final p = CelstColors.of(context);
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.all(desktop ? 32 : 20),
@@ -1445,9 +1446,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               vertical: desktop ? 48 : 34,
             ),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: p.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: CelstColors.cardBorder),
+              border: Border.all(color: p.border),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1455,14 +1456,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 Container(
                   width: 56,
                   height: 56,
-                  decoration: const BoxDecoration(
-                    color: CelstColors.infoBg,
+                  decoration: BoxDecoration(
+                    color: p.infoBg,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.volume_up_rounded,
                     size: 30,
-                    color: CelstColors.bluePrimary,
+                    color: p.accent,
                   ),
                 ),
                 const SizedBox(height: 22),
@@ -1472,7 +1473,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                   style: TextStyle(
                     fontSize: desktop ? 26 : 21,
                     fontWeight: FontWeight.w800,
-                    color: CelstColors.blueDark,
+                    color: p.accentDark,
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -1483,7 +1484,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     fontSize: desktop ? 18 : 15.5,
                     height: 1.65,
                     fontWeight: FontWeight.w500,
-                    color: CelstColors.textPrimary,
+                    color: p.textPrimary,
                   ),
                 ),
               ],
@@ -1495,6 +1496,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildIntroView(bool desktop) {
+    final p = CelstColors.of(context);
     const parts = [
       (
         'Part A · Reading Aloud',
@@ -1521,9 +1523,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               vertical: desktop ? 36 : 24,
             ),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: p.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: CelstColors.cardBorder),
+              border: Border.all(color: p.border),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1531,14 +1533,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 Container(
                   width: desktop ? 56 : 48,
                   height: desktop ? 56 : 48,
-                  decoration: const BoxDecoration(
-                    color: CelstColors.infoBg,
+                  decoration: BoxDecoration(
+                    color: p.infoBg,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     Icons.volume_up_rounded,
                     size: desktop ? 30 : 26,
-                    color: CelstColors.bluePrimary,
+                    color: p.accent,
                   ),
                 ),
                 SizedBox(height: desktop ? 18 : 14),
@@ -1549,7 +1551,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     fontSize: desktop ? 23 : 18,
                     height: 1.35,
                     fontWeight: FontWeight.w800,
-                    color: CelstColors.blueDark,
+                    color: p.accentDark,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -1560,7 +1562,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     fontSize: desktop ? 15 : 13.5,
                     height: 1.5,
                     fontWeight: FontWeight.w500,
-                    color: CelstColors.textBody,
+                    color: p.textBody,
                   ),
                 ),
                 SizedBox(height: desktop ? 24 : 16),
@@ -1574,28 +1576,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                           margin: EdgeInsets.only(right: i < 2 ? 14 : 0),
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: p.surfaceAlt,
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: CelstColors.cardBorder),
+                            border: Border.all(color: p.border),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 title,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
-                                  color: CelstColors.blueDark,
+                                  color: p.accentDark,
                                 ),
                               ),
                               const SizedBox(height: 8),
                               Text(
                                 desc,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
                                   height: 1.5,
-                                  color: CelstColors.textPrimary,
+                                  color: p.textPrimary,
                                 ),
                               ),
                             ],
@@ -1613,28 +1615,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         margin: EdgeInsets.only(bottom: i < 2 ? 10 : 0),
                         padding: const EdgeInsets.all(13),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
+                          color: p.surfaceAlt,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: CelstColors.cardBorder),
+                          border: Border.all(color: p.border),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: CelstColors.blueDark,
+                                color: p.accentDark,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
                               desc,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
                                 height: 1.45,
-                                color: CelstColors.textPrimary,
+                                color: p.textPrimary,
                               ),
                             ),
                           ],
@@ -1651,6 +1653,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _stepRow(List<(String, bool, bool)> items) {
+    final p = CelstColors.of(context);
     return Row(
       children: List.generate(items.length, (i) {
         final (label, active, done) = items[i];
@@ -1661,12 +1664,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             decoration: BoxDecoration(
               color: active
                   ? CelstColors.bluePrimary
-                  : (done ? CelstColors.greenBg : Colors.white),
+                  : (done ? p.greenBg : p.surface),
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
                 color: active
                     ? CelstColors.blueDark
-                    : (done ? CelstColors.greenBorder : CelstColors.cardBorder),
+                    : (done ? p.greenBorder : p.border),
               ),
             ),
             child: Text(
@@ -1679,7 +1682,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 fontWeight: FontWeight.w700,
                 color: active
                     ? Colors.white
-                    : (done ? CelstColors.greenDark : CelstColors.textMuted),
+                    : (done ? p.greenText : p.textMuted),
               ),
             ),
           ),
@@ -1689,6 +1692,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildPartAView(bool desktop) {
+    final p = CelstColors.of(context);
     final inListen = _stage == _Stage.aListen || _stage == _Stage.aListenGap;
     final inPrep = _stage == _Stage.aPrep || _stage == _Stage.aPrepGap;
     final inListenAgain =
@@ -1717,12 +1721,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       content = Container(
         padding: EdgeInsets.all(desktop ? 14 : 6),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: p.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: _stage == _Stage.aRecord
-                ? CelstColors.redBorder
-                : CelstColors.cardBorder,
+                ? p.redBorder
+                : p.border,
             width: _stage == _Stage.aRecord ? 1.5 : 1,
           ),
         ),
@@ -1804,9 +1808,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           SingleChildScrollView(
             child: Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: p.surface,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: CelstColors.cardBorder),
+                border: Border.all(color: p.border),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(9),
@@ -1815,7 +1819,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                   children: [
                     Container(
                       height: 3,
-                      color: inRecord ? CelstColors.red : CelstColors.bluePrimary,
+                      color: inRecord ? p.red : p.accent,
                     ),
                     Padding(
                       padding: EdgeInsets.all(desktop ? 36 : 18),
@@ -1864,13 +1868,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final bvid = paper.partA.sourceBvid;
     final page = paper.partA.sourcePage;
 
+    final p = CelstColors.of(context);
     return Container(
       padding: EdgeInsets.all(desktop ? 14 : 6),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: muted ? CelstColors.redBorder : CelstColors.cardBorder,
+          color: muted ? p.redBorder : p.border,
           width: muted ? 1.5 : 1,
         ),
       ),
@@ -1981,13 +1986,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Widget _buildHighlightedPassage(String text, String? hl, double fontSize) {
     // Keep preparation / listen-again passage clean without distracting highlight blocks.
+    final p = CelstColors.of(context);
     return Text(
       text,
-      style: TextStyle(fontSize: fontSize, height: 1.8, color: CelstColors.textPrimary),
+      style: TextStyle(fontSize: fontSize, height: 1.8, color: p.textPrimary),
     );
   }
 
   Widget _buildPartBView(bool desktop) {
+    final p = CelstColors.of(context);
     final inDialogue = _stage == _Stage.bScenarioPrep ||
         _stage == _Stage.bDialogue ||
         _stage == _Stage.bDialogueGap;
@@ -2000,20 +2007,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final scenarioCard = Container(
       padding: EdgeInsets.all(desktop ? 22 : 14),
       decoration: BoxDecoration(
-        color: CelstColors.infoBg,
+        color: p.infoBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.infoBorder),
+        border: Border.all(color: p.infoBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (desktop) ...[
-            const Text(
+            Text(
               '情景说明',
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w700,
-                color: CelstColors.blueDark,
+                color: p.accentDark,
               ),
             ),
             const SizedBox(height: 10),
@@ -2023,7 +2030,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             style: TextStyle(
               fontSize: desktop ? 15.5 : 13.5,
               height: desktop ? 1.65 : 1.5,
-              color: CelstColors.textPrimary,
+              color: p.textPrimary,
             ),
           ),
           if (paper.partB.vocabHints.isNotEmpty) ...[
@@ -2035,11 +2042,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                   .map((v) => Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: p.surface,
                           borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: const Color(0xFFBFDBFE)),
+                          border: Border.all(color: p.infoBorder),
                         ),
-                        child: Text(v, style: const TextStyle(fontSize: 12.5, color: CelstColors.textBody)),
+                        child: Text(v, style: TextStyle(fontSize: 12.5, color: p.textBody)),
                       ))
                   .toList(),
             ),
@@ -2052,9 +2059,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ? Container(
             padding: EdgeInsets.symmetric(vertical: desktop ? 64 : 42, horizontal: 20),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: p.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: CelstColors.cardBorder),
+              border: Border.all(color: p.border),
             ),
             child: Column(
               children: [
@@ -2064,8 +2071,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                       : Icons.headphones_rounded,
                   size: 52,
                   color: _stage == _Stage.bScenarioPrep
-                      ? CelstColors.orange
-                      : CelstColors.bluePrimary,
+                      ? p.orange
+                      : p.accent,
                 ),
                 const SizedBox(height: 14),
                 Text(
@@ -2078,8 +2085,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     fontSize: desktop ? 21 : 17.5,
                     fontWeight: FontWeight.w700,
                     color: _stage == _Stage.bScenarioPrep
-                        ? CelstColors.orangeDark
-                        : CelstColors.blueDark,
+                        ? p.orangeText
+                        : p.accentDark,
                   ),
                 ),
               ],
@@ -2116,27 +2123,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   /// Displays STRICTLY ONE active question at a time during Part B 三问.
   Widget _buildSingleAskCard(bool desktop) {
+    final p = CelstColors.of(context);
     final questions = paper.partB.threeQuestions;
     if (questions.isEmpty) return const SizedBox.shrink();
     final safeIdx = _bIndex.clamp(0, questions.length - 1);
     final q = questions[safeIdx];
     final (stateTxt, stateFg, stateBg) = switch (_stage) {
-      _Stage.bAskPrep => ('看题目', CelstColors.orangeDark, CelstColors.orangeBg),
-      _Stage.bAskPrepGap => ('准备', CelstColors.orangeDark, CelstColors.orangeBg),
+      _Stage.bAskPrep => ('看题目', p.orangeText, p.orangeBg),
+      _Stage.bAskPrepGap => ('准备', p.orangeText, p.orangeBg),
       _Stage.bAskRecord => (
           _micReady ? '提问录音中' : '开启麦克风...',
-          _micReady ? CelstColors.red : CelstColors.orangeDark,
-          _micReady ? CelstColors.redBg : CelstColors.orangeBg,
+          _micReady ? p.redText : p.orangeText,
+          _micReady ? p.redBg : p.orangeBg,
         ),
-      _ => ('电脑回答', CelstColors.blueDark, CelstColors.infoBg),
+      _ => ('电脑回答', p.accentDark, p.infoBg),
     };
 
     return Container(
       padding: EdgeInsets.all(desktop ? 32 : 20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2154,12 +2162,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: done
-                      ? CelstColors.green
-                      : (active ? CelstColors.bluePrimary : const Color(0xFFF1F5F9)),
+                      ? p.green
+                      : (active ? CelstColors.bluePrimary : p.surfaceMuted),
                   border: Border.all(
                     color: done
-                        ? CelstColors.green
-                        : (active ? CelstColors.blueDark : CelstColors.cardBorder),
+                        ? p.green
+                        : (active ? CelstColors.blueDark : p.border),
                   ),
                 ),
                 child: done
@@ -2169,7 +2177,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: active ? Colors.white : CelstColors.textMuted,
+                          color: active ? Colors.white : p.textMuted,
                         ),
                       ),
               );
@@ -2180,10 +2188,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             children: [
               Text(
                 '第 ${safeIdx + 1} / ${questions.length} 问',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
-                  color: CelstColors.textMuted,
+                  color: p.textMuted,
                 ),
               ),
               const Spacer(),
@@ -2207,7 +2215,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               fontSize: desktop ? 20 : 17,
               height: 1.55,
               fontWeight: FontWeight.w700,
-              color: CelstColors.textPrimary,
+              color: p.textPrimary,
             ),
           ),
         ],
@@ -2217,28 +2225,29 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   /// Displays STRICTLY ONE active item at a time during Part B 五答 (blind listening).
   Widget _buildSingleAnsCard(bool desktop) {
+    final p = CelstColors.of(context);
     final answers = paper.partB.fiveAnswers;
     final total = answers.length;
     final safeIdx = total == 0 ? 0 : _bIndex.clamp(0, total - 1);
     final (stateTxt, icon, color) = switch (_stage) {
-      _Stage.bAnsListen1 => ('听提问（第 1 遍）', Icons.headphones_rounded, CelstColors.bluePrimary),
-      _Stage.bAnsListenGap => ('请准备再听一遍', Icons.schedule_rounded, CelstColors.orange),
-      _Stage.bAnsListen2 => ('听提问（第 2 遍）', Icons.headphones_rounded, CelstColors.bluePrimary),
-      _Stage.bAnsPrep => ('准备作答', Icons.schedule_rounded, CelstColors.orange),
-      _Stage.bAnsNextGap => ('即将进入下一题', Icons.schedule_rounded, CelstColors.orange),
+      _Stage.bAnsListen1 => ('听提问（第 1 遍）', Icons.headphones_rounded, p.accent),
+      _Stage.bAnsListenGap => ('请准备再听一遍', Icons.schedule_rounded, p.orange),
+      _Stage.bAnsListen2 => ('听提问（第 2 遍）', Icons.headphones_rounded, p.accent),
+      _Stage.bAnsPrep => ('准备作答', Icons.schedule_rounded, p.orange),
+      _Stage.bAnsNextGap => ('即将进入下一题', Icons.schedule_rounded, p.orange),
       _ => (
           _micReady ? '作答录音中' : '开启麦克风...',
           Icons.mic_rounded,
-          _micReady ? CelstColors.red : CelstColors.orange,
+          _micReady ? p.red : p.orange,
         ),
     };
 
     return Container(
       padding: EdgeInsets.symmetric(vertical: desktop ? 40 : 28, horizontal: 20),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         children: [
@@ -2255,12 +2264,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: done
-                      ? CelstColors.green
-                      : (active ? CelstColors.bluePrimary : const Color(0xFFF1F5F9)),
+                      ? p.green
+                      : (active ? CelstColors.bluePrimary : p.surfaceMuted),
                   border: Border.all(
                     color: done
-                        ? CelstColors.green
-                        : (active ? CelstColors.blueDark : CelstColors.cardBorder),
+                        ? p.green
+                        : (active ? CelstColors.blueDark : p.border),
                   ),
                 ),
                 child: done
@@ -2270,7 +2279,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: active ? Colors.white : CelstColors.textMuted,
+                          color: active ? Colors.white : p.textMuted,
                         ),
                       ),
               );
@@ -2281,10 +2290,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           const SizedBox(height: 12),
           Text(
             '第 ${safeIdx + 1} / $total 答',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
-              color: CelstColors.textMuted,
+              color: p.textMuted,
             ),
           ),
           const SizedBox(height: 6),
@@ -2304,6 +2313,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   /// Minimal ZERO-SCROLL Part C view fitting 100% inside 360x640 mobile portrait
   /// and expanding cleanly on desktop landscape.
   Widget _buildPartCView(bool desktop) {
+    final p = CelstColors.of(context);
     final inPrompt = _stage == _Stage.cPromptRead;
     final inListen1 = _stage == _Stage.cListen1 || _stage == _Stage.cListenGap;
     final inListen2 = _stage == _Stage.cListen2;
@@ -2312,9 +2322,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     final synopsisCard = Container(
       decoration: BoxDecoration(
-        color: CelstColors.infoBg,
+        color: p.infoBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.infoBorder),
+        border: Border.all(color: p.infoBorder),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(9),
@@ -2322,7 +2332,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(width: 4, color: CelstColors.blueDark),
+              Container(width: 4, color: p.accent),
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.all(desktop ? 22 : 12),
@@ -2335,7 +2345,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         style: TextStyle(
                           fontSize: desktop ? 14 : 12.5,
                           fontWeight: FontWeight.w700,
-                          color: CelstColors.blueDark,
+                          color: p.accentDark,
                         ),
                       ),
                       SizedBox(height: desktop ? 10 : 5),
@@ -2344,7 +2354,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         style: TextStyle(
                           fontSize: desktop ? 17 : 13.5,
                           height: desktop ? 1.65 : 1.45,
-                          color: CelstColors.textPrimary,
+                          color: p.textPrimary,
                         ),
                       ),
                     ],
@@ -2360,9 +2370,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final keywordsCard = Container(
       padding: EdgeInsets.all(desktop ? 22 : 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2373,7 +2383,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             style: TextStyle(
               fontSize: desktop ? 14.5 : 12.5,
               fontWeight: FontWeight.w700,
-              color: CelstColors.textPrimary,
+              color: p.textPrimary,
             ),
           ),
           SizedBox(height: desktop ? 14 : 8),
@@ -2388,9 +2398,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                       vertical: desktop ? 9 : 6,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: p.surfaceAlt,
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                      border: Border.all(color: p.infoBorder),
                     ),
                     child: RichText(
                       text: TextSpan(
@@ -2404,7 +2414,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                             style: TextStyle(
                               fontSize: desktop ? 16 : 13.5,
                               fontWeight: FontWeight.w700,
-                              color: CelstColors.blueDark,
+                              color: p.accentDark,
                             ),
                           ),
                           if (k.zh.isNotEmpty)
@@ -2412,7 +2422,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                               text: '  ${k.zh}',
                               style: TextStyle(
                                 fontSize: desktop ? 13 : 11.5,
-                                color: CelstColors.textMuted,
+                                color: p.textMuted,
                               ),
                             ),
                         ],
@@ -2463,6 +2473,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildGradingView() {
+    final p = CelstColors.of(context);
     final pct = _gradeTotal > 0 ? (_gradeDone / _gradeTotal).clamp(0.0, 1.0) : 0.0;
     return Center(
       child: Container(
@@ -2470,20 +2481,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         padding: const EdgeInsets.all(28),
         constraints: const BoxConstraints(maxWidth: 380),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: p.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: CelstColors.cardBorder),
+          border: Border.all(color: p.border),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Center(child: CircularProgressIndicator(color: CelstColors.bluePrimary)),
+            Center(child: CircularProgressIndicator(color: p.accent)),
             const SizedBox(height: 18),
-            const Text(
+            Text(
               '正在评分',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.accentDark),
             ),
             const SizedBox(height: 12),
             ClipRRect(
@@ -2491,21 +2502,21 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               child: LinearProgressIndicator(
                 value: pct,
                 minHeight: 7,
-                backgroundColor: const Color(0xFFE2E8F0),
-                valueColor: const AlwaysStoppedAnimation<Color>(CelstColors.bluePrimary),
+                backgroundColor: p.progressTrack,
+                valueColor: AlwaysStoppedAnimation<Color>(p.accent),
               ),
             ),
             const SizedBox(height: 8),
             Text(
               '$_gradeDone / $_gradeTotal',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accentDark),
             ),
             const SizedBox(height: 4),
             Text(
               _gradingHint,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, color: CelstColors.textMuted),
+              style: TextStyle(fontSize: 12.5, color: p.textMuted),
             ),
           ],
         ),

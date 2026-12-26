@@ -102,6 +102,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
   @override
   Widget build(BuildContext context) {
     const levels = ExamDifficulty.values;
+    final p = CelstColors.of(context);
     final selectedIdx = levels.indexOf(widget.value);
     final accent = _accentFor(widget.value);
     final colors = _gradientColorsFor(widget.value);
@@ -142,9 +143,9 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                         Container(
                           height: trackHeight,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE9EFF6),
+                            color: p.progressTrack,
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: const Color(0xFFD5DFEB)),
+                            border: Border.all(color: p.border),
                           ),
                         ),
                         // Flowing gradient fill across selected segments
@@ -178,7 +179,8 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                               child: Container(
                                 width: 2,
                                 height: trackHeight,
-                                color: Colors.white.withValues(alpha: 0.85),
+                                color: (p.isDark ? Colors.black : Colors.white)
+                                    .withValues(alpha: p.isDark ? 0.55 : 0.85),
                               ),
                             ),
                           ),
@@ -192,7 +194,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                             height: thumbSize,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: Colors.white,
+                              color: p.surface,
                               border: Border.all(color: accent, width: 3),
                               boxShadow: [
                                 BoxShadow(
@@ -234,7 +236,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                      color: active ? tierAccent : CelstColors.textMuted,
+                      color: active ? tierAccent : p.textMuted,
                     ),
                   ),
                 ),

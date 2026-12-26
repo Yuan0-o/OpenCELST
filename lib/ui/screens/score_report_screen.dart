@@ -236,7 +236,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Text(
                                 _toast!,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.blueDark),
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.of(context).accentDark),
                               ),
                             ),
                           switch (_tabIndex) {
@@ -363,6 +363,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildTabs(bool compact) {
+    final p = CelstColors.of(context);
     final labels = compact ? ['Part A', 'Part B', 'Part C'] : ['Part A 模仿朗读', 'Part B 角色扮演', 'Part C 故事复述'];
     return Row(
       children: List.generate(labels.length, (i) {
@@ -377,16 +378,16 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 padding: const EdgeInsets.symmetric(vertical: 9),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: active ? CelstColors.bluePrimary : Colors.white,
+                  color: active ? CelstColors.bluePrimary : p.surface,
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: active ? CelstColors.blueDark : CelstColors.cardBorder),
+                  border: Border.all(color: active ? CelstColors.blueDark : p.border),
                 ),
                 child: Text(
                   labels[i],
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: active ? Colors.white : CelstColors.textBody,
+                    color: active ? Colors.white : p.textBody,
                   ),
                 ),
               ),
@@ -398,15 +399,16 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildPartATab(bool compact) {
+    final p = CelstColors.of(context);
     final pa = widget.record.partA;
     final wide = isDesktopLandscape(context);
 
     return Container(
       padding: EdgeInsets.all(compact ? 14 : 18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,14 +418,14 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: CelstColors.redBg,
+                color: p.redBg,
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: CelstColors.redBorder),
+                border: Border.all(color: p.redBorder),
               ),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(pa.statusNote, style: const TextStyle(color: CelstColors.redDark, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    child: Text(pa.statusNote, style: TextStyle(color: p.redText, fontWeight: FontWeight.w700, fontSize: 12.5)),
                   ),
                   if ((pa.hasError || pa.exceptInfo != 0) &&
                       widget.evaluator != null &&
@@ -437,22 +439,22 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             ),
           Row(
             children: [
-              Expanded(child: _dimBar('准确度', pa.accuracy, CelstColors.bluePrimary)),
+              Expanded(child: _dimBar('准确度', pa.accuracy, p.accent)),
               const SizedBox(width: 10),
-              Expanded(child: _dimBar('流利度', pa.fluency, CelstColors.green)),
+              Expanded(child: _dimBar('流利度', pa.fluency, p.green)),
               const SizedBox(width: 10),
               Expanded(child: _dimBar('完整度', pa.integrity, CelstColors.amber)),
             ],
           ),
           const SizedBox(height: 14),
-          const Wrap(
+          Wrap(
             spacing: 10,
             runSpacing: 4,
             children: [
-              _LegendDot(color: CelstColors.green, label: '优秀 (85+)'),
-              _LegendDot(color: CelstColors.amber, label: '一般 (60-84)'),
-              _LegendDot(color: CelstColors.red, label: '待纠音 (<60)'),
-              _LegendDot(color: CelstColors.textSubtle, label: '漏读'),
+              _LegendDot(color: p.green, label: '优秀 (85+)'),
+              const _LegendDot(color: CelstColors.amber, label: '一般 (60-84)'),
+              _LegendDot(color: p.red, label: '待纠音 (<60)'),
+              _LegendDot(color: p.textSubtle, label: '漏读'),
             ],
           ),
           const SizedBox(height: 10),
@@ -476,6 +478,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _dimBar(String label, double score, Color color) {
+    final p = CelstColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -491,7 +494,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           child: LinearProgressIndicator(
             value: (score / 100).clamp(0.0, 1.0),
             minHeight: 7,
-            backgroundColor: const Color(0xFFE2E8F0),
+            backgroundColor: p.progressTrack,
             valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
@@ -500,26 +503,29 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildWordChips(List<WordEvalResult> words) {
+    final p = CelstColors.of(context);
     if (words.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
+          color: p.surfaceAlt,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFFDCE5F0)),
+          border: Border.all(color: p.border),
         ),
-        child: const Text(
+        child: Text(
           '暂无逐词评测结果，可点击下方「我的录音」确认录音正常后重新评分',
-          style: TextStyle(fontSize: 13, color: CelstColors.textMuted, height: 1.5),
+          style: TextStyle(fontSize: 13, color: p.textMuted, height: 1.5),
         ),
       );
     }
+    final warnFg = p.isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
+    final warnBg = p.isDark ? const Color(0xFF2D2410) : const Color(0xFFFFFBEB);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFDCE5F0)),
+        border: Border.all(color: p.border),
       ),
       child: Wrap(
         spacing: 6,
@@ -527,11 +533,11 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         children: words.map((w) {
           final isSel = _selectedWord == w;
           final fg = w.isMissed
-              ? CelstColors.textSubtle
-              : (w.isBad ? CelstColors.red : (w.isWarning ? const Color(0xFFB45309) : CelstColors.greenDark));
+              ? p.textSubtle
+              : (w.isBad ? p.red : (w.isWarning ? warnFg : p.greenText));
           final bg = w.isMissed
-              ? const Color(0xFFF1F5F9)
-              : (w.isBad ? CelstColors.redBg : (w.isWarning ? const Color(0xFFFFFBEB) : Colors.transparent));
+              ? p.surfaceMuted
+              : (w.isBad ? p.redBg : (w.isWarning ? warnBg : Colors.transparent));
           return InkWell(
             onTap: () => setState(() => _selectedWord = w),
             borderRadius: BorderRadius.circular(4),
@@ -559,14 +565,15 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildWordDetailCard() {
+    final p = CelstColors.of(context);
     final w = _selectedWord;
     if (w == null) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
+        color: p.surfaceAlt,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: w.isBad ? const Color(0xFFFCA5A5) : CelstColors.cardBorder),
+        border: Border.all(color: w.isBad ? p.redBorder : p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -579,7 +586,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
-                    color: w.isBad ? CelstColors.red : CelstColors.blueDark,
+                    color: w.isBad ? p.red : p.accentDark,
                   ),
                 ),
               ),
@@ -588,19 +595,19 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: w.isBad ? CelstColors.red : CelstColors.greenDark,
+                  color: w.isBad ? p.red : p.greenText,
                 ),
               ),
             ],
           ),
           if (w.ipaHint.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('读音提示：${w.ipaHint}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            Text('读音提示：${w.ipaHint}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.textPrimary)),
           ],
           const SizedBox(height: 6),
           Text(
             w.phonemeNote.isNotEmpty ? w.phonemeNote : '发音正常',
-            style: const TextStyle(fontSize: 12, height: 1.45, color: CelstColors.textBody),
+            style: TextStyle(fontSize: 12, height: 1.45, color: p.textBody),
           ),
           const SizedBox(height: 10),
           ElevatedButton.icon(
@@ -625,13 +632,14 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   Widget _buildPartCTab() => _openQuestionCard(widget.record.partC);
 
   Widget _openQuestionCard(OpenQuestionResult q) {
+    final p = CelstColors.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,25 +647,25 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(q.label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: CelstColors.blueDark)),
+                child: Text(q.label, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.accentDark)),
               ),
               Text(
                 '${q.score.toStringAsFixed(1)} / ${q.fullScore.toStringAsFixed(1)}',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: CelstColors.blueDark),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accentDark),
               ),
             ],
           ),
           const SizedBox(height: 5),
-          Text('题目：${q.prompt}', style: const TextStyle(fontSize: 12.5, color: CelstColors.textBody)),
+          Text('题目：${q.prompt}', style: TextStyle(fontSize: 12.5, color: p.textBody)),
           const SizedBox(height: 6),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: p.surfaceAlt,
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text('转写：${q.transcript.isEmpty ? "（未检测到朗读或有效语音）" : q.transcript}', style: const TextStyle(fontSize: 12.5)),
+            child: Text('转写：${q.transcript.isEmpty ? "（未检测到朗读或有效语音）" : q.transcript}', style: TextStyle(fontSize: 12.5, color: p.textPrimary)),
           ),
           if (q.keyPointsHit.isNotEmpty || q.keyPointsMissed.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -667,20 +675,20 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               children: [
                 ...q.keyPointsHit.map((kp) => Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: CelstColors.greenBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: CelstColors.greenBorder)),
-                      child: Text('已命中: $kp', style: const TextStyle(fontSize: 11, color: CelstColors.greenDark)),
+                      decoration: BoxDecoration(color: p.greenBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.greenBorder)),
+                      child: Text('已命中: $kp', style: TextStyle(fontSize: 11, color: p.greenText)),
                     )),
                 ...q.keyPointsMissed.map((kp) => Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: CelstColors.redBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: CelstColors.redBorder)),
-                      child: Text('遗漏: $kp', style: const TextStyle(fontSize: 11, color: CelstColors.redDark)),
+                      decoration: BoxDecoration(color: p.redBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.redBorder)),
+                      child: Text('遗漏: $kp', style: TextStyle(fontSize: 11, color: p.redText)),
                     )),
               ],
             ),
           ],
           if (q.referenceAnswer.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('参考：${q.referenceAnswer}', style: const TextStyle(fontSize: 12, color: CelstColors.greenDark, fontWeight: FontWeight.w600)),
+            Text('参考：${q.referenceAnswer}', style: TextStyle(fontSize: 12, color: p.greenText, fontWeight: FontWeight.w600)),
           ],
           if (q.feedback.trim().isNotEmpty && (q.hasError || !q.isDemoScore)) ...[
             const SizedBox(height: 6),
@@ -691,10 +699,10 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isWarn ? CelstColors.redBg : CelstColors.infoBg,
+                  color: isWarn ? p.redBg : p.infoBg,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: isWarn ? CelstColors.redBorder : CelstColors.infoBorder,
+                    color: isWarn ? p.redBorder : p.infoBorder,
                   ),
                 ),
                 child: Text(
@@ -702,7 +710,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.4,
-                    color: isWarn ? CelstColors.redDark : CelstColors.blueDark,
+                    color: isWarn ? p.redText : p.accentDark,
                     fontWeight: isWarn ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
@@ -746,11 +754,12 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildCompareFooter(bool compact) {
+    final p = CelstColors.of(context);
     return Container(
       width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border(top: BorderSide(color: p.stepBarBorder, width: 1.5)),
       ),
       child: SafeArea(
         top: false,
@@ -835,12 +844,13 @@ class _LegendDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(width: 9, height: 9, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
         const SizedBox(width: 4),
-        Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: CelstColors.textBody)),
+        Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: p.textBody)),
       ],
     );
   }

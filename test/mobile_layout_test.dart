@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
@@ -17,6 +18,8 @@ import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
 import 'package:opencelst/ui/screens/score_report_screen.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/theme/theme_controller.dart';
+import 'package:opencelst/ui/widgets/ai_generation_progress_view.dart';
 import 'package:opencelst/ui/widgets/difficulty_spectrum_bar.dart';
 import 'package:opencelst/ui/widgets/exam_chrome.dart';
 import 'package:opencelst/ui/widgets/floating_glass_nav_bar.dart';
@@ -1502,5 +1505,156 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('进入考试'), findsOneWidget);
     }
+  });
+
+  testWidgets('AiGenerationProgressView renders cleanly in both light and dark themes',
+      (tester) async {
+    final sampleProgress = AiGenerationProgress(
+      progress: 0.64,
+      stageLabel: '合成 Part B/C 考试配音',
+      engineLabel: '云端实时进度',
+      elapsedSec: 12,
+      steps: AiGenerationProgress.buildBackendSteps(
+        activeIndex: 3,
+        activeDetail: '正在打包 11 段音频...',
+      ),
+    );
+    for (final theme in [CelstColors.theme(), CelstColors.darkTheme()]) {
+      await setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: AiGenerationProgressView(progress: sampleProgress),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('64%'), findsOneWidget);
+      expect(find.text('00:12'), findsOneWidget);
+      expect(find.text('云端实时进度'), findsOneWidget);
+      expect(find.text('合成 Part B/C 考试配音'), findsWidgets);
+    }
+  });
+
+  testWidgets('All core screens render cleanly in dark theme and support theme switching',
+      (tester) async {
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.85,
+      paper: paper,
+    );
+    final record = ExamRecord(
+      id: 'dark-rec-1',
+      paperId: paper.id,
+      paperTitle: paper.title,
+      candidateNo: '20260001',
+      finishedAt: DateTime(2026, 12, 26),
+      partA: const PartAResult(
+        score20: 17.5,
+        accuracy: 88,
+        fluency: 90,
+        integrity: 92,
+      ),
+      partBQuestions: const [],
+      partC: const OpenQuestionResult(
+        label: 'Part C 故事复述',
+        prompt: '梗概',
+        transcript: 'Tom joined the club.',
+        score: 19,
+        fullScore: 24,
+      ),
+    );
+
+    final themeCtrl = ThemeController(initialMode: ThemeMode.dark);
+    addTearDown(themeCtrl.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: themeCtrl,
+        builder: (context, _) => MaterialApp(
+          theme: CelstColors.theme(),
+          darkTheme: CelstColors.darkTheme(),
+          themeMode: themeCtrl.mode,
+          builder: (context, child) => ThemeControllerScope(
+            controller: themeCtrl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: HomeScreen(
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(FloatingGlassNavBar), findsOneWidget);
+
+    // Switch to 账号 tab and toggle theme to light, then back to system
+    await tester.tap(find.descendant(of: find.byType(FloatingGlassNavBar), matching: find.text('账号')));
+    await tester.pumpAndSettle();
+    expect(find.text('外观主题'), findsOneWidget);
+    await tester.tap(find.text('浅色'));
+    await tester.pumpAndSettle();
+    expect(themeCtrl.mode, ThemeMode.light);
+    await tester.tap(find.text('跟随系统'));
+    await tester.pumpAndSettle();
+    expect(themeCtrl.mode, ThemeMode.system);
+    expect(tester.takeException(), isNull);
+
+    // SoundCheckScreen in dark theme
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: SoundCheckScreen(onConfirmed: (_, __) {}, onBack: () {}),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // ExamFlowScreen in dark theme
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // ScoreReportScreen in dark theme
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ScoreReportScreen(
+          paper: paper,
+          record: record,
+          volume: 1.0,
+          onRetry: () {},
+          onHome: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }

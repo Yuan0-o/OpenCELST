@@ -4,9 +4,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
 import 'package:opencelst/core/ai/gemini_client.dart';
@@ -22,6 +24,7 @@ import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
+import 'package:opencelst/ui/theme/theme_controller.dart';
 
 import 'test_fixtures.dart';
 
@@ -1758,6 +1761,182 @@ Woman：Got it, thanks.
       expect(seenPaths, ['/api/xf/ise', '/api/xf/iat', '/api/grade-open']);
       expect(gemCalled, isFalse);
       expect(sparkCalled, isFalse);
+    });
+
+    test('AiPaperService polls /api/generate-paper/jobs end-to-end and downloads valid zip', () async {
+      final fixturePaper = buildTestPaper();
+      final archive = Archive();
+      final manifestBytes = utf8.encode(jsonEncode(fixturePaper.toJson()));
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final fakeMp3 = Uint8List.fromList(List.filled(2048, 7));
+      for (final p in [
+        fixturePaper.partA.modelAudio,
+        fixturePaper.partB.dialogueAudio,
+        fixturePaper.partC.storyAudio,
+        ...fixturePaper.partB.threeQuestions.map((q) => q.computerReplyAudio),
+        ...fixturePaper.partB.fiveAnswers.map((q) => q.questionAudio),
+      ]) {
+        archive.addFile(ArchiveFile(p, fakeMp3.length, fakeMp3));
+      }
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      var pollCount = 0;
+      final seen = <String>[];
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-e2e-1',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '正在初始化...',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'pending', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-e2e-1') {
+          pollCount += 1;
+          if (pollCount == 1) {
+            return http.Response(
+              jsonEncode({
+                'job_id': 'job-e2e-1',
+                'status': 'running',
+                'progress': 52,
+                'current_step': 'llm_script',
+                'message': '引擎：gemini-4-hydrogen',
+                'elapsed_sec': 4,
+                'steps': [
+                  {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': '5 个片段'},
+                  {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'running', 'detail': ''},
+                ],
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-e2e-1',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '模拟卷已生成并校验完成',
+              'elapsed_sec': 9,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': '5 个片段'},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'done', 'detail': '完成'},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-e2e-1/download') {
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {'content-type': 'application/zip'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      final events = <AiGenerationProgress>[];
+      final paper = await svc.generatePaper(
+        difficulty: ExamDifficulty.standard,
+        onProgress: events.add,
+      );
+
+      expect(paper.id, fixturePaper.id);
+      expect(events, isNotEmpty);
+      double prev = -1;
+      for (final e in events) {
+        expect(e.progress, greaterThanOrEqualTo(prev));
+        expect(e.isEstimated, isFalse);
+        prev = e.progress;
+      }
+      expect(events.last.progress, 1.0);
+      expect(seen.first, 'POST /api/generate-paper/jobs');
+      expect(seen.last, 'GET /api/generate-paper/jobs/job-e2e-1/download');
+    });
+
+    test('AiPaperService falls back to legacy POST /api/generate-paper with estimated progress on 404', () async {
+      final fixturePaper = buildTestPaper();
+      final archive = Archive();
+      final manifestBytes = utf8.encode(jsonEncode(fixturePaper.toJson()));
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final fakeMp3 = Uint8List.fromList(List.filled(2048, 3));
+      for (final p in [
+        fixturePaper.partA.modelAudio,
+        fixturePaper.partB.dialogueAudio,
+        fixturePaper.partC.storyAudio,
+        ...fixturePaper.partB.threeQuestions.map((q) => q.computerReplyAudio),
+        ...fixturePaper.partB.fiveAnswers.map((q) => q.questionAudio),
+      ]) {
+        archive.addFile(ArchiveFile(p, fakeMp3.length, fakeMp3));
+      }
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/generate-paper/jobs') {
+          return http.Response('Not Found', 404);
+        }
+        if (req.url.path == '/api/generate-paper') {
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {'content-type': 'application/zip'},
+          );
+        }
+        return http.Response('unexpected', 404);
+      });
+
+      final svc = AiPaperService(XfKeyPool(), httpClient: client);
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      final events = <AiGenerationProgress>[];
+      final paper = await svc.generatePaper(
+        difficulty: ExamDifficulty.basic,
+        onProgress: events.add,
+      );
+      expect(paper.id, fixturePaper.id);
+      expect(events.any((e) => e.isEstimated), isTrue);
+      expect(events.last.progress, 1.0);
+    });
+
+    test('ThemeController persists and restores ThemeMode', () async {
+      SharedPreferences.setMockInitialValues({});
+      final ctrl = ThemeController();
+      expect(ctrl.mode, ThemeMode.system);
+      await ctrl.setMode(ThemeMode.dark);
+      expect(ctrl.mode, ThemeMode.dark);
+
+      final reloaded = ThemeController();
+      await reloaded.load();
+      expect(reloaded.mode, ThemeMode.dark);
+
+      await reloaded.setMode(ThemeMode.light);
+      final reloadedLight = ThemeController();
+      await reloadedLight.load();
+      expect(reloadedLight.mode, ThemeMode.light);
+      ctrl.dispose();
+      reloaded.dispose();
+      reloadedLight.dispose();
     });
   });
 }

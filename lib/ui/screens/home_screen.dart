@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,7 @@ import '../../core/auth/xf_key_pool.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/papers/paper_repository.dart';
 import '../theme/celst_theme.dart';
+import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/floating_glass_nav_bar.dart';
@@ -98,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loadingPaper = false;
   bool _generatingPaper = false;
   String? _statusMessage;
-  String? _aiStatusText;
+  AiGenerationProgress? _aiProgress;
 
   CelstPaper? _selectedPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
@@ -138,6 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildFilterChips({bool compact = false}) {
+    final p = CelstColors.of(context);
     final chips = <(String, String)>[
       ('all', '全部 (${_onlinePapers.length})'),
       ..._availableYears.map((y) => ('$y', '$y')),
@@ -156,16 +159,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(
                   fontSize: compact ? 11.5 : 12,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? CelstColors.blueDark : CelstColors.textBody,
+                  color: selected ? p.accentDark : p.textBody,
                 ),
               ),
               selected: selected,
               showCheckmark: false,
               visualDensity: VisualDensity.compact,
-              selectedColor: CelstColors.infoBg,
-              backgroundColor: const Color(0xFFF8FAFC),
+              selectedColor: p.infoBg,
+              backgroundColor: p.surfaceAlt,
               side: BorderSide(
-                color: selected ? CelstColors.bluePrimary : const Color(0xFFE5ECF4),
+                color: selected ? p.accent : p.borderSubtle,
               ),
               onSelected: (sel) {
                 if (sel) setState(() => _selectedYear = key);
@@ -235,67 +238,70 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Row(
-          children: [
-            Icon(Icons.error_outline_rounded, color: CelstColors.red, size: 22),
-            SizedBox(width: 8),
-            Text(
-              '导入失败',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: CelstColors.textPrimary,
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              reason,
-              style: const TextStyle(
-                fontSize: 14,
-                color: CelstColors.textPrimary,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFE5ECF4)),
-              ),
-              child: const Text(
-                '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 audio/ 下的完整音频文件。',
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: p.dialogBg,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Row(
+            children: [
+              Icon(Icons.error_outline_rounded, color: p.red, size: 22),
+              const SizedBox(width: 8),
+              Text(
+                '导入失败',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: CelstColors.textMuted,
-                  height: 1.45,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
                 ),
               ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                reason,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: p.textPrimary,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.surfaceAlt,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.borderSubtle),
+                ),
+                child: Text(
+                  '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 audio/ 下的完整音频文件。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: p.textMuted,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CelstColors.bluePrimary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              child: const Text('我知道了'),
             ),
           ],
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: CelstColors.bluePrimary,
-              foregroundColor: Colors.white,
-              elevation: 0,
-            ),
-            child: const Text('我知道了'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -376,121 +382,179 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openAiGenerateDialog() async {
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
     var selectedDifficulty = ExamDifficulty.standard;
+    Timer? elapsedTimer;
+    var elapsedSec = 0;
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: !_generatingPaper,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) {
-          return AlertDialog(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            title: const Text(
-              'AI 生成模拟卷',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: CelstColors.textPrimary),
-            ),
-            content: SizedBox(
-              width: 360,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    DifficultySpectrumBar(
-                      value: selectedDifficulty,
-                      enabled: !_generatingPaper,
-                      onChanged: (d) {
-                        if (ctx.mounted) {
-                          setDlg(() => selectedDifficulty = d);
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFE5ECF4)),
-                      ),
-                      child: Text(
-                        selectedDifficulty.description,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: CelstColors.textBody,
-                          height: 1.4,
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !_generatingPaper,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final p = CelstColors.of(ctx);
+            final currentProgress = _aiProgress;
+            return PopScope<Object?>(
+              canPop: !_generatingPaper,
+              child: AlertDialog(
+                backgroundColor: p.dialogBg,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                title: Text(
+                  'AI 生成模拟卷',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                content: SizedBox(
+                  width: 380,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        DifficultySpectrumBar(
+                          value: selectedDifficulty,
+                          enabled: !_generatingPaper,
+                          onChanged: (d) {
+                            if (ctx.mounted) {
+                              setDlg(() => selectedDifficulty = d);
+                            }
+                          },
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      '系统将随机抓取视频与主题自动命制试卷',
-                      style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted),
-                    ),
-                    if (_generatingPaper) ...[
-                      const SizedBox(height: 16),
-                      const LinearProgressIndicator(color: CelstColors.bluePrimary),
-                      if (_aiStatusText != null) ...[
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: p.surfaceAlt,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: p.borderSubtle),
+                          ),
+                          child: Text(
+                            selectedDifficulty.description,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.textBody,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
                         Text(
-                          _aiStatusText!,
-                          style: const TextStyle(fontSize: 12, color: CelstColors.textMuted),
+                          '系统将随机抓取视频与主题自动命制试卷',
+                          style: TextStyle(fontSize: 12.5, color: p.textMuted),
                         ),
+                        if (_generatingPaper || currentProgress != null) ...[
+                          const SizedBox(height: 14),
+                          AiGenerationProgressView(
+                            progress: currentProgress ??
+                                AiGenerationProgress.initial(
+                                  engineLabel: svc.config.hasBackendServer
+                                      ? '云端实时进度'
+                                      : 'AI 出卷',
+                                ),
+                            elapsedSecOverride: _generatingPaper ? elapsedSec : null,
+                          ),
+                        ],
                       ],
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: _generatingPaper ? null : () => Navigator.pop(ctx),
-                child: const Text('取消'),
-              ),
-              ElevatedButton(
-                onPressed: _generatingPaper
-                    ? null
-                    : () async {
-                        setState(() {
-                          _generatingPaper = true;
-                          _aiStatusText = '正在生成...';
-                        });
-                        if (ctx.mounted) setDlg(() {});
-                        try {
-                          final paper = await svc.generatePaper(
-                            difficulty: selectedDifficulty,
-                            onStatus: (msg) {
+                actions: [
+                  TextButton(
+                    onPressed: _generatingPaper
+                        ? null
+                        : () {
+                            if (currentProgress?.failed == true) {
+                              setState(() => _aiProgress = null);
+                            }
+                            Navigator.pop(ctx);
+                          },
+                    child: const Text('取消'),
+                  ),
+                  ElevatedButton(
+                    onPressed: _generatingPaper
+                        ? null
+                        : () async {
+                            elapsedSec = 0;
+                            elapsedTimer?.cancel();
+                            elapsedTimer = Timer.periodic(
+                              const Duration(seconds: 1),
+                              (_) {
+                                elapsedSec += 1;
+                                if (ctx.mounted) setDlg(() {});
+                              },
+                            );
+                            setState(() {
+                              _generatingPaper = true;
+                              _aiProgress = AiGenerationProgress.initial(
+                                engineLabel: svc.config.hasBackendServer
+                                    ? '云端实时进度'
+                                    : 'AI 出卷',
+                              );
+                            });
+                            if (ctx.mounted) setDlg(() {});
+                            try {
+                              final paper = await svc.generatePaper(
+                                difficulty: selectedDifficulty,
+                                onProgress: (prog) {
+                                  if (!mounted) return;
+                                  setState(() => _aiProgress = prog);
+                                  if (ctx.mounted) setDlg(() {});
+                                },
+                              );
                               if (!mounted) return;
-                              setState(() => _aiStatusText = msg);
+                              setState(() {
+                                _generatingPaper = false;
+                                _aiProgress = null;
+                              });
+                              _addAndSelectLocalPaper(paper, status: '已生成模拟卷：${paper.title}');
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            } catch (e) {
+                              if (!mounted) return;
+                              final prev = _aiProgress;
+                              final errMsg = prev?.errorMessage ??
+                                  e.toString().replaceFirst(RegExp(r'^Bad state:\s*'), '');
+                              setState(() {
+                                _generatingPaper = false;
+                                _aiProgress = (prev ??
+                                        AiGenerationProgress.initial(
+                                          engineLabel: 'AI 出卷',
+                                        ))
+                                    .copyWith(
+                                  failed: true,
+                                  stageLabel: '生成失败',
+                                  errorMessage: errMsg,
+                                  elapsedSec: elapsedSec,
+                                );
+                                _statusMessage = '生成失败，请稍后重试';
+                              });
                               if (ctx.mounted) setDlg(() {});
-                            },
-                          );
-                          if (!mounted) return;
-                          _generatingPaper = false;
-                          _addAndSelectLocalPaper(paper);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        } catch (_) {
-                          if (!mounted) return;
-                          setState(() {
-                            _generatingPaper = false;
-                            _aiStatusText = '生成失败，请稍后重试';
-                            _statusMessage = '生成失败，请稍后重试';
-                          });
-                          if (ctx.mounted) setDlg(() {});
-                        }
-                      },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CelstColors.bluePrimary,
-                  foregroundColor: Colors.white,
-                ),
-                child: Text(_generatingPaper ? '生成中...' : '立即生成'),
+                            } finally {
+                              elapsedTimer?.cancel();
+                              elapsedTimer = null;
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: CelstColors.bluePrimary,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: Text(
+                      _generatingPaper
+                          ? '生成中...'
+                          : (currentProgress?.failed == true ? '重新生成' : '立即生成'),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          );
-        },
-      ),
-    );
+            );
+          },
+        ),
+      );
+    } finally {
+      elapsedTimer?.cancel();
+    }
   }
 
   void _enterSoundCheck() {
@@ -565,6 +629,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDesktopBody() {
+    final p = CelstColors.of(context);
     const items = [
       ('Part A', '模仿朗读', '20分'),
       ('Part B', '角色扮演', '16分'),
@@ -589,9 +654,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 flex: 5,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: p.surface,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: CelstColors.cardBorder),
+                    border: Border.all(color: p.border),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(11),
@@ -599,7 +664,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(height: 4, color: CelstColors.bluePrimary),
+                        Container(height: 4, color: p.accent),
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: Column(
@@ -616,7 +681,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                                   ),
                                   const SizedBox(width: 14),
-                                  const Expanded(
+                                  Expanded(
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
@@ -625,17 +690,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                           style: TextStyle(
                                             fontSize: 30,
                                             fontWeight: FontWeight.w800,
-                                            color: CelstColors.blueDark,
+                                            color: p.accentDark,
                                             letterSpacing: -0.5,
                                           ),
                                         ),
-                                        SizedBox(height: 4),
+                                        const SizedBox(height: 4),
                                         Text(
                                           '广东省普通高考英语听说真题',
                                           style: TextStyle(
                                             fontSize: 15.5,
                                             fontWeight: FontWeight.w600,
-                                            color: CelstColors.textBody,
+                                            color: p.textBody,
                                           ),
                                         ),
                                       ],
@@ -671,15 +736,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                           Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                                             decoration: BoxDecoration(
-                                              color: CelstColors.infoBg,
+                                              color: p.infoBg,
                                               borderRadius: BorderRadius.circular(5),
                                             ),
                                             child: Text(
                                               code,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 12.5,
                                                 fontWeight: FontWeight.w700,
-                                                color: CelstColors.blueDark,
+                                                color: p.accentDark,
                                               ),
                                             ),
                                           ),
@@ -687,26 +752,26 @@ class _HomeScreenState extends State<HomeScreen> {
                                           Expanded(
                                             child: Text(
                                               name,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 15,
                                                 fontWeight: FontWeight.w600,
-                                                color: CelstColors.textPrimary,
+                                                color: p.textPrimary,
                                               ),
                                             ),
                                           ),
                                           Text(
                                             score,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w700,
-                                              color: CelstColors.textMuted,
+                                              color: p.textMuted,
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
                                     if (i < items.length - 1)
-                                      const Divider(height: 1, color: Color(0xFFEEF2F7)),
+                                      Divider(height: 1, color: p.divider),
                                   ],
                                 );
                               }),
@@ -714,11 +779,11 @@ class _HomeScreenState extends State<HomeScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF8FAFC),
+                                  color: p.surfaceAlt,
                                   borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFFE5ECF4)),
+                                  border: Border.all(color: p.borderSubtle),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     Text(
@@ -726,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
-                                        color: CelstColors.textBody,
+                                        color: p.textBody,
                                       ),
                                     ),
                                     Text(
@@ -734,7 +799,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
-                                        color: CelstColors.blueDark,
+                                        color: p.accentDark,
                                       ),
                                     ),
                                   ],
@@ -754,9 +819,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: p.surface,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: CelstColors.cardBorder),
+                      border: Border.all(color: p.border),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -767,12 +832,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            const Text(
+                            Text(
                               '试卷选择',
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
-                                color: CelstColors.textPrimary,
+                                color: p.textPrimary,
                               ),
                             ),
                             Wrap(
@@ -783,9 +848,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 OutlinedButton.icon(
                                   onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
                                   style: OutlinedButton.styleFrom(
-                                    foregroundColor: CelstColors.textBody,
+                                    foregroundColor: p.textBody,
                                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                    side: const BorderSide(color: CelstColors.cardBorder),
+                                    side: BorderSide(color: p.border),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                   ),
                                   icon: const Icon(Icons.folder_open_outlined, size: 16),
@@ -794,13 +859,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ElevatedButton.icon(
                                   onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: CelstColors.infoBg,
-                                    foregroundColor: CelstColors.blueDark,
+                                    backgroundColor: p.infoBg,
+                                    foregroundColor: p.accentDark,
                                     elevation: 0,
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(8),
-                                      side: const BorderSide(color: CelstColors.infoBorder),
+                                      side: BorderSide(color: p.infoBorder),
                                     ),
                                   ),
                                   icon: const Icon(Icons.auto_awesome, size: 16),
@@ -814,23 +879,23 @@ class _HomeScreenState extends State<HomeScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
-                            color: CelstColors.infoBg,
+                            color: p.infoBg,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: CelstColors.infoBorder),
+                            border: Border.all(color: p.infoBorder),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.check_circle_rounded, size: 18, color: CelstColors.bluePrimary),
+                              Icon(Icons.check_circle_rounded, size: 18, color: p.accent),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   '当前已选：${_selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...'}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
-                                    color: CelstColors.blueDark,
+                                    color: p.accentDark,
                                   ),
                                 ),
                               ),
@@ -841,22 +906,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         _buildFilterChips(),
                         const SizedBox(height: 10),
                         if (_loadingPaper)
-                          const Padding(
-                            padding: EdgeInsets.only(bottom: 10),
-                            child: LinearProgressIndicator(color: CelstColors.bluePrimary),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: LinearProgressIndicator(color: p.accent),
                           ),
                         Builder(
                           builder: (_) {
                             final entries = _filteredOnlinePapers;
                             if (entries.isEmpty) {
-                              return const SizedBox(
+                              return SizedBox(
                                 height: 120,
                                 child: Center(
                                   child: Text(
                                     '正在加载真题题库...',
                                     style: TextStyle(
                                       fontSize: 13,
-                                      color: CelstColors.textMuted,
+                                      color: p.textMuted,
                                     ),
                                   ),
                                 ),
@@ -901,9 +966,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(height: 12),
                           Text(
                             _statusMessage!,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
-                              color: CelstColors.blueDark,
+                              color: p.accentDark,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -928,16 +993,17 @@ class _HomeScreenState extends State<HomeScreen> {
     required IconData icon,
     required VoidCallback? onTap,
   }) {
+    final p = CelstColors.of(context);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
+          color: selected ? p.accentSoft : p.surfaceAlt,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: selected ? CelstColors.bluePrimary : const Color(0xFFE5ECF4),
+            color: selected ? p.accent : p.borderSubtle,
             width: selected ? 1.4 : 1.0,
           ),
         ),
@@ -946,17 +1012,17 @@ class _HomeScreenState extends State<HomeScreen> {
             Icon(
               icon,
               size: 18,
-              color: selected ? CelstColors.bluePrimary : CelstColors.textMuted,
+              color: selected ? p.accent : p.textMuted,
             ),
             if (badge != null) ...[
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isReal ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9),
+                  color: isReal ? p.infoBg : p.surfaceMuted,
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: isReal ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0),
+                    color: isReal ? p.infoBorder : p.border,
                   ),
                 ),
                 child: Text(
@@ -964,7 +1030,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    color: isReal ? CelstColors.blueDark : CelstColors.textMuted,
+                    color: isReal ? p.accentDark : p.textMuted,
                   ),
                 ),
               ),
@@ -982,7 +1048,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
+                      color: selected ? p.accentDark : p.textPrimary,
                     ),
                   ),
                   if (subtitle != null && subtitle.trim().isNotEmpty)
@@ -992,9 +1058,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         subtitle.trim(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
-                          color: CelstColors.textMuted,
+                          color: p.textMuted,
                         ),
                       ),
                     ),
@@ -1002,7 +1068,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             if (selected)
-              const Icon(Icons.check_rounded, size: 18, color: CelstColors.bluePrimary),
+              Icon(Icons.check_rounded, size: 18, color: p.accent),
           ],
         ),
       ),
@@ -1010,6 +1076,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMobileBody() {
+    final p = CelstColors.of(context);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -1031,7 +1098,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 errorBuilder: (_, __, ___) => const SizedBox.shrink(),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1040,7 +1107,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: CelstColors.blueDark,
+                        color: p.accentDark,
                         letterSpacing: -0.3,
                       ),
                     ),
@@ -1049,7 +1116,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        color: CelstColors.textBody,
+                        color: p.textBody,
                       ),
                     ),
                   ],
@@ -1083,6 +1150,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildStructureList({required bool compact}) {
+    final p = CelstColors.of(context);
     const items = [
       ('Part A', '模仿朗读', '20分'),
       ('Part B', '角色扮演', '16分'),
@@ -1091,9 +1159,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 18, vertical: compact ? 10 : 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         children: List.generate(items.length, (i) {
@@ -1107,15 +1175,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: CelstColors.infoBg,
+                        color: p.infoBg,
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
                         code,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: CelstColors.blueDark,
+                          color: p.accentDark,
                         ),
                       ),
                     ),
@@ -1123,25 +1191,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     Expanded(
                       child: Text(
                         name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w600,
-                          color: CelstColors.textPrimary,
+                          color: p.textPrimary,
                         ),
                       ),
                     ),
                     Text(
                       score,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
-                        color: CelstColors.textMuted,
+                        color: p.textMuted,
                       ),
                     ),
                   ],
                 ),
               ),
-              if (i < items.length - 1) const Divider(height: 1, color: Color(0xFFEEF2F7)),
+              if (i < items.length - 1) Divider(height: 1, color: p.divider),
             ],
           );
         }),
@@ -1150,6 +1218,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMobilePaperCard() {
+    final p = CelstColors.of(context);
     final filtered = _filteredOnlinePapers;
     final dropdownItems = <OnlinePaperEntry>[
       ...filtered,
@@ -1167,16 +1236,16 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: CelstColors.cardBorder),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             '当前试卷',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: CelstColors.textMuted),
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.textMuted),
           ),
           const SizedBox(height: 8),
           _buildFilterChips(compact: true),
@@ -1187,6 +1256,7 @@ class _HomeScreenState extends State<HomeScreen> {
               initialValue: activeEntry,
               isExpanded: true,
               menuMaxHeight: 380,
+              dropdownColor: p.dialogBg,
               decoration: const InputDecoration(
                 labelText: '选择在线试卷',
                 isDense: true,
@@ -1211,15 +1281,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     },
             )
           else
-            const InputDecorator(
-              decoration: InputDecoration(
+            InputDecorator(
+              decoration: const InputDecoration(
                 labelText: '选择在线试卷',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
               child: Text(
                 '正在加载真题题库...',
-                style: TextStyle(fontSize: 13.5, color: CelstColors.textMuted),
+                style: TextStyle(fontSize: 13.5, color: p.textMuted),
               ),
             ),
           const SizedBox(height: 18),
@@ -1229,13 +1299,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ElevatedButton.icon(
                   onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: CelstColors.infoBg,
-                    foregroundColor: CelstColors.blueDark,
+                    backgroundColor: p.infoBg,
+                    foregroundColor: p.accentDark,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: CelstColors.infoBorder),
+                      side: BorderSide(color: p.infoBorder),
                     ),
                   ),
                   icon: const Icon(Icons.auto_awesome, size: 17),
@@ -1247,9 +1317,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: OutlinedButton.icon(
                   onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: CelstColors.textBody,
+                    foregroundColor: p.textBody,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    side: const BorderSide(color: CelstColors.cardBorder),
+                    side: BorderSide(color: p.border),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.folder_open_outlined, size: 17),
@@ -1260,13 +1330,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           if (_loadingPaper) ...[
             const SizedBox(height: 12),
-            const LinearProgressIndicator(color: CelstColors.bluePrimary),
+            LinearProgressIndicator(color: p.accent),
           ],
           if (_statusMessage != null) ...[
             const SizedBox(height: 10),
             Text(
               _statusMessage!,
-              style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
+              style: TextStyle(fontSize: 12.5, color: p.accentDark, fontWeight: FontWeight.w600),
             ),
           ],
         ],

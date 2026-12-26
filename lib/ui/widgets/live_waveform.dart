@@ -20,6 +20,7 @@ class LiveWaveform extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
     return SizedBox(
       width: double.infinity,
       height: height,
@@ -28,6 +29,13 @@ class LiveWaveform extends StatelessWidget {
           levels: levels,
           barCount: barCount,
           active: active,
+          inactiveColor: p.isDark
+              ? const Color(0xFF334155)
+              : const Color(0xFFCBD5E1),
+          activeColor: p.green,
+          lowColor: p.isDark
+              ? const Color(0xFF166534)
+              : const Color(0xFF86EFAC),
         ),
       ),
     );
@@ -38,11 +46,17 @@ class _WaveformPainter extends CustomPainter {
   final List<double> levels;
   final int barCount;
   final bool active;
+  final Color inactiveColor;
+  final Color activeColor;
+  final Color lowColor;
 
   _WaveformPainter({
     required this.levels,
     required this.barCount,
     required this.active,
+    required this.inactiveColor,
+    required this.activeColor,
+    required this.lowColor,
   });
 
   @override
@@ -59,10 +73,10 @@ class _WaveformPainter extends CustomPainter {
       final lvl = active ? raw.clamp(0.10, 1.0) : 0.14;
       final h = ((size.height - 2) * lvl).clamp(3.0, size.height - 2);
       final color = !active
-          ? const Color(0xFFCBD5E1)
+          ? inactiveColor
           : (lvl >= 0.78
               ? CelstColors.amber
-              : (lvl >= 0.18 ? CelstColors.green : const Color(0xFF86EFAC)));
+              : (lvl >= 0.18 ? activeColor : lowColor));
       final paint = Paint()..color = color;
       final x = i * step + (step - bw) / 2;
       canvas.drawRRect(

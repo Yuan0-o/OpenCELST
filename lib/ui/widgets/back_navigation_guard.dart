@@ -19,26 +19,27 @@ Future<bool> showExamExitConfirmDialog(
       barrierDismissible: true,
       builder: (ctx) {
         onDialogContextChanged?.call(ctx);
+        final p = CelstColors.of(ctx);
         return AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: p.dialogBg,
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
           title: Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.warning_amber_rounded,
-                color: CelstColors.red,
+                color: p.red,
                 size: 24,
               ),
               const SizedBox(width: 8),
               Text(
                 isGrading ? '退出评分？' : '退出考试？',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: CelstColors.textPrimary,
+                  color: p.textPrimary,
                 ),
               ),
             ],
@@ -47,10 +48,10 @@ Future<bool> showExamExitConfirmDialog(
             isGrading
                 ? '当前正在上传评分，确定要中断并返回首页吗？'
                 : '确定要退出当前考试吗？退出后本次考试进度和未提交录音将不会保留，并返回首页。',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               height: 1.5,
-              color: CelstColors.textBody,
+              color: p.textBody,
             ),
           ),
           actions: [
@@ -58,16 +59,16 @@ Future<bool> showExamExitConfirmDialog(
               onPressed: () => Navigator.of(ctx).pop(false),
               child: Text(
                 isGrading ? '继续等待' : '继续考试',
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w600,
-                  color: CelstColors.textBody,
+                  color: p.textBody,
                 ),
               ),
             ),
             ElevatedButton(
               onPressed: () => Navigator.of(ctx).pop(true),
               style: ElevatedButton.styleFrom(
-                backgroundColor: CelstColors.red,
+                backgroundColor: p.red,
                 foregroundColor: Colors.white,
                 elevation: 0,
                 shape: RoundedRectangleBorder(

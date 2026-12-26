@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""End-to-end self-test for AI paper generation, PaperJobStore, and server routes."""
+from __future__ import annotations
+
+import ast
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+TOOLS_DIR = ROOT_DIR / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import ai_paper_generator as apg  # noqa: E402
+import validate_pack  # noqa: E402
+from server import paper_job_store  # noqa: E402
+
+
+PART_A_TEXT = (
+    "Every morning along the quiet coast, gentle waves wash across smooth stones and golden sand. "
+    "Sunlight slowly rises above the distant hills, turning the calm sea into a mirror of silver and blue. "
+    "Seabirds circle over the harbor while fishermen check their wooden boats and repair woven nets together. "
+    "Along the winding path, volunteers pick up plastic bottles to protect local marine habitats. "
+    "Children watch small crabs hide beside cool tide pools and learn how delicate coastal life truly is. "
+    "When people care for the shore with steady daily actions, clean water and vibrant wildlife return for every future season."
+)
+
+PART_C_TEXT = (
+    "Last Saturday morning, Tom joined a community tree planting project near the town river. "
+    "When he arrived at the park gate, the sky was cloudy and a cool wind blew across the grass. "
+    "Many students stood together beside rows of young trees, shovels, and bright blue watering cans. "
+    "Tom felt slightly worried because he had never planted a tree before in his life. "
+    "Soon a friendly volunteer showed him how to dig a deep hole and place each sapling gently inside. "
+    "Tom worked carefully with his classmate Mary, covering the roots with soft soil and pressing it firmly down. "
+    "Halfway through the morning, light rain began to fall, making their shoes muddy and heavy. "
+    "Instead of giving up, they laughed, shared umbrellas, and carried extra water buckets along the muddy riverbank. "
+    "By noon, the clouds parted and warm sunlight shone over forty newly planted trees waving in the breeze. "
+    "Everyone felt proud of their teamwork and promised to visit the river every month to watch the forest grow. "
+    "Before heading home, Tom took a photograph of his favorite sapling and smiled brightly at the peaceful green park."
+)
+
+
+def _build_valid_llm_payload(paper_id: str) -> str:
+    manifest = {
+        "schemaVersion": 1,
+        "id": paper_id,
+        "title": "AI 模拟卷 · 海岸保护",
+        "description": "E2E self-test fixture",
+        "partA": {
+            "title": "Part A Reading Aloud（模仿朗读）",
+            "fullScore": 20,
+            "modelAudio": "audio/partA.mp3",
+            "text": PART_A_TEXT,
+            "highlightSentence": (
+                "Sunlight slowly rises above the distant hills, turning the calm sea into a mirror of silver and blue."
+            ),
+            "speakerHint": "British English",
+            "prepareSec": 60,
+            "recordSec": 58,
+        },
+        "partB": {
+            "title": "Part B Role Play（角色扮演）",
+            "fullScore": 16,
+            "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论海岸保护活动；(2) 根据谈话内容回答另一朋友的提问。",
+            "vocabHints": ["coast（海岸）", "volunteer（志愿者）"],
+            "dialogueAudio": "audio/partB_dialogue.mp3",
+            "dialogueTranscript": (
+                "M: Hi Mary, I joined a beach cleanup team last weekend.\n"
+                "W: That sounds meaningful. Where did you go?"
+            ),
+            "threeQuestions": [
+                {
+                    "promptZh": "你们上周末去了哪里开展活动？",
+                    "prepareSec": 20,
+                    "recordSec": 10,
+                    "keyPoints": ["where", "go"],
+                    "references": ["Where did you go last weekend?"],
+                    "computerReplyAudio": "audio/partB_reply1.mp3",
+                    "computerReplyTranscript": "We went to the eastern beach early in the morning.",
+                },
+                {
+                    "promptZh": "一共有多少志愿者参加了？",
+                    "prepareSec": 20,
+                    "recordSec": 10,
+                    "keyPoints": ["how many", "volunteers"],
+                    "references": ["How many volunteers joined the activity?"],
+                    "computerReplyAudio": "audio/partB_reply2.mp3",
+                    "computerReplyTranscript": "About thirty students and teachers joined us there.",
+                },
+                {
+                    "promptZh": "这次活动给你带来了什么收获？",
+                    "prepareSec": 20,
+                    "recordSec": 10,
+                    "keyPoints": ["what", "learn"],
+                    "references": ["What did you learn from this experience?"],
+                    "computerReplyAudio": "audio/partB_reply3.mp3",
+                    "computerReplyTranscript": "I learned that small habits keep the ocean clean.",
+                },
+            ],
+            "fiveAnswers": [
+                {
+                    "questionAudio": "audio/partB_q1.mp3",
+                    "questionEn": "When did Tom join the beach cleanup team?",
+                    "prepareSec": 10,
+                    "recordSec": 10,
+                    "keyPoints": ["last weekend"],
+                    "references": ["Last weekend."],
+                },
+                {
+                    "questionAudio": "audio/partB_q2.mp3",
+                    "questionEn": "Which beach did the volunteers visit?",
+                    "prepareSec": 10,
+                    "recordSec": 10,
+                    "keyPoints": ["eastern beach"],
+                    "references": ["The eastern beach."],
+                },
+                {
+                    "questionAudio": "audio/partB_q3.mp3",
+                    "questionEn": "How many volunteers joined the cleanup?",
+                    "prepareSec": 10,
+                    "recordSec": 10,
+                    "keyPoints": ["thirty"],
+                    "references": ["About thirty."],
+                },
+                {
+                    "questionAudio": "audio/partB_q4.mp3",
+                    "questionEn": "Who worked together with the students?",
+                    "prepareSec": 10,
+                    "recordSec": 10,
+                    "keyPoints": ["teachers"],
+                    "references": ["Teachers."],
+                },
+                {
+                    "questionAudio": "audio/partB_q5.mp3",
+                    "questionEn": "What did Tom learn from the activity?",
+                    "prepareSec": 10,
+                    "recordSec": 10,
+                    "keyPoints": ["small habits"],
+                    "references": ["Small habits keep the ocean clean."],
+                },
+            ],
+        },
+        "partC": {
+            "title": "Part C Retelling（故事复述）",
+            "fullScore": 24,
+            "storyHintZh": "梗概：Tom 参加社区河畔植树活动，克服下雨困难并与同伴种下四十棵树苗。",
+            "keywords": [
+                {"en": "river", "zh": "河流"},
+                {"en": "sapling", "zh": "树苗"},
+                {"en": "rain", "zh": "下雨"},
+                {"en": "teamwork", "zh": "团队合作"},
+                {"en": "forest", "zh": "树林"},
+            ],
+            "storyAudio": "audio/partC_story.mp3",
+            "storyTranscript": PART_C_TEXT,
+            "playCount": 2,
+            "prepareSec": 60,
+            "recordSec": 120,
+            "keyPoints": [
+                "Tom joined a tree planting project",
+                "He felt worried at first",
+                "A volunteer taught him how to plant",
+                "It rained halfway through the morning",
+                "They planted forty trees by noon",
+            ],
+            "sampleAnswer": "Last Saturday, Tom joined a community tree planting project near the river.",
+        },
+    }
+    dialogue_lines = [
+        {"speaker": "M", "text": "Hi Mary, I joined a beach cleanup team last weekend."},
+        {"speaker": "W", "text": "That sounds meaningful. Where did you go?"},
+    ]
+    return json.dumps({"manifest": manifest, "dialogueLines": dialogue_lines}, ensure_ascii=False)
+
+
+class GeneratePaperJobStoreTests(unittest.TestCase):
+    def test_monotonic_progress_success_and_download(self) -> None:
+        store = paper_job_store.PaperJobStore(max_jobs=10)
+        created = store.create_job(
+            paper_id="celst-e2e-1",
+            difficulty="standard",
+            topic="海岸保护",
+        )
+        jid = created["job_id"]
+        self.assertEqual(created["status"], "queued")
+        self.assertEqual(created["progress"], 0)
+        self.assertEqual(len(created["steps"]), 6)
+
+        prev = 0
+        for key, _, _ in paper_job_store.PAPER_JOB_STEPS:
+            store.start_step(jid, key, detail=f"start {key}")
+            s1 = store.get_job(jid)
+            self.assertIsNotNone(s1)
+            assert s1 is not None
+            self.assertGreaterEqual(s1["progress"], prev)
+            prev = s1["progress"]
+
+            store.complete_step(jid, key, detail=f"done {key}")
+            s2 = store.get_job(jid)
+            self.assertIsNotNone(s2)
+            assert s2 is not None
+            self.assertGreaterEqual(s2["progress"], prev)
+            prev = s2["progress"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_zip = Path(tmp) / "celst-e2e-1.zip"
+            fake_zip.write_bytes(b"PK\x03\x04test")
+            store.mark_succeeded(
+                jid,
+                zip_path=fake_zip,
+                headers={"X-Paper-Id": "celst-e2e-1"},
+            )
+            done = store.get_job(jid)
+            assert done is not None
+            self.assertEqual(done["status"], "succeeded")
+            self.assertEqual(done["progress"], 100)
+            self.assertTrue(done["download_ready"])
+            self.assertTrue(all(s["status"] == "done" for s in done["steps"]))
+
+            info = store.get_download_info(jid)
+            self.assertIsNotNone(info)
+            assert info is not None
+            self.assertEqual(info[0], fake_zip)
+            self.assertEqual(info[1]["X-Paper-Id"], "celst-e2e-1")
+
+    def test_failure_sanitizes_secrets_and_evicts_excess_jobs(self) -> None:
+        store = paper_job_store.PaperJobStore(max_jobs=2)
+        j1 = store.create_job(paper_id="p1", difficulty="basic", topic="t1")
+        j2 = store.create_job(paper_id="p2", difficulty="standard", topic="t2")
+        j3 = store.create_job(paper_id="p3", difficulty="challenge", topic="t3")
+
+        fake_bearer = "secret-token-" + "123"
+        fake_gem = "AIzaSy" + "FakeKey" + "123456"
+        fake_spark = "ak-" + "abcdef" + "123456"
+        fake_q = "my" + "secret"
+        store.start_step(j2["job_id"], "llm_script")
+        store.mark_failed(
+            j2["job_id"],
+            f"HTTP 401 Bearer {fake_bearer} {fake_gem} {fake_spark} ?key={fake_q}",
+            step_key="llm_script",
+        )
+        snap = store.get_job(j2["job_id"])
+        assert snap is not None
+        self.assertEqual(snap["status"], "failed")
+        self.assertNotIn(fake_bearer, snap["error"])
+        self.assertNotIn(fake_gem, snap["error"])
+        self.assertNotIn(fake_spark, snap["error"])
+        self.assertNotIn(fake_q, snap["error"])
+        self.assertIn("***", snap["error"])
+
+        # max_jobs=2 keeps the two most recent records
+        self.assertIsNone(store.get_job(j1["job_id"]))
+        self.assertIsNotNone(store.get_job(j2["job_id"]))
+        self.assertIsNotNone(store.get_job(j3["job_id"]))
+
+
+class GeneratePaperEndToEndTests(unittest.TestCase):
+    def test_full_pipeline_produces_valid_standard_zip_without_mp4(self) -> None:
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed on host")
+
+        paper_id = "celst-e2e-pack"
+        parsed = apg.extract_json(f"<think>draft</think>\n```json\n{_build_valid_llm_payload(paper_id)}\n```")
+        manifest = parsed["manifest"]
+        dialogue_lines = parsed["dialogueLines"]
+
+        errors = apg.check(manifest, dialogue_lines)
+        self.assertEqual(errors, [], f"apg.check failed: {errors}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mp3_sample = tmp_path / "sample.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=0.6",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "24000",
+                    "-b:a",
+                    "64k",
+                    str(mp3_sample),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            mp3_bytes = mp3_sample.read_bytes()
+            self.assertGreater(len(mp3_bytes), 1024)
+
+            zip_path = tmp_path / f"{paper_id}.zip"
+            forbidden_ext = ".celst" + ".zip"
+            self.assertFalse(zip_path.name.endswith(forbidden_ext))
+            audio_names = validate_pack.referenced_audio(manifest)
+            self.assertEqual(len(audio_names), 11)
+
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+                for name in audio_names:
+                    zf.writestr(name, mp3_bytes)
+
+            self.assertEqual(validate_pack.validate(str(zip_path)), [])
+
+            # Simulate Part A clip_playlist + subtitle timeline repack (no video/partA.mp4)
+            subtitles = [
+                {"startMs": 0, "endMs": 20000, "text": "Every morning along the quiet coast."},
+                {"startMs": 20500, "endMs": 42000, "text": "Sunlight slowly rises above the distant hills."},
+                {"startMs": 42500, "endMs": 60000, "text": "Volunteers protect local marine habitats."},
+            ]
+            repack_path = tmp_path / f"{paper_id}.repack.zip"
+            with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
+                repack_path, "w", compression=zipfile.ZIP_DEFLATED
+            ) as zout:
+                for item in zin.infolist():
+                    if item.filename in ("manifest.json", "video/partA.mp4"):
+                        continue
+                    zout.writestr(item, zin.read(item.filename))
+                updated = json.loads(zin.read("manifest.json").decode("utf-8"))
+                updated["partA"]["videoSource"] = {
+                    "provider": "coverr",
+                    "mode": "clip_playlist",
+                    "hasAudioTrack": False,
+                    "durationMs": 60000,
+                    "clips": [
+                        {
+                            "url": "https://cdn.example.com/clip1.mp4",
+                            "durationMs": 30000,
+                            "kind": "video",
+                        },
+                        {
+                            "url": "https://cdn.example.com/clip2.mp4",
+                            "durationMs": 30000,
+                            "kind": "video",
+                        },
+                    ],
+                }
+                updated["partA"]["subtitles"] = subtitles
+                updated["partC"]["recordSec"] = 120
+                zout.writestr("manifest.json", json.dumps(updated, ensure_ascii=False, indent=2).encode("utf-8"))
+
+            self.assertEqual(validate_pack.validate(str(repack_path)), [])
+            with zipfile.ZipFile(repack_path, "r") as zchk:
+                names = set(zchk.namelist())
+                self.assertIn("manifest.json", names)
+                self.assertNotIn("video/partA.mp4", names)
+                mp3_files = [n for n in names if n.startswith("audio/") and n.endswith(".mp3")]
+                self.assertEqual(len(mp3_files), 11)
+                loaded = json.loads(zchk.read("manifest.json").decode("utf-8"))
+                self.assertEqual(loaded["partC"]["recordSec"], 120)
+                self.assertEqual(loaded["partA"]["videoSource"]["mode"], "clip_playlist")
+                last_end = -1
+                for cue in loaded["partA"]["subtitles"]:
+                    self.assertGreaterEqual(cue["startMs"], last_end)
+                    self.assertGreater(cue["endMs"], cue["startMs"])
+                    last_end = cue["endMs"]
+
+    def test_app_py_exposes_generate_paper_job_routes_and_health_flag(self) -> None:
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+
+        routes: set[tuple[str, str]] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if (
+                        isinstance(dec, ast.Call)
+                        and isinstance(dec.func, ast.Attribute)
+                        and isinstance(dec.func.value, ast.Name)
+                        and dec.func.value.id == "app"
+                        and dec.func.attr in ("get", "post")
+                        and dec.args
+                        and isinstance(dec.args[0], ast.Constant)
+                    ):
+                        routes.add((dec.func.attr.upper(), str(dec.args[0].value)))
+
+        expected = {
+            ("POST", "/api/generate-paper"),
+            ("POST", "/api/generate-paper/jobs"),
+            ("GET", "/api/generate-paper/jobs/{job_id}"),
+            ("GET", "/api/generate-paper/jobs/{job_id}/download"),
+            ("GET", "/health"),
+        }
+        self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")
+        self.assertIn('"generate_paper_jobs": True', src)
+
+
+if __name__ == "__main__":
+    unittest.main()

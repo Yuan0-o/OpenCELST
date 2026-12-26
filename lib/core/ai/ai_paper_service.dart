@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -97,6 +98,203 @@ class AiPaperConfig {
       azureSpeechRegion.trim().isEmpty ? 'eastasia' : azureSpeechRegion.trim();
 }
 
+enum AiStepStatus { pending, running, done, failed }
+
+class AiGenerationStep {
+  final String key;
+  final String label;
+  final AiStepStatus status;
+  final String detail;
+
+  const AiGenerationStep({
+    required this.key,
+    required this.label,
+    required this.status,
+    this.detail = '',
+  });
+
+  AiGenerationStep copyWith({
+    AiStepStatus? status,
+    String? detail,
+  }) {
+    return AiGenerationStep(
+      key: key,
+      label: label,
+      status: status ?? this.status,
+      detail: detail ?? this.detail,
+    );
+  }
+
+  static AiStepStatus parseStatus(String? raw) => switch (raw?.trim().toLowerCase()) {
+        'running' => AiStepStatus.running,
+        'done' || 'succeeded' || 'completed' => AiStepStatus.done,
+        'failed' || 'error' => AiStepStatus.failed,
+        _ => AiStepStatus.pending,
+      };
+}
+
+class AiGenerationProgress {
+  final double progress;
+  final String stageLabel;
+  final String detail;
+  final String engineLabel;
+  final bool isEstimated;
+  final List<AiGenerationStep> steps;
+  final int elapsedSec;
+  final bool failed;
+  final String? errorMessage;
+
+  const AiGenerationProgress({
+    required this.progress,
+    required this.stageLabel,
+    this.detail = '',
+    this.engineLabel = '',
+    this.isEstimated = false,
+    this.steps = const [],
+    this.elapsedSec = 0,
+    this.failed = false,
+    this.errorMessage,
+  });
+
+  static const List<(String, String)> defaultBackendSteps = [
+    ('video_clips', '抓取 Part A 视频素材'),
+    ('llm_script', 'AI 命制全卷剧本'),
+    ('contract_check', '校验真题结构与词数'),
+    ('tts_packaging', '合成 Part B/C 考试配音'),
+    ('part_a_audio', '合成 Part A 朗读与字幕时间轴'),
+    ('zip_verify', '封装校验标准 .zip 题包'),
+  ];
+
+  static List<AiGenerationStep> buildBackendSteps({
+    int activeIndex = 0,
+    bool allDone = false,
+    String? activeDetail,
+    String? failedDetail,
+  }) {
+    return List.generate(defaultBackendSteps.length, (i) {
+      final (key, label) = defaultBackendSteps[i];
+      if (allDone) {
+        return AiGenerationStep(key: key, label: label, status: AiStepStatus.done);
+      }
+      if (i < activeIndex) {
+        return AiGenerationStep(key: key, label: label, status: AiStepStatus.done);
+      }
+      if (i == activeIndex) {
+        if (failedDetail != null) {
+          return AiGenerationStep(
+            key: key,
+            label: label,
+            status: AiStepStatus.failed,
+            detail: failedDetail,
+          );
+        }
+        return AiGenerationStep(
+          key: key,
+          label: label,
+          status: AiStepStatus.running,
+          detail: activeDetail ?? '',
+        );
+      }
+      return AiGenerationStep(key: key, label: label, status: AiStepStatus.pending);
+    });
+  }
+
+  factory AiGenerationProgress.initial({
+    String engineLabel = '云端出卷',
+    bool isEstimated = false,
+  }) {
+    return AiGenerationProgress(
+      progress: 0.04,
+      stageLabel: '正在初始化出卷任务...',
+      engineLabel: engineLabel,
+      isEstimated: isEstimated,
+      steps: buildBackendSteps(activeIndex: 0),
+    );
+  }
+
+  factory AiGenerationProgress.fromJobJson(
+    Map<String, dynamic> obj, {
+    double minProgress = 0.0,
+    String engineLabel = '云端实时进度',
+  }) {
+    final rawSteps = obj['steps'];
+    final steps = <AiGenerationStep>[];
+    if (rawSteps is List) {
+      for (final item in rawSteps) {
+        if (item is Map<String, dynamic>) {
+          steps.add(
+            AiGenerationStep(
+              key: (item['key'] ?? '').toString(),
+              label: (item['label'] ?? '').toString(),
+              status: AiGenerationStep.parseStatus(item['status']?.toString()),
+              detail: (item['detail'] ?? '').toString(),
+            ),
+          );
+        }
+      }
+    }
+    final status = (obj['status'] ?? '').toString().toLowerCase();
+    final failed = status == 'failed';
+    final succeeded = status == 'succeeded';
+    final rawPct = (obj['progress'] is num)
+        ? ((obj['progress'] as num).toDouble() / 100.0)
+        : 0.0;
+    final clamped = succeeded
+        ? 1.0
+        : max(minProgress, rawPct.clamp(0.0, 0.98));
+    final message = (obj['message'] ?? '').toString().trim();
+    final currentKey = (obj['current_step'] ?? '').toString();
+    String stageLabel = '正在生成模拟卷...';
+    if (failed) {
+      stageLabel = '生成失败';
+    } else if (succeeded) {
+      stageLabel = '模拟卷已就绪';
+    } else if (steps.isNotEmpty) {
+      final running = steps.where((s) => s.key == currentKey || s.status == AiStepStatus.running);
+      if (running.isNotEmpty) {
+        stageLabel = running.first.label;
+      }
+    }
+    final elapsed = obj['elapsed_sec'] is num ? (obj['elapsed_sec'] as num).round() : 0;
+    final err = obj['error']?.toString();
+    return AiGenerationProgress(
+      progress: clamped,
+      stageLabel: stageLabel,
+      detail: message,
+      engineLabel: engineLabel,
+      isEstimated: false,
+      steps: steps.isEmpty ? buildBackendSteps(activeIndex: 0) : steps,
+      elapsedSec: elapsed,
+      failed: failed,
+      errorMessage: err != null && err.trim().isNotEmpty ? err.trim() : null,
+    );
+  }
+
+  AiGenerationProgress copyWith({
+    double? progress,
+    String? stageLabel,
+    String? detail,
+    String? engineLabel,
+    bool? isEstimated,
+    List<AiGenerationStep>? steps,
+    int? elapsedSec,
+    bool? failed,
+    String? errorMessage,
+  }) {
+    return AiGenerationProgress(
+      progress: progress ?? this.progress,
+      stageLabel: stageLabel ?? this.stageLabel,
+      detail: detail ?? this.detail,
+      engineLabel: engineLabel ?? this.engineLabel,
+      isEstimated: isEstimated ?? this.isEstimated,
+      steps: steps ?? this.steps,
+      elapsedSec: elapsedSec ?? this.elapsedSec,
+      failed: failed ?? this.failed,
+      errorMessage: errorMessage ?? this.errorMessage,
+    );
+  }
+}
+
 /// Unified one-click AI paper generator supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
 /// 2) Embedded Google Gemini REST API (JSON paper)
@@ -112,6 +310,8 @@ class AiPaperService {
   final XfKeyPool keyPool;
   final GeminiClient Function(String apiKey)? geminiClientFactory;
   final XfSparkGrader Function(AiPaperConfig cfg)? sparkGraderFactory;
+  final http.Client? httpClient;
+  final Duration pollInterval;
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
@@ -130,6 +330,8 @@ class AiPaperService {
     this.keyPool, {
     this.geminiClientFactory,
     this.sparkGraderFactory,
+    this.httpClient,
+    this.pollInterval = const Duration(milliseconds: 700),
   });
 
   AiPaperConfig get config => _config;
@@ -317,6 +519,7 @@ class AiPaperService {
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
     void Function(String status)? onStatus,
+    void Function(AiGenerationProgress progress)? onProgress,
   }) async {
     final trimmed = topic.trim();
     final effectiveTopic = (trimmed.isEmpty || trimmed == '随机')
@@ -327,22 +530,86 @@ class AiPaperService {
     final promptText =
         '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
 
+    void emitDirectProgress({
+      required String engine,
+      required double value,
+      required String stage,
+      required int activeIdx,
+      String detail = '',
+      bool allDone = false,
+      String? failedDetail,
+    }) {
+      onStatus?.call(detail.isNotEmpty ? detail : stage);
+      final steps = [
+        AiGenerationStep(
+          key: 'llm_script',
+          label: '调用 $engine 命制全卷剧本',
+          status: allDone || activeIdx > 0
+              ? AiStepStatus.done
+              : (failedDetail != null ? AiStepStatus.failed : AiStepStatus.running),
+          detail: activeIdx == 0 ? (failedDetail ?? detail) : '',
+        ),
+        AiGenerationStep(
+          key: 'contract_check',
+          label: '校验真题结构与词数',
+          status: allDone || activeIdx > 1
+              ? AiStepStatus.done
+              : (activeIdx == 1
+                  ? (failedDetail != null ? AiStepStatus.failed : AiStepStatus.running)
+                  : AiStepStatus.pending),
+          detail: activeIdx == 1 ? (failedDetail ?? detail) : '',
+        ),
+        AiGenerationStep(
+          key: 'tts_packaging',
+          label: _config.hasAzureTts ? '合成试卷配音' : '跳过独立配音（使用纯文本模式）',
+          status: allDone
+              ? AiStepStatus.done
+              : (activeIdx == 2
+                  ? (failedDetail != null ? AiStepStatus.failed : AiStepStatus.running)
+                  : AiStepStatus.pending),
+          detail: activeIdx == 2 ? (failedDetail ?? detail) : '',
+        ),
+      ];
+      onProgress?.call(
+        AiGenerationProgress(
+          progress: value,
+          stageLabel: stage,
+          detail: detail,
+          engineLabel: engine,
+          isEstimated: true,
+          steps: steps,
+          failed: failedDetail != null,
+          errorMessage: failedDetail,
+        ),
+      );
+    }
+
     // 1. Prefer backend VPS returning full .zip with random Part A video & real MP3s
     if (_config.hasBackendServer) {
       try {
         onStatus?.call(
           '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
         );
-        return await _generateViaBackend(paperId, difficulty);
+        return await _generateViaBackend(
+          paperId,
+          difficulty,
+          onStatus: onStatus,
+          onProgress: onProgress,
+        );
       } catch (e) {
-        errors.add('出卷后端: $e');
+        errors.add('出卷后端: ${_sanitizeError(e, _config.apiToken)}');
       }
     }
 
     // 2. Embedded Gemini fallback
     if (_config.hasGemini) {
       try {
-        onStatus?.call('正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...');
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 0.22,
+          stage: '正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...',
+          activeIdx: 0,
+        );
         final gemini = geminiClientFactory?.call(_config.geminiApiKey) ??
             GeminiClient(apiKey: _config.geminiApiKey);
         final raw = await gemini.generateJsonText(
@@ -350,13 +617,37 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 0.68,
+          stage: '正在校验真题结构与词数...',
+          activeIdx: 1,
+        );
         final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
-        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
+        final finalized = await _attachAzureAudioIfConfigured(
+          paper,
+          raw,
+          (msg) => emitDirectProgress(
+            engine: 'Gemini',
+            value: 0.85,
+            stage: msg,
+            activeIdx: 2,
+            detail: msg,
+          ),
+        );
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 1.0,
+          stage: '模拟卷已就绪',
+          activeIdx: 3,
+          allDone: true,
+        );
+        return finalized;
       } catch (e) {
         errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
       }
@@ -364,9 +655,13 @@ class AiPaperService {
 
     // 3. Embedded Spark-X2.6-4B HTTP fallback (locked priority: Gemini -> Spark -> optional OpenAI-compat)
     if (_config.hasSpark) {
+      final sparkName = '星火 ${_config.effectiveSparkModel}';
       try {
-        onStatus?.call(
-          '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」模拟卷...',
+        emitDirectProgress(
+          engine: sparkName,
+          value: 0.22,
+          stage: '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」模拟卷...',
+          activeIdx: 0,
         );
         final spark = sparkGraderFactory?.call(_config) ??
             XfSparkGrader(
@@ -381,25 +676,53 @@ class AiPaperService {
           maxTokens: 8192,
           timeout: const Duration(seconds: 95),
         );
+        emitDirectProgress(
+          engine: sparkName,
+          value: 0.68,
+          stage: '正在校验真题结构与词数...',
+          activeIdx: 1,
+        );
         final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
-        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
+        final finalized = await _attachAzureAudioIfConfigured(
+          paper,
+          raw,
+          (msg) => emitDirectProgress(
+            engine: sparkName,
+            value: 0.85,
+            stage: msg,
+            activeIdx: 2,
+            detail: msg,
+          ),
+        );
+        emitDirectProgress(
+          engine: sparkName,
+          value: 1.0,
+          stage: '模拟卷已就绪',
+          activeIdx: 3,
+          allDone: true,
+        );
+        return finalized;
       } catch (e) {
         errors.add(
-          '星火 ${_config.effectiveSparkModel}: ${_sanitizeError(e, _config.sparkApiKey)}',
+          '$sparkName: ${_sanitizeError(e, _config.sparkApiKey)}',
         );
       }
     }
 
     // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark)
     if (_config.hasOpenAiCompat) {
+      final llmName = _config.effectiveLlmModel;
       try {
-        onStatus?.call(
-          '正在调用 ${_config.effectiveLlmModel} 实时命制「${difficulty.label}」模拟卷...',
+        emitDirectProgress(
+          engine: llmName,
+          value: 0.22,
+          stage: '正在调用 $llmName 实时命制「${difficulty.label}」模拟卷...',
+          activeIdx: 0,
         );
         final client = OpenAiCompatClient(
           baseUrl: _config.llmBaseUrl,
@@ -411,26 +734,76 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
+        emitDirectProgress(
+          engine: llmName,
+          value: 0.68,
+          stage: '正在校验真题结构与词数...',
+          activeIdx: 1,
+        );
         final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
-        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
+        final finalized = await _attachAzureAudioIfConfigured(
+          paper,
+          raw,
+          (msg) => emitDirectProgress(
+            engine: llmName,
+            value: 0.85,
+            stage: msg,
+            activeIdx: 2,
+            detail: msg,
+          ),
+        );
+        emitDirectProgress(
+          engine: llmName,
+          value: 1.0,
+          stage: '模拟卷已就绪',
+          activeIdx: 3,
+          allDone: true,
+        );
+        return finalized;
       } catch (e) {
         errors.add(
-          '${_config.effectiveLlmModel}: ${_sanitizeError(e, _config.llmApiKey)}',
+          '$llmName: ${_sanitizeError(e, _config.llmApiKey)}',
         );
       }
     }
 
     if (errors.isEmpty) {
-      throw StateError(
-        'AI 出卷服务暂不可用，请稍后重试',
+      const msg = 'AI 出卷服务暂不可用，请稍后重试';
+      onProgress?.call(
+        AiGenerationProgress(
+          progress: 0.05,
+          stageLabel: '生成失败',
+          engineLabel: '未配置引擎',
+          steps: AiGenerationProgress.buildBackendSteps(
+            activeIndex: 0,
+            failedDetail: msg,
+          ),
+          failed: true,
+          errorMessage: msg,
+        ),
       );
+      throw StateError(msg);
     }
-    throw StateError('所有出卷引擎均失败：${errors.join("；")}');
+    final summary = '所有出卷引擎均失败：${errors.join("；")}';
+    onProgress?.call(
+      AiGenerationProgress(
+        progress: 0.25,
+        stageLabel: '生成失败',
+        engineLabel: '出卷异常',
+        steps: AiGenerationProgress.buildBackendSteps(
+          activeIndex: 1,
+          failedDetail: summary,
+        ),
+        failed: true,
+        errorMessage: summary,
+      ),
+    );
+    throw StateError(summary);
   }
 
   String _sanitizeError(Object error, String secret) {
@@ -454,34 +827,7 @@ class AiPaperService {
     return msg;
   }
 
-  Future<CelstPaper> _generateViaBackend(
-    String paperId,
-    ExamDifficulty difficulty,
-  ) async {
-    final base = _config.apiBaseUrl.endsWith('/')
-        ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
-        : _config.apiBaseUrl;
-    final uri = Uri.parse('$base/api/generate-paper');
-    final headers = <String, String>{
-      'Content-Type': 'application/json',
-      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
-    };
-    final resp = await http
-        .post(
-          uri,
-          headers: headers,
-          body: jsonEncode({
-            'paper_id': paperId,
-            'difficulty': difficulty.code,
-          }),
-        )
-        .timeout(const Duration(seconds: 180));
-
-    if (resp.statusCode != 200) {
-      final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
-      throw StateError('HTTP ${resp.statusCode}: $msg');
-    }
-    final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
+  CelstPaper _resolveRelativeVideoUrl(CelstPaper paper, String base) {
     final rawVideoUrl = paper.partA.videoUrl;
     if (rawVideoUrl != null &&
         rawVideoUrl.startsWith('/') &&
@@ -512,6 +858,209 @@ class AiPaperService {
       );
     }
     return paper;
+  }
+
+  Future<CelstPaper> _generateViaBackend(
+    String paperId,
+    ExamDifficulty difficulty, {
+    void Function(String status)? onStatus,
+    void Function(AiGenerationProgress progress)? onProgress,
+  }) async {
+    final base = _config.apiBaseUrl.endsWith('/')
+        ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
+        : _config.apiBaseUrl;
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+    };
+    final body = jsonEncode({
+      'paper_id': paperId,
+      'difficulty': difficulty.code,
+    });
+    final ownsClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+
+    try {
+      // Try async progress-job endpoint first.
+      onProgress?.call(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
+      final createResp = await client
+          .post(
+            Uri.parse('$base/api/generate-paper/jobs'),
+            headers: headers,
+            body: body,
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (createResp.statusCode == 200 ||
+          createResp.statusCode == 201 ||
+          createResp.statusCode == 202) {
+        final createdJson = jsonDecode(
+          utf8.decode(createResp.bodyBytes, allowMalformed: true),
+        ) as Map<String, dynamic>;
+        final jobId = (createdJson['job_id'] ?? '').toString().trim();
+        if (jobId.isEmpty) {
+          throw StateError('出卷任务缺少 job_id');
+        }
+        var maxProgress = 0.05;
+        final initial = AiGenerationProgress.fromJobJson(
+          createdJson,
+          minProgress: maxProgress,
+        );
+        maxProgress = max(maxProgress, initial.progress);
+        onProgress?.call(initial);
+        onStatus?.call(initial.stageLabel);
+
+        final deadline = DateTime.now().add(const Duration(seconds: 180));
+        while (DateTime.now().isBefore(deadline)) {
+          final statusResp = await client
+              .get(
+                Uri.parse('$base/api/generate-paper/jobs/$jobId'),
+                headers: headers,
+              )
+              .timeout(const Duration(seconds: 30));
+          if (statusResp.statusCode != 200) {
+            final msg = utf8.decode(statusResp.bodyBytes, allowMalformed: true);
+            throw StateError('HTTP ${statusResp.statusCode}: $msg');
+          }
+          final statusJson = jsonDecode(
+            utf8.decode(statusResp.bodyBytes, allowMalformed: true),
+          ) as Map<String, dynamic>;
+          final snap = AiGenerationProgress.fromJobJson(
+            statusJson,
+            minProgress: maxProgress,
+          );
+          maxProgress = max(maxProgress, snap.progress);
+          final jobStatus = (statusJson['status'] ?? '').toString().toLowerCase();
+
+          if (jobStatus == 'failed') {
+            onProgress?.call(snap);
+            throw StateError(snap.errorMessage ?? '云端出卷任务失败');
+          }
+          if (jobStatus == 'succeeded') {
+            onProgress?.call(
+              snap.copyWith(
+                progress: max(maxProgress, 0.96),
+                stageLabel: '正在下载并解析题包...',
+              ),
+            );
+            onStatus?.call('正在下载并解析题包...');
+            final dlResp = await client
+                .get(
+                  Uri.parse('$base/api/generate-paper/jobs/$jobId/download'),
+                  headers: headers,
+                )
+                .timeout(const Duration(seconds: 60));
+            if (dlResp.statusCode != 200) {
+              final msg = utf8.decode(dlResp.bodyBytes, allowMalformed: true);
+              throw StateError('下载题包失败 HTTP ${dlResp.statusCode}: $msg');
+            }
+            final paper = PaperRepository.importFromZipBytes(dlResp.bodyBytes);
+            onProgress?.call(
+              snap.copyWith(
+                progress: 1.0,
+                stageLabel: '模拟卷已就绪',
+                detail: paper.title,
+                steps: snap.steps
+                    .map((s) => s.copyWith(status: AiStepStatus.done))
+                    .toList(),
+              ),
+            );
+            onStatus?.call('模拟卷已就绪');
+            return _resolveRelativeVideoUrl(paper, base);
+          }
+
+          onProgress?.call(snap);
+          onStatus?.call(snap.detail.isNotEmpty ? snap.detail : snap.stageLabel);
+          await Future.delayed(pollInterval);
+        }
+        throw TimeoutException('云端出卷任务超时（180 秒）');
+      }
+
+      if (createResp.statusCode != 404 && createResp.statusCode != 405) {
+        final msg = utf8.decode(createResp.bodyBytes, allowMalformed: true);
+        throw StateError('HTTP ${createResp.statusCode}: $msg');
+      }
+
+      // Legacy VPS fallback (POST /api/generate-paper with estimated monotonic progress).
+      final startedAt = DateTime.now();
+      var estProgress = 0.06;
+      const milestones = <(int, double, String)>[
+        (0, 0.12, '抓取 Part A 视频素材'),
+        (4, 0.34, 'AI 命制全卷剧本'),
+        (16, 0.56, '校验真题结构与词数'),
+        (20, 0.74, '合成 Part B/C 考试配音'),
+        (30, 0.86, '合成 Part A 朗读与字幕时间轴'),
+        (38, 0.92, '封装校验标准 .zip 题包'),
+      ];
+
+      void emitEstimated() {
+        final elapsed = DateTime.now().difference(startedAt).inSeconds;
+        var activeIdx = 0;
+        var target = milestones.first.$2;
+        for (var i = 0; i < milestones.length; i++) {
+          if (elapsed >= milestones[i].$1) {
+            activeIdx = i;
+            target = milestones[i].$2;
+          }
+        }
+        estProgress = max(estProgress, min(0.92, max(target, estProgress + 0.015)));
+        final label = milestones[activeIdx].$3;
+        onProgress?.call(
+          AiGenerationProgress(
+            progress: estProgress,
+            stageLabel: label,
+            detail: '兼容旧版接口，正在估算进度...',
+            engineLabel: '估算进度',
+            isEstimated: true,
+            elapsedSec: elapsed,
+            steps: AiGenerationProgress.buildBackendSteps(
+              activeIndex: activeIdx,
+              activeDetail: '等待云端返回...',
+            ),
+          ),
+        );
+        onStatus?.call('$label（估算进度 ${(estProgress * 100).round()}%）');
+      }
+
+      emitEstimated();
+      Timer? estTimer;
+      try {
+        estTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+          emitEstimated();
+        });
+        final resp = await client
+            .post(
+              Uri.parse('$base/api/generate-paper'),
+              headers: headers,
+              body: body,
+            )
+            .timeout(const Duration(seconds: 180));
+        if (resp.statusCode != 200) {
+          final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
+          throw StateError('HTTP ${resp.statusCode}: $msg');
+        }
+        final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
+        onProgress?.call(
+          AiGenerationProgress(
+            progress: 1.0,
+            stageLabel: '模拟卷已就绪',
+            detail: paper.title,
+            engineLabel: '估算进度',
+            isEstimated: true,
+            elapsedSec: DateTime.now().difference(startedAt).inSeconds,
+            steps: AiGenerationProgress.buildBackendSteps(allDone: true),
+          ),
+        );
+        onStatus?.call('模拟卷已就绪');
+        return _resolveRelativeVideoUrl(paper, base);
+      } finally {
+        estTimer?.cancel();
+      }
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
   }
 
   Future<CelstPaper> _attachAzureAudioIfConfigured(
