@@ -758,12 +758,12 @@ class CelstColors {
       colorScheme: baseColorScheme,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: _CelstIosPageTransitionsBuilder(),
+          TargetPlatform.iOS: _CelstIosPageTransitionsBuilder(),
+          TargetPlatform.macOS: _CelstIosPageTransitionsBuilder(),
+          TargetPlatform.windows: _CelstIosPageTransitionsBuilder(),
+          TargetPlatform.linux: _CelstIosPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: _CelstIosPageTransitionsBuilder(),
         },
       ),
       cardTheme: CardThemeData(
@@ -868,4 +868,46 @@ String formatMmSs(int seconds) {
   final m = s ~/ 60;
   final r = s % 60;
   return '${m.toString().padLeft(2, '0')}:${r.toString().padLeft(2, '0')}';
+}
+
+/// Lightweight iOS-style slide + parallax page transition compatible with
+/// Flutter 3.50+ without importing deprecated/split Cupertino transition classes.
+class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _CelstIosPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return child;
+    }
+    final primaryCurve = CurvedAnimation(
+      parent: animation,
+      curve: Curves.linearToEaseOut,
+      reverseCurve: Curves.easeInToLinear,
+    );
+    final secondaryCurve = CurvedAnimation(
+      parent: secondaryAnimation,
+      curve: Curves.linearToEaseOut,
+      reverseCurve: Curves.easeInToLinear,
+    );
+    return SlideTransition(
+      position: Tween<Offset>(
+        begin: Offset.zero,
+        end: const Offset(-0.28, 0.0),
+      ).animate(secondaryCurve),
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(primaryCurve),
+        child: child,
+      ),
+    );
+  }
 }
