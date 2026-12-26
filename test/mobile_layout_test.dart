@@ -764,12 +764,12 @@ void main() {
     expect(find.text('卷面 0.0 / 60'), findsOneWidget);
     expect(find.textContaining('未检测到朗读'), findsWidgets);
 
-    await tester.tap(find.text('Part B'));
+    await tester.tap(find.widgetWithText(InkWell, 'Part B'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.textContaining('未检测到朗读或有效语音'), findsWidgets);
 
-    await tester.tap(find.text('Part C'));
+    await tester.tap(find.widgetWithText(InkWell, 'Part C'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.textContaining('未检测到朗读或有效语音'), findsWidgets);
