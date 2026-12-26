@@ -13,6 +13,7 @@ class ExamStartConfig {
   final String candidateName;
   final bool practiceMode;
   final double volume;
+  final double recordVolume;
   final CelstPaper paper;
 
   const ExamStartConfig({
@@ -20,22 +21,25 @@ class ExamStartConfig {
     required this.candidateName,
     required this.practiceMode,
     required this.volume,
+    this.recordVolume = 0.7,
     required this.paper,
   });
 
-  ExamStartConfig copyWith({double? volume}) {
+  ExamStartConfig copyWith({double? volume, double? recordVolume}) {
     return ExamStartConfig(
       candidateNo: candidateNo,
       candidateName: candidateName,
       practiceMode: practiceMode,
       volume: volume ?? this.volume,
+      recordVolume: recordVolume ?? this.recordVolume,
       paper: paper,
     );
   }
 }
 
 /// Minimalist Home & Paper Selection screen.
-/// Zero exposed API settings, zero distracting hints, responsive desktop landscape vs mobile portrait.
+/// Desktop landscape: balanced widescreen two-column dashboard aligned to kDesktopMaxWidth.
+/// Mobile portrait: clean vertical single-column flow with pinned bottom CTA.
 class HomeScreen extends StatefulWidget {
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
@@ -61,14 +65,14 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _statusMessage;
   String? _aiStatusText;
 
-  late CelstPaper _selectedPaper;
+  late final CelstPaper _demoPaper = CelstPaper.demoPaper();
+  late CelstPaper _selectedPaper = _demoPaper;
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
 
   @override
   void initState() {
     super.initState();
-    _selectedPaper = CelstPaper.demoPaper();
     _loadOnlinePapers();
   }
 
@@ -263,6 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
         candidateName: '考生',
         practiceMode: false,
         volume: _volume,
+        recordVolume: 0.7,
         paper: _selectedPaper,
       ),
     );
@@ -291,6 +296,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDesktopBody() {
+    const items = [
+      ('Part A', '模仿朗读', '20分'),
+      ('Part B', '角色扮演', '16分'),
+      ('Part C', '故事复述', '24分'),
+    ];
+
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
@@ -323,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   const Text(
                                     'OpenCELST',
                                     style: TextStyle(
-                                      fontSize: 32,
+                                      fontSize: 30,
                                       fontWeight: FontWeight.w800,
                                       color: CelstColors.blueDark,
                                       letterSpacing: -0.5,
@@ -333,21 +344,91 @@ class _HomeScreenState extends State<HomeScreen> {
                                   const Text(
                                     '广东省普通高考英语听说模拟',
                                     style: TextStyle(
-                                      fontSize: 16,
+                                      fontSize: 15.5,
                                       fontWeight: FontWeight.w600,
                                       color: CelstColors.textBody,
                                     ),
                                   ),
                                   const SizedBox(height: 24),
-                                  _buildStructureList(compact: false),
+                                  ...List.generate(items.length, (i) {
+                                    final (code, name, score) = items[i];
+                                    return Column(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 11),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                                decoration: BoxDecoration(
+                                                  color: CelstColors.infoBg,
+                                                  borderRadius: BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  code,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: CelstColors.blueDark,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 14),
+                                              Expanded(
+                                                child: Text(
+                                                  name,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: CelstColors.textPrimary,
+                                                  ),
+                                                ),
+                                              ),
+                                              Text(
+                                                score,
+                                                style: const TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: CelstColors.textMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (i < items.length - 1)
+                                          const Divider(height: 1, color: Color(0xFFEEF2F7)),
+                                      ],
+                                    );
+                                  }),
                                   const Spacer(),
                                   const SizedBox(height: 20),
-                                  const Text(
-                                    '卷面 60 分 · 折算 20 分',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: CelstColors.textMuted,
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF8FAFC),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: const Color(0xFFE5ECF4)),
+                                    ),
+                                    child: const Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          '卷面 60 分',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: CelstColors.textBody,
+                                          ),
+                                        ),
+                                        Text(
+                                          '折算 20 分',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: CelstColors.blueDark,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
@@ -362,7 +443,126 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: 24),
                 Expanded(
                   flex: 7,
-                  child: _buildDesktopPaperPanel(),
+                  child: Container(
+                    padding: const EdgeInsets.all(28),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: CelstColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Text(
+                              '试卷选择',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: CelstColors.textPrimary,
+                              ),
+                            ),
+                            const Spacer(),
+                            OutlinedButton.icon(
+                              onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: CelstColors.textBody,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                side: const BorderSide(color: CelstColors.cardBorder),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              icon: const Icon(Icons.folder_open_outlined, size: 16),
+                              label: const Text('导入本地试卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            ),
+                            const SizedBox(width: 10),
+                            ElevatedButton.icon(
+                              onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: CelstColors.infoBg,
+                                foregroundColor: CelstColors.blueDark,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  side: const BorderSide(color: CelstColors.infoBorder),
+                                ),
+                              ),
+                              icon: const Icon(Icons.auto_awesome, size: 16),
+                              label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: CelstColors.infoBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: CelstColors.infoBorder),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.check_circle_rounded, size: 18, color: CelstColors.bluePrimary),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '当前已选：${_selectedPaper.title}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: CelstColors.blueDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        if (_loadingPaper)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: LinearProgressIndicator(color: CelstColors.bluePrimary),
+                          ),
+                        _buildPaperRow(
+                          title: _demoPaper.title,
+                          selected: _selectedOnline == null && _selectedPaper.id == _demoPaper.id,
+                          icon: Icons.description_outlined,
+                          onTap: _loadingPaper
+                              ? null
+                              : () => setState(() {
+                                    _selectedPaper = _demoPaper;
+                                    _selectedOnline = null;
+                                    _statusMessage = null;
+                                  }),
+                        ),
+                        ..._onlinePapers.map(
+                          (entry) => Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildPaperRow(
+                              title: entry.title,
+                              selected: _selectedOnline == entry,
+                              icon: Icons.cloud_outlined,
+                              onTap: _loadingPaper ? null : () => _selectOnlinePaper(entry),
+                            ),
+                          ),
+                        ),
+                        if (_statusMessage != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            _statusMessage!,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: CelstColors.blueDark,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -372,181 +572,56 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildDesktopPaperPanel() {
-    return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: CelstColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Text(
-                '试卷选择',
+  Widget _buildPaperRow({
+    required String title,
+    required bool selected,
+    required IconData icon,
+    required VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? CelstColors.bluePrimary : const Color(0xFFE5ECF4),
+            width: selected ? 1.4 : 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? CelstColors.bluePrimary : CelstColors.textMuted,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: CelstColors.textPrimary,
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
                 ),
-              ),
-              const Spacer(),
-              ElevatedButton.icon(
-                onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CelstColors.infoBg,
-                  foregroundColor: CelstColors.blueDark,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    side: const BorderSide(color: CelstColors.infoBorder),
-                  ),
-                ),
-                icon: const Icon(Icons.auto_awesome, size: 16),
-                label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-              ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: CelstColors.textBody,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  side: const BorderSide(color: CelstColors.cardBorder),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                icon: const Icon(Icons.folder_open_outlined, size: 16),
-                label: const Text('导入本地试卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: CelstColors.infoBg,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: CelstColors.infoBorder),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.check_circle_rounded, size: 18, color: CelstColors.bluePrimary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '当前已选：${_selectedPaper.title}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: CelstColors.blueDark,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (_onlinePapers.isNotEmpty)
-            Column(
-              children: _onlinePapers.map((entry) {
-                final selected = _selectedOnline?.url == entry.url;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: InkWell(
-                    onTap: _loadingPaper ? null : () => _selectOnlinePaper(entry),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: selected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: selected ? CelstColors.bluePrimary : CelstColors.cardBorder,
-                          width: selected ? 1.4 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            selected ? Icons.radio_button_checked : Icons.description_outlined,
-                            size: 18,
-                            color: selected ? CelstColors.bluePrimary : CelstColors.textMuted,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              entry.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                                color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
-                              ),
-                            ),
-                          ),
-                          if (selected)
-                            const Icon(Icons.check, size: 17, color: CelstColors.bluePrimary),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: CelstColors.cardBorder),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.description_outlined, size: 18, color: CelstColors.bluePrimary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _selectedPaper.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: CelstColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                  const Icon(Icons.check, size: 17, color: CelstColors.bluePrimary),
-                ],
               ),
             ),
-          if (_loadingPaper) ...[
-            const SizedBox(height: 14),
-            const LinearProgressIndicator(color: CelstColors.bluePrimary),
+            if (selected)
+              const Icon(Icons.check_rounded, size: 18, color: CelstColors.bluePrimary),
           ],
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _statusMessage!,
-              style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildDesktopBottomBar() {
     return Container(
-      height: 74,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
@@ -564,13 +639,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: CelstColors.textBody,
                   ),
                 ),
               ),
-              const SizedBox(width: 20),
+              const SizedBox(width: 16),
               SizedBox(
                 width: 200,
                 height: 46,
@@ -583,7 +658,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.mic_none_rounded, size: 20),
-                  label: const Text('开始试音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                  label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 ),
               ),
             ],
@@ -610,7 +685,7 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(height: 16),
           _buildStructureList(compact: true),
           const SizedBox(height: 16),
-          _buildPaperCard(compact: true),
+          _buildMobilePaperCard(),
         ],
       ),
     );
@@ -683,9 +758,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildPaperCard({required bool compact}) {
+  Widget _buildMobilePaperCard() {
     return Container(
-      padding: EdgeInsets.all(compact ? 16 : 24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
@@ -703,8 +778,8 @@ class _HomeScreenState extends State<HomeScreen> {
             _selectedPaper.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: compact ? 16 : 18,
+            style: const TextStyle(
+              fontSize: 16,
               fontWeight: FontWeight.w700,
               color: CelstColors.textPrimary,
             ),
@@ -763,7 +838,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.folder_open_outlined, size: 17),
-                  label: Text(compact ? '导入试卷' : '导入本地试卷', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  label: const Text('导入试卷', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                 ),
               ),
             ],

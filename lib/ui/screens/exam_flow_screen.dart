@@ -114,6 +114,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   void initState() {
     super.initState();
     _volume = widget.config.volume;
+    _recorder.recordVolume = widget.config.recordVolume;
     _startedAt = DateTime.now();
     _beepWav = generateBeepWav();
     _levelSub = _recorder.levelStream.listen((lvl) {
@@ -226,7 +227,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   Future<void> _playBeepAndRecord(int recordSec) async {
     final expectedStage = _stage;
     try {
-      await _player.setVolume(1.0);
+      await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.5, 1.0));
       await _player.stop();
       await _player.play(BytesSource(_beepWav, mimeType: 'audio/wav'));
       await Future.delayed(const Duration(milliseconds: 500));

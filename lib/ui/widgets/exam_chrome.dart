@@ -4,6 +4,8 @@ import '../theme/celst_theme.dart';
 import 'live_waveform.dart';
 
 /// Clean, minimalist single top bar adapting to desktop landscape vs mobile portrait.
+/// Desktop: aligned to kDesktopMaxWidth with inline playback volume pill.
+/// Mobile: compact bar with playback volume icon opening a clean bottom sheet.
 class CelstTopBar extends StatelessWidget {
   final String title;
   final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
@@ -23,6 +25,65 @@ class CelstTopBar extends StatelessWidget {
     this.showExit = false,
     this.onSkipStep,
   });
+
+  void _openMobileVolumeSheet(BuildContext context) {
+    final cb = onVolumeChanged;
+    if (cb == null) return;
+    var current = volume;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.volume_up_rounded, size: 20, color: CelstColors.blueDark),
+                    const SizedBox(width: 8),
+                    const Text(
+                      '放音音量',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: CelstColors.textPrimary,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${(current * 100).round()}%',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: CelstColors.blueDark,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Slider(
+                  value: current,
+                  activeColor: CelstColors.bluePrimary,
+                  onChanged: (v) {
+                    setSheet(() => current = v);
+                    cb(v);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +130,7 @@ class CelstTopBar extends StatelessWidget {
         if (desktop && onVolumeChanged != null) ...[
           const SizedBox(width: 14),
           Container(
-            height: 28,
+            height: 30,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.16),
@@ -78,9 +139,14 @@ class CelstTopBar extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.volume_up, color: Colors.white, size: 15),
+                const Icon(Icons.volume_up_rounded, color: Colors.white, size: 15),
+                const SizedBox(width: 4),
+                const Text(
+                  '放音',
+                  style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
                 SizedBox(
-                  width: 80,
+                  width: 84,
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       trackHeight: 3,
@@ -93,16 +159,34 @@ class CelstTopBar extends StatelessWidget {
                     child: Slider(value: volume, onChanged: onVolumeChanged),
                   ),
                 ),
-                Text(
-                  '${(volume * 100).round()}%',
-                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${(volume * 100).round()}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
+        ] else if (!desktop && onVolumeChanged != null) ...[
+          const SizedBox(width: 4),
+          IconButton(
+            onPressed: () => _openMobileVolumeSheet(context),
+            icon: const Icon(Icons.volume_up_rounded, color: Colors.white, size: 20),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            tooltip: '放音音量',
+          ),
         ],
         if (onSkipStep != null) ...[
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           IconButton(
             onPressed: onSkipStep,
             icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 22),
@@ -171,7 +255,7 @@ class CelstTopBar extends StatelessWidget {
 enum ExamFooterState { listen, prep, record }
 
 /// Minimal responsive bottom status bar.
-/// Desktop landscape: sleek single-row 74px bar.
+/// Desktop landscape: sleek single-row 74px bar aligned to kDesktopMaxWidth.
 /// Mobile portrait: compact 2-row bar (status + waveform/stage + timer, thin progress bar).
 class CelstExamFooter extends StatelessWidget {
   final ExamFooterState state;
@@ -330,7 +414,7 @@ class CelstExamFooter extends StatelessWidget {
     }
 
     return Container(
-      height: 76,
+      height: 74,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -413,7 +497,11 @@ class CelstExamFooter extends StatelessWidget {
                     : const Center(
                         child: Text(
                           '麦克风待机',
-                          style: TextStyle(fontSize: 12, color: CelstColors.textMuted, fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CelstColors.textMuted,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
               ),

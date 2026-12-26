@@ -83,6 +83,22 @@ Uint8List sliceWavBy10msFrames(
   return wrapPcm16kMonoAsWav(Uint8List.fromList(pcm.sublist(alignedStart, alignedEnd)));
 }
 
+/// Scales 16-bit signed LE PCM samples by `gain` (0.0..2.5) with int16 clamping.
+Uint8List applyPcmGain(Uint8List pcmBytes, double gain) {
+  final g = gain.clamp(0.0, 2.5);
+  if (pcmBytes.length < 2 || (g - 1.0).abs() < 0.01) return pcmBytes;
+  final src = ByteData.sublistView(pcmBytes);
+  final out = Uint8List(pcmBytes.length);
+  final dst = ByteData.sublistView(out);
+  final count = pcmBytes.length ~/ 2;
+  for (var i = 0; i < count; i++) {
+    final sample =
+        (src.getInt16(i * 2, Endian.little) * g).round().clamp(-32768, 32767);
+    dst.setInt16(i * 2, sample, Endian.little);
+  }
+  return out;
+}
+
 /// Computes normalized loudness (0.0..1.0) using logarithmic dBFS mapping (-55dB..-6dB).
 /// Far more responsive to normal phone/laptop speech than linear RMS.
 double computeRmsLevel(Uint8List pcmBytes) {

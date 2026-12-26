@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:record/record.dart';
@@ -30,8 +31,12 @@ class DualTrackRecorder {
   DateTime? _lastStreamLevelAt;
   bool _isRecording = false;
   bool _pollingAmp = false;
+  double _recordVolume = 0.7;
 
   bool get isRecording => _isRecording;
+  double get recordVolume => _recordVolume;
+  set recordVolume(double v) => _recordVolume = v.clamp(0.0, 1.0);
+  double get gain => _recordVolume * 2.0;
   Stream<double> get levelStream => _levelCtrl.stream;
 
   Future<bool> hasPermission() async {
@@ -61,10 +66,11 @@ class DualTrackRecorder {
       _isRecording = true;
       _sub = stream.listen(
         (chunk) {
-          _buffer.add(chunk);
+          final scaled = applyPcmGain(chunk, gain);
+          _buffer.add(scaled);
           _lastStreamLevelAt = DateTime.now();
           if (!_levelCtrl.isClosed) {
-            _levelCtrl.add(computeRmsLevel(chunk));
+            _levelCtrl.add(computeRmsLevel(scaled));
           }
         },
         onError: (_) {},
@@ -90,7 +96,11 @@ class DualTrackRecorder {
       try {
         final amp = await _recorder.getAmplitude();
         if (_isRecording && !_levelCtrl.isClosed) {
-          _levelCtrl.add(dbToLevel(amp.current));
+          if (gain <= 0.001) {
+            _levelCtrl.add(0.0);
+          } else {
+            _levelCtrl.add(dbToLevel(amp.current + 20.0 * log(gain) / ln10));
+          }
         }
       } catch (_) {
         // Ignore platforms where getAmplitude is temporarily unavailable during stream mode.

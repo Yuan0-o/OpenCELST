@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -12,21 +11,24 @@ import '../widgets/live_waveform.dart';
 
 enum SoundCheckPhase { listening, readyToRecord, recording, recorded }
 
-/// Authentic Guangdong CELST Sound-Check screen:
-/// 1) Auto-plays official sound-check audio ("生活就像海洋... for our health.")
-/// 2) User chooses 「再听一次」 or 「开始录音」
-/// 3) While recording: live green waveform + 「停止录音」
-/// 4) After recording: 「听回放」 / 「重新录音」 / 「确认完成录音」
+/// Authentic Guangdong CELST Sound-Check screen (zero subtitles):
+/// 1) Auto-plays sound-check audio
+/// 2) Adjusts BOTH 放音音量 (playback) and 录音音量 (recording gain)
+/// 3) Record -> Playback / Re-record -> Confirm & enter exam
 class SoundCheckScreen extends StatefulWidget {
   final double initialVolume;
+  final double initialRecordVolume;
   final ValueChanged<double>? onVolumeChanged;
-  final ValueChanged<double> onConfirmed;
+  final ValueChanged<double>? onRecordVolumeChanged;
+  final void Function(double playbackVolume, double recordVolume) onConfirmed;
   final VoidCallback onBack;
 
   const SoundCheckScreen({
     super.key,
     this.initialVolume = 1.0,
+    this.initialRecordVolume = 0.7,
     this.onVolumeChanged,
+    this.onRecordVolumeChanged,
     required this.onConfirmed,
     required this.onBack,
   });
@@ -48,6 +50,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   SoundCheckPhase _phase = SoundCheckPhase.listening;
   double _volume = 1.0;
+  double _recordVolume = 0.7;
   double _currentLevel = 0.0;
   int _recordSec = 0;
   bool _isPlayingBack = false;
@@ -60,6 +63,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   void initState() {
     super.initState();
     _volume = widget.initialVolume;
+    _recordVolume = widget.initialRecordVolume;
+    _recorder.recordVolume = _recordVolume;
     _levelSub = _recorder.levelStream.listen((lvl) {
       if (!mounted) return;
       setState(() {
@@ -124,6 +129,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   Future<void> _startRecording() async {
     _fallbackTimer?.cancel();
     await _player.stop();
+    _recorder.recordVolume = _recordVolume;
     final ok = await _recorder.start();
     if (!mounted) return;
     if (!ok) {
@@ -199,7 +205,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     }
     await _player.stop();
     if (!mounted) return;
-    widget.onConfirmed(_volume);
+    widget.onConfirmed(_volume, _recordVolume);
   }
 
   @override
@@ -223,16 +229,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               await _player.stop();
               widget.onBack();
             },
-            onVolumeChanged: (v) async {
-              setState(() => _volume = v);
-              widget.onVolumeChanged?.call(v);
-              await _player.setVolume(v);
-            },
           ),
           Expanded(
             child: Center(
               child: SingleChildScrollView(
-                padding: EdgeInsets.all(desktop ? 32 : 16),
+                padding: EdgeInsets.all(desktop ? 28 : 16),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
                   child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
@@ -263,16 +264,20 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                 child: Container(
                   color: const Color(0xFFF8FAFC),
                   padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
-                  child: Center(child: _buildStatusSection(desktop: true)),
+                  child: Center(
+                    child: _buildStatusSection(desktop: true),
+                  ),
                 ),
               ),
-              Container(width: 1, color: CelstColors.cardBorder),
+              Container(width: 1, color: const Color(0xFFE5ECF4)),
               Expanded(
                 flex: 6,
                 child: Container(
                   color: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 44),
-                  child: Center(child: _buildControlSection(desktop: true)),
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+                  child: Center(
+                    child: _buildControlSection(desktop: true),
+                  ),
                 ),
               ),
             ],
@@ -287,7 +292,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(12),
@@ -342,13 +347,13 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Container(
-          width: desktop ? 84 : 72,
-          height: desktop ? 84 : 72,
+          width: desktop ? 88 : 72,
+          height: desktop ? 88 : 72,
           decoration: BoxDecoration(
             color: statusBg,
             shape: BoxShape.circle,
           ),
-          child: Icon(statusIcon, size: desktop ? 42 : 36, color: statusColor),
+          child: Icon(statusIcon, size: desktop ? 44 : 36, color: statusColor),
         ),
         SizedBox(height: desktop ? 22 : 16),
         Text(
@@ -363,7 +368,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         if (_phase == SoundCheckPhase.listening) ...[
           const SizedBox(height: 20),
           SizedBox(
-            width: desktop ? 240 : 180,
+            width: desktop ? 220 : 180,
             child: const ClipRRect(
               borderRadius: BorderRadius.all(Radius.circular(999)),
               child: LinearProgressIndicator(
@@ -378,6 +383,96 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     );
   }
 
+  Widget _buildVolumeSliders() {
+    Widget sliderRow({
+      required IconData icon,
+      required String label,
+      required double value,
+      required Color color,
+      required ValueChanged<double> onChanged,
+    }) {
+      return Row(
+        children: [
+          Icon(icon, size: 17, color: color),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 58,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: CelstColors.textBody,
+              ),
+            ),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3.5,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                activeTrackColor: color,
+                inactiveTrackColor: const Color(0xFFE2E8F0),
+                thumbColor: color,
+              ),
+              child: Slider(value: value, onChanged: onChanged),
+            ),
+          ),
+          SizedBox(
+            width: 38,
+            child: Text(
+              '${(value * 100).round()}%',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE5ECF4)),
+      ),
+      child: Column(
+        children: [
+          sliderRow(
+            icon: Icons.volume_up_rounded,
+            label: '放音音量',
+            value: _volume,
+            color: CelstColors.bluePrimary,
+            onChanged: (v) async {
+              setState(() => _volume = v);
+              widget.onVolumeChanged?.call(v);
+              await _player.setVolume(v);
+            },
+          ),
+          const Divider(height: 6, color: Color(0xFFE5ECF4)),
+          sliderRow(
+            icon: Icons.mic_rounded,
+            label: '录音音量',
+            value: _recordVolume,
+            color: CelstColors.green,
+            onChanged: (v) {
+              setState(() => _recordVolume = v);
+              _recorder.recordVolume = v;
+              widget.onRecordVolumeChanged?.call(v);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildControlSection({required bool desktop}) {
     final pct = (_currentLevel * 100).round();
     final isRecording = _phase == SoundCheckPhase.recording;
@@ -387,7 +482,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: desktop ? 12 : 10),
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(8),
@@ -407,7 +502,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                 child: LiveWaveform(
                   levels: _waveLevels,
                   barCount: desktop ? 28 : 20,
-                  height: desktop ? 44 : 32,
+                  height: desktop ? 36 : 30,
                   active: isRecording || _isPlayingBack,
                 ),
               ),
@@ -428,6 +523,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _buildVolumeSliders(),
         if (_errorMsg != null) ...[
           const SizedBox(height: 10),
           Text(
@@ -436,7 +533,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             style: const TextStyle(fontSize: 12.5, color: CelstColors.red, fontWeight: FontWeight.w600),
           ),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         ..._buildPhaseButtons(),
       ],
     );

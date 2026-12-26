@@ -54,13 +54,14 @@ void main() {
       expect(find.textContaining('演示模式'), findsNothing);
     });
 
-    testWidgets('SoundCheckScreen renders cleanly at $label', (tester) async {
+    testWidgets('SoundCheckScreen renders cleanly at $label with dual volume sliders',
+        (tester) async {
       await setViewport(tester, size);
       await tester.pumpWidget(
         MaterialApp(
           theme: CelstColors.theme(),
           home: SoundCheckScreen(
-            onConfirmed: (_) {},
+            onConfirmed: (_, __) {},
             onBack: () {},
           ),
         ),
@@ -69,6 +70,8 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.textContaining('生活就像海洋'), findsNothing);
       expect(find.textContaining('for our health'), findsNothing);
+      expect(find.text('放音音量'), findsOneWidget);
+      expect(find.text('录音音量'), findsOneWidget);
       expect(find.text('再听一次'), findsOneWidget);
       expect(find.text('开始录音'), findsOneWidget);
     });
@@ -102,6 +105,8 @@ void main() {
         find.text('Welcome to the English Listening and Speaking Test.'),
         findsOneWidget,
       );
+      // Recording volume is locked & hidden after Sound Check.
+      expect(find.text('录音音量'), findsNothing);
     });
 
     for (final introSpec in const [
@@ -216,6 +221,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('13 / 20'), findsOneWidget);
       expect(find.textContaining('演示评分结果'), findsNothing);
+      expect(find.text('录音音量'), findsNothing);
     });
   }
 

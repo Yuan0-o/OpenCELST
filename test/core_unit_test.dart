@@ -85,6 +85,28 @@ void main() {
       }
       expect(peak, greaterThan(28000)); // ~0.85+ full scale
     });
+
+    test('applyPcmGain scales, mutes, and clamps int16 PCM samples', () {
+      final pcm = Uint8List(4);
+      final bd = ByteData.sublistView(pcm);
+      bd.setInt16(0, 10000, Endian.little);
+      bd.setInt16(2, -20000, Endian.little);
+
+      final half = applyPcmGain(pcm, 0.5);
+      final halfBd = ByteData.sublistView(half);
+      expect(halfBd.getInt16(0, Endian.little), 5000);
+      expect(halfBd.getInt16(2, Endian.little), -10000);
+
+      final muted = applyPcmGain(pcm, 0.0);
+      final mutedBd = ByteData.sublistView(muted);
+      expect(mutedBd.getInt16(0, Endian.little), 0);
+      expect(mutedBd.getInt16(2, Endian.little), 0);
+
+      final boosted = applyPcmGain(pcm, 2.0);
+      final boostBd = ByteData.sublistView(boosted);
+      expect(boostBd.getInt16(0, Endian.little), 20000);
+      expect(boostBd.getInt16(2, Endian.little), -32768);
+    });
   });
 
   group('iFlytek ISE formatting & XML parsing', () {

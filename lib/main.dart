@@ -79,13 +79,20 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
           ),
         _AppRoute.soundCheck => SoundCheckScreen(
             initialVolume: _activeConfig!.volume,
+            initialRecordVolume: _activeConfig!.recordVolume,
             onVolumeChanged: (v) {
               _activeConfig = _activeConfig!.copyWith(volume: v);
             },
+            onRecordVolumeChanged: (rv) {
+              _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
+            },
             onBack: () => setState(() => _route = _AppRoute.home),
-            onConfirmed: (vol) {
+            onConfirmed: (vol, recVol) {
               setState(() {
-                _activeConfig = _activeConfig!.copyWith(volume: vol);
+                _activeConfig = _activeConfig!.copyWith(
+                  volume: vol,
+                  recordVolume: recVol,
+                );
                 _route = _AppRoute.exam;
               });
             },
