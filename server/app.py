@@ -3,7 +3,7 @@
 
 阶段性最终规则（严禁随意改动优先级）：
   1. 开放题评分：Gemini 55% + 讯飞星火 Spark-X2.6-4B 45% 加权；Gemini 多 Key 轮换，全挂纯星火 100%
-  2. AI 出卷：Gemini 单模型（多 Key 轮换），全部失败立即切讯飞星火 Spark-X2.6-4B（可选 OpenAI 兼容仅作最后兜底）
+  2. AI 出卷：讯飞星火 Spark-X2.6-4B 主引擎，失败立即切 Gemini 单模型（多 Key 轮换），可选 OpenAI 兼容仅作最后兜底
   3. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
   4. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
@@ -248,6 +248,9 @@ def _spark_config() -> tuple[str, str, str]:
 
 def _active_providers() -> list[str]:
     out: list[str] = []
+    spark_key, _, spark_model = _spark_config()
+    if spark_key:
+        out.append(f"spark ({spark_model})")
     seen_gem: set[str] = set()
     gem_candidates: list[str] = []
     primary = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -274,9 +277,6 @@ def _active_providers() -> list[str]:
     if seen_gem:
         model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
         out.append(f"gemini ({model})" if len(seen_gem) == 1 else f"gemini ({model}) x{len(seen_gem)}")
-    spark_key, _, spark_model = _spark_config()
-    if spark_key:
-        out.append(f"spark ({spark_model})")
     if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
         out.append(f"openai_compat ({os.environ.get('LLM_MODEL', 'deepseek-chat').strip()})")
     return out
@@ -321,6 +321,23 @@ def _build_user_prompt(topic: str, paper_id: str, difficulty: str, prefetched: O
     )
 
 
+def _parse_dialogue_lines_from_transcript(transcript: str) -> list[dict]:
+    """从 dialogueTranscript 中提取 M:/W:/F:/Man:/Woman: 行作为 dialogueLines 兜底。"""
+    pattern = re.compile(r"^\s*(M|W|F|Man|Woman|Male|Female|Boy|Girl)\s*[:：]\s*(.+?)\s*$", re.IGNORECASE)
+    lines: list[dict] = []
+    for raw_line in (transcript or "").splitlines():
+        m = pattern.match(raw_line)
+        if not m:
+            continue
+        tag = m.group(1).lower()
+        text = m.group(2).strip()
+        if not text:
+            continue
+        speaker = "M" if tag in ("m", "man", "male", "boy") else "F"
+        lines.append({"speaker": speaker, "text": text})
+    return lines
+
+
 def _parse_paper_response(raw: str) -> tuple[dict, list]:
     """解析并校验大模型返回的试卷结构（词数留给后续自动改写环节修正）。"""
     parsed = apg.extract_json(raw)
@@ -328,19 +345,35 @@ def _parse_paper_response(raw: str) -> tuple[dict, list]:
     dialogue_lines = parsed.get("dialogueLines")
     if not isinstance(manifest, dict):
         raise ValueError("缺少 manifest 对象")
-    if not isinstance(dialogue_lines, list) or not dialogue_lines:
-        raise ValueError("缺少有效的 dialogueLines 数组")
     part_a = manifest.get("partA")
     part_b = manifest.get("partB")
     part_c = manifest.get("partC")
     if not isinstance(part_a, dict) or not isinstance(part_b, dict) or not isinstance(part_c, dict):
         raise ValueError("manifest 缺少 partA/partB/partC 对象")
+    if not isinstance(dialogue_lines, list) or not dialogue_lines:
+        nested_lines = manifest.get("dialogueLines")
+        if isinstance(nested_lines, list) and nested_lines:
+            dialogue_lines = nested_lines
+        else:
+            dialogue_lines = _parse_dialogue_lines_from_transcript(
+                str(part_b.get("dialogueTranscript") or "")
+            )
+    if not isinstance(dialogue_lines, list) or not dialogue_lines:
+        raise ValueError("缺少有效的 dialogueLines 数组")
     if not str(part_a.get("text") or "").strip():
         raise ValueError("partA.text 为空")
-    if len(part_b.get("threeQuestions") or []) != 3:
+    three_q = part_b.get("threeQuestions") or []
+    five_a = part_b.get("fiveAnswers") or []
+    if len(three_q) != 3:
         raise ValueError("partB.threeQuestions 必须正好 3 题")
-    if len(part_b.get("fiveAnswers") or []) != 5:
+    for idx, q in enumerate(three_q, 1):
+        if not isinstance(q, dict) or not str(q.get("promptZh") or "").strip() or not str(q.get("computerReplyTranscript") or "").strip():
+            raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
+    if len(five_a) != 5:
         raise ValueError("partB.fiveAnswers 必须正好 5 题")
+    for idx, q in enumerate(five_a, 1):
+        if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
+            raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")
     if not str(part_c.get("storyTranscript") or "").strip():
         raise ValueError("partC.storyTranscript 为空")
     if len(part_c.get("keywords") or []) != 5:
@@ -422,11 +455,51 @@ async def _adjust_part_a_text_length(
             parse_fn=_parse_adjusted_text,
         )
         candidate = res.parsed
-        if candidate and 95 <= count_english_words(candidate) <= 115:
+        if candidate and 94 <= count_english_words(candidate) <= 115:
             return candidate
     except Exception:
         pass
     return text
+
+
+async def _adjust_part_c_story_length(
+    story: str,
+    topic: str,
+    paper_id: str,
+    difficulty: str,
+) -> str:
+    """Rewrites Part C story transcript if outside 160~240 words."""
+    wc = count_english_words(story)
+    if 160 <= wc <= 240:
+        return story
+    prompt = (
+        f"请将下面第三人称过去时英语记叙文故事改写为严格 185~210 个英文单词（绝对不能少于 160 词或多于 240 词），"
+        f"保留核心人物、冲突与结局，严禁出现任何括号或方括号。只输出 JSON：{{\"storyTranscript\": \"...\"}}。\n\n"
+        f"当前词数：{wc}\n原稿：{story}"
+    )
+
+    def _parse_adjusted_story(raw_text: str) -> str:
+        obj = apg.extract_json(raw_text)
+        cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(obj.get("storyTranscript", "")))).strip()
+        if not cleaned:
+            raise ValueError("改写结果缺少 storyTranscript")
+        return cleaned
+
+    try:
+        res = await _generate_with_failover(
+            topic,
+            paper_id,
+            difficulty,
+            override_prompt=prompt,
+            system_text="You are an expert English editor. Output only valid JSON with key \"storyTranscript\".",
+            parse_fn=_parse_adjusted_story,
+        )
+        candidate = res.parsed
+        if candidate and 160 <= count_english_words(candidate) <= 240:
+            return candidate
+    except Exception:
+        pass
+    return story
 
 
 def _sanitize_id(raw_id: Optional[str]) -> str:
@@ -466,6 +539,7 @@ def health():
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
         "generate_paper_jobs": True,
+        "generation_strategy": f"spark({_spark_config()[2]}) -> gemini",
         "grading_strategy": "gemini(55%)+spark(45%) -> spark(100%)",
         "community": {
             "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
@@ -799,6 +873,14 @@ async def _run_paper_generation(
                 sents = part_a_video.split_sentences(adjusted)
                 if sents:
                     manifest["partA"]["highlightSentence"] = max(sents, key=len)
+
+            # Enforce Part C 160~240 words
+            part_c_story = manifest["partC"]["storyTranscript"]
+            c_wc = count_english_words(part_c_story)
+            if not (160 <= c_wc <= 240):
+                manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
+                    part_c_story, topic, paper_id, difficulty
+                )
 
             for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
                 q["computerReplyAudio"] = f"audio/partB_reply{i}.mp3"

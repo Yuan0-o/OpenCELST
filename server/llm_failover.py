@@ -5,8 +5,8 @@
   - 开放题评分：Gemini 55% + 讯飞星火 Spark-X2.6-4B 45% 加权；
     Gemini 多 Key 自动轮换（GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS）；
     Gemini 全挂或未配置时自动退回 100% 纯星火。
-  - 出题：Gemini 单模型（多 Key 轮换），全部失败立即切换讯飞星火 Spark-X2.6-4B；
-    可选 OpenAI 兼容接口仅作为星火之后的最后兜底。
+  - 出题：讯飞星火 Spark-X2.6-4B 主引擎，失败立即切换 Gemini 单模型（多 Key 轮换）；
+    可选 OpenAI 兼容接口仅作为最后兜底。
 
 安全性：
   - 所有凭证仅从环境变量读取，绝不硬编码
@@ -352,12 +352,13 @@ def resolve_openai_compat_provider(env: Optional[Mapping[str, str]] = None) -> O
 
 def resolve_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
     """按锁定优先级解析当前环境变量中已配置的大模型提供方列表：
-    Gemini (多 Key) -> Spark-X2.6-4B -> 可选 OpenAI 兼容接口。
+    Spark-X2.6-4B -> Gemini (多 Key) -> 可选 OpenAI 兼容接口。
     """
-    out: list[ProviderSpec] = list(resolve_gemini_providers(env))
+    out: list[ProviderSpec] = []
     spark_spec = resolve_spark_provider(env)
     if spark_spec is not None:
         out.append(spark_spec)
+    out.extend(resolve_gemini_providers(env))
     openai_spec = resolve_openai_compat_provider(env)
     if openai_spec is not None:
         out.append(openai_spec)
@@ -368,6 +369,9 @@ def active_provider_labels(env: Optional[Mapping[str, str]] = None) -> list[str]
     """返回供 /health 展示的已启用大模型标签列表（不含任何密钥）。"""
     source = os.environ if env is None else env
     labels: list[str] = []
+    spark_spec = resolve_spark_provider(source)
+    if spark_spec is not None:
+        labels.append(spark_spec.display)
     gemini_keys = resolve_gemini_keys(source)
     if gemini_keys:
         gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
@@ -375,9 +379,6 @@ def active_provider_labels(env: Optional[Mapping[str, str]] = None) -> list[str]
             labels.append(f"gemini ({gemini_model})")
         else:
             labels.append(f"gemini ({gemini_model}) x{len(gemini_keys)}")
-    spark_spec = resolve_spark_provider(source)
-    if spark_spec is not None:
-        labels.append(spark_spec.display)
     openai_spec = resolve_openai_compat_provider(source)
     if openai_spec is not None:
         labels.append(openai_spec.display)
@@ -659,7 +660,7 @@ async def generate_with_failover(
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[GeminiKeyRotator] = None,
 ) -> FailoverResult:
-    """出题与通用调用容灾：Gemini（单模型多 Key 轮换）-> Spark-X2.6-4B -> 可选 OpenAI 兼容。"""
+    """出题与通用调用容灾：Spark-X2.6-4B -> Gemini（单模型多 Key 轮换）-> 可选 OpenAI 兼容。"""
     source = os.environ if env is None else env
     gemini_keys = resolve_gemini_keys(source)
     gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
@@ -668,7 +669,7 @@ async def generate_with_failover(
 
     if not gemini_keys and spark_spec is None and openai_spec is None:
         raise NoProvidersConfiguredError(
-            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 GEMINI_API_KEY / SPARK_API_KEY / LLM_API_KEY"
+            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY / GEMINI_API_KEY / LLM_API_KEY"
         )
 
     active_rotator = _DEFAULT_GEMINI_ROTATOR if rotator is None else rotator
@@ -683,7 +684,34 @@ async def generate_with_failover(
     first_failed_provider: Optional[str] = None
     first_failed_is_quota = False
 
-    # Phase 1: Gemini single model with multi-key rotation (bounded budget)
+    # Phase 1: Spark-X2.6-4B primary
+    if spark_spec is not None:
+        try:
+            raw = await call_openai_compat(
+                spark_spec,
+                prompt_text=prompt_text,
+                system_text=system_text,
+                temperature=temperature,
+            )
+            parsed = parse_fn(raw) if parse_fn is not None else None
+            return FailoverResult(
+                raw_text=raw,
+                parsed=parsed,
+                provider=spark_spec.name,
+                fallback_from=None,
+                fallback_reason=None,
+                errors=[],
+            )
+        except Exception as exc:
+            is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
+            first_failed_provider = spark_spec.name
+            first_failed_is_quota = is_quota
+            sanitized = sanitize_error_text(str(exc), all_secrets)
+            errors.append(f"{spark_spec.name}: {sanitized}")
+            reason_tag = "quota_exceeded" if is_quota else "error"
+            logger(f"[OpenCELST] Provider '{spark_spec.name}' failed ({reason_tag}): {sanitized}")
+
+    # Phase 2: Gemini single model with multi-key rotation (bounded budget)
     gem_result, gem_errors, gem_first_quota = await _try_gemini_rotated(
         gemini_keys=gemini_keys,
         gemini_model=gemini_model,
@@ -699,19 +727,33 @@ async def generate_with_failover(
         max_total_sec=50.0,
     )
     if gem_result is not None:
+        if errors:
+            fallback_from = first_failed_provider
+            fallback_reason = "quota_exceeded" if first_failed_is_quota else "provider_error"
+            logger(
+                f"[OpenCELST] Fallback succeeded via '{gem_result.provider}' "
+                f"(from '{fallback_from}', reason={fallback_reason})"
+            )
+            return FailoverResult(
+                raw_text=gem_result.raw_text,
+                parsed=gem_result.parsed,
+                provider=gem_result.provider,
+                fallback_from=fallback_from,
+                fallback_reason=fallback_reason,
+                errors=errors + gem_result.errors,
+            )
         return gem_result
     if gem_errors:
         errors.extend(gem_errors)
-        first_failed_provider = "gemini"
-        first_failed_is_quota = gem_first_quota
+        if first_failed_provider is None:
+            first_failed_provider = "gemini"
+            first_failed_is_quota = gem_first_quota
 
-    # Phase 2: Spark-X2.6-4B immediately after Gemini, then optional OpenAI-compat last resort
-    for spec in (spark_spec, openai_spec):
-        if spec is None:
-            continue
+    # Phase 3: Optional OpenAI-compat last resort
+    if openai_spec is not None:
         try:
             raw = await call_openai_compat(
-                spec,
+                openai_spec,
                 prompt_text=prompt_text,
                 system_text=system_text,
                 temperature=temperature,
@@ -723,13 +765,13 @@ async def generate_with_failover(
                 fallback_from = first_failed_provider
                 fallback_reason = "quota_exceeded" if first_failed_is_quota else "provider_error"
                 logger(
-                    f"[OpenCELST] Fallback succeeded via '{spec.name}' "
+                    f"[OpenCELST] Fallback succeeded via '{openai_spec.name}' "
                     f"(from '{fallback_from}', reason={fallback_reason})"
                 )
             return FailoverResult(
                 raw_text=raw,
                 parsed=parsed,
-                provider=spec.name,
+                provider=openai_spec.name,
                 fallback_from=fallback_from,
                 fallback_reason=fallback_reason,
                 errors=errors,
@@ -737,12 +779,12 @@ async def generate_with_failover(
         except Exception as exc:
             is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
             if first_failed_provider is None:
-                first_failed_provider = spec.name
+                first_failed_provider = openai_spec.name
                 first_failed_is_quota = is_quota
             sanitized = sanitize_error_text(str(exc), all_secrets)
-            errors.append(f"{spec.name}: {sanitized}")
+            errors.append(f"{openai_spec.name}: {sanitized}")
             reason_tag = "quota_exceeded" if is_quota else "error"
-            logger(f"[OpenCELST] Provider '{spec.name}' failed ({reason_tag}): {sanitized}")
+            logger(f"[OpenCELST] Provider '{openai_spec.name}' failed ({reason_tag}): {sanitized}")
 
     raise AllProvidersFailedError(
         "所有大模型调用失败：" + " | ".join(errors),

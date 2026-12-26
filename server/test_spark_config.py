@@ -69,6 +69,19 @@ class SparkConfigTests(unittest.TestCase):
             )
             self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B-Custom)"])
 
+        with mock.patch.dict(
+            os.environ,
+            {
+                "GEMINI_API_KEY": "gem-test",
+                "SPARK_API_KEY": "ak-test",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                active_providers(),
+                ["spark (Spark-X2.6-4B)", "gemini (gemini-2.5-flash)"],
+            )
+
     def test_backend_has_no_spark_lite_remnants(self) -> None:
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         self.assertNotIn("spark_lite", app_src)
@@ -194,6 +207,7 @@ class SparkConfigTests(unittest.TestCase):
         grade_body = app_src[grade_start:grade_end]
         gen_body = app_src[grade_end:]
         self.assertIn("llm_failover.grade_open_weighted(", grade_body)
+        self.assertIn('"generation_strategy"', app_src)
         self.assertIn('@app.post("/api/xf/ise")', app_src)
         self.assertIn('@app.post("/api/xf/iat")', app_src)
         self.assertNotIn("prefer_spark=True", grade_body)
@@ -206,12 +220,12 @@ class SparkConfigTests(unittest.TestCase):
         ps_end = paper_svc_src.index("String _sanitizeError(", ps_start)
         ps_body = paper_svc_src[ps_start:ps_end]
         ps_backend_idx = ps_body.index("_generateViaBackend(")
-        ps_gem_idx = ps_body.index("gemini.generateJsonText(")
         ps_spark_idx = ps_body.index("spark.generateJsonText(")
+        ps_gem_idx = ps_body.index("gemini.generateJsonText(")
         ps_openai_idx = ps_body.index("client.generateJsonText(")
-        self.assertLess(ps_backend_idx, ps_gem_idx)
-        self.assertLess(ps_gem_idx, ps_spark_idx)
-        self.assertLess(ps_spark_idx, ps_openai_idx)
+        self.assertLess(ps_backend_idx, ps_spark_idx)
+        self.assertLess(ps_spark_idx, ps_gem_idx)
+        self.assertLess(ps_gem_idx, ps_openai_idx)
         spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
         self.assertIn("maxTokens: 8192", spark_call_slice)
 

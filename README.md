@@ -189,7 +189,7 @@ python tools/validate_pack.py my-paper.zip
 
 项目提供三种出卷与配音方式：
 
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Spark-X2.6-4B** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
+1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → 星火 Spark-X2.6-4B → Gemini → OpenAI 兼容接口** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
 2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
 3. **本地命令行 / 自建配音服务**：
    - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`

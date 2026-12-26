@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""AI 出卷：调用 Gemini（单模型多 Key 轮换），失败切讯飞星火 Spark-X2.6-4B（可选 OpenAI 兼容仅作最后兜底）。
+"""AI 出卷：讯飞星火 Spark-X2.6-4B 主引擎，失败切 Gemini（单模型多 Key 轮换），可选 OpenAI 兼容仅作最后兜底。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
 凭证只从环境变量读取，绝不硬编码（严格按锁定优先级自动 fallback）：
-  1. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
-  2. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
+  1. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
+  2. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
   3. LLM_BASE_URL + LLM_API_KEY（可选 OpenAI 兼容最后兜底，如 deepseek-chat / glm-4-flash）
 
 用法：
   python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-001 --out work/celst-ai-001
 """
 import argparse
+import io
 import json
 import os
 import re
@@ -181,9 +182,43 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"]
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as e:
+        raw_body = b""
+        try:
+            raw_body = e.read()
+        except Exception:
+            pass
+        lower_body = raw_body.decode("utf-8", errors="replace").lower()
+        if (
+            e.code in (400, 404)
+            and model != model.lower()
+            and ("10404" in lower_body or "no category route" in lower_body or "model" in lower_body)
+        ):
+            retry_payload = dict(payload)
+            retry_payload["model"] = model.lower()
+            retry_req = urllib.request.Request(
+                url,
+                data=json.dumps(retry_payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {token}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(retry_req, timeout=300) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"]
+        raise urllib.error.HTTPError(
+            e.url or url,
+            e.code,
+            e.msg,
+            e.hdrs,
+            io.BytesIO(raw_body),
+        ) from e
 
 
 def call_gemini(api_key, model, topic, paper_id):
@@ -257,20 +292,6 @@ def resolve_cli_providers(env=None):
     source = os.environ if env is None else env
     providers = []
 
-    gemini_keys = resolve_gemini_keys(source)
-    if gemini_keys:
-        gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
-        single = len(gemini_keys) == 1
-        for idx, gemini_key in enumerate(gemini_keys, 1):
-            providers.append({
-                "kind": "gemini",
-                "name": "gemini" if single else f"gemini#{idx}",
-                "model": gemini_model,
-                "api_key": gemini_key,
-                "base_url": "",
-                "max_tokens": None,
-            })
-
     spark_key = normalize_bearer_token(
         str(source.get("SPARK_API_KEY", "") or "").strip()
         or str(source.get("SPARK_API_PASSWORD", "") or "").strip()
@@ -286,6 +307,20 @@ def resolve_cli_providers(env=None):
             "base_url": spark_base,
             "max_tokens": DEFAULT_SPARK_MAX_TOKENS,
         })
+
+    gemini_keys = resolve_gemini_keys(source)
+    if gemini_keys:
+        gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
+        single = len(gemini_keys) == 1
+        for idx, gemini_key in enumerate(gemini_keys, 1):
+            providers.append({
+                "kind": "gemini",
+                "name": "gemini" if single else f"gemini#{idx}",
+                "model": gemini_model,
+                "api_key": gemini_key,
+                "base_url": "",
+                "max_tokens": None,
+            })
 
     llm_base = str(source.get("LLM_BASE_URL", "") or "").strip()
     llm_key = str(source.get("LLM_API_KEY", "") or "").strip()
@@ -307,7 +342,7 @@ def generate_with_failover(topic, paper_id, env=None):
     providers = resolve_cli_providers(env)
     if not providers:
         raise RuntimeError(
-            "缺少大模型环境变量，请至少配置 GEMINI_API_KEY / SPARK_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
+            "缺少大模型环境变量，请至少配置 SPARK_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
         )
 
     all_secrets = [p["api_key"] for p in providers if p.get("api_key")]
@@ -410,7 +445,7 @@ def main():
     providers = resolve_cli_providers()
     if not providers:
         print(
-            "错误：缺少大模型环境变量，请至少配置 GEMINI_API_KEY / SPARK_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一",
+            "错误：缺少大模型环境变量，请至少配置 SPARK_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一",
             file=sys.stderr,
         )
         return 2

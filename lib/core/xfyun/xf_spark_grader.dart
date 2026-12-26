@@ -236,11 +236,25 @@ class XfSparkGrader {
     final ownedClient = httpClient == null;
     final client = httpClient ?? http.Client();
     try {
-      final resp = await client
+      var resp = await client
           .post(uri, headers: headers, body: jsonEncode(payload))
           .timeout(timeout);
 
-      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      var bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      if ((resp.statusCode == 400 || resp.statusCode == 404) &&
+          model != model.toLowerCase()) {
+        final lowerBody = bodyText.toLowerCase();
+        if (lowerBody.contains('10404') ||
+            lowerBody.contains('no category route') ||
+            lowerBody.contains('model')) {
+          final retryPayload = Map<String, dynamic>.from(payload)
+            ..['model'] = model.toLowerCase();
+          resp = await client
+              .post(uri, headers: headers, body: jsonEncode(retryPayload))
+              .timeout(timeout);
+          bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        }
+      }
       if (resp.statusCode != 200) {
         throw StateError('Spark-X2.6-4B 接口错误 (${resp.statusCode}): $bodyText');
       }

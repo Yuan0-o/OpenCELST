@@ -1446,7 +1446,7 @@ Woman：Got it, thanks.
       expect(backendRes.feedback, '后端代理判分');
     });
 
-    test('AiPaperService prioritizes Gemini and falls back to Spark-X2.6-4B HTTP on 429 quota error', () async {
+    test('AiPaperService prioritizes Spark-X2.6-4B and falls back to Gemini on 429 quota error', () async {
       final paperJson = jsonEncode({
         'schemaVersion': 1,
         'id': 'paper-fixture-1',
@@ -1500,9 +1500,67 @@ Woman：Got it, thanks.
         sparkApiKey: 'ak-test-key',
       );
 
-      // 1) Both Gemini and Spark configured -> Gemini succeeds, Spark is not called.
-      var sparkCalls = 0;
+      // 1) Both Spark and Gemini configured -> Spark-X2.6-4B succeeds (max_tokens: 8192), Gemini is not called.
+      var geminiCalls = 0;
+      late http.Request sparkReq;
+      final sparkOk = MockClient((req) async {
+        sparkReq = req;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content': '<think>plan paper</think>\n```json\n$paperJson\n```',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final gemUnused = MockClient((req) async {
+        geminiCalls += 1;
+        return http.Response('{}', 500);
+      });
+      final sparkFirstSvc = AiPaperService(
+        XfKeyPool(),
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        sparkGraderFactory: (c) => XfSparkGrader(
+          apiKey: c.sparkApiKey,
+          baseUrl: c.effectiveSparkBaseUrl,
+          model: c.effectiveSparkModel,
+          httpClient: sparkOk,
+        ),
+      );
+      await sparkFirstSvc.saveConfig(cfg);
+      final sparkPaper = await sparkFirstSvc.generatePaper(topic: '测试主题');
+      expect(
+        sparkReq.url.toString(),
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
+      );
+      expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
+      final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
+      expect(sparkBody['model'], 'Spark-X2.6-4B');
+      expect(sparkBody['max_tokens'], 8192);
+      expect(sparkPaper.partB.threeQuestions.length, 3);
+      expect(sparkPaper.partB.fiveAnswers.length, 5);
+      expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
+      expect(geminiCalls, 0);
+
+      // 2) Spark returns 429 quota error -> falls back to Gemini.
+      var geminiCalledOnFallback = false;
+      final spark429 = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'error': {'message': 'quota exceeded'},
+          }),
+          429,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
       final gemOk = MockClient((req) async {
+        geminiCalledOnFallback = true;
         expect(req.url.host, 'generativelanguage.googleapis.com');
         return http.Response(
           jsonEncode({
@@ -1520,76 +1578,21 @@ Woman：Got it, thanks.
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final sparkUnused = MockClient((req) async {
-        sparkCalls += 1;
-        return http.Response('{}', 500);
-      });
-      final gemFirstSvc = AiPaperService(
+      final fallbackSvc = AiPaperService(
         XfKeyPool(),
         geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
         sparkGraderFactory: (c) => XfSparkGrader(
           apiKey: c.sparkApiKey,
           baseUrl: c.effectiveSparkBaseUrl,
           model: c.effectiveSparkModel,
-          httpClient: sparkUnused,
-        ),
-      );
-      await gemFirstSvc.saveConfig(cfg);
-      final gemPaper = await gemFirstSvc.generatePaper(topic: '测试主题');
-      expect(gemPaper.partB.threeQuestions.length, 3);
-      expect(gemPaper.partB.fiveAnswers.length, 5);
-      expect(sparkCalls, 0);
-
-      // 2) Gemini returns 429 quota error -> falls back to Spark-X2.6-4B HTTP (max_tokens: 8192).
-      late http.Request sparkReq;
-      final gem429 = MockClient((req) async {
-        return http.Response(
-          jsonEncode({
-            'error': {'status': 'RESOURCE_EXHAUSTED', 'message': 'quota exceeded'},
-          }),
-          429,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      });
-      final sparkOk = MockClient((req) async {
-        sparkReq = req;
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {
-                  'content': '<think>plan paper</think>\n```json\n$paperJson\n```',
-                },
-              },
-            ],
-          }),
-          200,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      });
-      final fallbackSvc = AiPaperService(
-        XfKeyPool(),
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gem429),
-        sparkGraderFactory: (c) => XfSparkGrader(
-          apiKey: c.sparkApiKey,
-          baseUrl: c.effectiveSparkBaseUrl,
-          model: c.effectiveSparkModel,
-          httpClient: sparkOk,
+          httpClient: spark429,
         ),
       );
       await fallbackSvc.saveConfig(cfg);
-      final sparkPaper = await fallbackSvc.generatePaper(topic: '测试主题');
-      expect(
-        sparkReq.url.toString(),
-        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
-      );
-      expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
-      final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
-      expect(sparkBody['model'], 'Spark-X2.6-4B');
-      expect(sparkBody['max_tokens'], 8192);
-      expect(sparkPaper.partB.threeQuestions.length, 3);
-      expect(sparkPaper.partB.fiveAnswers.length, 5);
-      expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
+      final gemPaper = await fallbackSvc.generatePaper(topic: '测试主题');
+      expect(geminiCalledOnFallback, isTrue);
+      expect(gemPaper.partB.threeQuestions.length, 3);
+      expect(gemPaper.partB.fiveAnswers.length, 5);
     });
 
     test('trimPcmSilenceWithOffset & normalizePcmWithOffset preserve leading trim frames', () {
@@ -1811,7 +1814,7 @@ Woman：Got it, thanks.
                 'status': 'running',
                 'progress': 52,
                 'current_step': 'llm_script',
-                'message': '引擎：gemini-4-hydrogen',
+                'message': '引擎：spark:Spark-X2.6-4B',
                 'elapsed_sec': 4,
                 'steps': [
                   {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': '5 个片段'},

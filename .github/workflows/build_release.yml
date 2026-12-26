@@ -1235,7 +1235,10 @@ jobs:
 
           st, _hdr, body = fetch("https://api.opencelst.cv/health")
           assert st == 200, f"api health status={st}"
-          assert json.loads(body).get("status") == "ok", f"api health body={body!r}"
+          health_data = json.loads(body)
+          assert health_data.get("status") == "ok", f"api health body={body!r}"
+          gen_strategy = str(health_data.get("generation_strategy", ""))
+          assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
 
           st, _hdr, body = fetch("https://app.opencelst.cv/version.json")
           assert st == 200, f"app version.json status={st}"

@@ -62,10 +62,10 @@ class CheckTest(unittest.TestCase):
 
 
 class CliFailoverTest(unittest.TestCase):
-    def test_gemini_429_falls_back_to_spark_x26_4b(self):
+    def test_spark_primary_succeeds_without_calling_gemini(self):
         env = {
-            "GEMINI_API_KEY": "gem-cli-secret",
-            "SPARK_API_KEY": "Bearer ak-cli-spark-secret",
+            "GEMINI_API_KEY": "gem-unused-secret",
+            "SPARK_API_KEY": "Bearer ak-cli-spark-primary",
         }
         seen = []
 
@@ -85,13 +85,7 @@ class CliFailoverTest(unittest.TestCase):
         def fake_urlopen(req, timeout=None):
             seen.append((req.full_url, dict(req.header_items()), req.data))
             if "generativelanguage.googleapis.com" in req.full_url:
-                raise urllib.error.HTTPError(
-                    req.full_url,
-                    429,
-                    "Too Many Requests",
-                    hdrs=None,
-                    fp=io.BytesIO(b'{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}'),
-                )
+                raise AssertionError("Gemini must not be called when Spark succeeds")
             return _Resp({
                 "choices": [{
                     "message": {
@@ -108,25 +102,25 @@ class CliFailoverTest(unittest.TestCase):
 
         self.assertEqual(provider, "spark:Spark-X2.6-4B")
         self.assertEqual(parsed["manifest"]["id"], "t1")
-        self.assertEqual(len(seen), 2)
-        gem_url, gem_headers, _ = seen[0]
-        spark_url, spark_headers, spark_body = seen[1]
-        self.assertNotIn("?key=", gem_url)
-        self.assertEqual(gem_headers.get("X-goog-api-key"), "gem-cli-secret")
+        self.assertEqual(len(seen), 1)
+        spark_url, spark_headers, spark_body = seen[0]
         self.assertEqual(spark_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
-        self.assertEqual(spark_headers.get("Authorization"), "Bearer ak-cli-spark-secret")
+        self.assertEqual(spark_headers.get("Authorization"), "Bearer ak-cli-spark-primary")
         body_obj = json.loads(spark_body.decode("utf-8"))
         self.assertEqual(body_obj["model"], "Spark-X2.6-4B")
         self.assertIs(body_obj["stream"], False)
 
-    def test_three_gemini_keys_rotate_then_fall_back_to_spark(self):
+    def test_spark_429_falls_back_to_gemini_then_rotates_3_keys_then_openai(self):
         env = {
+            "SPARK_API_KEY": "ak-spark-3k",
             "GEMINI_API_KEY": "gk-1",
             "GEMINI_API_KEY_2": "gk-2",
             "GEMINI_API_KEY_3": "gk-3",
-            "SPARK_API_KEY": "ak-spark-3k",
+            "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "oa-last",
+            "LLM_MODEL": "deepseek-chat",
         }
-        gem_keys_seen = []
+        order = []
 
         class _Resp:
             def __init__(self, payload):
@@ -143,8 +137,17 @@ class CliFailoverTest(unittest.TestCase):
 
         def fake_urlopen(req, timeout=None):
             headers = dict(req.header_items())
+            if "xf-yun.com" in req.full_url:
+                order.append("spark")
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"message":"quota"}}'),
+                )
             if "generativelanguage.googleapis.com" in req.full_url:
-                gem_keys_seen.append(headers.get("X-goog-api-key"))
+                order.append(headers.get("X-goog-api-key"))
                 raise urllib.error.HTTPError(
                     req.full_url,
                     429,
@@ -152,6 +155,7 @@ class CliFailoverTest(unittest.TestCase):
                     hdrs=None,
                     fp=io.BytesIO(b'{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}'),
                 )
+            order.append("openai")
             return _Resp({
                 "choices": [{
                     "message": {
@@ -163,9 +167,57 @@ class CliFailoverTest(unittest.TestCase):
         with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
             parsed, provider = apg.generate_with_failover("校园环保", "t3", env=env)
 
-        self.assertEqual(gem_keys_seen, ["gk-1", "gk-2", "gk-3"])
-        self.assertEqual(provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(order, ["spark", "gk-1", "gk-2", "gk-3", "openai"])
+        self.assertEqual(provider, "openai:deepseek-chat")
         self.assertEqual(parsed["manifest"]["id"], "t3")
+
+    def test_spark_retries_lowercase_model_on_10404_route_error(self):
+        seen_models = []
+
+        class _Resp:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            body = json.loads(req.data.decode("utf-8"))
+            seen_models.append(body["model"])
+            if body["model"] == "Spark-X2.6-4B":
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"code":10404,"message":"no category route found"}}'),
+                )
+            return _Resp({
+                "choices": [{
+                    "message": {
+                        "content": '{"manifest":{"id":"t-lc"},"dialogueLines":[{"speaker":"F","text":"Hi"}]}'
+                    }
+                }]
+            })
+
+        with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
+            out = apg.call_llm(
+                "https://maas-api.cn-huabei-1.xf-yun.com/v2",
+                "ak-test",
+                "Spark-X2.6-4B",
+                "校园环保",
+                "t-lc",
+                max_tokens=8192,
+            )
+
+        self.assertEqual(seen_models, ["Spark-X2.6-4B", "spark-x2.6-4b"])
+        self.assertEqual(apg.extract_json(out)["manifest"]["id"], "t-lc")
 
     def test_all_failed_redacts_secrets(self):
         gem_secret = "gem-leak-check"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure stdlib unit tests for server.llm_failover (Gemini -> Spark-X2.6-4B fallback)."""
+"""Pure stdlib unit tests for server.llm_failover (Spark-X2.6-4B -> Gemini fallback for generation; Gemini 55% + Spark 45% for grading)."""
 from __future__ import annotations
 
 import asyncio
@@ -55,15 +55,15 @@ class ResolveProvidersTests(unittest.TestCase):
             "SPARK_API_KEY": "Bearer ak-test-spark",
         }
         providers = lf.resolve_providers(env)
-        self.assertEqual([p.name for p in providers], ["gemini", "spark:Spark-X2.6-4B"])
-        self.assertEqual(providers[0].model, "gemini-2.5-flash")
-        self.assertEqual(providers[1].base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(providers[1].model, "Spark-X2.6-4B")
-        self.assertEqual(providers[1].api_key, "ak-test-spark")
-        self.assertEqual(providers[1].max_tokens, 8192)
+        self.assertEqual([p.name for p in providers], ["spark:Spark-X2.6-4B", "gemini"])
+        self.assertEqual(providers[0].base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
+        self.assertEqual(providers[0].model, "Spark-X2.6-4B")
+        self.assertEqual(providers[0].api_key, "ak-test-spark")
+        self.assertEqual(providers[0].max_tokens, 8192)
+        self.assertEqual(providers[1].model, "gemini-2.5-flash")
         self.assertEqual(
             lf.active_provider_labels(env),
-            ["gemini (gemini-2.5-flash)", "spark (Spark-X2.6-4B)"],
+            ["spark (Spark-X2.6-4B)", "gemini (gemini-2.5-flash)"],
         )
 
         all_env = {
@@ -77,7 +77,7 @@ class ResolveProvidersTests(unittest.TestCase):
         }
         self.assertEqual(
             [p.name for p in lf.resolve_providers(all_env)],
-            ["gemini", "spark:Spark-Custom", "openai:deepseek-chat"],
+            ["spark:Spark-Custom", "gemini", "openai:deepseek-chat"],
         )
 
         alias_env = {"SPARK_API_PASSWORD": "ak-alias-password"}
@@ -92,7 +92,54 @@ class ResolveProvidersTests(unittest.TestCase):
 
 
 class FailoverBehaviorTests(unittest.TestCase):
-    def test_gemini_429_quota_falls_back_to_spark_x26_4b(self) -> None:
+    def test_spark_primary_succeeds_without_calling_gemini(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "gem-unused-key",
+            "SPARK_API_KEY": "Bearer ak-spark-primary-secret",
+        }
+
+        def handler(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                raise AssertionError("Gemini must not be called when Spark succeeds")
+            return _FakeResponse(
+                200,
+                body={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '<think>plan</think>\n{"manifest":{"ok":true},"dialogueLines":["x"]}'
+                            }
+                        }
+                    ]
+                },
+            )
+
+        fake_httpx, calls = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                )
+            )
+
+        self.assertEqual(len(calls), 1)
+        spark_call = calls[0]
+        self.assertEqual(spark_call["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+        self.assertEqual(spark_call["headers"].get("Authorization"), "Bearer ak-spark-primary-secret")
+        self.assertEqual(spark_call["json"]["model"], "Spark-X2.6-4B")
+        self.assertIs(spark_call["json"]["stream"], False)
+        self.assertEqual(spark_call["json"]["max_tokens"], 8192)
+        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
+        self.assertIsNone(res.fallback_from)
+        self.assertIsNone(res.fallback_reason)
+        self.assertNotIn("<think>", res.raw_text)
+        self.assertEqual(res.parsed, {"manifest": {"ok": True}, "dialogueLines": ["x"]})
+
+    def test_spark_429_quota_falls_back_to_gemini(self) -> None:
         env = {
             "GEMINI_API_KEY": "gem-secret-123456",
             "SPARK_API_KEY": "ak-spark-secret-654321",
@@ -101,16 +148,16 @@ class FailoverBehaviorTests(unittest.TestCase):
         def handler(url, payload, headers):
             if "generativelanguage.googleapis.com" in url:
                 return _FakeResponse(
-                    429,
-                    text='{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}',
+                    200,
+                    body={
+                        "candidates": [
+                            {"content": {"parts": [{"text": '{"manifest":{"ok":true},"dialogueLines":["x"]}'}]}}
+                        ]
+                    },
                 )
             return _FakeResponse(
-                200,
-                body={
-                    "choices": [
-                        {"message": {"content": '{"manifest":{"ok":true},"dialogueLines":["x"]}'}}
-                    ]
-                },
+                429,
+                text='{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}',
             )
 
         fake_httpx, calls = _make_fake_httpx(handler)
@@ -127,18 +174,18 @@ class FailoverBehaviorTests(unittest.TestCase):
             )
 
         self.assertEqual(len(calls), 2)
-        gem_call, spark_call = calls
-        self.assertNotIn("?key=", gem_call["url"])
-        self.assertEqual(gem_call["headers"].get("x-goog-api-key"), "gem-secret-123456")
-
+        spark_call, gem_call = calls
         self.assertEqual(spark_call["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
         self.assertEqual(spark_call["headers"].get("Authorization"), "Bearer ak-spark-secret-654321")
         self.assertEqual(spark_call["json"]["model"], "Spark-X2.6-4B")
         self.assertIs(spark_call["json"]["stream"], False)
         self.assertEqual(spark_call["json"]["max_tokens"], 8192)
 
-        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-        self.assertEqual(res.fallback_from, "gemini")
+        self.assertNotIn("?key=", gem_call["url"])
+        self.assertEqual(gem_call["headers"].get("x-goog-api-key"), "gem-secret-123456")
+
+        self.assertEqual(res.provider, "gemini")
+        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
         self.assertEqual(res.fallback_reason, "quota_exceeded")
         self.assertEqual(res.parsed, {"manifest": {"ok": True}, "dialogueLines": ["x"]})
         self.assertTrue(any("quota_exceeded" in line for line in logs))
@@ -146,7 +193,7 @@ class FailoverBehaviorTests(unittest.TestCase):
             self.assertNotIn("gem-secret-123456", line)
             self.assertNotIn("ak-spark-secret-654321", line)
 
-    def test_gemini_503_and_exception_fall_back_to_spark(self) -> None:
+    def test_spark_503_and_exception_fall_back_to_gemini(self) -> None:
         env = {
             "GEMINI_API_KEY": "gem-503-key",
             "SPARK_API_KEY": "ak-503-spark",
@@ -155,10 +202,13 @@ class FailoverBehaviorTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 def handler(url, payload, headers):
                     if "generativelanguage.googleapis.com" in url:
-                        if mode == "503":
-                            return _FakeResponse(503, text="service unavailable")
-                        raise TimeoutError("connection timed out")
-                    return _FakeResponse(200, body={"choices": [{"message": {"content": '{"ok":1}'}}]})
+                        return _FakeResponse(
+                            200,
+                            body={"candidates": [{"content": {"parts": [{"text": '{"ok":1}'}]}}]},
+                        )
+                    if mode == "503":
+                        return _FakeResponse(503, text="service unavailable")
+                    raise TimeoutError("connection timed out")
 
                 fake_httpx, _ = _make_fake_httpx(handler)
                 with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
@@ -170,21 +220,21 @@ class FailoverBehaviorTests(unittest.TestCase):
                             log_fn=lambda _: None,
                         )
                     )
-                self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-                self.assertEqual(res.fallback_from, "gemini")
+                self.assertEqual(res.provider, "gemini")
+                self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
                 self.assertEqual(res.fallback_reason, "provider_error")
 
-    def test_gemini_malformed_json_falls_back_to_spark_with_think_tags(self) -> None:
+    def test_spark_malformed_json_falls_back_to_gemini(self) -> None:
         env = {
-            "GEMINI_API_KEY": "gem-bad-json",
-            "SPARK_API_KEY": "ak-good-spark",
+            "GEMINI_API_KEY": "gem-good-json",
+            "SPARK_API_KEY": "ak-bad-spark",
         }
 
         def handler(url, payload, headers):
             if "generativelanguage.googleapis.com" in url:
                 return _FakeResponse(
                     200,
-                    body={"candidates": [{"content": {"parts": [{"text": "{not valid json"}]}}]},
+                    body={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]},
                 )
             return _FakeResponse(
                 200,
@@ -192,18 +242,12 @@ class FailoverBehaviorTests(unittest.TestCase):
                     "choices": [
                         {
                             "message": {
-                                "content": '<think>draft {broken</think>\n```json\n{"ok": true}\n```'
+                                "content": "<think>draft</think>\n{not valid json"
                             }
                         }
                     ]
                 },
             )
-
-        def parse_fn(raw: str):
-            cleaned = raw.strip()
-            if cleaned.startswith("```"):
-                cleaned = cleaned.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-            return json.loads(cleaned)
 
         fake_httpx, _ = _make_fake_httpx(handler)
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
@@ -211,16 +255,15 @@ class FailoverBehaviorTests(unittest.TestCase):
                 lf.generate_with_failover(
                     prompt_text="p",
                     system_text="s",
-                    parse_fn=parse_fn,
+                    parse_fn=json.loads,
                     env=env,
                     log_fn=lambda _: None,
                 )
             )
-        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-        self.assertEqual(res.fallback_from, "gemini")
+        self.assertEqual(res.provider, "gemini")
+        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
         self.assertEqual(res.fallback_reason, "provider_error")
         self.assertEqual(res.parsed, {"ok": True})
-        self.assertNotIn("<think>", res.raw_text)
 
     def test_no_providers_and_all_failed_redacts_secrets(self) -> None:
         with self.assertRaises(lf.NoProvidersConfiguredError):
@@ -415,19 +458,26 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
         self.assertEqual(res3.score, 16.5)
         self.assertEqual(res3.provider, "spark:Spark-X2.6-4B")
 
-    def test_generate_with_failover_tries_all_3_gemini_keys_before_spark(self) -> None:
+    def test_generate_with_failover_spark_fails_then_rotates_3_gemini_keys_then_openai(self) -> None:
         env = {
+            "SPARK_API_KEY": "ak-spark-fb",
             "GEMINI_API_KEY": "gk1",
             "GEMINI_API_KEY_2": "gk2",
             "GEMINI_API_KEY_3": "gk3",
-            "SPARK_API_KEY": "ak-spark-fb",
+            "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "oa-last",
+            "LLM_MODEL": "deepseek-chat",
         }
-        gem_attempts: list[str] = []
+        order: list[str] = []
 
         def handler(url, payload, headers):
+            if "xf-yun.com" in url:
+                order.append("spark")
+                return _FakeResponse(503, text="spark busy")
             if "generativelanguage.googleapis.com" in url:
-                gem_attempts.append(headers.get("x-goog-api-key", ""))
+                order.append(headers.get("x-goog-api-key", ""))
                 return _FakeResponse(429, text="RESOURCE_EXHAUSTED")
+            order.append("openai")
             return _FakeResponse(
                 200,
                 body={"choices": [{"message": {"content": '{"ok":true}'}}]},
@@ -445,22 +495,27 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                     rotator=lf.GeminiKeyRotator(),
                 )
             )
-        self.assertEqual(gem_attempts, ["gk1", "gk2", "gk3"])
-        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-        self.assertEqual(res.fallback_from, "gemini")
+        self.assertEqual(order, ["spark", "gk1", "gk2", "gk3", "openai"])
+        self.assertEqual(res.provider, "openai:deepseek-chat")
+        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
 
     def test_generate_with_failover_fast_aborts_on_timeout_or_404(self) -> None:
         env = {
+            "SPARK_API_KEY": "ak-spark-fb",
             "GEMINI_API_KEY": "gk1",
             "GEMINI_API_KEY_2": "gk2",
             "GEMINI_API_KEY_3": "gk3",
-            "SPARK_API_KEY": "ak-spark-fb",
+            "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "oa-last",
+            "LLM_MODEL": "deepseek-chat",
         }
         for mode in ("timeout", "404"):
             with self.subTest(mode=mode):
                 gem_attempts: list[str] = []
 
                 def handler(url, payload, headers):
+                    if "xf-yun.com" in url:
+                        return _FakeResponse(503, text="spark down")
                     if "generativelanguage.googleapis.com" in url:
                         gem_attempts.append(headers.get("x-goog-api-key", ""))
                         if mode == "timeout":
@@ -484,20 +539,25 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                         )
                     )
                 self.assertEqual(gem_attempts, ["gk1"])
-                self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-                self.assertEqual(res.fallback_from, "gemini")
+                self.assertEqual(res.provider, "openai:deepseek-chat")
+                self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
 
     def test_generate_with_failover_fast_aborts_after_two_consecutive_503(self) -> None:
         env = {
+            "SPARK_API_KEY": "ak-spark-fb",
             "GEMINI_API_KEY": "gk1",
             "GEMINI_API_KEY_2": "gk2",
             "GEMINI_API_KEY_3": "gk3",
             "GEMINI_API_KEY_4": "gk4",
-            "SPARK_API_KEY": "ak-spark-fb",
+            "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "oa-last",
+            "LLM_MODEL": "deepseek-chat",
         }
         gem_attempts: list[str] = []
 
         def handler(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(503, text="spark down")
             if "generativelanguage.googleapis.com" in url:
                 gem_attempts.append(headers.get("x-goog-api-key", ""))
                 return _FakeResponse(
@@ -528,8 +588,8 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                 )
             )
         self.assertEqual(gem_attempts, ["gk1", "gk2"])
-        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
-        self.assertEqual(res.fallback_from, "gemini")
+        self.assertEqual(res.provider, "openai:deepseek-chat")
+        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
 
     def test_call_openai_compat_retries_lowercase_model_on_10404_route_error(self) -> None:
         spec = lf.ProviderSpec(

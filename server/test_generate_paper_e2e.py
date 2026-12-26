@@ -394,6 +394,8 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")
         self.assertIn('"generate_paper_jobs": True', src)
+        self.assertIn('"generation_strategy":', src)
+        self.assertIn("async def _adjust_part_c_story_length(", src)
         self.assertIn("async def get_generate_paper_job(", src)
         self.assertIn("no-store", src)
         self.assertNotIn("status_code=502", src)
@@ -530,6 +532,34 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                 self.assertEqual(len(loaded["partA"]["subtitles"]), len(part_a_video.split_sentences(manifest["partA"]["text"])))
                 self.assertIn("audio/partA.mp3", zchk.namelist())
                 self.assertNotIn("video/partA.mp4", zchk.namelist())
+
+    def test_parse_paper_response_derives_dialogue_lines_from_transcript(self) -> None:
+        import re
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+        ns = {"re": re, "apg": apg}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in (
+                "_parse_dialogue_lines_from_transcript",
+                "_parse_paper_response",
+            ):
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+
+        parse_paper = ns["_parse_paper_response"]
+        manifest = json.loads(_build_valid_llm_payload("derive-lines"))["manifest"]
+        raw = json.dumps({"manifest": manifest}, ensure_ascii=False)
+        parsed_manifest, lines = parse_paper(raw)
+        self.assertEqual(parsed_manifest["id"], "derive-lines")
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["speaker"], "M")
+        self.assertEqual(lines[1]["speaker"], "F")
+
+        # Missing required questionEn in fiveAnswers triggers ValueError for failover
+        bad_manifest = json.loads(_build_valid_llm_payload("bad-q"))["manifest"]
+        bad_manifest["partB"]["fiveAnswers"][2]["questionEn"] = ""
+        with self.assertRaisesRegex(ValueError, "questionEn"):
+            parse_paper(json.dumps({"manifest": bad_manifest}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

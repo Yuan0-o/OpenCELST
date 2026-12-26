@@ -297,9 +297,9 @@ class AiGenerationProgress {
 
 /// Unified one-click AI paper generator supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
-/// 2) Embedded Google Gemini REST API (JSON paper)
-/// 3) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
-/// 4) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
+/// 2) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
+/// 3) Embedded Google Gemini REST API (JSON paper)
+/// 4) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
 class AiPaperService {
   static const String _envBaseUrl = String.fromEnvironment('AI_API_BASE_URL');
   static const String _envToken = String.fromEnvironment('AI_API_TOKEN');
@@ -344,11 +344,11 @@ class AiPaperService {
   String get activeEngineSummary {
     final parts = <String>[];
     if (_config.hasBackendServer) parts.add('配音出卷后端');
+    if (_config.hasSpark) parts.add('星火 (${_config.effectiveSparkModel})');
     if (_config.hasGemini) parts.add('Gemini');
     if (_config.hasOpenAiCompat) {
       parts.add('通用大模型 (${_config.effectiveLlmModel})');
     }
-    if (_config.hasSpark) parts.add('星火 (${_config.effectiveSparkModel})');
     return parts.isEmpty ? '未配置出卷引擎' : parts.join(' / ');
   }
 
@@ -514,7 +514,7 @@ class AiPaperService {
 ''';
 
   /// One-click generation with random topic & automatic fallback:
-  /// Backend (random video-first Part A + real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark-X2.6-4B.
+  /// Backend (random video-first Part A + real MP3s) -> Spark-X2.6-4B -> Gemini -> OpenAI-compatible LLM.
   Future<CelstPaper> generatePaper({
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
@@ -601,59 +601,7 @@ class AiPaperService {
       }
     }
 
-    // 2. Embedded Gemini fallback
-    if (_config.hasGemini) {
-      try {
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 0.22,
-          stage: '正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...',
-          activeIdx: 0,
-        );
-        final gemini = geminiClientFactory?.call(_config.geminiApiKey) ??
-            GeminiClient(apiKey: _config.geminiApiKey);
-        final raw = await gemini.generateJsonText(
-          systemInstruction: paperSystemPrompt,
-          prompt: promptText,
-          temperature: 0.7,
-        );
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 0.68,
-          stage: '正在校验真题结构与词数...',
-          activeIdx: 1,
-        );
-        final paper = parseAndValidateAiPaperJson(
-          raw,
-          fallbackId: paperId,
-          topic: effectiveTopic,
-          difficulty: difficulty,
-        );
-        final finalized = await _attachAzureAudioIfConfigured(
-          paper,
-          raw,
-          (msg) => emitDirectProgress(
-            engine: 'Gemini',
-            value: 0.85,
-            stage: msg,
-            activeIdx: 2,
-            detail: msg,
-          ),
-        );
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 1.0,
-          stage: '模拟卷已就绪',
-          activeIdx: 3,
-          allDone: true,
-        );
-        return finalized;
-      } catch (e) {
-        errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
-      }
-    }
-
-    // 3. Embedded Spark-X2.6-4B HTTP fallback (locked priority: Gemini -> Spark -> optional OpenAI-compat)
+    // 2. Embedded Spark-X2.6-4B HTTP primary fallback (locked priority: Spark -> Gemini -> optional OpenAI-compat)
     if (_config.hasSpark) {
       final sparkName = '星火 ${_config.effectiveSparkModel}';
       try {
@@ -714,7 +662,59 @@ class AiPaperService {
       }
     }
 
-    // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark)
+    // 3. Embedded Gemini fallback
+    if (_config.hasGemini) {
+      try {
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 0.22,
+          stage: '正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...',
+          activeIdx: 0,
+        );
+        final gemini = geminiClientFactory?.call(_config.geminiApiKey) ??
+            GeminiClient(apiKey: _config.geminiApiKey);
+        final raw = await gemini.generateJsonText(
+          systemInstruction: paperSystemPrompt,
+          prompt: promptText,
+          temperature: 0.7,
+        );
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 0.68,
+          stage: '正在校验真题结构与词数...',
+          activeIdx: 1,
+        );
+        final paper = parseAndValidateAiPaperJson(
+          raw,
+          fallbackId: paperId,
+          topic: effectiveTopic,
+          difficulty: difficulty,
+        );
+        final finalized = await _attachAzureAudioIfConfigured(
+          paper,
+          raw,
+          (msg) => emitDirectProgress(
+            engine: 'Gemini',
+            value: 0.85,
+            stage: msg,
+            activeIdx: 2,
+            detail: msg,
+          ),
+        );
+        emitDirectProgress(
+          engine: 'Gemini',
+          value: 1.0,
+          stage: '模拟卷已就绪',
+          activeIdx: 3,
+          allDone: true,
+        );
+        return finalized;
+      } catch (e) {
+        errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
+      }
+    }
+
+    // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark & Gemini)
     if (_config.hasOpenAiCompat) {
       final llmName = _config.effectiveLlmModel;
       try {
