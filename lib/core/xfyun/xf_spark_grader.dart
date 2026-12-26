@@ -95,6 +95,8 @@ String buildCelstOpenRubricPrompt({
 参考关键词（仅作词池参考，勿机械要求全部命中）: ${jsonEncode(keyPoints)}
 考生语音转写: $transcriptText
 
+评分铁律：若考生语音转写为空、仅含无意义噪音/标点或未作答，必须严格给 0.0 分（score 必须为 0，hit 必须为空数组）。
+
 $taskRule
 
 输出格式（严格 JSON，分值按 0.5 刻度）:
@@ -113,6 +115,14 @@ class XfSparkGrader {
     required double fullScore,
     String referenceAnswer = '',
   }) async {
+    if (!RegExp(r'[A-Za-z0-9]').hasMatch(studentTranscript)) {
+      return SparkGradeResult(
+        score: 0.0,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: '未检测到朗读或有效语音，本题计 0 分',
+      );
+    }
     final rubric = buildCelstOpenRubricPrompt(
       taskType: taskType,
       prompt: prompt,

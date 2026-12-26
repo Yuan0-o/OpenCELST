@@ -14,6 +14,12 @@ import 'xf_spark_grader.dart';
 /// 2) Uses iFlytek ISE/IAT + Gemini/OpenAI-compat/Spark Lite grading with XfKeyPool automatic failover
 /// 3) Falls back cleanly to local demo scoring when no keys are configured
 class CelstEvaluator {
+  static const String noSpeechOpenFeedback =
+      '未检测到朗读或有效语音（静音/空录音），本题计 0 分，请检查麦克风权限或调高录音音量后重试';
+
+  static bool hasMeaningfulTranscript(String transcript) =>
+      RegExp(r'[A-Za-z0-9]').hasMatch(transcript);
+
   final XfKeyPool keyPool;
   final String Function()? geminiKeyProvider;
   final OpenAiCompatClient? Function()? openAiClientProvider;
@@ -105,27 +111,29 @@ class CelstEvaluator {
     required PartAData partA,
     required RecordedAudio audio,
   }) async {
-    if (!keyPool.hasKeys) {
-      return _demoPartA(
-        partA,
-        audio,
-        note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
-        hasError: false,
-      );
-    }
-    if (audio.pcmBytes.isEmpty || isPcmEffectivelySilent(audio.pcmBytes)) {
+    if (audio.pcmBytes.isEmpty ||
+        isPcmEffectivelySilent(audio.pcmBytes) ||
+        !hasAudibleSpeech(audio.pcmBytes)) {
       return PartAResult(
         score20: 0.0,
         accuracy: 0.0,
         fluency: 0.0,
         integrity: 0.0,
-        isRejected: false,
+        isRejected: true,
         exceptInfo: 28689,
         statusNote: describeExceptInfo(28689),
         isDemoScore: false,
         hasError: true,
         words: const [],
         recordingWav: audio.wavBytes,
+      );
+    }
+    if (!keyPool.hasKeys) {
+      return _demoPartA(
+        partA,
+        audio,
+        note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
+        hasError: false,
       );
     }
     try {
@@ -184,6 +192,24 @@ class CelstEvaluator {
     required String referenceAnswer,
     required RecordedAudio audio,
   }) async {
+    if (audio.pcmBytes.isEmpty ||
+        isPcmEffectivelySilent(audio.pcmBytes) ||
+        !hasAudibleSpeech(audio.pcmBytes)) {
+      return OpenQuestionResult(
+        label: label,
+        prompt: prompt,
+        transcript: '',
+        score: 0.0,
+        fullScore: fullScore,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: noSpeechOpenFeedback,
+        referenceAnswer: referenceAnswer,
+        isDemoScore: false,
+        hasError: true,
+        recordingWav: audio.wavBytes,
+      );
+    }
     if (!keyPool.hasKeys) {
       return _demoOpen(
         label: label,
@@ -196,29 +222,13 @@ class CelstEvaluator {
         hasError: false,
       );
     }
-    if (audio.pcmBytes.isEmpty || isPcmEffectivelySilent(audio.pcmBytes)) {
-      return OpenQuestionResult(
-        label: label,
-        prompt: prompt,
-        transcript: '',
-        score: 0.0,
-        fullScore: fullScore,
-        keyPointsHit: const [],
-        keyPointsMissed: keyPoints,
-        feedback: '未采集到有效语音，请检查麦克风权限或调高录音音量后重试',
-        referenceAnswer: referenceAnswer,
-        isDemoScore: false,
-        hasError: true,
-        recordingWav: audio.wavBytes,
-      );
-    }
 
     String transcript;
     try {
       transcript = await keyPool.runWithFailover(
         (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
       );
-      if (transcript.trim().isEmpty && computePcmPeak(audio.pcmBytes) >= 400) {
+      if (!hasMeaningfulTranscript(transcript) && computePcmPeak(audio.pcmBytes) >= 400) {
         final boostedPcm = normalizePcmForSpeechEval(
           audio.pcmBytes,
           targetPeak: 26000,
@@ -244,7 +254,7 @@ class CelstEvaluator {
       );
     }
 
-    if (transcript.trim().isEmpty) {
+    if (!hasMeaningfulTranscript(transcript)) {
       return OpenQuestionResult(
         label: label,
         prompt: prompt,
@@ -253,7 +263,7 @@ class CelstEvaluator {
         fullScore: fullScore,
         keyPointsHit: const [],
         keyPointsMissed: keyPoints,
-        feedback: '未检测到有效英文语音，请检查麦克风后重试',
+        feedback: '未检测到朗读或有效英文语音，本题计 0 分，请检查麦克风后重试',
         referenceAnswer: referenceAnswer,
         isDemoScore: false,
         hasError: false,
@@ -419,7 +429,7 @@ class CelstEvaluator {
       isDemoScore: true,
       hasError: hasError,
       statusNote: note,
-      words: words,
+      words: hasError ? const [] : words,
       recordingWav: audio.wavBytes,
     );
   }

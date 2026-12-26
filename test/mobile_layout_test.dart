@@ -700,4 +700,78 @@ void main() {
     expect(find.text('重新评分'), findsOneWidget);
     expect(find.textContaining('暂无逐词评测结果'), findsOneWidget);
   });
+
+  testWidgets('ScoreReportScreen shows 0 score and clear no-speech prompts across all tabs',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    final record = ExamRecord(
+      id: 'rec-silent',
+      paperId: paper.id,
+      paperTitle: paper.title,
+      candidateNo: '20260001',
+      finishedAt: DateTime.now(),
+      partA: PartAResult(
+        score20: 0,
+        accuracy: 0,
+        fluency: 0,
+        integrity: 0,
+        isRejected: true,
+        exceptInfo: 28689,
+        statusNote: describeExceptInfo(28689),
+        hasError: true,
+        words: const [],
+      ),
+      partBQuestions: const [
+        OpenQuestionResult(
+          label: '五答 第 1 题',
+          prompt: 'Who invited Tom?',
+          transcript: '',
+          score: 0,
+          fullScore: 2.0,
+          keyPointsMissed: ['friend'],
+          feedback: CelstEvaluator.noSpeechOpenFeedback,
+          hasError: true,
+        ),
+      ],
+      partC: const OpenQuestionResult(
+        label: 'Part C 故事复述',
+        prompt: '故事梗概',
+        transcript: '',
+        score: 0,
+        fullScore: 24.0,
+        keyPointsMissed: ['k1'],
+        feedback: CelstEvaluator.noSpeechOpenFeedback,
+        hasError: true,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ScoreReportScreen(
+          paper: paper,
+          record: record,
+          volume: 1.0,
+          onRetry: () {},
+          onHome: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('0 / 20'), findsOneWidget);
+    expect(find.text('卷面 0.0 / 60'), findsOneWidget);
+    expect(find.textContaining('未检测到朗读'), findsWidgets);
+
+    await tester.tap(find.text('Part B'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('未检测到朗读或有效语音'), findsWidgets);
+
+    await tester.tap(find.text('Part C'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('未检测到朗读或有效语音'), findsWidgets);
+  });
 }

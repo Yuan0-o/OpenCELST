@@ -7,6 +7,8 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
+import 'package:opencelst/core/ai/gemini_client.dart';
+import 'package:opencelst/core/ai/openai_compat_client.dart';
 import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
@@ -1001,6 +1003,208 @@ Woman：Got it, thanks.
       expect(pc.score, 0.0);
       expect(pc.hasError, isTrue);
       expect(pc.isDemoScore, isFalse);
+    });
+
+    test('hasAudibleSpeech rejects empty, silence, noise floor, and brief clicks', () {
+      expect(hasAudibleSpeech(Uint8List(0)), isFalse);
+      expect(hasAudibleSpeech(Uint8List(2000)), isFalse); // <100ms
+      expect(hasAudibleSpeech(Uint8List(64000)), isFalse); // 2s digital silence
+
+      // 2s low-amplitude noise floor (<=60 int16)
+      final noise = Uint8List(64000);
+      final noiseBd = ByteData.sublistView(noise);
+      for (var i = 0; i < 32000; i++) {
+        noiseBd.setInt16(i * 2, i.isEven ? 60 : -60, Endian.little);
+      }
+      expect(hasAudibleSpeech(noise), isFalse);
+
+      // Single 20ms click spike (640B) inside 2s silence
+      final click = Uint8List(64000);
+      final clickBd = ByteData.sublistView(click);
+      for (var i = 1000; i < 1320; i++) {
+        clickBd.setInt16(i * 2, (i.isEven ? 15000 : -15000), Endian.little);
+      }
+      expect(hasAudibleSpeech(click), isFalse);
+
+      // Quiet 300ms sine wave (amp 600, ~ -35 dBFS) should pass
+      final quietSpeech = Uint8List(32000);
+      final qBd = ByteData.sublistView(quietSpeech);
+      for (var i = 0; i < 4800; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 600).round();
+        qBd.setInt16(i * 2, s, Endian.little);
+      }
+      expect(hasAudibleSpeech(quietSpeech), isTrue);
+
+      // Normal speech (-20 dBFS, amp ~3276) should pass
+      final normalSpeech = Uint8List(32000);
+      final nBd = ByteData.sublistView(normalSpeech);
+      for (var i = 0; i < 4800; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 3276).round();
+        nBd.setInt16(i * 2, s, Endian.little);
+      }
+      expect(hasAudibleSpeech(normalSpeech), isTrue);
+    });
+
+    test('parseIseXmlResult zeroes scores and words for except_info 28689 and 28673', () {
+      for (final code in const [28689, 28673]) {
+        final xml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<xml_result>
+  <read_chapter accuracy_score="70" fluency_score="65" integrity_score="80"
+                total_score="72" is_rejected="false" except_info="$code">
+    <word content="hello" total_score="70" dp_message="0" beg_pos="0" end_pos="30"/>
+  </read_chapter>
+</xml_result>
+''';
+        final r = parseIseXmlResult(xml, fullScore: 20);
+        expect(r.score20, 0.0, reason: 'code=$code');
+        expect(r.accuracy, 0.0, reason: 'code=$code');
+        expect(r.fluency, 0.0, reason: 'code=$code');
+        expect(r.integrity, 0.0, reason: 'code=$code');
+        expect(r.isRejected, isTrue, reason: 'code=$code');
+        expect(r.words, isEmpty, reason: 'code=$code');
+        expect(r.statusNote, contains('未检测到朗读'), reason: 'code=$code');
+        expect(r.statusNote, contains('0 分'), reason: 'code=$code');
+      }
+    });
+
+    test('CelstEvaluator scores 0 (never demo 1.5/20.5) for empty/silent/click audio in both demo and keyed modes', () async {
+      final paper = buildTestPaper();
+      final emptyAudio = RecordedAudio(
+        pcmBytes: Uint8List(0),
+        wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
+        durationMs: 0,
+      );
+      final silentAudio = RecordedAudio(
+        pcmBytes: Uint8List(64000),
+        wavBytes: wrapPcm16kMonoAsWav(Uint8List(64000)),
+        durationMs: 2000,
+      );
+      final clickPcm = Uint8List(64000);
+      final clickBd = ByteData.sublistView(clickPcm);
+      for (var i = 1000; i < 1320; i++) {
+        clickBd.setInt16(i * 2, i.isEven ? 15000 : -15000, Endian.little);
+      }
+      final clickAudio = RecordedAudio(
+        pcmBytes: clickPcm,
+        wavBytes: wrapPcm16kMonoAsWav(clickPcm),
+        durationMs: 2000,
+      );
+
+      final demoEvaluator = CelstEvaluator(XfKeyPool());
+      for (final audio in [emptyAudio, silentAudio, clickAudio]) {
+        final pa = await demoEvaluator.evaluatePartA(partA: paper.partA, audio: audio);
+        expect(pa.score20, 0.0);
+        expect(pa.isRejected, isTrue);
+        expect(pa.exceptInfo, 28689);
+        expect(pa.isDemoScore, isFalse);
+        expect(pa.hasError, isTrue);
+        expect(pa.words, isEmpty);
+        expect(pa.statusNote, contains('未检测到朗读'));
+
+        final pb = await demoEvaluator.evaluateOpenQuestion(
+          label: '五答 第 1 题',
+          taskType: '角色扮演-盲听回答',
+          prompt: 'Who invited Tom?',
+          keyPoints: const ['friend'],
+          fullScore: 2.0,
+          referenceAnswer: 'A friend of his.',
+          audio: audio,
+        );
+        expect(pb.score, 0.0);
+        expect(pb.isDemoScore, isFalse);
+        expect(pb.hasError, isTrue);
+        expect(pb.transcript, isEmpty);
+        expect(pb.feedback, contains('未检测到朗读'));
+
+        final pc = await demoEvaluator.evaluateOpenQuestion(
+          label: 'Part C 故事复述',
+          taskType: '故事复述',
+          prompt: 'Hint',
+          keyPoints: const ['k1'],
+          fullScore: 24.0,
+          referenceAnswer: 'Ref',
+          audio: audio,
+        );
+        expect(pc.score, 0.0);
+        expect(pc.isDemoScore, isFalse);
+        expect(pc.hasError, isTrue);
+        expect(pc.transcript, isEmpty);
+        expect(pc.feedback, contains('未检测到朗读'));
+      }
+
+      // Keyed mode with single-click noise floor must also score 0 without hitting network
+      final b64 = base64.encode(utf8.encode(jsonEncode([
+        {'name': 'T', 'appId': 'appT', 'apiKey': 'kT', 'apiSecret': 'sT'},
+      ])));
+      final keyedEvaluator = CelstEvaluator(XfKeyPool(overrideEnvB64: b64));
+      final kpa = await keyedEvaluator.evaluatePartA(partA: paper.partA, audio: clickAudio);
+      expect(kpa.score20, 0.0);
+      expect(kpa.exceptInfo, 28689);
+      expect(kpa.isDemoScore, isFalse);
+      expect(kpa.hasError, isTrue);
+
+      final kpc = await keyedEvaluator.evaluateOpenQuestion(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'Hint',
+        keyPoints: const ['k1'],
+        fullScore: 24.0,
+        referenceAnswer: 'Ref',
+        audio: clickAudio,
+      );
+      expect(kpc.score, 0.0);
+      expect(kpc.isDemoScore, isFalse);
+      expect(kpc.hasError, isTrue);
+    });
+
+    test('LLM graders return 0 immediately for empty/whitespace/punctuation-only transcripts', () async {
+      const dummyCred = XfCredential(
+        name: 'T',
+        appId: 'appT',
+        apiKey: 'kT',
+        apiSecret: 'sT',
+      );
+      final spark = XfSparkGrader();
+      final gemini = const GeminiClient(apiKey: 'dummy');
+      final openAi = const OpenAiCompatClient(
+        baseUrl: 'https://invalid.example.com/v1',
+        apiKey: 'dummy',
+      );
+
+      for (final transcript in const ['', '   ', '...']) {
+        final sRes = await spark.gradeOpenAnswer(
+          cred: dummyCred,
+          taskType: '故事复述',
+          prompt: 'Hint',
+          studentTranscript: transcript,
+          keyPoints: const ['k1'],
+          fullScore: 24.0,
+        );
+        expect(sRes.score, 0.0);
+        expect(sRes.keyPointsHit, isEmpty);
+        expect(sRes.feedback, contains('未检测到朗读'));
+
+        final gRes = await gemini.gradeOpenAnswer(
+          taskType: '故事复述',
+          prompt: 'Hint',
+          studentTranscript: transcript,
+          keyPoints: const ['k1'],
+          fullScore: 24.0,
+        );
+        expect(gRes.score, 0.0);
+        expect(gRes.keyPointsHit, isEmpty);
+
+        final oRes = await openAi.gradeOpenAnswer(
+          taskType: '故事复述',
+          prompt: 'Hint',
+          studentTranscript: transcript,
+          keyPoints: const ['k1'],
+          fullScore: 24.0,
+        );
+        expect(oRes.score, 0.0);
+        expect(oRes.keyPointsHit, isEmpty);
+      }
     });
   });
 }

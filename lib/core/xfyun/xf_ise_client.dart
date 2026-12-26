@@ -106,13 +106,13 @@ String buildIseAudioFrame(int aus, int status, List<int> pcmChunk) {
 String describeExceptInfo(int code) {
   switch (code) {
     case 28673:
-      return '未检测到清晰语音或音量过小，请靠近麦克风重录';
+      return '未检测到朗读语音或音量过小（28673），本题计 0 分，请靠近麦克风重录';
     case 28676:
       return '检测到乱读或非目标语音（已拒识），本题计 0 分';
     case 28680:
       return '环境噪声过大，信噪比过低，建议佩戴耳麦';
     case 28689:
-      return '未检测到有效音频输入（28689），请检查麦克风权限、蓝牙设备或录音音量后重试';
+      return '未检测到朗读或有效音频输入（28689），本题计 0 分，请检查麦克风权限、蓝牙设备或录音音量后重试';
     case 28690:
       return '麦克风输入爆音（截幅），请将麦稍微远离嘴角';
     case 28709:
@@ -211,7 +211,10 @@ PartAResult parseIseXmlResult(
     ));
   }
 
-  final rejectedZero = isRejected || exceptInfo == 28676;
+  final rejectedZero = isRejected ||
+      exceptInfo == 28673 ||
+      exceptInfo == 28676 ||
+      exceptInfo == 28689;
   final weighted100 = rejectedZero
       ? 0.0
       : (accuracy * 0.5 + fluency * 0.3 + integrity * 0.2)
@@ -230,7 +233,7 @@ PartAResult parseIseXmlResult(
         ? describeExceptInfo(exceptInfo == 0 ? 28676 : exceptInfo)
         : describeExceptInfo(exceptInfo),
     isDemoScore: false,
-    words: words,
+    words: rejectedZero ? const [] : words,
     recordingWav: recordingWav,
   );
 }

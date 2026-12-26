@@ -629,7 +629,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text('转写：${q.transcript.isEmpty ? "（未检测到语音）" : q.transcript}', style: const TextStyle(fontSize: 12.5)),
+            child: Text('转写：${q.transcript.isEmpty ? "（未检测到朗读或有效语音）" : q.transcript}', style: const TextStyle(fontSize: 12.5)),
           ),
           if (q.keyPointsHit.isNotEmpty || q.keyPointsMissed.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -656,26 +656,30 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           ],
           if (q.feedback.trim().isNotEmpty && (q.hasError || !q.isDemoScore)) ...[
             const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: q.hasError ? CelstColors.redBg : CelstColors.infoBg,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: q.hasError ? CelstColors.redBorder : CelstColors.infoBorder,
+            Builder(builder: (_) {
+              final isWarn =
+                  q.hasError || (q.transcript.trim().isEmpty && q.score == 0);
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isWarn ? CelstColors.redBg : CelstColors.infoBg,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: isWarn ? CelstColors.redBorder : CelstColors.infoBorder,
+                  ),
                 ),
-              ),
-              child: Text(
-                q.hasError ? q.feedback : '点评：${q.feedback}',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
-                  color: q.hasError ? CelstColors.redDark : CelstColors.blueDark,
-                  fontWeight: q.hasError ? FontWeight.w600 : FontWeight.w500,
+                child: Text(
+                  isWarn ? q.feedback : '点评：${q.feedback}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: isWarn ? CelstColors.redDark : CelstColors.blueDark,
+                    fontWeight: isWarn ? FontWeight.w600 : FontWeight.w500,
+                  ),
                 ),
-              ),
-            ),
+              );
+            }),
           ],
           const SizedBox(height: 8),
           Wrap(

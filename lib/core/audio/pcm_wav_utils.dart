@@ -120,6 +120,47 @@ bool isPcmEffectivelySilent(Uint8List pcmBytes, {int minPeak = 120}) {
   return pcmBytes.length < 2 || computePcmPeak(pcmBytes) < minPeak;
 }
 
+/// Detects whether 16kHz / 16-bit signed LE / mono PCM contains sustained audible speech
+/// rather than empty audio, digital silence, mic noise floor, or a single brief click/pop.
+///
+/// Evaluates 40ms frames (1280 bytes = 640 samples) and requires at least
+/// [minActiveFrames] frames exceeding both [minFrameRms] (~ -49 dBFS) and
+/// [minFramePeak] (~ -38 dBFS).
+bool hasAudibleSpeech(
+  Uint8List pcmBytes, {
+  double minFrameRms = 0.0035,
+  double minFramePeak = 0.012,
+  int minActiveFrames = 3,
+}) {
+  const frameBytes = 1280; // 40ms @ 16kHz, 16-bit mono
+  const minTotalBytes = 3200; // 100ms minimum duration for any real utterance
+  if (pcmBytes.length < minTotalBytes) return false;
+
+  final bd = ByteData.sublistView(pcmBytes);
+  var activeFrames = 0;
+
+  for (var offset = 0; offset + 2 <= pcmBytes.length; offset += frameBytes) {
+    final end = min(offset + frameBytes, pcmBytes.length);
+    final sampleCount = (end - offset) ~/ 2;
+    if (sampleCount <= 0) continue;
+
+    double sumSq = 0;
+    double peak = 0;
+    for (var i = 0; i < sampleCount; i++) {
+      final s = bd.getInt16(offset + i * 2, Endian.little) / 32768.0;
+      final a = s.abs();
+      if (a > peak) peak = a;
+      sumSq += s * s;
+    }
+    final rms = sqrt(sumSq / sampleCount);
+    if (rms >= minFrameRms && peak >= minFramePeak) {
+      activeFrames += 1;
+      if (activeFrames >= minActiveFrames) return true;
+    }
+  }
+  return false;
+}
+
 /// Trims leading and trailing silent windows (20ms / 640B) from 16kHz/16-bit/mono PCM,
 /// preserving [padMs] of context on both ends. Returns the original bytes if silent or too short.
 Uint8List trimPcmSilence(

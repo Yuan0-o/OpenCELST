@@ -84,6 +84,14 @@ class GeminiClient {
     required double fullScore,
     String referenceAnswer = '',
   }) async {
+    if (!RegExp(r'[A-Za-z0-9]').hasMatch(studentTranscript)) {
+      return SparkGradeResult(
+        score: 0.0,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: '未检测到朗读或有效语音，本题计 0 分',
+      );
+    }
     final rubric = buildCelstOpenRubricPrompt(
       taskType: taskType,
       prompt: prompt,
