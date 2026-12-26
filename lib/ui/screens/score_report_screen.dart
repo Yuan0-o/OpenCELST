@@ -397,7 +397,9 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                   Expanded(
                     child: Text(pa.statusNote, style: const TextStyle(color: CelstColors.redDark, fontWeight: FontWeight.w700, fontSize: 12.5)),
                   ),
-                  if (pa.hasError && widget.evaluator != null && widget.record.recordingBundle != null)
+                  if ((pa.hasError || pa.exceptInfo != 0) &&
+                      widget.evaluator != null &&
+                      widget.record.recordingBundle != null)
                     TextButton(
                       onPressed: _retrying ? null : _retryPartA,
                       child: const Text('重新评分'),
@@ -470,6 +472,20 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildWordChips(List<WordEvalResult> words) {
+    if (words.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFDCE5F0)),
+        ),
+        child: const Text(
+          '暂无逐词评测结果，可点击下方「我的录音」确认录音正常后重新评分',
+          style: TextStyle(fontSize: 13, color: CelstColors.textMuted, height: 1.5),
+        ),
+      );
+    }
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(

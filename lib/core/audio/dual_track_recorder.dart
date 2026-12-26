@@ -56,32 +56,40 @@ class DualTrackRecorder {
     _buffer.clear();
     _startedAt = DateTime.now();
     _lastStreamLevelAt = null;
-    try {
-      final stream = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-      );
-      _isRecording = true;
-      _sub = stream.listen(
-        (chunk) {
-          final scaled = applyPcmGain(chunk, gain);
-          _buffer.add(scaled);
-          _lastStreamLevelAt = DateTime.now();
-          if (!_levelCtrl.isClosed) {
-            _levelCtrl.add(computeRmsLevel(scaled));
-          }
-        },
-        onError: (_) {},
-      );
-      _startAmplitudeFallback();
-      return true;
-    } catch (_) {
-      _isRecording = false;
-      return false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final stream = await _recorder.startStream(
+          const RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+            autoGain: true,
+            echoCancel: true,
+            noiseSuppress: true,
+          ),
+        );
+        _isRecording = true;
+        _sub = stream.listen(
+          (chunk) {
+            final scaled = applyPcmGain(chunk, gain);
+            _buffer.add(scaled);
+            _lastStreamLevelAt = DateTime.now();
+            if (!_levelCtrl.isClosed) {
+              _levelCtrl.add(computeRmsLevel(scaled));
+            }
+          },
+          onError: (_) {},
+        );
+        _startAmplitudeFallback();
+        return true;
+      } catch (_) {
+        _isRecording = false;
+        if (attempt == 0) {
+          await Future.delayed(const Duration(milliseconds: 180));
+        }
+      }
     }
+    return false;
   }
 
   void _startAmplitudeFallback() {
@@ -123,12 +131,13 @@ class DualTrackRecorder {
     _ampTimer?.cancel();
     _ampTimer = null;
     try {
+      await _recorder.stop();
+    } catch (_) {}
+    await Future.delayed(const Duration(milliseconds: 30));
+    try {
       await _sub?.cancel();
     } catch (_) {}
     _sub = null;
-    try {
-      await _recorder.stop();
-    } catch (_) {}
     if (!_levelCtrl.isClosed) {
       _levelCtrl.add(0);
     }

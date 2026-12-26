@@ -84,18 +84,14 @@ class GeminiClient {
     required double fullScore,
     String referenceAnswer = '',
   }) async {
-    final rubric = '''
-你是广东高考英语听说考试（CELST）阅卷老师。请严格按评分标准为考生转写回答打分，并只输出合法 JSON 对象。
-题型: $taskType
-题目要求: $prompt
-满分: $fullScore
-参考答案: $referenceAnswer
-核心踩分点: ${jsonEncode(keyPoints)}
-考生语音转写: ${studentTranscript.isEmpty ? "(空，未检测到作答)" : studentTranscript}
-
-输出格式（严格 JSON）:
-{"score": 1.5, "hit": ["命中的要点"], "missed": ["遗漏的要点"], "feedback": "一句简短中文语法与改进建议"}
-''';
+    final rubric = buildCelstOpenRubricPrompt(
+      taskType: taskType,
+      prompt: prompt,
+      studentTranscript: studentTranscript,
+      keyPoints: keyPoints,
+      fullScore: fullScore,
+      referenceAnswer: referenceAnswer,
+    );
 
     final raw = await generateJsonText(
       prompt: rubric,

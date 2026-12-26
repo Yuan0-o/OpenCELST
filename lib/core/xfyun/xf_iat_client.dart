@@ -15,7 +15,10 @@ class XfIatClient {
     required Uint8List pcmBytes,
   }) async {
     if (pcmBytes.isEmpty) return '';
-    final segments = splitPcmBySilence(pcmBytes, minChunkSec: 42, maxChunkSec: 55);
+    final preparedPcm = isPcmEffectivelySilent(pcmBytes)
+        ? pcmBytes
+        : normalizePcmForSpeechEval(pcmBytes);
+    final segments = splitPcmBySilence(preparedPcm, minChunkSec: 42, maxChunkSec: 55);
     final results = <String>[];
     for (final seg in segments) {
       final text = await _transcribeSingleSegment(cred: cred, pcmBytes: seg);
@@ -84,7 +87,7 @@ class XfIatClient {
     );
 
     try {
-      final framer = PcmChunkFramer();
+      final framer = PcmChunkFramer(chunkBytes: 3840);
       final frames = <Uint8List>[...framer.push(pcmBytes)];
       final tail = framer.flushRemainder();
       if (tail.isNotEmpty) frames.add(tail);
@@ -93,8 +96,7 @@ class XfIatClient {
       for (var i = 0; i < frames.length; i++) {
         if (completer.isCompleted) break;
         final isFirst = i == 0;
-        final isLast = i == frames.length - 1;
-        final status = isFirst ? 0 : (isLast ? 2 : 1);
+        final status = isFirst ? 0 : 1;
         final payload = <String, dynamic>{
           if (isFirst) 'common': {'app_id': cred.appId},
           if (isFirst)
@@ -113,22 +115,17 @@ class XfIatClient {
           },
         };
         channel.sink.add(jsonEncode(payload));
-        if (!isLast) {
-          await Future.delayed(const Duration(milliseconds: 15));
-        }
+        await Future.delayed(const Duration(milliseconds: 20));
       }
-      if (frames.length == 1 && !completer.isCompleted) {
-        await Future.delayed(const Duration(milliseconds: 15));
-        if (!completer.isCompleted) {
-          channel.sink.add(jsonEncode({
-            'data': {
-              'status': 2,
-              'format': 'audio/L16;rate=16000',
-              'encoding': 'raw',
-              'audio': '',
-            },
-          }));
-        }
+      if (!completer.isCompleted) {
+        channel.sink.add(jsonEncode({
+          'data': {
+            'status': 2,
+            'format': 'audio/L16;rate=16000',
+            'encoding': 'raw',
+            'audio': '',
+          },
+        }));
       }
       return await completer.future.timeout(const Duration(seconds: 35));
     } finally {

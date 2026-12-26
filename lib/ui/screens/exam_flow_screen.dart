@@ -97,6 +97,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int? _measuredPartAVideoSec;
   int _stageEpoch = 0;
   bool _partARecordingStarted = false;
+  bool _micReady = false;
   bool _partAVideoFallback = false;
   Timer? _subtitleTicker;
   int _subtitleElapsedMs = 0;
@@ -353,14 +354,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
       if (!mounted || epoch != _stageEpoch) return;
       await _player.playBytes(_beepWav, mimeType: 'audio/wav');
-      await Future.delayed(const Duration(milliseconds: 500));
+      await Future.delayed(const Duration(milliseconds: 480));
     } catch (_) {}
     if (!mounted || epoch != _stageEpoch) return;
-    await _recorder.start();
+    var started = await _recorder.start();
+    if (!started && mounted && epoch == _stageEpoch) {
+      await Future.delayed(const Duration(milliseconds: 200));
+      if (!mounted || epoch != _stageEpoch) return;
+      started = await _recorder.start();
+    }
     if (!mounted || epoch != _stageEpoch) {
-      await _recorder.stop();
+      if (started) await _recorder.stop();
       return;
     }
+    setState(() => _micReady = started);
     onRecordingStarted?.call();
     _startCountdown(recordSec);
   }
@@ -375,6 +382,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _stage = next;
       if (next == _Stage.aRecord) {
         _partARecordingStarted = false;
+      }
+      if (next == _Stage.aRecord ||
+          next == _Stage.bAskRecord ||
+          next == _Stage.bAnsRecord ||
+          next == _Stage.cRecord) {
+        _micReady = false;
       }
     });
 
@@ -553,7 +566,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             prompt: item.promptZh,
             keyPoints: item.keyPoints,
             fullScore: 2.0,
-            referenceAnswer: item.references.isNotEmpty ? item.references.first : '',
+            referenceAnswer: item.references.join(' / '),
             audio: rec,
           ));
           await _enterStage(_Stage.bAskReply);
@@ -582,7 +595,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             prompt: item.questionEn,
             keyPoints: item.keyPoints,
             fullScore: 2.0,
-            referenceAnswer: item.references.isNotEmpty ? item.references.first : '',
+            referenceAnswer: item.references.join(' / '),
             audio: rec,
           ));
           if (_bIndex + 1 < paper.partB.fiveAnswers.length) {
@@ -784,7 +797,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.aIntro => (ExamFooterState.listen, '题型说明', 'Part A · 题型说明'),
       _Stage.aListen => (ExamFooterState.listen, '听原音', 'Part A · 听原音'),
       _Stage.aPrep => (ExamFooterState.prep, '准备', 'Part A · 准备'),
-      _Stage.aRecord => (ExamFooterState.record, '录音中', 'Part A · 朗读'),
+      _Stage.aRecord => (
+          _micReady ? ExamFooterState.record : ExamFooterState.prep,
+          _micReady ? '录音中' : '准备录音',
+          'Part A · 朗读',
+        ),
       _Stage.bIntro => (ExamFooterState.listen, '题型说明', 'Part B · 题型说明'),
       _Stage.bDialogue1 => (
           ExamFooterState.listen,
@@ -793,16 +810,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ),
       _Stage.bDialogue2 => (ExamFooterState.listen, '听对话', 'Part B · 第 2 / 2 遍'),
       _Stage.bAskPrep => (ExamFooterState.prep, '准备', '三问 ${_bIndex + 1}/$askTotal · 准备'),
-      _Stage.bAskRecord => (ExamFooterState.record, '录音中', '三问 ${_bIndex + 1}/$askTotal · 提问'),
+      _Stage.bAskRecord => (
+          _micReady ? ExamFooterState.record : ExamFooterState.prep,
+          _micReady ? '录音中' : '准备录音',
+          '三问 ${_bIndex + 1}/$askTotal · 提问',
+        ),
       _Stage.bAskReply => (ExamFooterState.listen, '电脑答', '三问 ${_bIndex + 1}/$askTotal · 听回答'),
       _Stage.bAnsListen => (ExamFooterState.listen, '听提问', '五答 ${_bIndex + 1}/$ansTotal · 听提问'),
       _Stage.bAnsPrep => (ExamFooterState.prep, '准备', '五答 ${_bIndex + 1}/$ansTotal · 准备'),
-      _Stage.bAnsRecord => (ExamFooterState.record, '录音中', '五答 ${_bIndex + 1}/$ansTotal · 作答'),
+      _Stage.bAnsRecord => (
+          _micReady ? ExamFooterState.record : ExamFooterState.prep,
+          _micReady ? '录音中' : '准备录音',
+          '五答 ${_bIndex + 1}/$ansTotal · 作答',
+        ),
       _Stage.cIntro => (ExamFooterState.listen, '题型说明', 'Part C · 题型说明'),
       _Stage.cListen1 => (ExamFooterState.listen, '听故事', 'Part C · 第 1 / 2 遍'),
       _Stage.cListen2 => (ExamFooterState.listen, '听故事', 'Part C · 第 2 / 2 遍'),
       _Stage.cPrep => (ExamFooterState.prep, '准备', 'Part C · 准备'),
-      _Stage.cRecord => (ExamFooterState.record, '录音中', 'Part C · 复述'),
+      _Stage.cRecord => (
+          _micReady ? ExamFooterState.record : ExamFooterState.prep,
+          _micReady ? '录音中' : '准备录音',
+          'Part C · 复述',
+        ),
       _Stage.grading => (ExamFooterState.listen, '评卷中', '正在评分'),
     };
   }
@@ -1439,7 +1468,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final q = questions[safeIdx];
     final (stateTxt, stateFg, stateBg) = switch (_stage) {
       _Stage.bAskPrep => ('准备中', CelstColors.orangeDark, CelstColors.orangeBg),
-      _Stage.bAskRecord => ('提问录音中', CelstColors.red, CelstColors.redBg),
+      _Stage.bAskRecord => (
+          _micReady ? '提问录音中' : '开启麦克风...',
+          _micReady ? CelstColors.red : CelstColors.orangeDark,
+          _micReady ? CelstColors.redBg : CelstColors.orangeBg,
+        ),
       _ => ('电脑回答', CelstColors.blueDark, CelstColors.infoBg),
     };
 
@@ -1535,7 +1568,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final (stateTxt, icon, color) = switch (_stage) {
       _Stage.bAnsListen => ('听提问', Icons.headphones_rounded, CelstColors.bluePrimary),
       _Stage.bAnsPrep => ('准备', Icons.schedule_rounded, CelstColors.orange),
-      _ => ('作答录音中', Icons.mic_rounded, CelstColors.red),
+      _ => (
+          _micReady ? '作答录音中' : '开启麦克风...',
+          Icons.mic_rounded,
+          _micReady ? CelstColors.red : CelstColors.orange,
+        ),
     };
 
     return Container(

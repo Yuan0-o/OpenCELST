@@ -17,6 +17,7 @@ import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
+import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
 
 import 'test_fixtures.dart';
 
@@ -868,6 +869,138 @@ Woman：Got it, thanks.
       final subPaper = CelstPaper.fromJson(subJson);
       expect(subPaper.resolvedPartAListenSec, 63);
       expect(subPaper.resolvedPartARecordSec, 63);
+    });
+
+    test('ISE 28689/28709 descriptions and protocol frame fields match xfyun spec', () {
+      final desc28689 = describeExceptInfo(28689);
+      expect(desc28689, contains('28689'));
+      expect(desc28689, contains('音频输入'));
+      expect(desc28689, isNot(equals('异常代码 28689')));
+
+      final desc28709 = describeExceptInfo(28709);
+      expect(desc28709, contains('28709'));
+      expect(desc28709, contains('信噪比'));
+
+      final startFrame = jsonDecode(
+        buildIseStartFrame(appId: 'app1', category: 'read_chapter', text: 'Hello.'),
+      ) as Map<String, dynamic>;
+      expect((startFrame['data'] as Map<String, dynamic>)['status'], 0);
+      expect((startFrame['data'] as Map<String, dynamic>)['data'], '');
+
+      final audioFrame = jsonDecode(
+        buildIseAudioFrame(1, 1, [1, 2, 3, 4]),
+      ) as Map<String, dynamic>;
+      final data = audioFrame['data'] as Map<String, dynamic>;
+      expect(data['status'], 1);
+      expect(data['data_type'], 1);
+      expect(data['encoding'], 'raw');
+      expect(data['data'], base64.encode([1, 2, 3, 4]));
+    });
+
+    test('PCM peak, silence detection, trim, and normalization behave accurately', () {
+      final silent = Uint8List(32000); // 1s zeros
+      expect(computePcmPeak(silent), 0);
+      expect(isPcmEffectivelySilent(silent), isTrue);
+      expect(trimPcmSilence(silent).length, silent.length);
+      expect(computePcmPeak(normalizePcmForSpeechEval(silent)), 0);
+
+      // 1s silence + 0.6s quiet speech (amp 1000) + 1s silence = 2.6s (83200B)
+      final padded = Uint8List(83200);
+      final bd = ByteData.sublistView(padded);
+      for (var i = 16000; i < 25600; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 1000).round();
+        bd.setInt16(i * 2, s, Endian.little);
+      }
+      expect(isPcmEffectivelySilent(padded), isFalse);
+      final trimmed = trimPcmSilence(padded);
+      // 0.6s active + 0.25s left + 0.25s right = ~1.1s (35200B)
+      expect(trimmed.length, lessThan(padded.length));
+      expect(trimmed.length, greaterThanOrEqualTo(32000));
+      expect(trimmed.length, lessThanOrEqualTo(40000));
+
+      final normalized = normalizePcmForSpeechEval(padded);
+      expect(computePcmPeak(normalized), greaterThan(5000));
+
+      // Clipping signal should be attenuated toward targetPeak (~22000)
+      final clipping = Uint8List(32000);
+      final clipBd = ByteData.sublistView(clipping);
+      for (var i = 0; i < 16000; i++) {
+        clipBd.setInt16(i * 2, i.isEven ? 32700 : -32700, Endian.little);
+      }
+      final attenuated = normalizePcmForSpeechEval(clipping, trimSilence: false);
+      expect(computePcmPeak(attenuated), lessThan(26000));
+    });
+
+    test('buildCelstOpenRubricPrompt uses relaxed CELST Part B rules', () {
+      final askPrompt = buildCelstOpenRubricPrompt(
+        taskType: '角色扮演-提问',
+        prompt: '你是怎么有这个想法的？',
+        studentTranscript: 'How did you come up with this idea',
+        keyPoints: const ['how', 'you', 'come', 'idea', 'led', 'occur'],
+        fullScore: 2.0,
+        referenceAnswer: 'How did you come up with this idea? / What led you to this idea?',
+      );
+      expect(askPrompt, contains('绝不要求全部命中'));
+      expect(askPrompt, contains('等价问法'));
+      expect(askPrompt, contains('2.0'));
+
+      final ansPrompt = buildCelstOpenRubricPrompt(
+        taskType: '角色扮演-盲听回答',
+        prompt: 'How long has Tom been taking photos of fishtails?',
+        studentTranscript: 'For two years',
+        keyPoints: const ["he's", 'taking', 'photos', 'fishtails', 'years'],
+        fullScore: 2.0,
+        referenceAnswer: "He's been taking photos of fishtails for 2 years. / For 2 years.",
+      );
+      expect(ansPrompt, contains('简短回答'));
+      expect(ansPrompt, contains('绝不要求全部命中'));
+      expect(ansPrompt, contains('同样满分'));
+    });
+
+    test('CelstEvaluator returns real 0 error (never demo score) for silent audio when keys exist', () async {
+      final b64 = base64.encode(utf8.encode(jsonEncode([
+        {'name': 'T', 'appId': 'appT', 'apiKey': 'kT', 'apiSecret': 'sT'},
+      ])));
+      final evaluator = CelstEvaluator(XfKeyPool(overrideEnvB64: b64));
+      final paper = buildTestPaper();
+      final silentAudio = RecordedAudio(
+        pcmBytes: Uint8List(3200),
+        wavBytes: wrapPcm16kMonoAsWav(Uint8List(3200)),
+        durationMs: 100,
+      );
+
+      final pa = await evaluator.evaluatePartA(partA: paper.partA, audio: silentAudio);
+      expect(pa.score20, 0.0);
+      expect(pa.exceptInfo, 28689);
+      expect(pa.hasError, isTrue);
+      expect(pa.isDemoScore, isFalse);
+
+      final pb = await evaluator.evaluateOpenQuestion(
+        label: '五答 第 1 题',
+        taskType: '角色扮演-盲听回答',
+        prompt: 'Who invited Tom?',
+        keyPoints: const ['friend'],
+        fullScore: 2.0,
+        referenceAnswer: 'A friend of his.',
+        audio: silentAudio,
+      );
+      expect(pb.score, 0.0);
+      expect(pb.hasError, isTrue);
+      expect(pb.isDemoScore, isFalse);
+      expect(pb.transcript, isEmpty);
+
+      final pc = await evaluator.evaluateOpenQuestion(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'Hint',
+        keyPoints: const ['k1'],
+        fullScore: 24.0,
+        referenceAnswer: 'Ref',
+        audio: silentAudio,
+      );
+      expect(pc.score, 0.0);
+      expect(pc.hasError, isTrue);
+      expect(pc.isDemoScore, isFalse);
     });
   });
 }

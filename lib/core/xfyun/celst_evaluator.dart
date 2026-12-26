@@ -1,6 +1,7 @@
 import '../ai/gemini_client.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
+import '../audio/pcm_wav_utils.dart';
 import '../auth/xf_key_pool.dart';
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
@@ -46,8 +47,8 @@ class CelstEvaluator {
     onProgress?.call(done, total, 'Part A 评分完成');
 
     final partBResults = List<OpenQuestionResult?>.filled(bundle.partBItems.length, null);
-    // Keep concurrency <= 2 when multiple keys exist, or strictly 1 for single key to avoid 10114.
-    final concurrency = keyPool.activeKeyCount >= 2 ? 2 : 1;
+    // Evaluate Part B sequentially to avoid 10114/11202 concurrency throttling and key failover races.
+    const concurrency = 1;
     var nextIdx = 0;
 
     Future<void> worker() async {
@@ -104,33 +105,74 @@ class CelstEvaluator {
     required PartAData partA,
     required RecordedAudio audio,
   }) async {
-    if (keyPool.hasKeys && audio.pcmBytes.isNotEmpty) {
-      try {
-        return await keyPool.runWithFailover(
-          (cred) => _ise.evaluateReadAloud(
-            cred: cred,
-            category: 'read_chapter',
-            text: partA.text,
-            pcmBytes: audio.pcmBytes,
-            fullScore: partA.fullScore,
-            recordingWav: audio.wavBytes,
-          ),
-        );
-      } catch (e) {
-        return _demoPartA(
-          partA,
-          audio,
-          note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
-          hasError: true,
-        );
-      }
+    if (!keyPool.hasKeys) {
+      return _demoPartA(
+        partA,
+        audio,
+        note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
+        hasError: false,
+      );
     }
-    return _demoPartA(
-      partA,
-      audio,
-      note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
-      hasError: false,
-    );
+    if (audio.pcmBytes.isEmpty || isPcmEffectivelySilent(audio.pcmBytes)) {
+      return PartAResult(
+        score20: 0.0,
+        accuracy: 0.0,
+        fluency: 0.0,
+        integrity: 0.0,
+        isRejected: false,
+        exceptInfo: 28689,
+        statusNote: describeExceptInfo(28689),
+        isDemoScore: false,
+        hasError: true,
+        words: const [],
+        recordingWav: audio.wavBytes,
+      );
+    }
+    try {
+      var res = await keyPool.runWithFailover(
+        (cred) => _ise.evaluateReadAloud(
+          cred: cred,
+          category: 'read_chapter',
+          text: partA.text,
+          pcmBytes: audio.pcmBytes,
+          fullScore: partA.fullScore,
+          recordingWav: audio.wavBytes,
+        ),
+      );
+      if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
+          computePcmPeak(audio.pcmBytes) >= 400) {
+        final boostedPcm = normalizePcmForSpeechEval(
+          audio.pcmBytes,
+          targetPeak: 26000,
+          maxBoost: 6.0,
+          trimSilence: true,
+        );
+        try {
+          final retried = await keyPool.runWithFailover(
+            (cred) => _ise.evaluateReadAloud(
+              cred: cred,
+              category: 'read_chapter',
+              text: partA.text,
+              pcmBytes: boostedPcm,
+              fullScore: partA.fullScore,
+              recordingWav: audio.wavBytes,
+            ),
+          );
+          if (retried.score20 > res.score20 ||
+              (retried.exceptInfo == 0 && res.exceptInfo != 0)) {
+            res = retried;
+          }
+        } catch (_) {}
+      }
+      return res;
+    } catch (e) {
+      return _demoPartA(
+        partA,
+        audio,
+        note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
+        hasError: true,
+      );
+    }
   }
 
   Future<OpenQuestionResult> evaluateOpenQuestion({
@@ -142,34 +184,113 @@ class CelstEvaluator {
     required String referenceAnswer,
     required RecordedAudio audio,
   }) async {
-    if (keyPool.hasKeys && audio.pcmBytes.isNotEmpty) {
-      try {
-        final transcript = await keyPool.runWithFailover(
-          (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
+    if (!keyPool.hasKeys) {
+      return _demoOpen(
+        label: label,
+        prompt: prompt,
+        keyPoints: keyPoints,
+        fullScore: fullScore,
+        referenceAnswer: referenceAnswer,
+        audio: audio,
+        note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Lite / Gemini 判分',
+        hasError: false,
+      );
+    }
+    if (audio.pcmBytes.isEmpty || isPcmEffectivelySilent(audio.pcmBytes)) {
+      return OpenQuestionResult(
+        label: label,
+        prompt: prompt,
+        transcript: '',
+        score: 0.0,
+        fullScore: fullScore,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: '未采集到有效语音，请检查麦克风权限或调高录音音量后重试',
+        referenceAnswer: referenceAnswer,
+        isDemoScore: false,
+        hasError: true,
+        recordingWav: audio.wavBytes,
+      );
+    }
+
+    String transcript;
+    try {
+      transcript = await keyPool.runWithFailover(
+        (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
+      );
+      if (transcript.trim().isEmpty && computePcmPeak(audio.pcmBytes) >= 400) {
+        final boostedPcm = normalizePcmForSpeechEval(
+          audio.pcmBytes,
+          targetPeak: 26000,
+          maxBoost: 6.0,
+          trimSilence: true,
         );
-
-        if (transcript.trim().isEmpty) {
-          return OpenQuestionResult(
-            label: label,
-            prompt: prompt,
-            transcript: '',
-            score: 0.0,
-            fullScore: fullScore,
-            keyPointsHit: const [],
-            keyPointsMissed: keyPoints,
-            feedback: '未检测到有效英文语音，请检查麦克风后重试',
-            referenceAnswer: referenceAnswer,
-            isDemoScore: false,
-            hasError: false,
-            recordingWav: audio.wavBytes,
+        try {
+          transcript = await keyPool.runWithFailover(
+            (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: boostedPcm),
           );
-        }
+        } catch (_) {}
+      }
+    } catch (e) {
+      return _demoOpen(
+        label: label,
+        prompt: prompt,
+        keyPoints: keyPoints,
+        fullScore: fullScore,
+        referenceAnswer: referenceAnswer,
+        audio: audio,
+        note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
+        hasError: true,
+      );
+    }
 
-        SparkGradeResult? grade;
-        final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
-        if (gemKey.isNotEmpty) {
+    if (transcript.trim().isEmpty) {
+      return OpenQuestionResult(
+        label: label,
+        prompt: prompt,
+        transcript: '',
+        score: 0.0,
+        fullScore: fullScore,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: '未检测到有效英文语音，请检查麦克风后重试',
+        referenceAnswer: referenceAnswer,
+        isDemoScore: false,
+        hasError: false,
+        recordingWav: audio.wavBytes,
+      );
+    }
+
+    try {
+      SparkGradeResult? grade;
+      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
+      if (gemKey.isNotEmpty) {
+        try {
+          grade = await GeminiClient(apiKey: gemKey).gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: transcript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (_) {
+          // Fall through smoothly to OpenAI-compat / Spark Lite WSS.
+        }
+      }
+      if (grade == null) {
+        final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
+            ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
+                    OpenAiCompatClient.envApiKey.isNotEmpty)
+                ? OpenAiCompatClient(
+                    baseUrl: OpenAiCompatClient.envBaseUrl,
+                    apiKey: OpenAiCompatClient.envApiKey,
+                    model: OpenAiCompatClient.envModel,
+                  )
+                : null);
+        if (llmClient != null && llmClient.isConfigured) {
           try {
-            grade = await GeminiClient(apiKey: gemKey).gradeOpenAnswer(
+            grade = await llmClient.gradeOpenAnswer(
               taskType: taskType,
               prompt: prompt,
               studentTranscript: transcript,
@@ -178,84 +299,53 @@ class CelstEvaluator {
               referenceAnswer: referenceAnswer,
             );
           } catch (_) {
-            // Fall through smoothly to OpenAI-compat / Spark Lite WSS.
+            // Fall through smoothly to Spark Lite WSS.
           }
         }
-        if (grade == null) {
-          final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
-              ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
-                      OpenAiCompatClient.envApiKey.isNotEmpty)
-                  ? OpenAiCompatClient(
-                      baseUrl: OpenAiCompatClient.envBaseUrl,
-                      apiKey: OpenAiCompatClient.envApiKey,
-                      model: OpenAiCompatClient.envModel,
-                    )
-                  : null);
-          if (llmClient != null && llmClient.isConfigured) {
-            try {
-              grade = await llmClient.gradeOpenAnswer(
-                taskType: taskType,
-                prompt: prompt,
-                studentTranscript: transcript,
-                keyPoints: keyPoints,
-                fullScore: fullScore,
-                referenceAnswer: referenceAnswer,
-              );
-            } catch (_) {
-              // Fall through smoothly to Spark Lite WSS.
-            }
-          }
-        }
-        final SparkGradeResult finalGrade = grade ??
-            await keyPool.runWithFailover<SparkGradeResult>(
-              (cred) => _spark.gradeOpenAnswer(
-                cred: cred,
-                taskType: taskType,
-                prompt: prompt,
-                studentTranscript: transcript,
-                keyPoints: keyPoints,
-                fullScore: fullScore,
-                referenceAnswer: referenceAnswer,
-              ),
-            );
-
-        return OpenQuestionResult(
-          label: label,
-          prompt: prompt,
-          transcript: transcript,
-          score: finalGrade.score,
-          fullScore: fullScore,
-          keyPointsHit: finalGrade.keyPointsHit,
-          keyPointsMissed: finalGrade.keyPointsMissed,
-          feedback: finalGrade.feedback,
-          referenceAnswer: referenceAnswer,
-          isDemoScore: false,
-          hasError: false,
-          recordingWav: audio.wavBytes,
-        );
-      } catch (e) {
-        return _demoOpen(
-          label: label,
-          prompt: prompt,
-          keyPoints: keyPoints,
-          fullScore: fullScore,
-          referenceAnswer: referenceAnswer,
-          audio: audio,
-          note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
-          hasError: true,
-        );
       }
+      final SparkGradeResult finalGrade = grade ??
+          await keyPool.runWithFailover<SparkGradeResult>(
+            (cred) => _spark.gradeOpenAnswer(
+              cred: cred,
+              taskType: taskType,
+              prompt: prompt,
+              studentTranscript: transcript,
+              keyPoints: keyPoints,
+              fullScore: fullScore,
+              referenceAnswer: referenceAnswer,
+            ),
+          );
+
+      return OpenQuestionResult(
+        label: label,
+        prompt: prompt,
+        transcript: transcript,
+        score: finalGrade.score,
+        fullScore: fullScore,
+        keyPointsHit: finalGrade.keyPointsHit,
+        keyPointsMissed: finalGrade.keyPointsMissed,
+        feedback: finalGrade.feedback,
+        referenceAnswer: referenceAnswer,
+        isDemoScore: false,
+        hasError: false,
+        recordingWav: audio.wavBytes,
+      );
+    } catch (e) {
+      return OpenQuestionResult(
+        label: label,
+        prompt: prompt,
+        transcript: transcript,
+        score: 0.0,
+        fullScore: fullScore,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: 'AI 判分失败（$e），录音与转写已保留，可点击「重新上传评分」重试',
+        referenceAnswer: referenceAnswer,
+        isDemoScore: false,
+        hasError: true,
+        recordingWav: audio.wavBytes,
+      );
     }
-    return _demoOpen(
-      label: label,
-      prompt: prompt,
-      keyPoints: keyPoints,
-      fullScore: fullScore,
-      referenceAnswer: referenceAnswer,
-      audio: audio,
-      note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Lite / Gemini 判分',
-      hasError: false,
-    );
   }
 
   PartAResult _demoPartA(

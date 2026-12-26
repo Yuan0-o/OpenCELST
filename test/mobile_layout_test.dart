@@ -1,10 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:opencelst/core/audio/dual_track_recorder.dart';
+import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
+import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/score_report_screen.dart';
@@ -626,5 +631,73 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('01:00'), findsOneWidget);
+  });
+
+  testWidgets('ScoreReportScreen shows retry button and empty-word hint for ISE 28689',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    final emptyAudio = RecordedAudio(
+      pcmBytes: Uint8List(0),
+      wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
+      durationMs: 0,
+    );
+    final bundle = ExamRecordingBundle(
+      partAAudio: emptyAudio,
+      partBItems: const [],
+      partCItem: RecordedOpenItem(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'Hint',
+        keyPoints: const ['k1'],
+        fullScore: 24,
+        referenceAnswer: 'Ref',
+        audio: emptyAudio,
+      ),
+    );
+    final record = ExamRecord(
+      id: 'rec-28689',
+      paperId: paper.id,
+      paperTitle: paper.title,
+      candidateNo: '20260001',
+      finishedAt: DateTime.now(),
+      partA: PartAResult(
+        score20: 0,
+        accuracy: 0,
+        fluency: 0,
+        integrity: 0,
+        exceptInfo: 28689,
+        statusNote: describeExceptInfo(28689),
+        words: const [],
+      ),
+      partBQuestions: const [],
+      partC: const OpenQuestionResult(
+        label: 'Part C 故事复述',
+        prompt: 'Hint',
+        transcript: '',
+        score: 0,
+        fullScore: 24,
+      ),
+      recordingBundle: bundle,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ScoreReportScreen(
+          paper: paper,
+          record: record,
+          volume: 1.0,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onRetry: () {},
+          onHome: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('28689'), findsOneWidget);
+    expect(find.text('重新评分'), findsOneWidget);
+    expect(find.textContaining('暂无逐词评测结果'), findsOneWidget);
   });
 }

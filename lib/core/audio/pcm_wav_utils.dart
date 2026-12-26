@@ -4,19 +4,22 @@ import 'dart:typed_data';
 /// Splits variable-size PCM microphone chunks into exact 1280-byte (40ms @ 16kHz/16bit/mono) frames.
 class PcmChunkFramer {
   static const int frameBytes = 1280;
+  final int chunkBytes;
   final BytesBuilder _stash = BytesBuilder(copy: false);
+
+  PcmChunkFramer({this.chunkBytes = frameBytes});
 
   List<Uint8List> push(Uint8List chunk) {
     if (chunk.isEmpty) return const [];
     _stash.add(chunk);
-    if (_stash.length < frameBytes) return const [];
+    if (_stash.length < chunkBytes) return const [];
 
     final all = _stash.takeBytes();
     final frames = <Uint8List>[];
     var offset = 0;
-    while (offset + frameBytes <= all.length) {
-      frames.add(Uint8List.fromList(all.sublist(offset, offset + frameBytes)));
-      offset += frameBytes;
+    while (offset + chunkBytes <= all.length) {
+      frames.add(Uint8List.fromList(all.sublist(offset, offset + chunkBytes)));
+      offset += chunkBytes;
     }
     if (offset < all.length) {
       _stash.add(all.sublist(offset));
@@ -97,6 +100,86 @@ Uint8List applyPcmGain(Uint8List pcmBytes, double gain) {
     dst.setInt16(i * 2, sample, Endian.little);
   }
   return out;
+}
+
+/// Returns the maximum absolute sample amplitude (0..32768) in 16-bit LE PCM.
+int computePcmPeak(Uint8List pcmBytes) {
+  if (pcmBytes.length < 2) return 0;
+  final bd = ByteData.sublistView(pcmBytes);
+  final count = pcmBytes.length ~/ 2;
+  var peak = 0;
+  for (var i = 0; i < count; i++) {
+    final v = bd.getInt16(i * 2, Endian.little).abs();
+    if (v > peak) peak = v;
+  }
+  return peak;
+}
+
+/// Returns true if the PCM buffer contains no meaningful audio signal above [minPeak].
+bool isPcmEffectivelySilent(Uint8List pcmBytes, {int minPeak = 120}) {
+  return pcmBytes.length < 2 || computePcmPeak(pcmBytes) < minPeak;
+}
+
+/// Trims leading and trailing silent windows (20ms / 640B) from 16kHz/16-bit/mono PCM,
+/// preserving [padMs] of context on both ends. Returns the original bytes if silent or too short.
+Uint8List trimPcmSilence(
+  Uint8List pcmBytes, {
+  int silencePeakThreshold = 200,
+  int padMs = 250,
+  int minRemainingMs = 400,
+}) {
+  const bytesPerMs = 32; // 16000 samples/s * 2 bytes / 1000
+  const windowBytes = 640; // 20ms
+  final alignedLen = pcmBytes.length - (pcmBytes.length % 2);
+  if (alignedLen < windowBytes) return pcmBytes;
+
+  var firstActive = -1;
+  var lastActiveEnd = -1;
+  for (var off = 0; off < alignedLen; off += windowBytes) {
+    final end = min(off + windowBytes, alignedLen);
+    if (end - off < 2) break;
+    final winPeak = computePcmPeak(Uint8List.sublistView(pcmBytes, off, end));
+    if (winPeak >= silencePeakThreshold) {
+      if (firstActive == -1) firstActive = off;
+      lastActiveEnd = end;
+    }
+  }
+  if (firstActive == -1 || lastActiveEnd <= firstActive) {
+    return pcmBytes;
+  }
+
+  final padBytes = padMs * bytesPerMs;
+  var start = max(0, firstActive - padBytes);
+  var end = min(alignedLen, lastActiveEnd + padBytes);
+  start -= start % 2;
+  end -= end % 2;
+
+  if (end - start < minRemainingMs * bytesPerMs) {
+    return pcmBytes;
+  }
+  if (start == 0 && end == alignedLen && alignedLen == pcmBytes.length) {
+    return pcmBytes;
+  }
+  return Uint8List.fromList(pcmBytes.sublist(start, end));
+}
+
+/// Prepares 16kHz/16-bit/mono PCM for speech evaluation/recognition:
+/// optionally trims long silence edges and safely normalizes overly quiet or clipping peaks.
+Uint8List normalizePcmForSpeechEval(
+  Uint8List pcmBytes, {
+  int targetPeak = 22000,
+  double maxBoost = 6.0,
+  bool trimSilence = true,
+}) {
+  if (pcmBytes.length < 2) return pcmBytes;
+  final working = trimSilence ? trimPcmSilence(pcmBytes) : pcmBytes;
+  final peak = computePcmPeak(working);
+  if (peak < 80) return working;
+  if (peak < 10000 || peak > 30500) {
+    final scale = (targetPeak / peak).clamp(0.5, maxBoost);
+    return applyPcmGain(working, scale);
+  }
+  return working;
 }
 
 /// Computes normalized loudness (0.0..1.0) using logarithmic dBFS mapping (-55dB..-6dB).

@@ -87,14 +87,19 @@ String buildIseStartFrame({
       'ise_unite': '1',
       'extra_ability': 'multi_dimension;syll_phone_err_msg',
     },
-    'data': {'status': 0},
+    'data': {'status': 0, 'data': ''},
   });
 }
 
 String buildIseAudioFrame(int aus, int status, List<int> pcmChunk) {
   return jsonEncode({
     'business': {'cmd': 'auw', 'aus': aus, 'aue': 'raw'},
-    'data': {'status': status, 'data': base64.encode(pcmChunk)},
+    'data': {
+      'status': status,
+      'data': base64.encode(pcmChunk),
+      'data_type': 1,
+      'encoding': 'raw',
+    },
   });
 }
 
@@ -106,8 +111,12 @@ String describeExceptInfo(int code) {
       return '检测到乱读或非目标语音（已拒识），本题计 0 分';
     case 28680:
       return '环境噪声过大，信噪比过低，建议佩戴耳麦';
+    case 28689:
+      return '未检测到有效音频输入（28689），请检查麦克风权限、蓝牙设备或录音音量后重试';
     case 28690:
       return '麦克风输入爆音（截幅），请将麦稍微远离嘴角';
+    case 28709:
+      return '环境噪声极大，信噪比过低（28709），建议在安静环境佩戴耳麦重录';
     default:
       return code == 0 ? '评测正常' : '异常代码 $code';
   }
@@ -286,34 +295,31 @@ class XfIseClient {
         category: category,
         text: text,
       ));
+      await Future.delayed(const Duration(milliseconds: 20));
 
-      final framer = PcmChunkFramer();
-      final frames = <Uint8List>[...framer.push(pcmBytes)];
+      final preparedPcm = isPcmEffectivelySilent(pcmBytes)
+          ? pcmBytes
+          : normalizePcmForSpeechEval(pcmBytes);
+
+      final framer = PcmChunkFramer(chunkBytes: 3840);
+      final frames = <Uint8List>[...framer.push(preparedPcm)];
       final tail = framer.flushRemainder();
       if (tail.isNotEmpty) frames.add(tail);
-      if (frames.isEmpty) {
-        frames.add(Uint8List(0));
+
+      for (var i = 0; i < frames.length; i++) {
+        if (completer.isCompleted) break;
+        final aus = i == 0 ? 1 : 2;
+        channel.sink.add(buildIseAudioFrame(aus, 1, frames[i]));
+        await Future.delayed(const Duration(milliseconds: 20));
       }
 
-      if (frames.length == 1) {
-        channel.sink.add(buildIseAudioFrame(1, 1, frames.first));
-        if (!completer.isCompleted) {
-          await Future.delayed(const Duration(milliseconds: 15));
+      if (!completer.isCompleted) {
+        if (frames.isEmpty) {
+          channel.sink.add(buildIseAudioFrame(1, 1, const []));
+          await Future.delayed(const Duration(milliseconds: 20));
         }
         if (!completer.isCompleted) {
           channel.sink.add(buildIseAudioFrame(4, 2, const []));
-        }
-      } else {
-        for (var i = 0; i < frames.length; i++) {
-          if (completer.isCompleted) break;
-          final isFirst = i == 0;
-          final isLast = i == frames.length - 1;
-          final aus = isFirst ? 1 : (isLast ? 4 : 2);
-          final status = isLast ? 2 : 1;
-          channel.sink.add(buildIseAudioFrame(aus, status, frames[i]));
-          if (!isLast) {
-            await Future.delayed(const Duration(milliseconds: 15));
-          }
         }
       }
 
