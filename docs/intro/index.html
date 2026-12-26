@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenCELST · 开源版广东高考英语听说（CELST）全真模拟与训练系统</title>
+  <meta name="description" content="OpenCELST 是一个面向广东高考英语听说考试（CELST）的开源全真模拟与训练系统，支持 Web、Android、Windows、iOS、Linux 多端运行。">
+  <meta name="theme-color" content="#1F72D4">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="shortcut icon" href="../favicon.ico">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+  <meta property="og:title" content="OpenCELST · 广东省普通高考英语听说模拟考试">
+  <meta property="og:description" content="开源版广东高考英语听说（CELST）全真模拟与训练系统">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="./og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="OpenCELST · 广东省普通高考英语听说模拟考试">
+  <meta name="twitter:description" content="开源版广东高考英语听说（CELST）全真模拟与训练系统">
+  <meta name="twitter:image" content="./og-card.png">
+  <style>
+    :root {
+      --blue-dark: #1557A8;
+      --blue-primary: #1F72D4;
+      --blue-soft: #EFF6FF;
+      --blue-border: #93C5FD;
+      --canvas-bg: #F4F7FB;
+      --card-bg: #FFFFFF;
+      --card-border: #DCE4EE;
+      --text-primary: #0F172A;
+      --text-body: #334155;
+      --text-muted: #64748B;
+      --accent-teal: #00B4D8;
+      --accent-green: #16A34A;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      background: linear-gradient(180deg, #EBF2FC 0%, var(--canvas-bg) 320px, var(--canvas-bg) 100%);
+      color: var(--text-primary);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+
+    .accent-bar {
+      height: 4px;
+      background: linear-gradient(90deg, var(--blue-dark), var(--blue-primary), var(--accent-teal));
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header.hero {
+      text-align: center;
+      padding: 64px 0 44px;
+    }
+
+    .logo-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 132px;
+      height: 132px;
+      border-radius: 28px;
+      background: #FFFFFF;
+      border: 1px solid var(--card-border);
+      box-shadow: 0 12px 32px rgba(21, 87, 168, 0.10);
+      margin-bottom: 22px;
+      padding: 12px;
+    }
+
+    .logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4.5vw, 3rem);
+      font-weight: 800;
+      color: var(--blue-dark);
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      font-size: clamp(1rem, 2.2vw, 1.2rem);
+      color: var(--text-body);
+      max-width: 640px;
+      margin: 0 auto 24px;
+      font-weight: 500;
+    }
+
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 22px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: var(--blue-primary);
+      color: #FFFFFF;
+      box-shadow: 0 6px 16px rgba(31, 114, 212, 0.24);
+    }
+
+    .btn-primary:hover { background: var(--blue-dark); }
+
+    .btn-secondary {
+      background: #FFFFFF;
+      color: var(--blue-dark);
+      border: 1.5px solid var(--blue-border);
+    }
+
+    .btn-secondary:hover { background: var(--blue-soft); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-body);
+      border: 1px solid var(--card-border);
+    }
+
+    .btn-ghost:hover { background: #FFFFFF; }
+
+    .platforms {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .pill {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--blue-dark);
+      background: var(--blue-soft);
+      border: 1px solid var(--blue-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+    }
+
+    section {
+      margin: 28px 0;
+    }
+
+    section h2 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 14px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+    }
+
+    .part-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue-dark);
+      background: var(--blue-soft);
+      border-radius: 6px;
+      padding: 3px 9px;
+      margin-bottom: 10px;
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+
+    .score-tag {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .card p {
+      font-size: 0.92rem;
+      color: var(--text-body);
+    }
+
+    .reserved-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .reserved-box {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1.5px dashed #CBD5E1;
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+
+    .reserved-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      background: #E2E8F0;
+      border-radius: 4px;
+      padding: 2px 7px;
+      margin-bottom: 8px;
+    }
+
+    .reserved-box h3 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+    }
+
+    .reserved-box p {
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      padding: 36px 0 44px;
+      margin-top: 28px;
+      border-top: 1px solid var(--card-border);
+    }
+
+    footer a {
+      color: var(--blue-dark);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="accent-bar"></div>
+  <main class="container">
+    <header class="hero">
+      <div class="logo-wrap">
+        <img
+          src="./logo.png"
+          alt="OpenCELST Logo"
+          onerror="this.onerror=null;this.src='../../assets/brand/logo.png';"
+        >
+      </div>
+      <h1>OpenCELST</h1>
+      <p class="subtitle">开源版广东高考英语听说（CELST）全真模拟与训练系统</p>
+      <div class="cta-group">
+        <a class="btn btn-primary" href="../">立即在线练习</a>
+        <a class="btn btn-secondary" href="https://github.com/Yuan0-o/OpenCELST/releases/latest" target="_blank" rel="noopener">下载客户端 (Android / Windows)</a>
+        <a class="btn btn-ghost" href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>
+      </div>
+      <div class="platforms" aria-label="支持平台">
+        <span class="pill">Web</span>
+        <span class="pill">Android</span>
+        <span class="pill">Windows</span>
+        <span class="pill">iOS</span>
+        <span class="pill">Linux</span>
+      </div>
+    </header>
+
+    <section aria-labelledby="exam-overview-title">
+      <h2 id="exam-overview-title">全真机考结构（卷面 60 分 → 折算 20 分）</h2>
+      <div class="grid-3">
+        <article class="card">
+          <span class="part-badge">Part A</span>
+          <h3>模仿朗读 <span class="score-tag">20 分</span></h3>
+          <p>还原考场视频与字幕跟读流程，支持准确度 / 流利度 / 完整度三维评测与逐词着色诊断。</p>
+        </article>
+        <article class="card">
+          <span class="part-badge">Part B</span>
+          <h3>角色扮演 <span class="score-tag">16 分</span></h3>
+          <p>完整模拟听两遍对话、三问逐题作答与五答逐题盲听，考后输出转写与核心要点对比。</p>
+        </article>
+        <article class="card">
+          <span class="part-badge">Part C</span>
+          <h3>故事复述 <span class="score-tag">24 分</span></h3>
+          <p>中文梗概与 5 个关键词全程常驻，两遍听音、60 秒准备与 120 秒复述录音自动评分。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- RESERVED: 界面预览 -->
+    <!-- RESERVED: 核心亮点 -->
+    <!-- RESERVED: 下载说明 -->
+    <!-- RESERVED: 常见问题 -->
+    <section aria-labelledby="reserved-title">
+      <h2 id="reserved-title">更多内容（预留扩展区）</h2>
+      <div class="reserved-grid">
+        <div class="reserved-box">
+          <span class="reserved-tag">Reserved</span>
+          <h3>界面预览</h3>
+          <p>预留展示 Web / Android / Windows 实机截图与考场诊断成绩单交互预览。</p>
+        </div>
+        <div class="reserved-box">
+          <span class="reserved-tag">Reserved</span>
+          <h3>核心亮点</h3>
+          <p>预留介绍 AI 实时出卷、多引擎评测容灾、题库包导入规范与考场体验优化。</p>
+        </div>
+        <div class="reserved-box">
+          <span class="reserved-tag">Reserved</span>
+          <h3>下载说明</h3>
+          <p>预留补充 Android APK、Windows 安装包、iOS / Linux 构建与安装指引。</p>
+        </div>
+        <div class="reserved-box">
+          <span class="reserved-tag">Reserved</span>
+          <h3>常见问题</h3>
+          <p>预留整理麦克风权限、试音音量调节、离线题包导入及隐私说明等常见问答。</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        OpenCELST · MIT License ·
+        <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a> ·
+        <a href="../">返回模拟考试</a>
+      </p>
+      <p style="margin-top:6px;">本工具仅供日常英语听说学习与模拟训练参考，与任何官方考试机构或商业软件无隶属关系。</p>
+    </footer>
+  </main>
+</body>
+</html>

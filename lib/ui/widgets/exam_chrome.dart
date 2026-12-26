@@ -101,16 +101,21 @@ class CelstTopBar extends StatelessWidget {
           )
         else
           Container(
-            width: 28,
-            height: 28,
+            width: 30,
+            height: 30,
+            padding: const EdgeInsets.all(2),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(6),
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(7),
             ),
-            child: const Text(
-              'GD',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+            child: Image.asset(
+              'assets/brand/logo.png',
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const Text(
+                'GD',
+                style: TextStyle(color: CelstColors.blueDark, fontWeight: FontWeight.w700, fontSize: 11),
+              ),
             ),
           ),
         const SizedBox(width: 10),

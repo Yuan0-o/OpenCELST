@@ -27,10 +27,12 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Generate platform scaffolding (temp check)
+      - name: Generate platform scaffolding & apply brand icons (temp check)
         run: |
-          flutter create --platforms=web --org cv.opencelst --project-name opencelst .
+          flutter create --platforms=web,android,ios,windows,linux --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms web android ios windows linux --verify
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
@@ -52,7 +54,8 @@ jobs:
         run: |
           flutter create --platforms=web --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
-          sed -i 's|<title>opencelst</title>|<title>OpenCELST · 广东省普通高考英语听说模拟考试</title>|g' web/index.html || true
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms web --verify
       - run: flutter pub get
       - name: Build Web for GitHub Pages
         run: |
@@ -68,6 +71,12 @@ jobs:
             --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
             --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
+          if [ -d docs/intro ]; then
+            mkdir -p build/web/intro
+            cp -r docs/intro/. build/web/intro/
+            cp assets/brand/logo.png build/web/intro/logo.png
+            cp assets/brand/og-card.png build/web/intro/og-card.png
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
@@ -90,6 +99,12 @@ jobs:
             --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
             --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
+          if [ -d docs/intro ]; then
+            mkdir -p build/web/intro
+            cp -r docs/intro/. build/web/intro/
+            cp assets/brand/logo.png build/web/intro/logo.png
+            cp assets/brand/og-card.png build/web/intro/og-card.png
+          fi
       - name: Push to Cloudflare Pages
         if: ${{ env.HAS_CF == 'true' }}
         env:
@@ -119,6 +134,8 @@ jobs:
           flutter create --platforms=android --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms android --verify
       - run: flutter pub get
       - name: Build Release APK
         run: |
@@ -161,6 +178,7 @@ jobs:
         run: |
           flutter create --platforms=windows --org cv.opencelst --project-name opencelst .
           Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
+          Copy-Item -Force "assets\brand\app_icon.ico" "windows\runner\resources\app_icon.ico"
       - run: flutter pub get
       - name: Build Windows Release EXE
         run: |

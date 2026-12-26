@@ -1,6 +1,20 @@
-# OpenCELST
+<p align="center">
+  <img src="assets/brand/logo.png" alt="OpenCELST Logo" width="144" />
+</p>
 
-> 开源版广东高考英语听说（CELST）全真模拟与训练系统
+<h1 align="center">OpenCELST</h1>
+
+<p align="center">
+  <strong>开源版广东高考英语听说（CELST）全真模拟与训练系统</strong>
+</p>
+
+<p align="center">
+  <a href="https://opencelst.cv">在线练习 (opencelst.cv)</a> ·
+  <a href="https://opencelst.cv/intro/">产品介绍页</a> ·
+  <a href="https://yuan0-o.github.io/OpenCELST/">GitHub Pages</a> ·
+  <a href="https://github.com/Yuan0-o/OpenCELST/releases/latest">下载客户端</a> ·
+  <a href="docs/BRAND.md">品牌规范</a>
+</p>
 
 **OpenCELST** 是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / Windows** 三端运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
@@ -41,9 +55,12 @@ OpenCELST/
 │   └── generate_paper.yml    # GitHub Actions 手动 AI 出卷并提交至 papers/
 ├── assets/
 │   ├── audio/                # 内置试音、开场导语与 Part A/B/C 引导音频
+│   ├── brand/                # 品牌 Logo、正方形 PNG、Windows ICO 与 OG 分享卡片
 │   └── fonts/                # 内置 NotoSansSC-Regular.otf 中文字体
 ├── docs/
 │   ├── ARCHITECTURE.md       # 早期架构设计方案
+│   ├── BRAND.md              # 品牌规范、配色与图标生成说明
+│   ├── intro/                # 预留产品介绍落地页（部署至 /intro/）
 │   ├── UI_PREVIEW.md         # 5 屏界面设计原型稿
 │   └── ui-preview/           # 界面原型图
 ├── lib/
@@ -62,7 +79,7 @@ OpenCELST/
 ├── papers/                   # 内置 3 套 AI 模拟卷（celst-ai-001~003）与 index.json
 ├── server/                   # 可选 FastAPI 实时配音出卷后端与 VPS 部署脚本
 ├── test/                     # 核心单元测试与桌面/手机布局测试
-├── tools/                    # AI 出卷、edge-tts 配音打包与题包校验脚本
+├── tools/                    # AI 出卷、配音打包、题包校验与全平台图标脚本
 └── pubspec.yaml
 ```
 

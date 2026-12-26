@@ -33,6 +33,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/audio/
+    - assets/brand/
   fonts:
     - family: NotoSansSC
       fonts:

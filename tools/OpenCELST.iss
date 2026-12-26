@@ -28,6 +28,8 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+SetupIconFile=..\assets\brand\app_icon.ico
+UninstallDisplayIcon={app}\opencelst.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
