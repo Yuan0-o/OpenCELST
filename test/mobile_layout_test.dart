@@ -774,4 +774,49 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.textContaining('未检测到朗读或有效语音'), findsWidgets);
   });
+
+  testWidgets('Part A preparation passage renders without blue highlight background',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    expect(paper.partA.highlightSentence, isNotNull);
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text(paper.partA.text), findsOneWidget);
+
+    for (final widget in tester.widgetList<RichText>(find.byType(RichText))) {
+      final span = widget.text;
+      if (span is TextSpan) {
+        expect(span.style?.backgroundColor, isNot(const Color(0xFFDBEAFE)));
+        expect(span.style?.decoration, isNot(TextDecoration.underline));
+        span.visitChildren((child) {
+          if (child is TextSpan) {
+            expect(child.style?.backgroundColor, isNot(const Color(0xFFDBEAFE)));
+            expect(child.style?.decoration, isNot(TextDecoration.underline));
+          }
+          return true;
+        });
+      }
+    }
+  });
 }

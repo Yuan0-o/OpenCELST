@@ -121,6 +121,144 @@ class CelstEvaluator {
     );
   }
 
+  String get _backendBaseUrl {
+    final raw = (backendBaseUrlProvider?.call() ??
+            const String.fromEnvironment('AI_API_BASE_URL'))
+        .trim();
+    return raw.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  String get _backendToken => (backendTokenProvider?.call() ??
+          const String.fromEnvironment('AI_API_TOKEN'))
+      .trim();
+
+  Future<Map<String, dynamic>> _postBackendJson(
+    String path,
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 50),
+  }) async {
+    final base = _backendBaseUrl;
+    final token = _backendToken;
+    final uri = Uri.parse('$base$path');
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    try {
+      final resp = await client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              if (token.isNotEmpty) 'X-Access-Token': token,
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(timeout);
+      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      if (resp.statusCode != 200) {
+        throw StateError('HTTP ${resp.statusCode}: $bodyText');
+      }
+      final decoded = jsonDecode(bodyText);
+      if (decoded is! Map<String, dynamic>) {
+        throw StateError('后端返回格式异常');
+      }
+      return decoded;
+    } finally {
+      if (ownedClient) {
+        client.close();
+      }
+    }
+  }
+
+  Future<PartAResult> _evaluatePartAViaBackend({
+    required PartAData partA,
+    required RecordedAudio audio,
+  }) async {
+    final firstPrepared = normalizePcmWithOffset(
+      audio.pcmBytes,
+      trimSilence: false,
+    );
+    final respJson = await _postBackendJson(
+      '/api/xf/ise',
+      {
+        'text': partA.text,
+        'category': 'read_chapter',
+        'pcm_b64': base64Encode(firstPrepared.bytes),
+      },
+      timeout: const Duration(seconds: 45),
+    );
+    final xml = respJson['xml']?.toString() ?? '';
+    if (xml.trim().isEmpty) {
+      throw StateError('后端未返回讯飞 ISE XML');
+    }
+    var res = parseIseXmlResult(
+      xml,
+      fullScore: partA.fullScore,
+      recordingWav: audio.wavBytes,
+      frameOffset: firstPrepared.leadingTrimFrames,
+    );
+    if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
+        computePcmPeak(audio.pcmBytes) >= 400) {
+      final boosted = normalizePcmWithOffset(
+        audio.pcmBytes,
+        targetPeak: 26000,
+        maxBoost: 6.0,
+        trimSilence: true,
+      );
+      try {
+        final retryJson = await _postBackendJson(
+          '/api/xf/ise',
+          {
+            'text': partA.text,
+            'category': 'read_chapter',
+            'pcm_b64': base64Encode(boosted.bytes),
+          },
+          timeout: const Duration(seconds: 45),
+        );
+        final retryXml = retryJson['xml']?.toString() ?? '';
+        if (retryXml.trim().isNotEmpty) {
+          final retried = parseIseXmlResult(
+            retryXml,
+            fullScore: partA.fullScore,
+            recordingWav: audio.wavBytes,
+            frameOffset: boosted.leadingTrimFrames,
+          );
+          if (retried.score20 > res.score20 ||
+              (retried.exceptInfo == 0 && res.exceptInfo != 0)) {
+            res = retried;
+          }
+        }
+      } catch (_) {}
+    }
+    return res;
+  }
+
+  Future<String> _transcribeViaBackend(Uint8List pcmBytes) async {
+    final prepared = normalizePcmWithOffset(pcmBytes, trimSilence: false);
+    final firstJson = await _postBackendJson(
+      '/api/xf/iat',
+      {'pcm_b64': base64Encode(prepared.bytes)},
+      timeout: const Duration(seconds: 60),
+    );
+    var transcript = firstJson['transcript']?.toString() ?? '';
+    if (!hasMeaningfulTranscript(transcript) && computePcmPeak(pcmBytes) >= 400) {
+      final boosted = normalizePcmWithOffset(
+        pcmBytes,
+        targetPeak: 26000,
+        maxBoost: 6.0,
+        trimSilence: true,
+      );
+      try {
+        final retryJson = await _postBackendJson(
+          '/api/xf/iat',
+          {'pcm_b64': base64Encode(boosted.bytes)},
+          timeout: const Duration(seconds: 60),
+        );
+        transcript = retryJson['transcript']?.toString() ?? transcript;
+      } catch (_) {}
+    }
+    return transcript;
+  }
+
   Future<PartAResult> evaluatePartA({
     required PartAData partA,
     required RecordedAudio audio,
@@ -142,11 +280,29 @@ class CelstEvaluator {
         recordingWav: audio.wavBytes,
       );
     }
+
+    Object? backendErr;
+    if (_backendBaseUrl.isNotEmpty) {
+      try {
+        return await _evaluatePartAViaBackend(partA: partA, audio: audio);
+      } catch (e) {
+        backendErr = _sanitizeGradeError(e, _backendToken);
+        if (!keyPool.hasKeys) {
+          return _demoPartA(
+            partA,
+            audio,
+            note: '语音评测代理失败（$backendErr），已暂存本地录音，可点击「重新上传评分」重试',
+            hasError: true,
+          );
+        }
+      }
+    }
+
     if (!keyPool.hasKeys) {
       return _demoPartA(
         partA,
         audio,
-        note: '当前为本地演示评分模式（配置 XF_KEY_POOL_B64 或手动添加讯飞 Key 后自动启用真实评测）',
+        note: '当前为本地演示评分模式（配置 AI_API_BASE_URL 后端代理或本地讯飞 Key 后自动启用真实评测）',
         hasError: false,
       );
     }
@@ -159,11 +315,13 @@ class CelstEvaluator {
           pcmBytes: audio.pcmBytes,
           fullScore: partA.fullScore,
           recordingWav: audio.wavBytes,
+          trimSilence: false,
+          frameOffset: 0,
         ),
       );
       if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
           computePcmPeak(audio.pcmBytes) >= 400) {
-        final boostedPcm = normalizePcmForSpeechEval(
+        final boosted = normalizePcmWithOffset(
           audio.pcmBytes,
           targetPeak: 26000,
           maxBoost: 6.0,
@@ -175,9 +333,11 @@ class CelstEvaluator {
               cred: cred,
               category: 'read_chapter',
               text: partA.text,
-              pcmBytes: boostedPcm,
+              pcmBytes: boosted.bytes,
               fullScore: partA.fullScore,
               recordingWav: audio.wavBytes,
+              trimSilence: false,
+              frameOffset: boosted.leadingTrimFrames,
             ),
           );
           if (retried.score20 > res.score20 ||
@@ -197,11 +357,11 @@ class CelstEvaluator {
     }
   }
 
-  /// Grades an open-ended transcript with strict failover priority:
-  /// 1) Gemini (`GeminiClient`)
-  /// 2) Optional OpenAI-compatible model (`OpenAiCompatClient`)
-  /// 3) iFlytek Xingchen MaaS `Spark-X2.6-4B` HTTP (`XfSparkGrader`)
-  /// 4) Optional backend proxy `POST <backendBaseUrl>/api/grade-open` (CORS-free fallback for Web)
+  /// Grades an open-ended transcript with strict production proxy-first priority:
+  /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (Gemini 55% + Spark 45%, key rotation, Spark 100% fallback)
+  /// 2) Local Gemini (`GeminiClient`) — dev/test only when no backend URL is set
+  /// 3) Local iFlytek Xingchen MaaS `Spark-X2.6-4B` HTTP (`XfSparkGrader`)
+  /// 4) Optional local OpenAI-compatible model (`OpenAiCompatClient`) last resort
   Future<SparkGradeResult> gradeOpenTranscript({
     required String taskType,
     required String prompt,
@@ -222,27 +382,95 @@ class CelstEvaluator {
     SparkGradeResult? grade;
     final gradeErrors = <String>[];
 
-    // 1) Gemini first
-    final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
-    if (gemKey.isNotEmpty) {
+    // 1) Production backend proxy FIRST (keeps all API secrets strictly on VPS)
+    final backendBase = _backendBaseUrl;
+    if (backendBase.isNotEmpty) {
+      final token = _backendToken;
       try {
-        final gemClient =
-            geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
-        grade = await gemClient.gradeOpenAnswer(
-          taskType: taskType,
-          prompt: prompt,
-          studentTranscript: studentTranscript,
-          keyPoints: keyPoints,
-          fullScore: fullScore,
-          referenceAnswer: referenceAnswer,
-        );
+        final uri = Uri.parse('$backendBase/api/grade-open');
+        final ownedClient = httpClient == null;
+        final client = httpClient ?? http.Client();
+        try {
+          final resp = await client
+              .post(
+                uri,
+                headers: {
+                  'Content-Type': 'application/json',
+                  if (token.isNotEmpty) 'X-Access-Token': token,
+                },
+                body: jsonEncode({
+                  'task_type': taskType,
+                  'prompt': prompt,
+                  'student_transcript': studentTranscript,
+                  'key_points': keyPoints,
+                  'full_score': fullScore,
+                  'reference_answer': referenceAnswer,
+                }),
+              )
+              .timeout(const Duration(seconds: 50));
+          final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+          if (resp.statusCode != 200) {
+            throw StateError('HTTP ${resp.statusCode}: $bodyText');
+          }
+          grade = parseSparkGradeJson(
+            bodyText,
+            fullScore: fullScore,
+            keyPoints: keyPoints,
+            throwOnInvalid: true,
+          );
+        } finally {
+          if (ownedClient) {
+            client.close();
+          }
+        }
       } catch (e) {
-        gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
-        // Fall through smoothly to OpenAI-compat / Spark-X2.6-4B / backend proxy.
+        gradeErrors.add('判分后端: ${_sanitizeGradeError(e, token)}');
       }
     }
 
-    // 2) Optional OpenAI-compatible model
+    // 2) Local Gemini (dev / unit test fallback when backend is unset or unavailable)
+    if (grade == null) {
+      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
+      if (gemKey.isNotEmpty) {
+        try {
+          final gemClient =
+              geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
+          grade = await gemClient.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (e) {
+          gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
+        }
+      }
+    }
+
+    // 3) Local iFlytek Xingchen MaaS Spark-X2.6-4B HTTP fallback
+    if (grade == null) {
+      final XfSparkGrader sparkGrader = sparkGraderProvider?.call() ?? _spark;
+      if (sparkGrader.isConfigured) {
+        try {
+          grade = await sparkGrader.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (e) {
+          gradeErrors.add(
+            '星火 ${sparkGrader.model}: ${_sanitizeGradeError(e, sparkGrader.apiKey)}',
+          );
+        }
+      }
+    }
+
+    // 4) Optional OpenAI-compatible model (strictly after Spark)
     if (grade == null) {
       final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
           ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
@@ -267,79 +495,6 @@ class CelstEvaluator {
           gradeErrors.add(
             '${llmClient.effectiveModel}: ${_sanitizeGradeError(e, llmClient.apiKey)}',
           );
-          // Fall through smoothly to Spark-X2.6-4B / backend proxy.
-        }
-      }
-    }
-
-    // 3) iFlytek Xingchen MaaS Spark-X2.6-4B HTTP OpenAI-compatible fallback
-    if (grade == null) {
-      final XfSparkGrader sparkGrader = sparkGraderProvider?.call() ?? _spark;
-      if (sparkGrader.isConfigured) {
-        try {
-          grade = await sparkGrader.gradeOpenAnswer(
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: studentTranscript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          );
-        } catch (e) {
-          gradeErrors.add(
-            '星火 ${sparkGrader.model}: ${_sanitizeGradeError(e, sparkGrader.apiKey)}',
-          );
-        }
-      }
-    }
-
-    // 4) Optional backend proxy fallback (avoids browser CORS issues against MaaS)
-    if (grade == null) {
-      final rawBase = (backendBaseUrlProvider?.call() ??
-              const String.fromEnvironment('AI_API_BASE_URL'))
-          .trim();
-      if (rawBase.isNotEmpty) {
-        final token = (backendTokenProvider?.call() ??
-                const String.fromEnvironment('AI_API_TOKEN'))
-            .trim();
-        final normalizedBase = rawBase.replaceAll(RegExp(r'/+$'), '');
-        final uri = Uri.parse('$normalizedBase/api/grade-open');
-        final ownedClient = httpClient == null;
-        final client = httpClient ?? http.Client();
-        try {
-          final resp = await client
-              .post(
-                uri,
-                headers: {
-                  'Content-Type': 'application/json',
-                  if (token.isNotEmpty) 'X-Access-Token': token,
-                },
-                body: jsonEncode({
-                  'task_type': taskType,
-                  'prompt': prompt,
-                  'student_transcript': studentTranscript,
-                  'key_points': keyPoints,
-                  'full_score': fullScore,
-                  'reference_answer': referenceAnswer,
-                }),
-              )
-              .timeout(const Duration(seconds: 40));
-          final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
-          if (resp.statusCode != 200) {
-            throw StateError('HTTP ${resp.statusCode}: $bodyText');
-          }
-          grade = parseSparkGradeJson(
-            bodyText,
-            fullScore: fullScore,
-            keyPoints: keyPoints,
-            throwOnInvalid: true,
-          );
-        } catch (e) {
-          gradeErrors.add('判分后端: ${_sanitizeGradeError(e, token)}');
-        } finally {
-          if (ownedClient) {
-            client.close();
-          }
         }
       }
     }
@@ -347,7 +502,7 @@ class CelstEvaluator {
     if (grade == null) {
       if (gradeErrors.isEmpty) {
         throw StateError(
-          '未配置开放题判分大模型密钥（SPARK_API_KEY / GEMINI_API_KEY / LLM_API_KEY）',
+          '未配置开放题判分服务（请通过后端 AI_API_BASE_URL 代理判分）',
         );
       }
       throw StateError(gradeErrors.join('；'));
@@ -403,7 +558,7 @@ class CelstEvaluator {
         recordingWav: audio.wavBytes,
       );
     }
-    if (!keyPool.hasKeys) {
+    if (_backendBaseUrl.isEmpty && !keyPool.hasKeys) {
       return _demoOpen(
         label: label,
         prompt: prompt,
@@ -411,40 +566,64 @@ class CelstEvaluator {
         fullScore: fullScore,
         referenceAnswer: referenceAnswer,
         audio: audio,
-        note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Spark-X2.6-4B / Gemini 判分',
+        note: '演示评分模式：配置 AI_API_BASE_URL 后端代理或填入讯飞 Key 后自动启用真实听写与评分',
         hasError: false,
       );
     }
 
-    String transcript;
-    try {
-      transcript = await keyPool.runWithFailover(
-        (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
-      );
-      if (!hasMeaningfulTranscript(transcript) && computePcmPeak(audio.pcmBytes) >= 400) {
-        final boostedPcm = normalizePcmForSpeechEval(
-          audio.pcmBytes,
-          targetPeak: 26000,
-          maxBoost: 6.0,
-          trimSilence: true,
-        );
-        try {
-          transcript = await keyPool.runWithFailover(
-            (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: boostedPcm),
+    String? transcript;
+    Object? lastIatErr;
+
+    if (_backendBaseUrl.isNotEmpty) {
+      try {
+        transcript = await _transcribeViaBackend(audio.pcmBytes);
+      } catch (e) {
+        lastIatErr = _sanitizeGradeError(e, _backendToken);
+        if (!keyPool.hasKeys) {
+          return _demoOpen(
+            label: label,
+            prompt: prompt,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+            audio: audio,
+            note: '语音听写代理失败（$lastIatErr），录音已保留，可点击「重新上传评分」重试',
+            hasError: true,
           );
-        } catch (_) {}
+        }
       }
-    } catch (e) {
-      return _demoOpen(
-        label: label,
-        prompt: prompt,
-        keyPoints: keyPoints,
-        fullScore: fullScore,
-        referenceAnswer: referenceAnswer,
-        audio: audio,
-        note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
-        hasError: true,
-      );
+    }
+
+    if (transcript == null) {
+      try {
+        transcript = await keyPool.runWithFailover(
+          (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
+        );
+        if (!hasMeaningfulTranscript(transcript) && computePcmPeak(audio.pcmBytes) >= 400) {
+          final boostedPcm = normalizePcmForSpeechEval(
+            audio.pcmBytes,
+            targetPeak: 26000,
+            maxBoost: 6.0,
+            trimSilence: true,
+          );
+          try {
+            transcript = await keyPool.runWithFailover(
+              (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: boostedPcm),
+            );
+          } catch (_) {}
+        }
+      } catch (e) {
+        return _demoOpen(
+          label: label,
+          prompt: prompt,
+          keyPoints: keyPoints,
+          fullScore: fullScore,
+          referenceAnswer: referenceAnswer,
+          audio: audio,
+          note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
+          hasError: true,
+        );
+      }
     }
 
     if (!hasMeaningfulTranscript(transcript)) {

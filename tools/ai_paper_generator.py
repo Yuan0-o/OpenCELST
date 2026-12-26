@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""AI 出卷：调用 Gemini / OpenAI 兼容 / 讯飞星火 Spark-X2.6-4B，自动容灾生成一套 CELST 模拟卷。
+"""AI 出卷：调用 Gemini（单模型多 Key 轮换），失败切讯飞星火 Spark-X2.6-4B（可选 OpenAI 兼容仅作最后兜底）。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
-凭证只从环境变量读取，绝不硬编码（按优先级自动 fallback）：
-  1. GEMINI_API_KEY（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
-  2. LLM_BASE_URL + LLM_API_KEY（可选 LLM_MODEL，如 deepseek-chat / glm-4-flash）
-  3. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
+凭证只从环境变量读取，绝不硬编码（严格按锁定优先级自动 fallback）：
+  1. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
+  2. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
+  3. LLM_BASE_URL + LLM_API_KEY（可选 OpenAI 兼容最后兜底，如 deepseek-chat / glm-4-flash）
 
 用法：
   python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-001 --out work/celst-ai-001
@@ -216,42 +216,68 @@ def call_gemini(api_key, model, topic, paper_id):
     return str(text)
 
 
+_GEMINI_KEY_INDEXED_RE = re.compile(r"^GEMINI_API_KEY_(\d+)$")
+
+
+def resolve_gemini_keys(env=None):
+    source = os.environ if env is None else env
+    candidates = []
+
+    primary = str(source.get("GEMINI_API_KEY", "") or "").strip()
+    if primary:
+        candidates.append(primary)
+
+    indexed = []
+    for k, v in source.items():
+        m = _GEMINI_KEY_INDEXED_RE.match(str(k))
+        if m:
+            val = str(v or "").strip()
+            if val:
+                indexed.append((int(m.group(1)), val))
+    indexed.sort(key=lambda item: item[0])
+    candidates.extend(val for _, val in indexed)
+
+    multi_raw = str(source.get("GEMINI_API_KEYS", "") or "").strip()
+    if multi_raw:
+        for piece in re.split(r"[\s,;]+", multi_raw):
+            token = piece.strip()
+            if token:
+                candidates.append(token)
+
+    deduped = []
+    seen = set()
+    for key in candidates:
+        if key not in seen:
+            seen.add(key)
+            deduped.append(key)
+    return deduped
+
+
 def resolve_cli_providers(env=None):
     source = os.environ if env is None else env
     providers = []
 
-    gemini_key = source.get("GEMINI_API_KEY", "").strip()
-    if gemini_key:
-        gemini_model = source.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
-        providers.append({
-            "kind": "gemini",
-            "name": "gemini",
-            "model": gemini_model,
-            "api_key": gemini_key,
-            "base_url": "",
-            "max_tokens": None,
-        })
-
-    llm_base = source.get("LLM_BASE_URL", "").strip()
-    llm_key = source.get("LLM_API_KEY", "").strip()
-    if llm_base and llm_key:
-        llm_model = source.get("LLM_MODEL", "").strip() or DEFAULT_LLM_MODEL
-        providers.append({
-            "kind": "openai_compat",
-            "name": f"openai:{llm_model}",
-            "model": llm_model,
-            "api_key": llm_key,
-            "base_url": llm_base,
-            "max_tokens": None,
-        })
+    gemini_keys = resolve_gemini_keys(source)
+    if gemini_keys:
+        gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
+        single = len(gemini_keys) == 1
+        for idx, gemini_key in enumerate(gemini_keys, 1):
+            providers.append({
+                "kind": "gemini",
+                "name": "gemini" if single else f"gemini#{idx}",
+                "model": gemini_model,
+                "api_key": gemini_key,
+                "base_url": "",
+                "max_tokens": None,
+            })
 
     spark_key = normalize_bearer_token(
-        source.get("SPARK_API_KEY", "").strip()
-        or source.get("SPARK_API_PASSWORD", "").strip()
+        str(source.get("SPARK_API_KEY", "") or "").strip()
+        or str(source.get("SPARK_API_PASSWORD", "") or "").strip()
     )
     if spark_key:
-        spark_base = source.get("SPARK_BASE_URL", "").strip() or DEFAULT_SPARK_BASE_URL
-        spark_model = source.get("SPARK_MODEL", "").strip() or DEFAULT_SPARK_MODEL
+        spark_base = str(source.get("SPARK_BASE_URL", "") or "").strip() or DEFAULT_SPARK_BASE_URL
+        spark_model = str(source.get("SPARK_MODEL", "") or "").strip() or DEFAULT_SPARK_MODEL
         providers.append({
             "kind": "spark",
             "name": f"spark:{spark_model}",
@@ -259,6 +285,19 @@ def resolve_cli_providers(env=None):
             "api_key": spark_key,
             "base_url": spark_base,
             "max_tokens": DEFAULT_SPARK_MAX_TOKENS,
+        })
+
+    llm_base = str(source.get("LLM_BASE_URL", "") or "").strip()
+    llm_key = str(source.get("LLM_API_KEY", "") or "").strip()
+    if llm_base and llm_key:
+        llm_model = str(source.get("LLM_MODEL", "") or "").strip() or DEFAULT_LLM_MODEL
+        providers.append({
+            "kind": "openai_compat",
+            "name": f"openai:{llm_model}",
+            "model": llm_model,
+            "api_key": llm_key,
+            "base_url": llm_base,
+            "max_tokens": None,
         })
 
     return providers

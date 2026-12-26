@@ -39,10 +39,15 @@ sudo bash server/deploy.sh api.opencelst.cv
 nano server/.env
 ```
 
-按你手头有的 Key 至少填 1 项（**洛杉矶直连 Google Gemini 速度最快**，支持多填自动容灾切换）：
-- `GEMINI_API_KEY=...`（强烈推荐）
-- 或 `LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（DeepSeek / 智谱 GLM-4-Flash 等）
-- 或 `SPARK_API_KEY=ak-...`（**Gemini 失败或达到额度上限时自动 fallback** 到讯飞星辰 MaaS `Spark-X2.6-4B`，限时免费，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=Spark-X2.6-4B`；密钥仅留本地 `server/.env` / GitHub Secrets，严禁明文提交）
+按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
+- **阶段性最终规则**：
+  - 开放题评分：`Gemini 55% + 星火 Spark-X2.6-4B 45%` 加权；Gemini 自动轮换 `GEMINI_API_KEY` / `GEMINI_API_KEY_2` / `GEMINI_API_KEY_3`（429 自动冷却），全挂自动退回纯星火 100%。
+  - AI 出题：Gemini 单模型（多 Key 轮换），全部失败立即切换星火 `Spark-X2.6-4B`。
+  - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞。
+- `GEMINI_API_KEY=...`、`GEMINI_API_KEY_2=...`、`GEMINI_API_KEY_3=...`（推荐 3 把轮换；可选 `GEMINI_MODEL`）
+- `SPARK_API_KEY=ak-...`（讯飞星辰 MaaS `Spark-X2.6-4B`，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=Spark-X2.6-4B`；密钥仅留 `server/.env` / GitHub Secrets，严禁明文提交）
+- `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用）
+- （可选）`LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（排在星火之后的最后兜底）
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，下载后自动回传 `stats/downloads`）
 - （可选）`PIXABAY_API_KEY=...`（备选空镜库；都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）

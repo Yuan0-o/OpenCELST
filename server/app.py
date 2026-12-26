@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
-功能：
-  1. 多大模型自动容灾出卷：Gemini -> OpenAI 兼容接口（DeepSeek/GLM 等）-> 讯飞星火 Spark-X2.6-4B
-  2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
+阶段性最终规则（严禁随意改动优先级）：
+  1. 开放题评分：Gemini 55% + 讯飞星火 Spark-X2.6-4B 45% 加权；Gemini 多 Key 轮换，全挂纯星火 100%
+  2. AI 出卷：Gemini 单模型（多 Key 轮换），全部失败立即切讯飞星火 Spark-X2.6-4B（可选 OpenAI 兼容仅作最后兜底）
+  3. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .celst.zip 二进制包
-  3. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
-  4. 内置并发保护（Semaphore(2)）保护 1C1G 小内存 VPS
+  4. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
+  5. 内置并发保护（Semaphore(2)）保护 1C1G 小内存 VPS
 
 启动：
   uvicorn server.app:app --host 127.0.0.1 --port 8000
 """
 import asyncio
+import base64
 import datetime
 import json
 import os
@@ -46,6 +48,7 @@ import validate_pack  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
+from server import xf_proxy  # noqa: E402
 
 app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1")
 
@@ -69,6 +72,8 @@ app.add_middleware(
 )
 
 GEN_SEMAPHORE = asyncio.Semaphore(2)
+XF_SEMAPHORE = asyncio.Semaphore(4)
+MAX_XF_PCM_BYTES = 12 * 1024 * 1024  # 12 MB (~6+ min @ 16kHz/16-bit mono)
 
 
 DIFFICULTY_GUIDANCE = {
@@ -118,6 +123,16 @@ class GradeOpenRequest(BaseModel):
     key_points: list[str] = []
     full_score: float = 2.0
     reference_answer: str = ""
+
+
+class XfIseRequest(BaseModel):
+    text: str
+    category: str = "read_chapter"
+    pcm_b64: str
+
+
+class XfIatRequest(BaseModel):
+    pcm_b64: str
 
 
 def _build_open_grade_prompt(req: GradeOpenRequest) -> str:
@@ -208,13 +223,37 @@ def _spark_config() -> tuple[str, str, str]:
 
 def _active_providers() -> list[str]:
     out: list[str] = []
-    if os.environ.get("GEMINI_API_KEY", "").strip():
-        out.append(f"gemini ({os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash').strip()})")
-    if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
-        out.append(f"openai_compat ({os.environ.get('LLM_MODEL', 'deepseek-chat').strip()})")
+    seen_gem: set[str] = set()
+    gem_candidates: list[str] = []
+    primary = os.environ.get("GEMINI_API_KEY", "").strip()
+    if primary:
+        gem_candidates.append(primary)
+    indexed: list[tuple[int, str]] = []
+    for k, v in os.environ.items():
+        if k.startswith("GEMINI_API_KEY_") and k[len("GEMINI_API_KEY_"):].isdigit():
+            val = v.strip()
+            if val:
+                indexed.append((int(k[len("GEMINI_API_KEY_"):]), val))
+    for _, val in sorted(indexed, key=lambda item: item[0]):
+        gem_candidates.append(val)
+    multi = os.environ.get("GEMINI_API_KEYS", "").strip()
+    if multi:
+        for sep in (",", ";", "\n", "\t"):
+            multi = multi.replace(sep, " ")
+        for piece in multi.split(" "):
+            if piece.strip():
+                gem_candidates.append(piece.strip())
+    for key in gem_candidates:
+        if key not in seen_gem:
+            seen_gem.add(key)
+    if seen_gem:
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        out.append(f"gemini ({model})" if len(seen_gem) == 1 else f"gemini ({model}) x{len(seen_gem)}")
     spark_key, _, spark_model = _spark_config()
     if spark_key:
         out.append(f"spark ({spark_model})")
+    if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
+        out.append(f"openai_compat ({os.environ.get('LLM_MODEL', 'deepseek-chat').strip()})")
     return out
 
 
@@ -400,6 +439,8 @@ def health():
         "video_resolvers": ["bilibili", "youtube", "coverr", "pixabay", "wikimedia"],
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
+        "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
+        "grading_strategy": "gemini(55%)+spark(45%) -> spark(100%)",
     }
 
 
@@ -461,6 +502,64 @@ def get_paper_file(filename: str):
     return FileResponse(target, media_type="application/zip", filename=filename)
 
 
+def _decode_xf_pcm(pcm_b64: str) -> bytes:
+    cleaned = re.sub(r"\s+", "", pcm_b64 or "")
+    if not cleaned:
+        return b""
+    try:
+        pcm = base64.b64decode(cleaned, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="无效的 pcm_b64 音频数据")
+    if len(pcm) > MAX_XF_PCM_BYTES:
+        raise HTTPException(status_code=400, detail="音频体积超出上限（最大 12 MB）")
+    return pcm
+
+
+@app.post("/api/xf/ise")
+async def xf_ise_proxy(
+    req: XfIseRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    category = (req.category or "read_chapter").strip() or "read_chapter"
+    if category not in ("read_chapter", "read_sentence", "read_word"):
+        raise HTTPException(status_code=400, detail=f"不支持的评测题型: {category}")
+    pcm_bytes = _decode_xf_pcm(req.pcm_b64)
+    if not pcm_bytes:
+        raise HTTPException(status_code=400, detail="pcm_b64 不能为空")
+    async with XF_SEMAPHORE:
+        try:
+            xml_str = await xf_proxy.evaluate_ise_pcm(
+                pcm_bytes,
+                text=req.text,
+                category=category,
+            )
+        except xf_proxy.NoXfCredentialsError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except xf_proxy.XfUpstreamError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+    return JSONResponse({"xml": xml_str})
+
+
+@app.post("/api/xf/iat")
+async def xf_iat_proxy(
+    req: XfIatRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    pcm_bytes = _decode_xf_pcm(req.pcm_b64)
+    if not pcm_bytes:
+        return JSONResponse({"transcript": ""})
+    async with XF_SEMAPHORE:
+        try:
+            transcript = await xf_proxy.transcribe_iat_pcm(pcm_bytes)
+        except xf_proxy.NoXfCredentialsError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except xf_proxy.XfUpstreamError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+    return JSONResponse({"transcript": transcript})
+
+
 @app.post("/api/grade-open")
 async def grade_open(
     req: GradeOpenRequest,
@@ -476,15 +575,28 @@ async def grade_open(
             "provider": "local",
         })
 
-    llm_result = await _generate_with_failover(
-        topic="grade",
-        paper_id="grade",
-        difficulty="standard",
-        override_prompt=_build_open_grade_prompt(req),
-        system_text="你是广东高考英语听说考试（CELST）阅卷老师。只输出一个合法 JSON 对象，不要包含 Markdown 代码块或多余说明。",
-        parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
-    )
-    return JSONResponse({**llm_result.parsed, "provider": llm_result.provider})
+    try:
+        weighted = await llm_failover.grade_open_weighted(
+            prompt_text=_build_open_grade_prompt(req),
+            system_text="你是广东高考英语听说考试（CELST）阅卷老师。只输出一个合法 JSON 对象，不要包含 Markdown 代码块或多余说明。",
+            parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
+            full_score=req.full_score,
+            key_points=req.key_points,
+        )
+    except llm_failover.NoProvidersConfiguredError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except llm_failover.AllProvidersFailedError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return JSONResponse({
+        "score": weighted.score,
+        "hit": weighted.hit,
+        "missed": weighted.missed,
+        "feedback": weighted.feedback,
+        "provider": weighted.provider,
+        "strategy": weighted.strategy,
+        "weights": weighted.weights,
+        "components": weighted.components,
+    })
 
 
 @app.post("/api/generate-paper")

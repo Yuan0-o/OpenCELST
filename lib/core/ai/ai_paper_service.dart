@@ -362,37 +362,7 @@ class AiPaperService {
       }
     }
 
-    // 3. Embedded OpenAI-compatible LLM fallback (DeepSeek / GLM / SiliconFlow / proxy)
-    if (_config.hasOpenAiCompat) {
-      try {
-        onStatus?.call(
-          '正在调用 ${_config.effectiveLlmModel} 实时命制「${difficulty.label}」模拟卷...',
-        );
-        final client = OpenAiCompatClient(
-          baseUrl: _config.llmBaseUrl,
-          apiKey: _config.llmApiKey,
-          model: _config.effectiveLlmModel,
-        );
-        final raw = await client.generateJsonText(
-          systemInstruction: paperSystemPrompt,
-          prompt: promptText,
-          temperature: 0.7,
-        );
-        final paper = parseAndValidateAiPaperJson(
-          raw,
-          fallbackId: paperId,
-          topic: effectiveTopic,
-          difficulty: difficulty,
-        );
-        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
-      } catch (e) {
-        errors.add(
-          '${_config.effectiveLlmModel}: ${_sanitizeError(e, _config.llmApiKey)}',
-        );
-      }
-    }
-
-    // 4. Embedded Spark-X2.6-4B HTTP fallback (Xingchen MaaS, uses SPARK_API_KEY)
+    // 3. Embedded Spark-X2.6-4B HTTP fallback (locked priority: Gemini -> Spark -> optional OpenAI-compat)
     if (_config.hasSpark) {
       try {
         onStatus?.call(
@@ -421,6 +391,36 @@ class AiPaperService {
       } catch (e) {
         errors.add(
           '星火 ${_config.effectiveSparkModel}: ${_sanitizeError(e, _config.sparkApiKey)}',
+        );
+      }
+    }
+
+    // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark)
+    if (_config.hasOpenAiCompat) {
+      try {
+        onStatus?.call(
+          '正在调用 ${_config.effectiveLlmModel} 实时命制「${difficulty.label}」模拟卷...',
+        );
+        final client = OpenAiCompatClient(
+          baseUrl: _config.llmBaseUrl,
+          apiKey: _config.llmApiKey,
+          model: _config.effectiveLlmModel,
+        );
+        final raw = await client.generateJsonText(
+          systemInstruction: paperSystemPrompt,
+          prompt: promptText,
+          temperature: 0.7,
+        );
+        final paper = parseAndValidateAiPaperJson(
+          raw,
+          fallbackId: paperId,
+          topic: effectiveTopic,
+          difficulty: difficulty,
+        );
+        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
+      } catch (e) {
+        errors.add(
+          '${_config.effectiveLlmModel}: ${_sanitizeError(e, _config.llmApiKey)}',
         );
       }
     }

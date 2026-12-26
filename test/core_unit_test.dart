@@ -1588,5 +1588,173 @@ Woman：Got it, thanks.
       expect(sparkPaper.partB.fiveAnswers.length, 5);
       expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
     });
+
+    test('trimPcmSilenceWithOffset & normalizePcmWithOffset preserve leading trim frames', () {
+      // 1.0s silence (32000B) + 0.6s speech (19200B) + 1.0s silence (32000B)
+      final padded = Uint8List(83200);
+      final bd = ByteData.sublistView(padded);
+      for (var i = 16000; i < 25600; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 1500).round();
+        bd.setInt16(i * 2, s, Endian.little);
+      }
+      final trimmed = trimPcmSilenceWithOffset(padded);
+      // firstActive=32000B (1000ms), padMs=250ms (8000B) -> start=24000B = 75 frames
+      expect(trimmed.leadingTrimFrames, 75);
+      expect(trimmed.bytes.length, lessThan(padded.length));
+
+      final normUntrimmed = normalizePcmWithOffset(padded, trimSilence: false);
+      expect(normUntrimmed.leadingTrimFrames, 0);
+      expect(normUntrimmed.bytes.length, padded.length);
+
+      final normTrimmed = normalizePcmWithOffset(padded, trimSilence: true);
+      expect(normTrimmed.leadingTrimFrames, 75);
+    });
+
+    test('parseIseXmlResult calibrates score, applies frameOffset, and skips dp_message=32', () {
+      expect(
+        calibratePartAScore100(accuracy: 0, fluency: 0, integrity: 0, rawTotal: 0),
+        0.0,
+      );
+      expect(
+        calibratePartAScore100(accuracy: 100, fluency: 100, integrity: 100, rawTotal: 100),
+        closeTo(100.0, 0.001),
+      );
+      final cal90 = calibratePartAScore100(
+        accuracy: 90,
+        fluency: 88,
+        integrity: 100,
+        rawTotal: 91,
+      );
+      expect(cal90, lessThan(90.9));
+      expect(cal90, greaterThan(85.0));
+
+      const xml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<xml_result>
+  <read_chapter lan="en">
+    <rec_paper>
+      <read_chapter accuracy_score="90" fluency_score="88" integrity_score="100"
+                    total_score="91" is_rejected="false" except_info="0">
+        <sentence>
+          <word content="draws" total_score="78" dp_message="0" beg_pos="0" end_pos="0">
+            <syll beg_pos="20" end_pos="55">
+              <phone content="d" beg_pos="20" end_pos="28" dp_message="0"/>
+              <phone content="r" beg_pos="28" end_pos="55" dp_message="0"/>
+            </syll>
+          </word>
+          <word content="extra" total_score="0" dp_message="32" beg_pos="60" end_pos="80"/>
+        </sentence>
+      </read_chapter>
+    </rec_paper>
+  </read_chapter>
+</xml_result>
+''';
+      final parsed = parseIseXmlResult(xml, fullScore: 20, frameOffset: 75);
+      expect(parsed.words.length, 1);
+      expect(parsed.words.first.word, 'draws');
+      expect(parsed.words.first.begPosFrames, 95); // 20 + 75
+      expect(parsed.words.first.endPosFrames, 130); // 55 + 75
+      expect(parsed.score20, 17.5);
+    });
+
+    test('CelstEvaluator routes ISE, IAT, and open grading through backend proxy first', () async {
+      final seenPaths = <String>[];
+      var gemCalled = false;
+      var sparkCalled = false;
+      final proxyClient = MockClient((req) async {
+        seenPaths.add(req.url.path);
+        expect(req.headers['X-Access-Token'], 'proxy-tok');
+        if (req.url.path == '/api/xf/ise') {
+          return http.Response(
+            jsonEncode({
+              'xml': '''
+<xml_result>
+  <read_chapter accuracy_score="90" fluency_score="88" integrity_score="100"
+                total_score="91" is_rejected="false" except_info="0">
+    <word content="hello" total_score="90" dp_message="0" beg_pos="10" end_pos="40"/>
+  </read_chapter>
+</xml_result>'''
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/xf/iat') {
+          return http.Response(
+            jsonEncode({'transcript': 'For two years.'}),
+            200,
+          );
+        }
+        if (req.url.path == '/api/grade-open') {
+          return http.Response(
+            jsonEncode({
+              'score': 2.0,
+              'hit': ['two years'],
+              'missed': [],
+              'feedback': '加权评分通过',
+              'provider': 'ensemble:gemini(55%)+spark(45%)',
+            }),
+            200,
+          );
+        }
+        return http.Response('unexpected', 404);
+      });
+
+      final evaluator = CelstEvaluator(
+        XfKeyPool(),
+        backendBaseUrlProvider: () => 'https://api.opencelst.cv/',
+        backendTokenProvider: () => 'proxy-tok',
+        geminiKeyProvider: () => 'unused-gem',
+        geminiClientFactory: (k) => GeminiClient(
+          apiKey: k,
+          httpClient: MockClient((_) async {
+            gemCalled = true;
+            return http.Response('{}', 500);
+          }),
+        ),
+        sparkGraderProvider: () => XfSparkGrader(
+          apiKey: 'unused-spark',
+          httpClient: MockClient((_) async {
+            sparkCalled = true;
+            return http.Response('{}', 500);
+          }),
+        ),
+        httpClient: proxyClient,
+      );
+
+      final speechPcm = Uint8List(32000);
+      final sbd = ByteData.sublistView(speechPcm);
+      for (var i = 0; i < 8000; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 5000).round();
+        sbd.setInt16(i * 2, s, Endian.little);
+      }
+      final audio = RecordedAudio(
+        pcmBytes: speechPcm,
+        wavBytes: wrapPcm16kMonoAsWav(speechPcm),
+        durationMs: 1000,
+      );
+
+      final pa = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
+      expect(pa.hasError, isFalse);
+      expect(pa.score20, 17.5);
+      expect(pa.words.single.begPosFrames, 10);
+
+      final pb = await evaluator.evaluateOpenQuestion(
+        label: '五答 第 1 题',
+        taskType: '角色扮演-盲听回答',
+        prompt: 'How long?',
+        keyPoints: const ['two years'],
+        fullScore: 2.0,
+        referenceAnswer: 'For two years.',
+        audio: audio,
+      );
+      expect(pb.hasError, isFalse);
+      expect(pb.transcript, 'For two years.');
+      expect(pb.score, 2.0);
+      expect(pb.feedback, '加权评分通过');
+
+      expect(seenPaths, ['/api/xf/ise', '/api/xf/iat', '/api/grade-open']);
+      expect(gemCalled, isFalse);
+      expect(sparkCalled, isFalse);
+    });
   });
 }

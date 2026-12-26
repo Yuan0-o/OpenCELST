@@ -75,23 +75,51 @@ class SparkConfigTests(unittest.TestCase):
         self.assertNotIn('"lite"', app_src)
         self.assertNotIn("spark-api-open.xf-yun.com", app_src)
 
-    def test_ci_workflow_injects_spark_secrets_in_all_builds(self) -> None:
+    def test_ci_workflow_embeds_no_provider_secrets_in_client_builds(self) -> None:
         wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(
             encoding="utf-8"
         )
-        build_count = len(re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src))
+        build_count = len(
+            re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src)
+        )
         self.assertEqual(build_count, 7)
-        for secret_name in ("SPARK_API_KEY", "SPARK_BASE_URL", "SPARK_MODEL"):
+        for allowed in ("AI_API_BASE_URL", "AI_API_TOKEN"):
             matches = re.findall(
-                rf"--dart-define={secret_name}=\"\$\{{\{{\s*secrets\.{secret_name}\s*\}}\}}\"",
+                rf"--dart-define={allowed}=\"\$\{{\{{\s*secrets\.{allowed}\s*\}}\}}\"",
                 wf_src,
             )
             self.assertEqual(
                 len(matches),
                 7,
-                f"Expected {secret_name} in all 7 flutter build commands, got {len(matches)}",
+                f"Expected {allowed} in all 7 flutter build commands, got {len(matches)}",
+            )
+        for forbidden in (
+            "XF_KEY_POOL_B64",
+            "SPARK_API_KEY",
+            "SPARK_BASE_URL",
+            "SPARK_MODEL",
+            "GEMINI_API_KEY",
+            "GEMINI_API_KEY_2",
+            "GEMINI_API_KEY_3",
+            "LLM_BASE_URL",
+            "LLM_API_KEY",
+            "LLM_MODEL",
+            "AZURE_SPEECH_KEY",
+            "AZURE_SPEECH_REGION",
+        ):
+            self.assertNotIn(
+                f"--dart-define={forbidden}=",
+                wf_src,
+                f"Forbidden client secret {forbidden} found in build_release.yml",
             )
         self.assertIsNone(re.search(r"ak-[A-Za-z0-9]{12,}", wf_src))
+        self.assertIsNone(re.search(r"AIza[A-Za-z0-9_-]{20,}", wf_src))
+
+        gen_wf = (ROOT_DIR / ".github" / "workflows" / "generate_paper.yml").read_text(
+            encoding="utf-8"
+        )
+        for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "SPARK_API_KEY"):
+            self.assertIn(f"secrets.{name}", gen_wf)
 
     def test_dart_sources_migrated_to_spark_x26_4b(self) -> None:
         grader_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "xf_spark_grader.dart").read_text(
@@ -145,24 +173,29 @@ class SparkConfigTests(unittest.TestCase):
         self.assertEqual(under["score"], 0.0)
         self.assertEqual(under["missed"], ["a"])
 
-    def test_evaluator_prioritizes_gemini_before_spark_and_no_plaintext_ak(self) -> None:
+    def test_evaluator_prioritizes_backend_proxy_and_no_plaintext_secrets(self) -> None:
         eval_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "celst_evaluator.dart").read_text(
             encoding="utf-8"
         )
         fn_start = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(")
-        fn_end = eval_src.index("Future<OpenQuestionResult> evaluateOpenQuestion(", fn_start)
+        fn_end = eval_src.index("String _sanitizeGradeError(", fn_start)
         fn_body = eval_src[fn_start:fn_end]
+        proxy_idx = fn_body.index("/api/grade-open")
         gem_idx = fn_body.index("gemClient.gradeOpenAnswer(")
-        openai_idx = fn_body.index("llmClient.gradeOpenAnswer(")
         spark_idx = fn_body.index("sparkGrader.gradeOpenAnswer(")
-        self.assertLess(gem_idx, openai_idx)
-        self.assertLess(openai_idx, spark_idx)
+        openai_idx = fn_body.index("llmClient.gradeOpenAnswer(")
+        self.assertLess(proxy_idx, gem_idx)
+        self.assertLess(gem_idx, spark_idx)
+        self.assertLess(spark_idx, openai_idx)
 
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         grade_start = app_src.index("async def grade_open(")
         grade_end = app_src.index("async def generate_paper(", grade_start)
         grade_body = app_src[grade_start:grade_end]
         gen_body = app_src[grade_end:]
+        self.assertIn("llm_failover.grade_open_weighted(", grade_body)
+        self.assertIn('@app.post("/api/xf/ise")', app_src)
+        self.assertIn('@app.post("/api/xf/iat")', app_src)
         self.assertNotIn("prefer_spark=True", grade_body)
         self.assertNotIn("prefer_spark=True", gen_body)
 
@@ -172,13 +205,17 @@ class SparkConfigTests(unittest.TestCase):
         ps_start = paper_svc_src.index("Future<CelstPaper> generatePaper(")
         ps_end = paper_svc_src.index("String _sanitizeError(", ps_start)
         ps_body = paper_svc_src[ps_start:ps_end]
+        ps_backend_idx = ps_body.index("_generateViaBackend(")
         ps_gem_idx = ps_body.index("gemini.generateJsonText(")
         ps_spark_idx = ps_body.index("spark.generateJsonText(")
+        ps_openai_idx = ps_body.index("client.generateJsonText(")
+        self.assertLess(ps_backend_idx, ps_gem_idx)
         self.assertLess(ps_gem_idx, ps_spark_idx)
+        self.assertLess(ps_spark_idx, ps_openai_idx)
         spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
         self.assertIn("maxTokens: 8192", spark_call_slice)
 
-        secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}")
+        secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}")
         for rel in ("lib", "server", "tools", ".github", "test", "README.md"):
             target = ROOT_DIR / rel
             files = [target] if target.is_file() else list(target.rglob("*"))
@@ -186,7 +223,7 @@ class SparkConfigTests(unittest.TestCase):
                 if not f.is_file() or "__pycache__" in f.parts or f.suffix in (".png", ".jpg", ".ico", ".mp3", ".otf", ".zip"):
                     continue
                 content = f.read_text(encoding="utf-8", errors="ignore")
-                self.assertIsNone(secret_re.search(content), f"Plaintext ak- secret found in {f}")
+                self.assertIsNone(secret_re.search(content), f"Plaintext secret found in {f}")
 
 
 if __name__ == "__main__":

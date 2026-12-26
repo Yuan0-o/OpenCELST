@@ -67,18 +67,8 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           grep -q '<base href="/">' build/web/index.html
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
@@ -92,10 +82,27 @@ jobs:
             gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
           fi
           python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-Web-Bundle
+          path: build/web
+      - name: Check GitHub Pages enabled
+        id: check_pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "GitHub Pages is disabled; skipping deploy-pages."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-pages-artifact@v3
+        if: steps.check_pages.outputs.enabled == 'true'
         with:
           path: build/web
       - id: deployment
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/deploy-pages@v4
       - name: Optional deploy to Cloudflare Pages (opencelst.cv)
         if: ${{ env.HAS_CF == 'true' }}
@@ -105,18 +112,8 @@ jobs:
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
             mkdir -p build/web/intro
@@ -241,18 +238,8 @@ jobs:
       - name: Build Release APK
         run: |
           flutter build apk --release --split-per-abi \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Verify APK package name & release certificate
         run: |
           set -euo pipefail
@@ -312,18 +299,8 @@ jobs:
       - name: Build Windows Release EXE
         run: |
           flutter build windows --release `
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" `
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" `
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" `
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" `
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" `
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" `
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" `
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" `
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" `
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Build single-file Windows installer (Inno Setup)
         shell: pwsh
         run: |
@@ -414,18 +391,8 @@ jobs:
       - name: Build Linux Release Bundle
         run: |
           flutter build linux --release \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
         run: |
           python3 tools/build_linux_appimage.py \
@@ -466,18 +433,8 @@ jobs:
       - name: Build iOS Release (--no-codesign)
         run: |
           flutter build ios --release --no-codesign \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-iOS-unsigned.ipa
         run: |
           set -euo pipefail
@@ -543,18 +500,8 @@ jobs:
       - name: Build macOS Release (Universal Binary)
         run: |
           flutter build macos --release \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
-            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
-            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
-            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
-            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
-            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
-            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
-            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
-            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-macOS-Universal.dmg
         run: |
           set -euo pipefail

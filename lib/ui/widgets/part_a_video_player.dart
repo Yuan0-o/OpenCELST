@@ -41,6 +41,7 @@ class PartAVideoPlayer extends StatefulWidget {
   final int playToken; // Increment to restart playback from startSec (or 00:00)
   final bool compact;
   final ValueChanged<int>? onDurationSeconds;
+  final ValueChanged<int>? onPositionMs;
   final VoidCallback? onCompleted;
   final VoidCallback? onVideoFailed;
 
@@ -64,6 +65,7 @@ class PartAVideoPlayer extends StatefulWidget {
     this.playToken = 0,
     this.compact = false,
     this.onDurationSeconds,
+    this.onPositionMs,
     this.onCompleted,
     this.onVideoFailed,
   });
@@ -99,6 +101,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   bool _initFailed = false;
   bool _loading = true;
   bool _kenBurnsZoomed = false;
+  bool _seekingToStart = false;
 
   int get _startMs => ((widget.startSec ?? 0) * 1000).round().clamp(0, 3600000);
   int? get _endMs =>
@@ -270,13 +273,19 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     _posSub = player.stream.position.listen((d) {
       if (!mounted) return;
       final ms = d.inMilliseconds;
+      final endMs = _endMs;
+      if (_seekingToStart) {
+        if (ms < _startMs - 500 || (endMs != null && endMs > _startMs && ms >= endMs)) {
+          return;
+        }
+        _seekingToStart = false;
+      }
       if (ms > 0 && !_hasProgressed) {
         _hasProgressed = true;
         _watchdogTimer?.cancel();
         if (_loading) setState(() => _loading = false);
       }
-      final endMs = _endMs;
-      if (endMs != null && endMs > _startMs && ms >= endMs && !_completedReported) {
+      if (endMs != null && endMs > _startMs && ms >= endMs + 400 && !_completedReported) {
         _completedReported = true;
         player.pause();
         widget.onCompleted?.call();
@@ -284,6 +293,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       }
       if ((ms - _positionMs).abs() >= 80) {
         setState(() => _positionMs = ms);
+        widget.onPositionMs?.call((ms - _startMs).clamp(0, 3600000));
       }
     });
 
@@ -306,6 +316,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     });
 
     final targetVol = _targetVolume();
+    _seekingToStart = _startMs > 0;
     await player.setVolume(targetVol);
     await player.open(
       Media(uri, httpHeaders: headers),
@@ -314,6 +325,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     await player.setVolume(targetVol);
     if (_startMs > 0) {
       await player.seek(Duration(milliseconds: _startMs));
+      _seekingToStart = false;
       if (mounted) setState(() => _positionMs = _startMs);
       if (widget.playing) {
         await player.play();
@@ -370,8 +382,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     final audioBytes = widget.externalAudioBytes;
     await _extAudio?.stop();
+    final hasExternalAudio =
+        !widget.muted && audioBytes != null && audioBytes.isNotEmpty && widget.playing;
 
-    if (!widget.muted && audioBytes != null && audioBytes.isNotEmpty && widget.playing) {
+    if (hasExternalAudio) {
       final audio = _extAudio ??= BoostedAudioPlayer();
       await _extAudioDoneSub?.cancel();
       _extAudioDoneSub = audio.onPlayerComplete.listen((_) {
@@ -381,17 +395,17 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         widget.onCompleted?.call();
       });
       await audio.setVolume(widget.volume);
-      unawaited(
-        audio.playBytes(audioBytes, mimeType: 'audio/mpeg').then((dur) {
-          if (!mounted || _durationReported || dur == null || dur.inSeconds < 5) {
-            return;
-          }
+      try {
+        final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
+        if (!mounted || !_isClipPlaylist) return;
+        if (!_durationReported && dur != null && dur.inSeconds >= 5) {
           _durationReported = true;
           widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
-        }),
-      );
+        }
+      } catch (_) {}
     }
 
+    if (!mounted || !_isClipPlaylist) return;
     _playlistWatch
       ..reset()
       ..start();
@@ -406,16 +420,20 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       _switchClipForTime(elapsed);
 
       final endMs = _endMs ?? _resolved?.durationMs;
-      if (endMs != null && endMs > 0 && elapsed >= endMs && !_completedReported) {
-        _completedReported = true;
-        _playlistWatch.stop();
-        _player?.pause();
-        _extAudio?.stop();
-        widget.onCompleted?.call();
-        return;
+      if (endMs != null && endMs > 0 && !_completedReported) {
+        final cutoffMs = hasExternalAudio ? endMs + 3000 : endMs + 800;
+        if (elapsed >= cutoffMs) {
+          _completedReported = true;
+          _playlistWatch.stop();
+          _player?.pause();
+          _extAudio?.stop();
+          widget.onCompleted?.call();
+          return;
+        }
       }
       if ((elapsed - _positionMs).abs() >= 80) {
         setState(() => _positionMs = elapsed);
+        widget.onPositionMs?.call(elapsed);
       }
     });
   }
@@ -502,12 +520,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         oldWidget.startSec != widget.startSec ||
         oldWidget.endSec != widget.endSec) {
       _completedReported = false;
+      _seekingToStart = _startMs > 0;
       final seekTarget = Duration(milliseconds: _startMs);
       final shouldPlay = widget.playing;
       final targetVol = _targetVolume();
       setState(() => _positionMs = _startMs);
       final prep = shouldPlay ? Future<void>.value() : player.pause();
       prep.then((_) => player.seek(seekTarget)).then((_) async {
+        _seekingToStart = false;
         if (!mounted || _player != player) return;
         await player.setVolume(targetVol);
         if (widget.playing && mounted && _player == player) {
@@ -578,6 +598,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           if (!mounted) return;
           if ((ms - _positionMs).abs() >= 80) {
             setState(() => _positionMs = ms);
+            widget.onPositionMs?.call((ms - _startMs).clamp(0, 3600000));
           }
         },
         onDurationMs: (ms) {

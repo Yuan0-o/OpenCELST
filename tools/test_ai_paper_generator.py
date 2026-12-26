@@ -119,6 +119,54 @@ class CliFailoverTest(unittest.TestCase):
         self.assertEqual(body_obj["model"], "Spark-X2.6-4B")
         self.assertIs(body_obj["stream"], False)
 
+    def test_three_gemini_keys_rotate_then_fall_back_to_spark(self):
+        env = {
+            "GEMINI_API_KEY": "gk-1",
+            "GEMINI_API_KEY_2": "gk-2",
+            "GEMINI_API_KEY_3": "gk-3",
+            "SPARK_API_KEY": "ak-spark-3k",
+        }
+        gem_keys_seen = []
+
+        class _Resp:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            headers = dict(req.header_items())
+            if "generativelanguage.googleapis.com" in req.full_url:
+                gem_keys_seen.append(headers.get("X-goog-api-key"))
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}'),
+                )
+            return _Resp({
+                "choices": [{
+                    "message": {
+                        "content": '{"manifest":{"id":"t3"},"dialogueLines":[{"speaker":"F","text":"Hi"}]}'
+                    }
+                }]
+            })
+
+        with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
+            parsed, provider = apg.generate_with_failover("校园环保", "t3", env=env)
+
+        self.assertEqual(gem_keys_seen, ["gk-1", "gk-2", "gk-3"])
+        self.assertEqual(provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(parsed["manifest"]["id"], "t3")
+
     def test_all_failed_redacts_secrets(self):
         gem_secret = "gem-leak-check"
         spark_secret = "ak-leak-check"

@@ -77,7 +77,7 @@ class ResolveProvidersTests(unittest.TestCase):
         }
         self.assertEqual(
             [p.name for p in lf.resolve_providers(all_env)],
-            ["gemini", "openai:deepseek-chat", "spark:Spark-Custom"],
+            ["gemini", "spark:Spark-Custom", "openai:deepseek-chat"],
         )
 
         alias_env = {"SPARK_API_PASSWORD": "ak-alias-password"}
@@ -263,9 +263,191 @@ class FailoverBehaviorTests(unittest.TestCase):
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         self.assertIn("from server import llm_failover", app_src)
         self.assertIn("llm_failover.generate_with_failover(", app_src)
+        self.assertIn("llm_failover.grade_open_weighted(", app_src)
         self.assertIn("X-LLM-Fallback-From", app_src)
         self.assertIn("X-LLM-Fallback-Reason", app_src)
         self.assertNotIn("?key=", app_src)
+
+
+class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        lf.reset_gemini_rotator()
+
+    def tearDown(self) -> None:
+        lf.reset_gemini_rotator()
+
+    def test_resolve_gemini_keys_numeric_order_and_dedup(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "k1",
+            "GEMINI_API_KEY_3": "k3",
+            "GEMINI_API_KEY_2": "k2",
+            "GEMINI_API_KEYS": "k2, k4; k1\nk5",
+        }
+        self.assertEqual(lf.resolve_gemini_keys(env), ["k1", "k2", "k3", "k4", "k5"])
+
+    def test_gemini_key_rotator_rotates_and_skips_cooled_keys(self) -> None:
+        rot = lf.GeminiKeyRotator(cooldown_sec=60.0)
+        keys = ["k1", "k2", "k3"]
+        self.assertEqual(rot.ordered_keys(keys, now=0.0), ["k1", "k2", "k3"])
+        self.assertEqual(rot.ordered_keys(keys, now=1.0), ["k2", "k3", "k1"])
+        rot.mark_quota_cooldown("k2", now=2.0)
+        self.assertEqual(rot.ordered_keys(keys, now=3.0), ["k1", "k3"])
+        rot.mark_quota_cooldown("k1", now=4.0)
+        rot.mark_quota_cooldown("k3", now=4.0)
+        self.assertEqual(rot.ordered_keys(keys, now=5.0), [])
+        # After cooldown expires, all keys become eligible again
+        self.assertEqual(len(rot.ordered_keys(keys, now=100.0)), 3)
+
+    def test_weighted_grade_55_45_and_rotation_and_spark_100_fallback(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "gem-k1",
+            "GEMINI_API_KEY_2": "gem-k2",
+            "GEMINI_API_KEY_3": "gem-k3",
+            "SPARK_API_KEY": "ak-spark-ok",
+        }
+
+        def parse_fn(raw: str):
+            obj = json.loads(raw)
+            return {
+                "score": float(obj["score"]),
+                "hit": list(obj.get("hit") or []),
+                "missed": list(obj.get("missed") or []),
+                "feedback": obj.get("feedback") or "",
+            }
+
+        # Case 1: Both succeed -> 20*0.55 + 15*0.45 = 11.0 + 6.75 = 17.75 -> 18.0 (0.5 step)
+        def handler_ok(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                return _FakeResponse(
+                    200,
+                    body={"candidates": [{"content": {"parts": [{"text": '{"score":20,"hit":["a"],"missed":["b"],"feedback":"G"}'}]}}]},
+                )
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"score":15,"hit":["c"],"missed":["a","d"],"feedback":"S"}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_ok)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=parse_fn,
+                    full_score=24.0,
+                    key_points=["a", "b", "c", "d"],
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(res.score, 18.0)
+        self.assertEqual(res.strategy, "weighted_ensemble")
+        self.assertEqual(res.weights, {"gemini": 0.55, "spark": 0.45})
+        self.assertEqual(res.hit, ["a", "c"])
+        self.assertEqual(res.missed, ["b", "d"])
+        self.assertEqual(res.components["gemini"]["score"], 20.0)
+        self.assertEqual(res.components["spark"]["score"], 15.0)
+
+        # Case 2: Gemini key #1 hits 429 -> rotates to key #2 -> still weighted 55/45
+        seen_gem_keys: list[str] = []
+
+        def handler_rotate(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                gk = headers.get("x-goog-api-key", "")
+                seen_gem_keys.append(gk)
+                if gk == "gem-k1":
+                    return _FakeResponse(429, text="RESOURCE_EXHAUSTED")
+                return _FakeResponse(
+                    200,
+                    body={"candidates": [{"content": {"parts": [{"text": '{"score":2.0,"hit":["k"],"missed":[],"feedback":"G2"}'}]}}]},
+                )
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"score":1.0,"hit":["k"],"missed":[],"feedback":"S"}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_rotate)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res2 = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=parse_fn,
+                    full_score=2.0,
+                    key_points=["k"],
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(seen_gem_keys, ["gem-k1", "gem-k2"])
+        self.assertEqual(res2.strategy, "weighted_ensemble")
+        self.assertEqual(res2.components["gemini"]["provider"], "gemini#2")
+        # 2.0*0.55 + 1.0*0.45 = 1.55 -> 1.5
+        self.assertEqual(res2.score, 1.5)
+
+        # Case 3: All 3 Gemini keys fail -> pure Spark 100%
+        def handler_all_gem_down(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                return _FakeResponse(429, text="quota exceeded")
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"score":16.5,"hit":["x"],"missed":["y"],"feedback":"Spark100"}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_all_gem_down)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res3 = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=parse_fn,
+                    full_score=24.0,
+                    key_points=["x", "y"],
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(res3.strategy, "spark_only_fallback")
+        self.assertEqual(res3.weights, {"gemini": 0.0, "spark": 1.0})
+        self.assertEqual(res3.score, 16.5)
+        self.assertEqual(res3.provider, "spark:Spark-X2.6-4B")
+
+    def test_generate_with_failover_tries_all_3_gemini_keys_before_spark(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "gk1",
+            "GEMINI_API_KEY_2": "gk2",
+            "GEMINI_API_KEY_3": "gk3",
+            "SPARK_API_KEY": "ak-spark-fb",
+        }
+        gem_attempts: list[str] = []
+
+        def handler(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                gem_attempts.append(headers.get("x-goog-api-key", ""))
+                return _FakeResponse(429, text="RESOURCE_EXHAUSTED")
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"ok":true}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(gem_attempts, ["gk1", "gk2", "gk3"])
+        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "gemini")
 
 
 if __name__ == "__main__":

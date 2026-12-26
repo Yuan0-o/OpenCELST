@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -122,11 +123,30 @@ String describeExceptInfo(int code) {
   }
 }
 
+/// Calibrates raw iFlytek ISE scores (0..100) to avoid slight inflation in the 75–95 band
+/// while preserving 0 -> 0 and 100 -> 100 endpoints.
+double calibratePartAScore100({
+  required double accuracy,
+  required double fluency,
+  required double integrity,
+  required double rawTotal,
+}) {
+  final base = (accuracy > 0 || fluency > 0 || integrity > 0)
+      ? (accuracy * 0.55 + fluency * 0.30 + integrity * 0.15)
+      : rawTotal;
+  final clamped = base.clamp(0.0, 100.0);
+  if (clamped <= 0) return 0.0;
+  return (100.0 * math.pow(clamped / 100.0, 1.45)).clamp(0.0, 100.0);
+}
+
 /// Parses iFlytek ISE XML into a structured PartAResult (checking is_rejected & except_info first).
+/// Pass [frameOffset] (in 10ms frames) when the audio sent to ISE had leading silence trimmed
+/// so word timestamps stay aligned 1:1 with the untrimmed [recordingWav].
 PartAResult parseIseXmlResult(
   String xmlString, {
   double fullScore = 20,
   Uint8List? recordingWav,
+  int frameOffset = 0,
 }) {
   final doc = XmlDocument.parse(xmlString);
   bool hasScoreAttrs(XmlElement el) =>
@@ -169,15 +189,48 @@ PartAResult parseIseXmlResult(
   }
 
   final words = <WordEvalResult>[];
-  for (final wEl in doc.findAllElements('word')) {
+  final wordScope = evalTarget ?? doc.rootElement;
+  for (final wEl in wordScope.findAllElements('word')) {
     final content = (wEl.getAttribute('content') ?? '').trim();
     if (content.isEmpty || content == 'sil' || content == 'silv' || content == 'fil') {
       continue;
     }
     final dp = int.tryParse(wEl.getAttribute('dp_message') ?? '0') ?? 0;
+    if (dp == 32) {
+      // Skip spurious inserted/added tokens so word indices match the reference passage.
+      continue;
+    }
     final wScore = parseAttr(wEl, 'total_score').clamp(0.0, 100.0);
-    final beg = int.tryParse(wEl.getAttribute('beg_pos') ?? '0') ?? 0;
-    final end = int.tryParse(wEl.getAttribute('end_pos') ?? '0') ?? 0;
+    var beg = int.tryParse(wEl.getAttribute('beg_pos') ?? '0') ?? 0;
+    var end = int.tryParse(wEl.getAttribute('end_pos') ?? '0') ?? 0;
+    if (end <= beg && dp != 16) {
+      int? minChildBeg;
+      var maxChildEnd = 0;
+      for (final tag in const ['syll', 'phone']) {
+        for (final cEl in wEl.findAllElements(tag)) {
+          final cb = int.tryParse(cEl.getAttribute('beg_pos') ?? '0') ?? 0;
+          final ce = int.tryParse(cEl.getAttribute('end_pos') ?? '0') ?? 0;
+          if (cb > 0 && (minChildBeg == null || cb < minChildBeg)) {
+            minChildBeg = cb;
+          }
+          if (ce > maxChildEnd) maxChildEnd = ce;
+        }
+      }
+      if (minChildBeg != null && maxChildEnd > minChildBeg) {
+        beg = minChildBeg;
+        end = maxChildEnd;
+      }
+    }
+
+    final int finalBeg;
+    final int finalEnd;
+    if (dp != 16 && (end > beg || beg > 0)) {
+      finalBeg = math.max(0, beg + frameOffset);
+      finalEnd = math.max(finalBeg, end + frameOffset);
+    } else {
+      finalBeg = beg;
+      finalEnd = end;
+    }
 
     final phoneSymbols = <String>[];
     final weakPhones = <String>[];
@@ -204,8 +257,8 @@ PartAResult parseIseXmlResult(
       word: content,
       score: dp == 16 ? 0 : wScore,
       dpMessage: dp,
-      begPosFrames: beg,
-      endPosFrames: end,
+      begPosFrames: finalBeg,
+      endPosFrames: finalEnd,
       ipaHint: phoneSymbols.isNotEmpty ? '/${phoneSymbols.join()}/' : '',
       phonemeNote: note,
     ));
@@ -215,11 +268,14 @@ PartAResult parseIseXmlResult(
       exceptInfo == 28673 ||
       exceptInfo == 28676 ||
       exceptInfo == 28689;
-  final weighted100 = rejectedZero
+  final effective100 = rejectedZero
       ? 0.0
-      : (accuracy * 0.5 + fluency * 0.3 + integrity * 0.2)
-          .clamp(0.0, 100.0);
-  final effective100 = weighted100 > 0 ? weighted100 : (rejectedZero ? 0.0 : rawTotal);
+      : calibratePartAScore100(
+          accuracy: accuracy,
+          fluency: fluency,
+          integrity: integrity,
+          rawTotal: rawTotal,
+        );
   final score20 = ((effective100 / 100.0) * fullScore * 2).round() / 2.0;
 
   return PartAResult(
@@ -246,6 +302,8 @@ class XfIseClient {
     required Uint8List pcmBytes,
     double fullScore = 20,
     Uint8List? recordingWav,
+    bool trimSilence = false,
+    int frameOffset = 0,
   }) async {
     final uri = buildXfSignedUri(
       host: 'ise-api.xfyun.cn',
@@ -300,12 +358,12 @@ class XfIseClient {
       ));
       await Future.delayed(const Duration(milliseconds: 20));
 
-      final preparedPcm = isPcmEffectivelySilent(pcmBytes)
-          ? pcmBytes
-          : normalizePcmForSpeechEval(pcmBytes);
+      final prepared = isPcmEffectivelySilent(pcmBytes)
+          ? TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0)
+          : normalizePcmWithOffset(pcmBytes, trimSilence: trimSilence);
 
       final framer = PcmChunkFramer(chunkBytes: 3840);
-      final frames = <Uint8List>[...framer.push(preparedPcm)];
+      final frames = <Uint8List>[...framer.push(prepared.bytes)];
       final tail = framer.flushRemainder();
       if (tail.isNotEmpty) frames.add(tail);
 
@@ -331,6 +389,7 @@ class XfIseClient {
         xml,
         fullScore: fullScore,
         recordingWav: recordingWav ?? wrapPcm16kMonoAsWav(pcmBytes),
+        frameOffset: frameOffset + prepared.leadingTrimFrames,
       );
     } finally {
       await sub.cancel();

@@ -139,7 +139,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (_stage == _Stage.examIntro ||
           _stage == _Stage.aIntro ||
           _stage == _Stage.bIntro ||
-          _stage == _Stage.cIntro) {
+          _stage == _Stage.cIntro ||
+          (_stage == _Stage.aListen && (!paper.hasPartAVideo || _partAVideoFallback))) {
         _advanceStage();
       }
     });
@@ -225,8 +226,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           fallbackSec: paper.resolvedPartAListenSec,
         ),
       );
-    } else if (_stage == _Stage.aRecord && paper.hasPartASubtitleTimeline) {
-      _startSubtitleTicker();
+    } else if (_stage == _Stage.aRecord) {
+      if (paper.hasPartASubtitleTimeline) {
+        _startSubtitleTicker();
+      }
+      _startCountdown(_remainSec > 0 ? _remainSec : paper.resolvedPartARecordSec);
     }
   }
 
@@ -314,16 +318,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final dur = await _player.playBytes(bytes, mimeType: mime);
       if (!mounted || epoch != _stageEpoch) return;
       final sec = _durationToSeconds(dur, fallbackSec).clamp(minSec ?? 3, 180);
-      _startCountdown(sec);
+      _startCountdown(sec, graceExtraSec: _stage == _Stage.aListen ? 3 : 0);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(fallbackSec);
     }
   }
 
-  void _startCountdown(int seconds) {
+  void _startCountdown(int seconds, {int graceExtraSec = 0}) {
     if (!mounted) return;
     _tickTimer?.cancel();
+    var graceLeft = graceExtraSec < 0 ? 0 : graceExtraSec;
     setState(() {
       _totalSec = seconds < 1 ? 1 : seconds;
       _remainSec = _totalSec;
@@ -334,13 +339,43 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         return;
       }
       if (_remainSec <= 1) {
+        if (_remainSec > 0) setState(() => _remainSec = 0);
+        if (graceLeft > 0) {
+          graceLeft -= 1;
+          return;
+        }
         t.cancel();
-        setState(() => _remainSec = 0);
         _advanceStage();
       } else {
         setState(() => _remainSec -= 1);
       }
     });
+  }
+
+  /// Displays [totalSec] immediately and keeps a safety-only timeout so video playback
+  /// advances from `onCompleted` instead of being cut off early by a wall-clock ticker.
+  void _startPlaybackDrivenCountdown(int totalSec, {int safetyExtraSec = 25}) {
+    if (!mounted) return;
+    _tickTimer?.cancel();
+    final safeTotal = totalSec < 1 ? 1 : totalSec;
+    final epoch = _stageEpoch;
+    setState(() {
+      _totalSec = safeTotal;
+      _remainSec = safeTotal;
+    });
+    _tickTimer = Timer(Duration(seconds: safeTotal + safetyExtraSec), () {
+      if (!mounted || epoch != _stageEpoch) return;
+      _advanceStage();
+    });
+  }
+
+  void _syncPlaybackRemaining(int relativePosMs) {
+    if (!mounted) return;
+    if (_stage != _Stage.aListen && _stage != _Stage.aRecord) return;
+    final next = ((_totalSec * 1000 - relativePosMs) / 1000.0).ceil().clamp(0, _totalSec);
+    if (next != _remainSec) {
+      setState(() => _remainSec = next);
+    }
   }
 
   /// Plays loud dual-harmonic beep at full volume BEFORE opening mic so mobile OS routing
@@ -349,6 +384,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     int recordSec,
     int epoch, {
     VoidCallback? onRecordingStarted,
+    bool usePlaybackDrivenTimer = false,
   }) async {
     try {
       await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
@@ -369,7 +405,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
     setState(() => _micReady = started);
     onRecordingStarted?.call();
-    _startCountdown(recordSec);
+    if (usePlaybackDrivenTimer) {
+      _startPlaybackDrivenCountdown(recordSec);
+    } else {
+      _startCountdown(recordSec);
+    }
   }
 
   Future<void> _enterStage(_Stage next) async {
@@ -401,7 +441,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         final segSec = paper.resolvedPartAListenSec;
         if (paper.hasPartAVideo && !_partAVideoFallback) {
           setState(() => _partAVideoToken += 1);
-          _startCountdown(segSec);
+          _startPlaybackDrivenCountdown(segSec);
         } else {
           if (paper.hasPartASubtitleTimeline) {
             _startSubtitleTicker();
@@ -420,12 +460,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         final recSec = hasRecWindow
             ? paper.resolvedPartARecordSec
             : (_measuredPartAVideoSec ?? paper.resolvedPartARecordSec);
-        if (paper.hasPartAVideo && !_partAVideoFallback) {
+        final useVideo = paper.hasPartAVideo && !_partAVideoFallback;
+        if (useVideo) {
           setState(() => _partAVideoToken += 1);
         }
         await _playBeepAndRecord(
           recSec,
           epoch,
+          usePlaybackDrivenTimer: useVideo,
           onRecordingStarted: () {
             if (!mounted || epoch != _stageEpoch) return;
             setState(() => _partARecordingStarted = true);
@@ -1145,11 +1187,22 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 if (!mounted || _stage != _Stage.aListen) return;
                 final clamped = sec.clamp(15, 180);
                 _measuredPartAVideoSec = clamped;
-                _startCountdown(clamped);
+                _startPlaybackDrivenCountdown(clamped);
               },
+              onPositionMs: _syncPlaybackRemaining,
               onCompleted: () {
-                if (!mounted || _stage != _Stage.aListen) return;
-                _advanceStage();
+                if (!mounted) return;
+                if (_stage == _Stage.aListen) {
+                  _advanceStage();
+                } else if (_stage == _Stage.aRecord) {
+                  final epoch = _stageEpoch;
+                  Future.delayed(const Duration(milliseconds: 700), () {
+                    if (!mounted || _stage != _Stage.aRecord || epoch != _stageEpoch) {
+                      return;
+                    }
+                    _advanceStage();
+                  });
+                }
               },
               onVideoFailed: _activatePartAFallback,
             ),
@@ -1318,36 +1371,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildHighlightedPassage(String text, String? hl, double fontSize) {
-    if (hl == null || hl.isEmpty || !text.contains(hl)) {
-      return Text(
-        text,
-        style: TextStyle(fontSize: fontSize, height: 1.8, color: CelstColors.textPrimary),
-      );
-    }
-    final idx = text.indexOf(hl);
-    return RichText(
-      text: TextSpan(
-        style: TextStyle(
-          fontSize: fontSize,
-          height: 1.8,
-          color: CelstColors.textPrimary,
-          fontFamily: 'NotoSansSC',
-          fontFamilyFallback: CelstColors.fontFallback,
-        ),
-        children: [
-          TextSpan(text: text.substring(0, idx)),
-          TextSpan(
-            text: hl,
-            style: const TextStyle(
-              backgroundColor: Color(0xFFDBEAFE),
-              fontWeight: FontWeight.w700,
-              decoration: TextDecoration.underline,
-              decorationColor: CelstColors.blueDark,
-            ),
-          ),
-          TextSpan(text: text.substring(idx + hl.length)),
-        ],
-      ),
+    // Keep preparation passage clean without distracting auto-highlighted blue blocks.
+    return Text(
+      text,
+      style: TextStyle(fontSize: fontSize, height: 1.8, color: CelstColors.textPrimary),
     );
   }
 

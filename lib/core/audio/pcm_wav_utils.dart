@@ -161,18 +161,34 @@ bool hasAudibleSpeech(
   return false;
 }
 
+/// Result of silence trimming / normalization that preserves leading frame offset
+/// so iFlytek ISE 10ms timestamps remain aligned with the untrimmed recording WAV.
+class TrimmedPcmResult {
+  final Uint8List bytes;
+  final int leadingTrimFrames;
+
+  const TrimmedPcmResult({
+    required this.bytes,
+    required this.leadingTrimFrames,
+  });
+}
+
 /// Trims leading and trailing silent windows (20ms / 640B) from 16kHz/16-bit/mono PCM,
-/// preserving [padMs] of context on both ends. Returns the original bytes if silent or too short.
-Uint8List trimPcmSilence(
+/// preserving [padMs] of context on both ends, and returns the exact leading trim offset
+/// in 10ms frames (320 bytes/frame).
+TrimmedPcmResult trimPcmSilenceWithOffset(
   Uint8List pcmBytes, {
   int silencePeakThreshold = 200,
   int padMs = 250,
   int minRemainingMs = 400,
 }) {
   const bytesPerMs = 32; // 16000 samples/s * 2 bytes / 1000
+  const bytesPerFrame = 320; // 10ms frame
   const windowBytes = 640; // 20ms
   final alignedLen = pcmBytes.length - (pcmBytes.length % 2);
-  if (alignedLen < windowBytes) return pcmBytes;
+  if (alignedLen < windowBytes) {
+    return TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
+  }
 
   var firstActive = -1;
   var lastActiveEnd = -1;
@@ -186,7 +202,7 @@ Uint8List trimPcmSilence(
     }
   }
   if (firstActive == -1 || lastActiveEnd <= firstActive) {
-    return pcmBytes;
+    return TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
   }
 
   final padBytes = padMs * bytesPerMs;
@@ -196,12 +212,57 @@ Uint8List trimPcmSilence(
   end -= end % 2;
 
   if (end - start < minRemainingMs * bytesPerMs) {
-    return pcmBytes;
+    return TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
   }
   if (start == 0 && end == alignedLen && alignedLen == pcmBytes.length) {
-    return pcmBytes;
+    return TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
   }
-  return Uint8List.fromList(pcmBytes.sublist(start, end));
+  return TrimmedPcmResult(
+    bytes: Uint8List.fromList(pcmBytes.sublist(start, end)),
+    leadingTrimFrames: start ~/ bytesPerFrame,
+  );
+}
+
+/// Trims leading and trailing silent windows (20ms / 640B) from 16kHz/16-bit/mono PCM,
+/// preserving [padMs] of context on both ends. Returns the original bytes if silent or too short.
+Uint8List trimPcmSilence(
+  Uint8List pcmBytes, {
+  int silencePeakThreshold = 200,
+  int padMs = 250,
+  int minRemainingMs = 400,
+}) =>
+    trimPcmSilenceWithOffset(
+      pcmBytes,
+      silencePeakThreshold: silencePeakThreshold,
+      padMs: padMs,
+      minRemainingMs: minRemainingMs,
+    ).bytes;
+
+/// Prepares 16kHz/16-bit/mono PCM for speech evaluation/recognition:
+/// optionally trims long silence edges, safely normalizes overly quiet or clipping peaks,
+/// and preserves the leading trim offset in 10ms frames.
+TrimmedPcmResult normalizePcmWithOffset(
+  Uint8List pcmBytes, {
+  int targetPeak = 22000,
+  double maxBoost = 6.0,
+  bool trimSilence = true,
+}) {
+  if (pcmBytes.length < 2) {
+    return TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
+  }
+  final trimmed = trimSilence
+      ? trimPcmSilenceWithOffset(pcmBytes)
+      : TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0);
+  final peak = computePcmPeak(trimmed.bytes);
+  if (peak < 80) return trimmed;
+  if (peak < 10000 || peak > 30500) {
+    final scale = (targetPeak / peak).clamp(0.5, maxBoost);
+    return TrimmedPcmResult(
+      bytes: applyPcmGain(trimmed.bytes, scale),
+      leadingTrimFrames: trimmed.leadingTrimFrames,
+    );
+  }
+  return trimmed;
 }
 
 /// Prepares 16kHz/16-bit/mono PCM for speech evaluation/recognition:
@@ -211,17 +272,13 @@ Uint8List normalizePcmForSpeechEval(
   int targetPeak = 22000,
   double maxBoost = 6.0,
   bool trimSilence = true,
-}) {
-  if (pcmBytes.length < 2) return pcmBytes;
-  final working = trimSilence ? trimPcmSilence(pcmBytes) : pcmBytes;
-  final peak = computePcmPeak(working);
-  if (peak < 80) return working;
-  if (peak < 10000 || peak > 30500) {
-    final scale = (targetPeak / peak).clamp(0.5, maxBoost);
-    return applyPcmGain(working, scale);
-  }
-  return working;
-}
+}) =>
+    normalizePcmWithOffset(
+      pcmBytes,
+      targetPeak: targetPeak,
+      maxBoost: maxBoost,
+      trimSilence: trimSilence,
+    ).bytes;
 
 /// Computes normalized loudness (0.0..1.0) using logarithmic dBFS mapping (-55dB..-6dB).
 /// Far more responsive to normal phone/laptop speech than linear RMS.

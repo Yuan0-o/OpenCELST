@@ -168,7 +168,16 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
       setState(() => _toast = '当前没有可切片的录音数据');
       return;
     }
-    final slice = sliceWavBy10msFrames(fullWav, w.begPosFrames, w.endPosFrames);
+    if (w.endPosFrames <= w.begPosFrames) {
+      setState(() => _toast = '该单词暂无有效时间片段，可点击下方「我的录音」整段回放');
+      return;
+    }
+    final slice = sliceWavBy10msFrames(
+      fullWav,
+      w.begPosFrames,
+      w.endPosFrames,
+      padFrames: 12,
+    );
     await _playBytes(slice, 'audio/wav', '单词 "${w.word}" 片段');
   }
 

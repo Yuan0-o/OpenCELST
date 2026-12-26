@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""OpenCELST server-side iFlytek ISE/IAT WebSocket proxy.
+
+All iFlytek credentials (XF_KEY_POOL_B64 or XF_APP_ID/XF_API_KEY/XF_API_SECRET)
+stay strictly inside the VPS server/.env and are never shipped to clients.
+
+Pure standard library at module import time; `websockets` is lazily imported
+so unit tests run cleanly without third-party dependencies.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime
+import email.utils
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import struct
+import time
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
+from urllib.parse import urlencode
+
+BYTES_PER_SEC_16K_MONO = 32000  # 16000 Hz * 2 bytes/sample * 1 channel
+FRAME_CHUNK_BYTES = 3840  # 120ms @ 16kHz/16-bit/mono
+
+
+@dataclass(frozen=True)
+class XfCredential:
+    name: str
+    app_id: str
+    api_key: str
+    api_secret: str
+
+    @property
+    def is_valid(self) -> bool:
+        return bool(self.app_id and self.api_key and self.api_secret)
+
+
+class NoXfCredentialsError(RuntimeError):
+    """Raised when no iFlytek credentials are configured on the server."""
+
+
+class XfUpstreamError(RuntimeError):
+    """Raised when iFlytek ISE/IAT returns an API or transport error."""
+
+    def __init__(self, message: str, *, code: Optional[int] = None, key_name: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.key_name = key_name
+
+
+def _pick_first(obj: Mapping[str, Any], keys: Sequence[str]) -> str:
+    for k in keys:
+        val = obj.get(k)
+        if val is not None:
+            s = str(val).strip()
+            if s:
+                return s
+    return ""
+
+
+def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCredential]:
+    """Decode XF_KEY_POOL_B64 (array or single object, camelCase/snake_case),
+    falling back to XF_APP_ID + XF_API_KEY + XF_API_SECRET.
+    """
+    source = os.environ if env is None else env
+    out: list[XfCredential] = []
+
+    raw_b64 = re.sub(r"\s+", "", str(source.get("XF_KEY_POOL_B64", "") or ""))
+    if raw_b64:
+        try:
+            decoded = base64.b64decode(raw_b64).decode("utf-8")
+            parsed = json.loads(decoded)
+            items: list[Any]
+            if isinstance(parsed, list):
+                items = parsed
+            elif isinstance(parsed, dict):
+                items = [parsed]
+            else:
+                items = []
+            for idx, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    continue
+                cred = XfCredential(
+                    name=_pick_first(item, ("name",)) or f"Key{idx}",
+                    app_id=_pick_first(item, ("appId", "appid", "app_id")),
+                    api_key=_pick_first(item, ("apiKey", "apikey", "api_key")),
+                    api_secret=_pick_first(item, ("apiSecret", "apisecret", "api_secret")),
+                )
+                if cred.is_valid:
+                    out.append(cred)
+        except Exception:
+            # Ignore malformed XF_KEY_POOL_B64 and allow single-env fallback.
+            pass
+
+    if not out:
+        app_id = str(source.get("XF_APP_ID", "") or "").strip()
+        api_key = str(source.get("XF_API_KEY", "") or "").strip()
+        api_secret = str(source.get("XF_API_SECRET", "") or "").strip()
+        if app_id and api_key and api_secret:
+            out.append(
+                XfCredential(
+                    name="default",
+                    app_id=app_id,
+                    api_key=api_key,
+                    api_secret=api_secret,
+                )
+            )
+    return out
+
+
+def sanitize_xf_error(text: str, creds: Sequence[XfCredential] = ()) -> str:
+    """Redact credential secrets/keys/app_ids from error messages."""
+    out = str(text or "")
+    for cred in creds:
+        for secret in (cred.api_secret, cred.api_key, cred.app_id):
+            if secret:
+                out = out.replace(secret, "***")
+    out = re.sub(
+        r"([?&](?:authorization|signature|api_key|key|token)=)[^&\s\"']+",
+        r"\1***",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(r"\s+", " ", out).strip()
+    if len(out) > 300:
+        out = out[:297] + "..."
+    return out
+
+
+class XfKeyPoolRotator:
+    """Round-robin key pool with error-code-aware cooldowns matching XfKeyPool."""
+
+    def __init__(self) -> None:
+        self._cursor = 0
+        self._cooldown_until: dict[str, float] = {}
+
+    def reset(self) -> None:
+        self._cursor = 0
+        self._cooldown_until.clear()
+
+    def next_available(
+        self,
+        creds: Sequence[XfCredential],
+        *,
+        now: Optional[float] = None,
+    ) -> XfCredential:
+        if not creds:
+            raise NoXfCredentialsError(
+                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET）"
+            )
+        current = time.monotonic() if now is None else now
+        n = len(creds)
+        for offset in range(n):
+            idx = (self._cursor + offset) % n
+            cred = creds[idx]
+            until = self._cooldown_until.get(cred.app_id)
+            if until is None or current >= until:
+                self._cursor = (idx + 1) % n
+                return cred
+        # All cooling down: pick the one expiring earliest.
+        return min(creds, key=lambda c: self._cooldown_until.get(c.app_id, current))
+
+    def mark_error(
+        self,
+        cred: XfCredential,
+        code: Optional[int],
+        *,
+        now: Optional[float] = None,
+        now_utc: Optional[datetime.datetime] = None,
+    ) -> bool:
+        """Record error cooldown; returns True when caller should fail over to next key."""
+        current = time.monotonic() if now is None else now
+        marked = False
+        if code == 11200:
+            self._cooldown_until[cred.app_id] = current + 365 * 86400
+            marked = True
+        elif code == 11201:
+            dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
+            next_midnight = (dt + datetime.timedelta(days=1)).replace(
+                hour=0, minute=5, second=0, microsecond=0
+            )
+            delta = max(60.0, (next_midnight - dt).total_seconds())
+            self._cooldown_until[cred.app_id] = current + delta
+            marked = True
+        elif code in (10114, 11202, 11203):
+            self._cooldown_until[cred.app_id] = current + 20.0
+            marked = True
+        return marked
+
+    async def run_with_failover(
+        self,
+        creds: Sequence[XfCredential],
+        task_fn: Callable[[XfCredential], Awaitable[Any]],
+    ) -> Any:
+        if not creds:
+            raise NoXfCredentialsError(
+                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET）"
+            )
+        max_attempts = max(1, len(creds))
+        last_err: Optional[Exception] = None
+        for _ in range(max_attempts):
+            cred = self.next_available(creds)
+            try:
+                return await task_fn(cred)
+            except XfUpstreamError as exc:
+                last_err = exc
+                should_failover = self.mark_error(cred, exc.code) and len(creds) > 1
+                if not should_failover:
+                    raise
+        if last_err is not None:
+            raise last_err
+        raise XfUpstreamError("讯飞密钥池执行失败")
+
+
+_DEFAULT_XF_ROTATOR = XfKeyPoolRotator()
+
+
+def reset_xf_rotator() -> None:
+    _DEFAULT_XF_ROTATOR.reset()
+
+
+def build_xf_signed_url(
+    host: str,
+    path: str,
+    api_key: str,
+    api_secret: str,
+    *,
+    now_utc: Optional[datetime.datetime] = None,
+) -> str:
+    """Build HMAC-SHA256 signed wss:// URL matching lib/core/xfyun/xf_signer.dart."""
+    dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    date_str = email.utils.format_datetime(dt, usegmt=True)
+    signature_origin = f"host: {host}\ndate: {date_str}\nGET {path} HTTP/1.1"
+    digest = hmac.new(
+        api_secret.encode("utf-8"),
+        signature_origin.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    signature = base64.b64encode(digest).decode("ascii")
+    auth_origin = (
+        f'api_key="{api_key}", algorithm="hmac-sha256", '
+        f'headers="host date request-line", signature="{signature}"'
+    )
+    auth_b64 = base64.b64encode(auth_origin.encode("utf-8")).decode("ascii")
+    query = urlencode(
+        {
+            "authorization": auth_b64,
+            "date": date_str,
+            "host": host,
+        }
+    )
+    return f"wss://{host}{path}?{query}"
+
+
+def format_english_ise_text(category: str, raw_text: str) -> str:
+    """Format English reference text per iFlytek ISE specification."""
+    cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(raw_text or ""))
+    cleaned = re.sub(r"[()\[\]]", " ", cleaned)
+    cleaned = (
+        cleaned.replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2014", " - ")
+        .replace("\u2013", " - ")
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if category == "read_word":
+        cleaned = re.sub(r"[^a-zA-Z0-9.\-'\s]", "", cleaned)
+        return f"\uFEFF[word]\n{cleaned}"
+    return f"\uFEFF[content]\n{cleaned}"
+
+
+def _compute_rms_level(pcm_slice: bytes) -> float:
+    sample_count = len(pcm_slice) // 2
+    if sample_count <= 0:
+        return 0.0
+    samples = struct.unpack_from(f"<{sample_count}h", pcm_slice, 0)
+    sum_sq = sum((s / 32768.0) ** 2 for s in samples)
+    rms = math.sqrt(sum_sq / sample_count)
+    dbfs = 20.0 * math.log10(rms + 1e-6)
+    normalized = (dbfs + 55.0) / 49.0
+    return max(0.0, min(1.0, normalized))
+
+
+def split_pcm_by_silence(
+    pcm_bytes: bytes,
+    *,
+    min_chunk_sec: int = 42,
+    max_chunk_sec: int = 55,
+) -> list[bytes]:
+    """Losslessly split 16kHz/16-bit mono PCM (>55s) at quiet valleys for IAT."""
+    max_bytes = max_chunk_sec * BYTES_PER_SEC_16K_MONO
+    if len(pcm_bytes) <= max_bytes:
+        return [pcm_bytes]
+    segments: list[bytes] = []
+    start = 0
+    window_bytes = 6400  # 200ms
+    total_len = len(pcm_bytes)
+    while start < total_len:
+        remaining = total_len - start
+        if remaining <= max_bytes:
+            segments.append(pcm_bytes[start:])
+            break
+        search_start = start + min_chunk_sec * BYTES_PER_SEC_16K_MONO
+        search_end = min(total_len - window_bytes, start + max_bytes)
+        best_pos = search_end
+        best_rms = float("inf")
+        pos = search_start
+        while pos <= search_end:
+            lvl = _compute_rms_level(pcm_bytes[pos : min(pos + window_bytes, total_len)])
+            if lvl < best_rms:
+                best_rms = lvl
+                best_pos = pos + (window_bytes // 2)
+            pos += window_bytes
+        aligned = best_pos - (best_pos % 2)
+        if aligned <= start:
+            aligned = min(total_len, start + max_bytes)
+            aligned -= aligned % 2
+        segments.append(pcm_bytes[start:aligned])
+        start = aligned
+    return segments
+
+
+def _chunk_pcm(pcm_bytes: bytes, chunk_size: int = FRAME_CHUNK_BYTES) -> list[bytes]:
+    if not pcm_bytes:
+        return []
+    return [pcm_bytes[i : i + chunk_size] for i in range(0, len(pcm_bytes), chunk_size)]
+
+
+def build_ise_start_frame(app_id: str, category: str, text: str) -> str:
+    return json.dumps(
+        {
+            "common": {"app_id": app_id},
+            "business": {
+                "sub": "ise",
+                "ent": "en_vip",
+                "category": category,
+                "cmd": "ssb",
+                "text": format_english_ise_text(category, text),
+                "tte": "utf-8",
+                "ttp_skip": True,
+                "aue": "raw",
+                "auf": "audio/L16;rate=16000",
+                "rstcd": "utf8",
+                "rst": "entirety",
+                "ise_unite": "1",
+                "extra_ability": "multi_dimension;syll_phone_err_msg",
+            },
+            "data": {"status": 0, "data": ""},
+        },
+        ensure_ascii=False,
+    )
+
+
+def build_ise_audio_frame(aus: int, status: int, pcm_chunk: bytes) -> str:
+    return json.dumps(
+        {
+            "business": {"cmd": "auw", "aus": aus, "aue": "raw"},
+            "data": {
+                "status": status,
+                "data": base64.b64encode(pcm_chunk).decode("ascii"),
+                "data_type": 1,
+                "encoding": "raw",
+            },
+        }
+    )
+
+
+async def _ise_single_call(
+    cred: XfCredential,
+    all_creds: Sequence[XfCredential],
+    pcm_bytes: bytes,
+    text: str,
+    category: str,
+    timeout: float,
+) -> str:
+    import websockets  # lazy import
+
+    url = build_xf_signed_url("ise-api.xfyun.cn", "/v2/open-ise", cred.api_key, cred.api_secret)
+    try:
+        async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=8 * 1024 * 1024) as ws:
+            async def _send_all() -> None:
+                await ws.send(build_ise_start_frame(cred.app_id, category, text))
+                await asyncio.sleep(0.02)
+                frames = _chunk_pcm(pcm_bytes)
+                for idx, chunk in enumerate(frames):
+                    aus = 1 if idx == 0 else 2
+                    await ws.send(build_ise_audio_frame(aus, 1, chunk))
+                    await asyncio.sleep(0.02)
+                if not frames:
+                    await ws.send(build_ise_audio_frame(1, 1, b""))
+                    await asyncio.sleep(0.02)
+                await ws.send(build_ise_audio_frame(4, 2, b""))
+
+            async def _recv_xml() -> str:
+                async for message in ws:
+                    payload = json.loads(message)
+                    code = int(payload.get("code") or 0)
+                    if code != 0:
+                        msg = sanitize_xf_error(
+                            str(payload.get("message") or f"ISE error {code}"),
+                            all_creds,
+                        )
+                        raise XfUpstreamError(
+                            f"[{cred.name}] 讯飞 ISE 错误({code}): {msg}",
+                            code=code,
+                            key_name=cred.name,
+                        )
+                    data = payload.get("data") or {}
+                    status = int(data.get("status") or 0)
+                    b64 = data.get("data")
+                    if status == 2 and b64:
+                        return base64.b64decode(b64).decode("utf-8", errors="replace")
+                raise XfUpstreamError(
+                    f"[{cred.name}] 讯飞 ISE 连接提前关闭，未收到最终结果",
+                    key_name=cred.name,
+                )
+
+            send_task = asyncio.create_task(_send_all())
+            try:
+                return await asyncio.wait_for(_recv_xml(), timeout=timeout)
+            finally:
+                if not send_task.done():
+                    send_task.cancel()
+                    try:
+                        await send_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+    except XfUpstreamError:
+        raise
+    except Exception as exc:
+        raise XfUpstreamError(
+            f"[{cred.name}] 讯飞 ISE 连接失败: {sanitize_xf_error(str(exc), all_creds)}",
+            key_name=cred.name,
+        ) from exc
+
+
+async def evaluate_ise_pcm(
+    pcm_bytes: bytes,
+    *,
+    text: str,
+    category: str = "read_chapter",
+    timeout: float = 35.0,
+    env: Optional[Mapping[str, str]] = None,
+    rotator: Optional[XfKeyPoolRotator] = None,
+) -> str:
+    """Evaluate 16kHz/16-bit mono PCM against reference text via iFlytek ISE."""
+    creds = resolve_xf_credentials(env)
+    active_rotator = _DEFAULT_XF_ROTATOR if rotator is None else rotator
+    return await active_rotator.run_with_failover(
+        creds,
+        lambda cred: _ise_single_call(cred, creds, pcm_bytes, text, category, timeout),
+    )
+
+
+async def _iat_single_segment(
+    cred: XfCredential,
+    all_creds: Sequence[XfCredential],
+    pcm_bytes: bytes,
+    timeout: float,
+) -> str:
+    import websockets  # lazy import
+
+    url = build_xf_signed_url("iat-api.xfyun.cn", "/v2/iat", cred.api_key, cred.api_secret)
+    try:
+        async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=4 * 1024 * 1024) as ws:
+            async def _send_all() -> None:
+                frames = _chunk_pcm(pcm_bytes) or [b""]
+                for idx, chunk in enumerate(frames):
+                    is_first = idx == 0
+                    frame: dict[str, Any] = {
+                        "data": {
+                            "status": 0 if is_first else 1,
+                            "format": "audio/L16;rate=16000",
+                            "encoding": "raw",
+                            "audio": base64.b64encode(chunk).decode("ascii"),
+                        }
+                    }
+                    if is_first:
+                        frame["common"] = {"app_id": cred.app_id}
+                        frame["business"] = {
+                            "language": "en_us",
+                            "domain": "iat",
+                            "vad_eos": 10000,
+                            "ptt": 1,
+                        }
+                    await ws.send(json.dumps(frame))
+                    await asyncio.sleep(0.02)
+                await ws.send(
+                    json.dumps(
+                        {
+                            "data": {
+                                "status": 2,
+                                "format": "audio/L16;rate=16000",
+                                "encoding": "raw",
+                                "audio": "",
+                            }
+                        }
+                    )
+                )
+
+            async def _recv_text() -> str:
+                parts: list[str] = []
+                async for message in ws:
+                    payload = json.loads(message)
+                    code = int(payload.get("code") or 0)
+                    if code != 0:
+                        msg = sanitize_xf_error(
+                            str(payload.get("message") or f"IAT error {code}"),
+                            all_creds,
+                        )
+                        raise XfUpstreamError(
+                            f"[{cred.name}] 讯飞 IAT 错误({code}): {msg}",
+                            code=code,
+                            key_name=cred.name,
+                        )
+                    data = payload.get("data") or {}
+                    result = data.get("result") or {}
+                    for ws_item in result.get("ws") or []:
+                        cw = ws_item.get("cw") or []
+                        if cw:
+                            word = str(cw[0].get("w") or "")
+                            if word:
+                                parts.append(word)
+                    if int(data.get("status") or 0) == 2:
+                        break
+                return "".join(parts).strip()
+
+            send_task = asyncio.create_task(_send_all())
+            try:
+                return await asyncio.wait_for(_recv_text(), timeout=timeout)
+            finally:
+                if not send_task.done():
+                    send_task.cancel()
+                    try:
+                        await send_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+    except XfUpstreamError:
+        raise
+    except Exception as exc:
+        raise XfUpstreamError(
+            f"[{cred.name}] 讯飞 IAT 连接失败: {sanitize_xf_error(str(exc), all_creds)}",
+            key_name=cred.name,
+        ) from exc
+
+
+async def transcribe_iat_pcm(
+    pcm_bytes: bytes,
+    *,
+    timeout: float = 35.0,
+    env: Optional[Mapping[str, str]] = None,
+    rotator: Optional[XfKeyPoolRotator] = None,
+) -> str:
+    """Transcribe 16kHz/16-bit mono PCM (supports >55s via quiet-valley splitting)."""
+    if not pcm_bytes:
+        return ""
+    creds = resolve_xf_credentials(env)
+    active_rotator = _DEFAULT_XF_ROTATOR if rotator is None else rotator
+    segments = split_pcm_by_silence(pcm_bytes, min_chunk_sec=42, max_chunk_sec=55)
+    transcripts: list[str] = []
+    for seg in segments:
+        piece = await active_rotator.run_with_failover(
+            creds,
+            lambda cred, s=seg: _iat_single_segment(cred, creds, s, timeout),
+        )
+        cleaned = str(piece or "").strip()
+        if cleaned:
+            transcripts.append(cleaned)
+    return " ".join(transcripts).strip()
