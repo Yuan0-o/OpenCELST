@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -596,10 +597,10 @@ class CelstEvaluator {
 
     if (transcript == null) {
       try {
-        transcript = await keyPool.runWithFailover(
+        var localTranscript = await keyPool.runWithFailover(
           (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
         );
-        if (!hasMeaningfulTranscript(transcript) && computePcmPeak(audio.pcmBytes) >= 400) {
+        if (!hasMeaningfulTranscript(localTranscript) && computePcmPeak(audio.pcmBytes) >= 400) {
           final boostedPcm = normalizePcmForSpeechEval(
             audio.pcmBytes,
             targetPeak: 26000,
@@ -607,11 +608,12 @@ class CelstEvaluator {
             trimSilence: true,
           );
           try {
-            transcript = await keyPool.runWithFailover(
+            localTranscript = await keyPool.runWithFailover(
               (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: boostedPcm),
             );
           } catch (_) {}
         }
+        transcript = localTranscript;
       } catch (e) {
         return _demoOpen(
           label: label,
@@ -626,7 +628,8 @@ class CelstEvaluator {
       }
     }
 
-    if (!hasMeaningfulTranscript(transcript)) {
+    final finalTranscript = transcript ?? '';
+    if (!hasMeaningfulTranscript(finalTranscript)) {
       return OpenQuestionResult(
         label: label,
         prompt: prompt,
@@ -647,7 +650,7 @@ class CelstEvaluator {
       final finalGrade = await gradeOpenTranscript(
         taskType: taskType,
         prompt: prompt,
-        studentTranscript: transcript,
+        studentTranscript: finalTranscript,
         keyPoints: keyPoints,
         fullScore: fullScore,
         referenceAnswer: referenceAnswer,
@@ -656,7 +659,7 @@ class CelstEvaluator {
       return OpenQuestionResult(
         label: label,
         prompt: prompt,
-        transcript: transcript,
+        transcript: finalTranscript,
         score: finalGrade.score,
         fullScore: fullScore,
         keyPointsHit: finalGrade.keyPointsHit,
@@ -671,7 +674,7 @@ class CelstEvaluator {
       return OpenQuestionResult(
         label: label,
         prompt: prompt,
-        transcript: transcript,
+        transcript: finalTranscript,
         score: 0.0,
         fullScore: fullScore,
         keyPointsHit: const [],
