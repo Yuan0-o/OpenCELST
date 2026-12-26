@@ -761,7 +761,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             const Text(
                               '试卷选择',
@@ -771,33 +775,38 @@ class _HomeScreenState extends State<HomeScreen> {
                                 color: CelstColors.textPrimary,
                               ),
                             ),
-                            const Spacer(),
-                            OutlinedButton.icon(
-                              onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: CelstColors.textBody,
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                side: const BorderSide(color: CelstColors.cardBorder),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              icon: const Icon(Icons.folder_open_outlined, size: 16),
-                              label: const Text('导入本地试卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            ),
-                            const SizedBox(width: 10),
-                            ElevatedButton.icon(
-                              onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: CelstColors.infoBg,
-                                foregroundColor: CelstColors.blueDark,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  side: const BorderSide(color: CelstColors.infoBorder),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: CelstColors.textBody,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                    side: const BorderSide(color: CelstColors.cardBorder),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                  icon: const Icon(Icons.folder_open_outlined, size: 16),
+                                  label: const Text('导入本地试卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                                 ),
-                              ),
-                              icon: const Icon(Icons.auto_awesome, size: 16),
-                              label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                                ElevatedButton.icon(
+                                  onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: CelstColors.infoBg,
+                                    foregroundColor: CelstColors.blueDark,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      side: const BorderSide(color: CelstColors.infoBorder),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.auto_awesome, size: 16),
+                                  label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                                ),
+                              ],
                             ),
                           ],
                         ),

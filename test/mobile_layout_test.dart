@@ -920,14 +920,12 @@ void main() {
       greaterThanOrEqualTo(48),
     );
     expect(find.byType(FloatingGlassNavBar), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(FloatingGlassNavBar),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
+    final homeNavPill = find.descendant(
+      of: find.byType(FloatingGlassNavBar),
+      matching: find.byType(BackdropFilter),
     );
-    final homeNavRect = tester.getRect(find.byType(FloatingGlassNavBar));
+    expect(homeNavPill, findsOneWidget);
+    final homeNavRect = tester.getRect(homeNavPill);
     expect(homeNavRect.bottom, lessThanOrEqualTo(844 - 34));
     expect(tester.getRect(find.text('进入考试')).bottom, lessThanOrEqualTo(homeNavRect.top));
     final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
@@ -1106,7 +1104,12 @@ void main() {
     final startBtnRect = tester.getRect(find.text('进入考试'));
     expect(startBtnRect.bottom, lessThanOrEqualTo(390 - 21));
     expect(startBtnRect.right, lessThanOrEqualTo(844 - 48));
-    final landscapeNavRect = tester.getRect(find.byType(FloatingGlassNavBar));
+    final landscapeNavPill = find.descendant(
+      of: find.byType(FloatingGlassNavBar),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(landscapeNavPill, findsOneWidget);
+    final landscapeNavRect = tester.getRect(landscapeNavPill);
     expect(landscapeNavRect.left, greaterThanOrEqualTo(48));
     expect(landscapeNavRect.right, lessThanOrEqualTo(844 - 48));
     expect(landscapeNavRect.bottom, lessThanOrEqualTo(390 - 21));
