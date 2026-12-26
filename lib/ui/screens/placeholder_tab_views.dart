@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/celst_theme.dart';
 import '../theme/theme_controller.dart';
-import '../widgets/floating_glass_nav_bar.dart';
+import '../widgets/tab_hero_card.dart';
 
 class SectionTrainingPlaceholderView extends StatelessWidget {
   const SectionTrainingPlaceholderView({super.key});
@@ -213,113 +213,26 @@ class _PlaceholderTabBody extends StatelessWidget {
     final p = CelstColors.of(context);
 
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        desktop ? 24 : 16,
-        desktop ? 24 : 16,
-        desktop ? 24 : 16,
-        floatingNavBottomClearance(context),
-      ),
+      padding: celstTabScrollPadding(context),
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: desktop ? 760 : 520),
+          constraints: BoxConstraints(maxWidth: celstTabMaxWidth(context)),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: p.border),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(height: 4, color: p.accent),
-                      Padding(
-                        padding: EdgeInsets.all(desktop ? 28 : 20),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: desktop ? 56 : 48,
-                              height: desktop ? 56 : 48,
-                              decoration: BoxDecoration(
-                                color: p.infoBg,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                icon,
-                                size: desktop ? 28 : 24,
-                                color: p.accent,
-                              ),
-                            ),
-                            SizedBox(width: desktop ? 18 : 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 6,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    children: [
-                                      Text(
-                                        title,
-                                        style: TextStyle(
-                                          fontSize: desktop ? 22 : 18.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: p.textPrimary,
-                                        ),
-                                      ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: p.infoBg,
-                                          borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: p.infoBorder),
-                                        ),
-                                        child: Text(
-                                          badge,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: p.accentDark,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    subtitle,
-                                    style: TextStyle(
-                                      fontSize: desktop ? 14 : 13,
-                                      height: 1.45,
-                                      color: p.textMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              CelstTabHeroCard(
+                icon: icon,
+                title: title,
+                badge: badge,
+                subtitle: subtitle,
               ),
               if (headerExtra != null) ...[
-                const SizedBox(height: 14),
+                SizedBox(height: desktop ? 16 : 14),
                 headerExtra!,
               ],
               if (features.isNotEmpty) ...[
-                const SizedBox(height: 14),
+                SizedBox(height: desktop ? 16 : 14),
                 Container(
                   padding: EdgeInsets.symmetric(
                     horizontal: desktop ? 22 : 16,

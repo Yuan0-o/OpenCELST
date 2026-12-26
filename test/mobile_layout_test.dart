@@ -24,6 +24,7 @@ import 'package:opencelst/ui/widgets/ai_generation_progress_view.dart';
 import 'package:opencelst/ui/widgets/difficulty_spectrum_bar.dart';
 import 'package:opencelst/ui/widgets/exam_chrome.dart';
 import 'package:opencelst/ui/widgets/floating_glass_nav_bar.dart';
+import 'package:opencelst/ui/widgets/tab_hero_card.dart';
 
 import 'test_fixtures.dart';
 
@@ -1969,5 +1970,86 @@ void main() {
     expect(rootRegion.value.systemNavigationBarColor, Colors.transparent);
     expect(rootRegion.value.systemNavigationBarDividerColor, Colors.transparent);
     expect(rootRegion.value.systemNavigationBarContrastEnforced, isFalse);
+  });
+
+  testWidgets(
+      'All four tabs share identical top bar and CelstTabHeroCard geometry across viewports and themes',
+      (tester) async {
+    final cases = [
+      (size: const Size(360, 640), theme: CelstColors.theme(), label: 'mobile-360-light'),
+      (size: const Size(390, 844), theme: CelstColors.darkTheme(), label: 'mobile-390-dark'),
+      (size: const Size(720, 800), theme: CelstColors.theme(), label: 'tablet-720-light'),
+      (size: const Size(844, 390), theme: CelstColors.darkTheme(), label: 'landscape-844-dark'),
+      (size: const Size(1280, 720), theme: CelstColors.theme(), label: 'desktop-1280-light'),
+      (size: const Size(1920, 1080), theme: CelstColors.darkTheme(), label: 'desktop-1920-dark'),
+    ];
+
+    for (final c in cases) {
+      await setViewport(tester, c.size);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: c.theme,
+          home: HomeScreen(
+            key: ValueKey('hero-consistency-${c.label}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: c.label);
+
+      final nav = find.byType(FloatingGlassNavBar);
+      final isDesktop = c.size.width >= 720 && c.size.width > c.size.height;
+      final isWideDesktop = c.size.width >= 1280 && c.size.height >= 720;
+
+      Rect? homeTopBarRect;
+      Rect? homeHeroRect;
+
+      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+        if (tabLabel != '首页') {
+          await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+        expect(tester.takeException(), isNull, reason: '${c.label} -> $tabLabel');
+
+        final topBarFinder = find.byType(CelstTopBar);
+        expect(topBarFinder, findsOneWidget, reason: '${c.label} -> $tabLabel');
+        final topBarRect = tester.getRect(topBarFinder);
+
+        final heroFinder = find.byType(CelstTabHeroCard);
+        expect(heroFinder, findsOneWidget, reason: '${c.label} -> $tabLabel');
+        final heroRect = tester.getRect(heroFinder);
+
+        if (tabLabel == '首页') {
+          homeTopBarRect = topBarRect;
+          homeHeroRect = heroRect;
+          expect(
+            find.descendant(of: heroFinder, matching: find.text('真题模拟')),
+            findsOneWidget,
+            reason: '${c.label} home hero badge',
+          );
+        } else {
+          expect(topBarRect.top, closeTo(homeTopBarRect!.top, 0.5), reason: '${c.label} -> $tabLabel topBar.top');
+          expect(topBarRect.left, closeTo(homeTopBarRect.left, 0.5), reason: '${c.label} -> $tabLabel topBar.left');
+          expect(topBarRect.right, closeTo(homeTopBarRect.right, 0.5), reason: '${c.label} -> $tabLabel topBar.right');
+          expect(topBarRect.height, closeTo(homeTopBarRect.height, 0.5), reason: '${c.label} -> $tabLabel topBar.height');
+
+          expect(heroRect.left, closeTo(homeHeroRect!.left, 0.5), reason: '${c.label} -> $tabLabel hero.left');
+          expect(heroRect.top, closeTo(homeHeroRect.top, 0.5), reason: '${c.label} -> $tabLabel hero.top');
+          expect(heroRect.right, closeTo(homeHeroRect.right, 0.5), reason: '${c.label} -> $tabLabel hero.right');
+          expect(heroRect.width, closeTo(homeHeroRect.width, 0.5), reason: '${c.label} -> $tabLabel hero.width');
+
+          if (isDesktop && isWideDesktop) {
+            expect(
+              heroRect.height,
+              closeTo(homeHeroRect.height, 1.0),
+              reason: '${c.label} -> $tabLabel desktop hero.height',
+            );
+          }
+        }
+      }
+    }
   });
 }
