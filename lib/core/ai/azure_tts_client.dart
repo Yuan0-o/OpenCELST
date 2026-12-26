@@ -146,7 +146,7 @@ class AzureTtsClient {
       final q = paper.partB.threeQuestions[i];
       await addSingle(
         'audio/partB_reply${i + 1}.mp3',
-        q.computerReplyTranscript ?? '',
+        q.computerReplyTranscript,
         voice: voiceMale,
         label: '正在合成三问电脑回答 (${i + 1}/${paper.partB.threeQuestions.length})...',
       );
@@ -164,7 +164,7 @@ class AzureTtsClient {
 
     await addSingle(
       'audio/partC_story.mp3',
-      paper.partC.storyTranscript,
+      paper.partC.storyTranscript ?? '',
       voice: voiceFemale,
       label: '正在合成 Part C 故事配音...',
     );
