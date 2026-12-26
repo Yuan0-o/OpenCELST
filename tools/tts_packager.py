@@ -57,8 +57,17 @@ def proxy():
 
 
 async def synth(text, voice, out_path, rate=RATE):
-    communicate = edge_tts.Communicate(text, voice, rate=rate, proxy=proxy())
-    await communicate.save(out_path)
+    last_err = None
+    for attempt in range(3):
+        try:
+            communicate = edge_tts.Communicate(text, voice, rate=rate, proxy=proxy())
+            await communicate.save(out_path)
+            return
+        except Exception as exc:
+            last_err = exc
+            if attempt < 2:
+                await asyncio.sleep(0.8)
+    raise last_err
 
 
 def run(cmd):

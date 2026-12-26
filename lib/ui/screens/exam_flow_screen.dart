@@ -279,6 +279,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   void _togglePause() {
+    unlockAudioOnUserGesture();
     if (_stage == _Stage.grading) return;
     final nextPaused = !_isPaused;
     setState(() {
@@ -302,6 +303,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   void _setPlaybackSpeed(double speed) {
+    unlockAudioOnUserGesture();
     final clamped = speed.clamp(0.5, 2.0);
     setState(() {
       _playbackSpeed = clamped;

@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:opencelst/core/ai/ai_paper_service.dart';
+import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/video/video_cache.dart';
 import 'package:opencelst/core/video/video_source_resolver.dart';
+import 'package:opencelst/ui/widgets/part_a_video_player.dart';
 
 import 'test_fixtures.dart';
 
@@ -211,6 +214,85 @@ void main() {
       expect(SubtitleCue.activeTextAt(cues, 227000 - recStartMs), 'Line one.');
       expect(SubtitleCue.activeTextAt(cues, 229500 - recStartMs), isNull);
       expect(SubtitleCue.activeTextAt(cues, 232000 - recStartMs), 'Line two.');
+    });
+  });
+
+  group('PartAVideoPlayer.preferredClipUris & AiPaperService preservation', () {
+    test('prefers lightweight fallback on Web and HD primary on native', () {
+      const clip = ResolvedVideoClip(
+        uri: 'https://cdn.coverr.co/videos/demo/1080p.mp4',
+        fallbackUri: 'https://cdn.coverr.co/videos/demo/360p.mp4',
+        startMs: 0,
+        endMs: 8000,
+      );
+      expect(
+        PartAVideoPlayer.preferredClipUris(clip, preferLightweight: true),
+        [
+          'https://cdn.coverr.co/videos/demo/360p.mp4',
+          'https://cdn.coverr.co/videos/demo/1080p.mp4',
+        ],
+      );
+      expect(
+        PartAVideoPlayer.preferredClipUris(clip, preferLightweight: false),
+        [
+          'https://cdn.coverr.co/videos/demo/1080p.mp4',
+          'https://cdn.coverr.co/videos/demo/360p.mp4',
+        ],
+      );
+
+      const dupClip = ResolvedVideoClip(
+        uri: 'https://cdn.coverr.co/videos/demo/360p.mp4',
+        fallbackUri: 'https://cdn.coverr.co/videos/demo/360p.mp4',
+        startMs: 0,
+        endMs: 8000,
+      );
+      expect(
+        PartAVideoPlayer.preferredClipUris(dupClip, preferLightweight: true),
+        ['https://cdn.coverr.co/videos/demo/360p.mp4'],
+      );
+    });
+
+    test('AiPaperService preserves videoSource on resolveRelativeVideoUrl', () {
+      final base = buildTestPaper().toJson();
+      final pa = base['partA'] as Map<String, dynamic>;
+      pa['videoUrl'] = '/videos/fallback.mp4';
+      pa['sourceBvid'] = 'BV1MS4y1673R';
+      pa['sourceCid'] = 32035898100;
+      pa['sourcePage'] = 2;
+      pa['sourceUrl'] = 'https://www.bilibili.com/video/BV1MS4y1673R?p=2';
+      pa['videoTimeline'] = {
+        'listenStartSec': 10.0,
+        'listenEndSec': 70.0,
+        'recStartSec': 120.0,
+        'recEndSec': 180.0,
+      };
+      pa['videoSource'] = {
+        'provider': 'coverr',
+        'mode': 'clip_playlist',
+        'hasAudioTrack': false,
+        'durationMs': 60000,
+        'clips': [
+          {
+            'url': 'https://cdn.coverr.co/videos/demo/1080p.mp4',
+            'fallbackUrl': 'https://cdn.coverr.co/videos/demo/360p.mp4',
+            'kind': 'video',
+            'startMs': 0,
+            'endMs': 10000,
+            'provider': 'coverr',
+          }
+        ],
+      };
+      final paper = CelstPaper.fromJson(base);
+      final svc = AiPaperService(XfKeyPool());
+      final resolved = svc.resolveRelativeVideoUrl(paper, 'https://api.opencelst.cv');
+      expect(resolved.partA.videoUrl, 'https://api.opencelst.cv/videos/fallback.mp4');
+      expect(resolved.partA.sourceBvid, 'BV1MS4y1673R');
+      expect(resolved.partA.sourceCid, 32035898100);
+      expect(resolved.partA.sourcePage, 2);
+      expect(resolved.partA.sourceUrl, 'https://www.bilibili.com/video/BV1MS4y1673R?p=2');
+      expect(resolved.partA.videoTimeline?.recEndSec, 180.0);
+      expect(resolved.effectivePartAVideoSource?.mode, VideoPlaybackMode.clipPlaylist);
+      expect(resolved.effectivePartAVideoSource?.clips.length, 1);
     });
   });
 }

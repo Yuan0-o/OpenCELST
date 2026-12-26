@@ -336,10 +336,21 @@ def probe_duration(path: Path) -> float:
 
 
 async def _synth_edge_tts(sentence: str, out_mp3: Path, voice: str) -> None:
+    import asyncio
     import edge_tts
 
     proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
-    await edge_tts.Communicate(sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy).save(str(out_mp3))
+    last_err: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            await edge_tts.Communicate(sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy).save(str(out_mp3))
+            return
+        except Exception as exc:
+            last_err = exc
+            if attempt < 2:
+                await asyncio.sleep(0.8)
+    assert last_err is not None
+    raise last_err
 
 
 async def _synthesize_sentence(

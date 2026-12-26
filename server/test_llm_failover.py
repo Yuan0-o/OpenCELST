@@ -449,6 +449,44 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
         self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
         self.assertEqual(res.fallback_from, "gemini")
 
+    def test_generate_with_failover_fast_aborts_on_timeout_or_404(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "gk1",
+            "GEMINI_API_KEY_2": "gk2",
+            "GEMINI_API_KEY_3": "gk3",
+            "SPARK_API_KEY": "ak-spark-fb",
+        }
+        for mode in ("timeout", "404"):
+            with self.subTest(mode=mode):
+                gem_attempts: list[str] = []
+
+                def handler(url, payload, headers):
+                    if "generativelanguage.googleapis.com" in url:
+                        gem_attempts.append(headers.get("x-goog-api-key", ""))
+                        if mode == "timeout":
+                            raise TimeoutError("Read timed out")
+                        return _FakeResponse(404, text='{"error":{"message":"model not found"}}')
+                    return _FakeResponse(
+                        200,
+                        body={"choices": [{"message": {"content": '{"ok":true}'}}]},
+                    )
+
+                fake_httpx, _ = _make_fake_httpx(handler)
+                with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+                    res = asyncio.run(
+                        lf.generate_with_failover(
+                            prompt_text="p",
+                            system_text="s",
+                            parse_fn=json.loads,
+                            env=env,
+                            log_fn=lambda _: None,
+                            rotator=lf.GeminiKeyRotator(),
+                        )
+                    )
+                self.assertEqual(gem_attempts, ["gk1"])
+                self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
+                self.assertEqual(res.fallback_from, "gemini")
+
 
 if __name__ == "__main__":
     unittest.main()

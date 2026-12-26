@@ -109,6 +109,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _playSample() async {
+    unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
@@ -143,6 +144,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _startRecording() async {
+    unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
@@ -197,6 +199,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _togglePlayback() async {
+    unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     if (_isPlayingBack) {
       await _player.stop();
@@ -227,6 +230,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _confirmAndContinue() async {
+    unlockAudioOnUserGesture();
     _audioOpGen += 1;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();

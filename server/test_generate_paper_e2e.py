@@ -395,6 +395,123 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")
         self.assertIn('"generate_paper_jobs": True', src)
 
+    def test_app_py_part_a_fallback_preserves_video_source_and_subtitles(self) -> None:
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+        fn_names = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        self.assertIn("_build_fallback_part_a_meta", fn_names)
+        self.assertIn("_repack_part_a_metadata", fn_names)
+
+        # Execute the pure helper functions directly without requiring fastapi/httpx installed locally.
+        import re
+        from server import part_a_video
+
+        ns = {
+            "Path": Path,
+            "Optional": __import__("typing").Optional,
+            "zipfile": zipfile,
+            "json": json,
+            "shutil": shutil,
+            "part_a_video": part_a_video,
+            "validate_pack": validate_pack,
+            "count_english_words": lambda text: len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", text or "")),
+        }
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in (
+                "_build_fallback_part_a_meta",
+                "_repack_part_a_metadata",
+            ):
+                mod_node = ast.Module(body=[node], type_ignores=[])
+                exec(compile(mod_node, "server/app.py", "exec"), ns)
+
+        build_fallback = ns["_build_fallback_part_a_meta"]
+        repack_meta = ns["_repack_part_a_metadata"]
+
+        manifest = json.loads(_build_valid_llm_payload("fallback-test"))["manifest"]
+        with tempfile.TemporaryDirectory(prefix="celst-fallback-e2e-") as td:
+            td_path = Path(td)
+            mp3_path = td_path / "tone.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=1.2",
+                    "-ar",
+                    "24000",
+                    "-ac",
+                    "1",
+                    "-b:a",
+                    "64k",
+                    str(mp3_path),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            tone_bytes = mp3_path.read_bytes()
+            zip_path = td_path / "fallback-test.zip"
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+                for name in [
+                    "audio/partA.mp3",
+                    "audio/partB_dialogue.mp3",
+                    "audio/partB_reply1.mp3",
+                    "audio/partB_reply2.mp3",
+                    "audio/partB_reply3.mp3",
+                    "audio/partB_q1.mp3",
+                    "audio/partB_q2.mp3",
+                    "audio/partB_q3.mp3",
+                    "audio/partB_q4.mp3",
+                    "audio/partB_q5.mp3",
+                    "audio/partC_story.mp3",
+                ]:
+                    zout.writestr(name, tone_bytes)
+
+            prefetched = {
+                "theme": "urban morning park",
+                "video_source": "coverr",
+                "clips": [
+                    {
+                        "url": "https://cdn.coverr.co/videos/test-1/1080p.mp4",
+                        "fallback_url": "https://cdn.coverr.co/videos/test-1/360p.mp4",
+                        "poster_url": "https://cdn.coverr.co/videos/test-1/thumbnail?width=640",
+                        "kind": "video",
+                        "source": "coverr",
+                        "asset_id": "test-1",
+                        "title": "Park Walk",
+                    },
+                    {
+                        "url": "https://cdn.coverr.co/videos/test-2/1080p.mp4",
+                        "fallback_url": "https://cdn.coverr.co/videos/test-2/360p.mp4",
+                        "poster_url": "https://cdn.coverr.co/videos/test-2/thumbnail?width=640",
+                        "kind": "video",
+                        "source": "coverr",
+                        "asset_id": "test-2",
+                        "title": "Morning Light",
+                    },
+                ],
+            }
+            meta = build_fallback(zip_path, manifest["partA"]["text"], prefetched, td_path)
+            self.assertIsNotNone(meta)
+            ok = repack_meta(zip_path, td_path, "fallback-test", meta, replace_audio=False)
+            self.assertTrue(ok)
+            self.assertEqual(validate_pack.validate(str(zip_path)), [])
+
+            with zipfile.ZipFile(zip_path, "r") as zchk:
+                loaded = json.loads(zchk.read("manifest.json").decode("utf-8"))
+                self.assertEqual(loaded["partA"]["videoSource"]["mode"], "clip_playlist")
+                self.assertGreater(len(loaded["partA"]["videoSource"]["clips"]), 0)
+                self.assertEqual(len(loaded["partA"]["subtitles"]), len(part_a_video.split_sentences(manifest["partA"]["text"])))
+                self.assertIn("audio/partA.mp3", zchk.namelist())
+                self.assertNotIn("video/partA.mp4", zchk.namelist())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -827,6 +827,9 @@ class AiPaperService {
     return msg;
   }
 
+  CelstPaper resolveRelativeVideoUrl(CelstPaper paper, String base) =>
+      _resolveRelativeVideoUrl(paper, base);
+
   CelstPaper _resolveRelativeVideoUrl(CelstPaper paper, String base) {
     final rawVideoUrl = paper.partA.videoUrl;
     if (rawVideoUrl != null &&
@@ -844,6 +847,12 @@ class AiPaperService {
           modelAudio: paper.partA.modelAudio,
           videoAsset: paper.partA.videoAsset,
           videoUrl: resolved,
+          sourceBvid: paper.partA.sourceBvid,
+          sourceCid: paper.partA.sourceCid,
+          sourcePage: paper.partA.sourcePage,
+          sourceUrl: paper.partA.sourceUrl,
+          videoTimeline: paper.partA.videoTimeline,
+          videoSource: paper.partA.videoSource,
           burnedInSubtitles: paper.partA.burnedInSubtitles,
           subtitles: paper.partA.subtitles,
           text: paper.partA.text,

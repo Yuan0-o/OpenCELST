@@ -9,10 +9,34 @@ import 'package:web/web.dart' as web;
 import 'volume_curve.dart';
 
 web.AudioContext? _sharedCtx;
+bool _gestureUnlockAttached = false;
+
+void _attachGestureUnlockListeners() {
+  if (_gestureUnlockAttached) return;
+  try {
+    final doc = web.document;
+    void onGesture(web.Event _) {
+      try {
+        final ctx = _sharedCtx;
+        if (ctx != null && ctx.state == 'suspended') {
+          ctx.resume();
+        }
+      } catch (_) {}
+    }
+
+    final listener = onGesture.toJS;
+    final opts = web.AddEventListenerOptions(capture: true, passive: true);
+    for (final evt in const ['pointerdown', 'touchstart', 'click', 'keydown']) {
+      doc.addEventListener(evt, listener, opts);
+    }
+    _gestureUnlockAttached = true;
+  } catch (_) {}
+}
 
 web.AudioContext? _ensureContext() {
   try {
     _sharedCtx ??= web.AudioContext();
+    _attachGestureUnlockListeners();
     return _sharedCtx;
   } catch (_) {
     return null;
@@ -23,6 +47,7 @@ web.AudioContext? _ensureContext() {
 /// so mobile browsers allow audio playback after a timer delay.
 void unlockAudioOnUserGesture() {
   try {
+    _attachGestureUnlockListeners();
     final ctx = _ensureContext();
     if (ctx != null && ctx.state == 'suspended') {
       ctx.resume();
@@ -246,25 +271,27 @@ class BoostedAudioPlayer {
       if (ctx != null) {
         if (ctx.state == 'suspended') {
           try {
-            await ctx.resume().toDart;
+            await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
         }
-        final remaining = (_segDurationSec - _playedMediaSec).clamp(0.0, _segDurationSec);
-        if (remaining <= 0.02) {
-          _isPaused = false;
-          _usingWebAudio = false;
-          _activeBuffer = null;
-          if (!_completeCtrl.isClosed) _completeCtrl.add(null);
+        if (ctx.state == 'running') {
+          final remaining = (_segDurationSec - _playedMediaSec).clamp(0.0, _segDurationSec);
+          if (remaining <= 0.02) {
+            _isPaused = false;
+            _usingWebAudio = false;
+            _activeBuffer = null;
+            if (!_completeCtrl.isClosed) _completeCtrl.add(null);
+            return;
+          }
+          _startWebAudioBuffer(
+            ctx: ctx,
+            buffer: _activeBuffer!,
+            startOffsetSec: _segStartOffsetSec + _playedMediaSec,
+            durationSec: remaining,
+            gen: _playGen,
+          );
           return;
         }
-        _startWebAudioBuffer(
-          ctx: ctx,
-          buffer: _activeBuffer!,
-          startOffsetSec: _segStartOffsetSec + _playedMediaSec,
-          durationSec: remaining,
-          gen: _playGen,
-        );
-        return;
       }
     }
     _isPaused = false;
@@ -310,7 +337,10 @@ class BoostedAudioPlayer {
       if (bytes == null) return null;
       try {
         final copied = Uint8List.fromList(bytes);
-        final buffer = await ctx.decodeAudioData(copied.buffer.toJS).toDart;
+        final buffer = await ctx
+            .decodeAudioData(copied.buffer.toJS)
+            .toDart
+            .timeout(const Duration(seconds: 8));
         _urlBufferCache[key] = buffer;
         return buffer;
       } catch (_) {
@@ -346,33 +376,35 @@ class BoostedAudioPlayer {
     if (ctx != null) {
       if (ctx.state == 'suspended') {
         try {
-          await ctx.resume().toDart;
+          await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
         } catch (_) {}
       }
-      final buffer = await _loadOrDecodeUrls(urls);
-      if (gen != _playGen) return _lastDuration;
-      if (buffer != null) {
-        final totalDur = buffer.duration;
-        final clampedStart = safeStart.clamp(0.0, totalDur);
-        final clampedEnd = (endSec != null && endSec > clampedStart)
-            ? endSec.clamp(clampedStart, totalDur)
-            : totalDur;
-        final segDur = (clampedEnd - clampedStart).clamp(0.05, totalDur);
+      if (ctx.state == 'running') {
+        final buffer = await _loadOrDecodeUrls(urls);
+        if (gen != _playGen) return _lastDuration;
+        if (buffer != null) {
+          final totalDur = buffer.duration;
+          final clampedStart = safeStart.clamp(0.0, totalDur);
+          final clampedEnd = (endSec != null && endSec > clampedStart)
+              ? endSec.clamp(clampedStart, totalDur)
+              : totalDur;
+          final segDur = (clampedEnd - clampedStart).clamp(0.05, totalDur);
 
-        _activeBuffer = buffer;
-        _segStartOffsetSec = clampedStart;
-        _segDurationSec = segDur;
-        _playedMediaSec = 0.0;
-        _lastDuration = Duration(milliseconds: (segDur * 1000).round());
+          _activeBuffer = buffer;
+          _segStartOffsetSec = clampedStart;
+          _segDurationSec = segDur;
+          _playedMediaSec = 0.0;
+          _lastDuration = Duration(milliseconds: (segDur * 1000).round());
 
-        _startWebAudioBuffer(
-          ctx: ctx,
-          buffer: buffer,
-          startOffsetSec: clampedStart,
-          durationSec: segDur,
-          gen: gen,
-        );
-        return _lastDuration;
+          _startWebAudioBuffer(
+            ctx: ctx,
+            buffer: buffer,
+            startOffsetSec: clampedStart,
+            durationSec: segDur,
+            gen: gen,
+          );
+          return _lastDuration;
+        }
       }
     }
 
@@ -413,28 +445,33 @@ class BoostedAudioPlayer {
       try {
         if (ctx.state == 'suspended') {
           try {
-            await ctx.resume().toDart;
+            await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
         }
-        // Copy bytes before decodeAudioData because browsers detach the transferred ArrayBuffer.
-        final copied = Uint8List.fromList(bytes);
-        final buffer = await ctx.decodeAudioData(copied.buffer.toJS).toDart;
-        if (gen != _playGen) return _lastDuration;
+        if (ctx.state == 'running') {
+          // Copy bytes before decodeAudioData because browsers detach the transferred ArrayBuffer.
+          final copied = Uint8List.fromList(bytes);
+          final buffer = await ctx
+              .decodeAudioData(copied.buffer.toJS)
+              .toDart
+              .timeout(const Duration(seconds: 8));
+          if (gen != _playGen) return _lastDuration;
 
-        _activeBuffer = buffer;
-        _segStartOffsetSec = 0.0;
-        _segDurationSec = buffer.duration;
-        _playedMediaSec = 0.0;
-        _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
+          _activeBuffer = buffer;
+          _segStartOffsetSec = 0.0;
+          _segDurationSec = buffer.duration;
+          _playedMediaSec = 0.0;
+          _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
 
-        _startWebAudioBuffer(
-          ctx: ctx,
-          buffer: buffer,
-          startOffsetSec: 0.0,
-          durationSec: buffer.duration,
-          gen: gen,
-        );
-        return _lastDuration;
+          _startWebAudioBuffer(
+            ctx: ctx,
+            buffer: buffer,
+            startOffsetSec: 0.0,
+            durationSec: buffer.duration,
+            gen: gen,
+          );
+          return _lastDuration;
+        }
       } catch (_) {
         _disconnectNodes();
       }

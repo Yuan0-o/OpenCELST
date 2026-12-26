@@ -350,6 +350,53 @@ def active_provider_labels(env: Optional[Mapping[str, str]] = None) -> list[str]
     return labels
 
 
+def _build_httpx_timeout(httpx_mod: Any, *, read: float, connect: float = 10.0) -> Any:
+    timeout_cls = getattr(httpx_mod, "Timeout", None)
+    if timeout_cls is not None:
+        try:
+            return timeout_cls(
+                timeout=read,
+                connect=connect,
+                read=read,
+                write=15.0,
+                pool=10.0,
+            )
+        except TypeError:
+            return read
+    return read
+
+
+_FAST_ABORT_EXC_NAMES = {
+    "ConnectTimeout",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "ConnectError",
+    "NetworkError",
+    "RemoteProtocolError",
+}
+
+
+def _is_gemini_fast_abort_error(exc: Exception) -> bool:
+    """超时、网络不可达或 404（模型不存在）时换 Key 无意义，应立即切到备用引擎。"""
+    if isinstance(exc, ProviderCallError) and exc.status_code == 404:
+        return True
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    if type(exc).__name__ in _FAST_ABORT_EXC_NAMES:
+        return True
+    lower = str(exc or "").lower()
+    return any(
+        token in lower
+        for token in (
+            "timed out",
+            "timeout",
+            "connection refused",
+            "name or service not known",
+        )
+    )
+
+
 async def call_gemini(
     spec: ProviderSpec,
     *,
@@ -357,7 +404,7 @@ async def call_gemini(
     system_text: str,
     keyframes_b64: Optional[Sequence[str]] = None,
     temperature: float = 0.7,
-    timeout: float = 120.0,
+    timeout: float = 40.0,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -375,7 +422,8 @@ async def call_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": spec.api_key,
     }
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
+    async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
     if r.status_code >= 400:
         body_text = r.text or ""
@@ -413,7 +461,7 @@ async def call_openai_compat(
     prompt_text: str,
     system_text: str,
     temperature: float = 0.7,
-    timeout: float = 150.0,
+    timeout: float = 90.0,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -436,7 +484,8 @@ async def call_openai_compat(
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
+    async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
     if r.status_code >= 400:
         body_text = r.text or ""
@@ -471,8 +520,10 @@ async def _try_gemini_rotated(
     all_secrets: Sequence[str],
     rotator: GeminiKeyRotator,
     logger: Callable[[str], None],
+    per_key_timeout: float = 40.0,
+    max_total_sec: float = 50.0,
 ) -> tuple[Optional[FailoverResult], list[str], bool]:
-    """按轮询顺序尝试全部未冷却的 Gemini Key。"""
+    """按轮询顺序尝试全部未冷却的 Gemini Key；超时/网络不可达/404 立即快速中断切备用引擎。"""
     errors: list[str] = []
     if not gemini_keys:
         return None, errors, False
@@ -487,6 +538,7 @@ async def _try_gemini_rotated(
     single = len(gemini_keys) == 1
     key_index_map = {k: i for i, k in enumerate(gemini_keys, 1)}
     first_quota = False
+    started = time.monotonic()
     for key in attempt_keys:
         idx = key_index_map[key]
         label = "gemini" if single else f"gemini#{idx}"
@@ -498,12 +550,16 @@ async def _try_gemini_rotated(
             model=gemini_model,
         )
         try:
-            raw = await call_gemini(
-                spec,
-                prompt_text=prompt_text,
-                system_text=system_text,
-                keyframes_b64=keyframes_b64,
-                temperature=temperature,
+            raw = await asyncio.wait_for(
+                call_gemini(
+                    spec,
+                    prompt_text=prompt_text,
+                    system_text=system_text,
+                    keyframes_b64=keyframes_b64,
+                    temperature=temperature,
+                    timeout=per_key_timeout,
+                ),
+                timeout=per_key_timeout + 2.0,
             )
             parsed = parse_fn(raw) if parse_fn is not None else None
             return (
@@ -526,6 +582,18 @@ async def _try_gemini_rotated(
             errors.append(f"{label}: {sanitized}")
             reason_tag = "quota_exceeded" if is_quota else "error"
             logger(f"[OpenCELST] Provider '{label}' failed ({reason_tag}): {sanitized}")
+            if _is_gemini_fast_abort_error(exc):
+                logger(
+                    f"[OpenCELST] Fast-aborting remaining Gemini keys after '{label}' "
+                    f"({type(exc).__name__})"
+                )
+                break
+            if (time.monotonic() - started) >= max_total_sec:
+                logger(
+                    f"[OpenCELST] Gemini total budget ({max_total_sec:.0f}s) exhausted "
+                    f"after '{label}'; falling back"
+                )
+                break
 
     return None, errors, first_quota
 
@@ -565,7 +633,7 @@ async def generate_with_failover(
     first_failed_provider: Optional[str] = None
     first_failed_is_quota = False
 
-    # Phase 1: Gemini single model with multi-key rotation
+    # Phase 1: Gemini single model with multi-key rotation (bounded budget)
     gem_result, gem_errors, gem_first_quota = await _try_gemini_rotated(
         gemini_keys=gemini_keys,
         gemini_model=gemini_model,
@@ -577,6 +645,8 @@ async def generate_with_failover(
         all_secrets=all_secrets,
         rotator=active_rotator,
         logger=logger,
+        per_key_timeout=40.0,
+        max_total_sec=50.0,
     )
     if gem_result is not None:
         return gem_result
@@ -734,6 +804,8 @@ async def grade_open_weighted(
             all_secrets=all_secrets,
             rotator=active_rotator,
             logger=logger,
+            per_key_timeout=18.0,
+            max_total_sec=22.0,
         )
         return res, errs
 
@@ -746,6 +818,7 @@ async def grade_open_weighted(
                 prompt_text=prompt_text,
                 system_text=system_text,
                 temperature=temperature,
+                timeout=35.0,
             )
             return parse_fn(raw), []
         except Exception as exc:

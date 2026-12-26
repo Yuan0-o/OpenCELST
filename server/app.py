@@ -611,6 +611,111 @@ async def grade_open(
     })
 
 
+def _build_fallback_part_a_meta(
+    zip_path: Path,
+    part_a_text: str,
+    prefetched: dict,
+    tmpdir: Path,
+) -> Optional[dict]:
+    """当 build_part_a_audio_and_playlist 失败时，基于已打包的 audio/partA.mp3 和 prefetched 素材兜底组装 videoSource 与字幕。"""
+    sentences = part_a_video.split_sentences(part_a_text)
+    if not sentences:
+        return None
+    extracted_audio = tmpdir / "fallback_partA.mp3"
+    with zipfile.ZipFile(zip_path, "r") as zin:
+        if "audio/partA.mp3" not in zin.namelist():
+            return None
+        extracted_audio.write_bytes(zin.read("audio/partA.mp3"))
+    try:
+        total_sec = float(part_a_video.probe_duration(extracted_audio))
+    except Exception:
+        total_sec = 60.0
+    total_sec = max(10.0, total_sec)
+
+    word_counts = [max(1, count_english_words(s)) for s in sentences]
+    total_words = sum(word_counts)
+    total_ms = int(round(total_sec * 1000))
+    gap_ms = min(600, max(200, int(total_ms * 0.015)))
+    usable_ms = max(len(sentences) * 500, total_ms - gap_ms * max(0, len(sentences) - 1))
+
+    slots: list[dict] = []
+    subtitles: list[dict] = []
+    cursor_ms = 0
+    for i, (sent, wc) in enumerate(zip(sentences, word_counts)):
+        if i == len(sentences) - 1:
+            speech_ms = max(500, total_ms - cursor_ms)
+        else:
+            speech_ms = max(500, int(round(usable_ms * wc / total_words)))
+        end_ms = min(total_ms, cursor_ms + speech_ms)
+        slot_gap = gap_ms if i < len(sentences) - 1 else 0
+        slots.append({
+            "speech_start_ms": cursor_ms,
+            "speech_end_ms": end_ms,
+            "speech_sec": (end_ms - cursor_ms) / 1000.0,
+            "gap_sec": slot_gap / 1000.0,
+            "slot_sec": (end_ms - cursor_ms + slot_gap) / 1000.0,
+        })
+        subtitles.append({
+            "startMs": cursor_ms,
+            "endMs": end_ms,
+            "text": sent,
+        })
+        cursor_ms = min(total_ms, end_ms + slot_gap)
+
+    video_source_obj = part_a_video.assemble_clip_playlist_source(
+        slots,
+        prefetched.get("clips") or [],
+        total_sec,
+    )
+    return {
+        "video_source": video_source_obj,
+        "subtitles": subtitles,
+        "duration_sec": round(total_sec, 2),
+        "voice_engine": part_a_video.active_voice_engine(),
+        "video_source_name": str(prefetched.get("video_source") or "gradient_fallback"),
+    }
+
+
+def _repack_part_a_metadata(
+    zip_path: Path,
+    tmpdir: Path,
+    paper_id: str,
+    video_meta: dict,
+    *,
+    replace_audio: bool = True,
+) -> bool:
+    repack_path = tmpdir / f"{paper_id}.repack.zip"
+    with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
+        repack_path, "w", compression=zipfile.ZIP_DEFLATED
+    ) as zout:
+        skip = {"manifest.json", "video/partA.mp4"}
+        if replace_audio and video_meta.get("audio_path"):
+            skip.add("audio/partA.mp3")
+        for item in zin.infolist():
+            if item.filename in skip:
+                continue
+            zout.writestr(item, zin.read(item.filename))
+        updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
+        updated_manifest["partA"].pop("videoAsset", None)
+        updated_manifest["partA"].pop("videoUrl", None)
+        updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
+        updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
+        updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+        updated_manifest["partC"]["recordSec"] = 120
+        zout.writestr(
+            "manifest.json",
+            json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
+        if replace_audio and video_meta.get("audio_path"):
+            zout.write(video_meta["audio_path"], arcname="audio/partA.mp3")
+
+    repack_errors = validate_pack.validate(str(repack_path))
+    if not repack_errors:
+        shutil.move(str(repack_path), str(zip_path))
+        return True
+    return False
+
+
 async def _run_paper_generation(
     *,
     paper_id: str,
@@ -727,6 +832,7 @@ async def _run_paper_generation(
             current_step = "part_a_audio"
             _emit(current_step, "running", "正在合成 Part A 朗读音频与毫秒级字幕时间轴...")
             video_meta = None
+            repacked_ok = False
             try:
                 vid_out_dir = Path(tmpdir) / "partA_audio"
                 video_meta = await part_a_video.build_part_a_audio_and_playlist(
@@ -734,41 +840,44 @@ async def _run_paper_generation(
                     out_dir=vid_out_dir,
                     prefetched=prefetched,
                 )
-
-                repack_path = Path(tmpdir) / f"{paper_id}.repack.zip"
-                with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
-                    repack_path, "w", compression=zipfile.ZIP_DEFLATED
-                ) as zout:
-                    for item in zin.infolist():
-                        if item.filename in ("manifest.json", "audio/partA.mp3", "video/partA.mp4"):
-                            continue
-                        zout.writestr(item, zin.read(item.filename))
-                    updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
-                    updated_manifest["partA"].pop("videoAsset", None)
-                    updated_manifest["partA"].pop("videoUrl", None)
-                    updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
-                    updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
-                    updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
-                    updated_manifest["partC"]["recordSec"] = 120
-                    zout.writestr(
-                        "manifest.json",
-                        json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
-                    )
-                    zout.write(video_meta["audio_path"], arcname="audio/partA.mp3")
-
-                repack_errors = validate_pack.validate(str(repack_path))
-                if not repack_errors:
-                    shutil.move(str(repack_path), str(zip_path))
+                repacked_ok = _repack_part_a_metadata(
+                    zip_path,
+                    Path(tmpdir),
+                    paper_id,
+                    video_meta,
+                    replace_audio=True,
+                )
+                if repacked_ok:
                     _emit(
                         current_step,
                         "done",
                         f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
                     )
-                else:
-                    _emit(current_step, "done", "重打包校验未通过，已保留基础配音")
             except Exception as exc:
                 print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
-                _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
+
+            if not repacked_ok:
+                fallback_meta = _build_fallback_part_a_meta(
+                    zip_path,
+                    manifest["partA"]["text"],
+                    prefetched,
+                    Path(tmpdir),
+                )
+                if fallback_meta and _repack_part_a_metadata(
+                    zip_path,
+                    Path(tmpdir),
+                    paper_id,
+                    fallback_meta,
+                    replace_audio=False,
+                ):
+                    video_meta = fallback_meta
+                    _emit(
+                        current_step,
+                        "done",
+                        f"已保留基础配音并兜底挂载 {len(fallback_meta['video_source'].get('clips') or [])} 段视频与估算字幕",
+                    )
+                else:
+                    _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
 
             current_step = "zip_verify"
             _emit(current_step, "running", "正在执行最终题包完整性校验...")

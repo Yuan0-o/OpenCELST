@@ -76,6 +76,38 @@ class PartAVideoPlayer extends StatefulWidget {
     this.onVideoFailed,
   });
 
+  /// Orders clip playback URIs, preferring lightweight streams (e.g. 360p/preview)
+  /// on Web/mobile connections while preserving HD-first on native platforms.
+  static List<String> preferredClipUris(
+    ResolvedVideoClip clip, {
+    required bool preferLightweight,
+  }) {
+    final primary = clip.uri.trim();
+    final fallback = (clip.fallbackUri ?? '').trim();
+    bool isLightweight(String u) {
+      final lower = u.toLowerCase();
+      return lower.contains('360p') ||
+          lower.contains('preview') ||
+          lower.contains('small');
+    }
+
+    final ordered = <String>[];
+    if (preferLightweight && fallback.isNotEmpty && isLightweight(fallback)) {
+      ordered.add(fallback);
+      if (primary.isNotEmpty) ordered.add(primary);
+    } else {
+      if (primary.isNotEmpty) ordered.add(primary);
+      if (fallback.isNotEmpty) ordered.add(fallback);
+    }
+
+    final deduped = <String>[];
+    final seen = <String>{};
+    for (final u in ordered) {
+      if (seen.add(u)) deduped.add(u);
+    }
+    return deduped;
+  }
+
   @override
   State<PartAVideoPlayer> createState() => _PartAVideoPlayerState();
 }
@@ -102,6 +134,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   int _knownTotalVideoMs = 0;
   int _activeBackupIdx = -1;
   int _activeClipIdx = -1;
+  int _clipUriAttemptIdx = 0;
+  int _playlistRunToken = 0;
+  String? _openedClipUri;
+  final Set<int> _failedClipIndices = {};
+  bool _extAudioStarted = false;
   bool _durationReported = false;
   bool _readyReported = false;
   bool _completedReported = false;
@@ -382,8 +419,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
   Future<void> _initClipPlaylist(ResolvedVideoStream resolved) async {
     _ensureMediaKit();
-    await _player!.setVolume(0.0);
-    await _player!.setPlaylistMode(PlaylistMode.single);
+    final player = _player!;
+    await player.setVolume(0.0);
+    await player.setPlaylistMode(PlaylistMode.single);
+    await _errSub?.cancel();
+    _errSub = player.stream.error.listen((msg) {
+      if (!mounted || !_isClipPlaylist || msg.trim().isEmpty) return;
+      _handleClipPlaybackError();
+    });
 
     final durMs = resolved.durationMs ??
         (resolved.clips.isNotEmpty ? resolved.clips.last.endMs : 0);
@@ -406,42 +449,103 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     await _restartClipPlaylistClock();
   }
 
+  void _handleClipPlaybackError() {
+    final clips = _resolved?.clips ?? const [];
+    if (_activeClipIdx < 0 || _activeClipIdx >= clips.length) return;
+    final clip = clips[_activeClipIdx];
+    if (clip.isImage) return;
+    final uris = PartAVideoPlayer.preferredClipUris(
+      clip,
+      preferLightweight: kIsWeb,
+    );
+    final nextIdx = _clipUriAttemptIdx + 1;
+    if (nextIdx < uris.length) {
+      _clipUriAttemptIdx = nextIdx;
+      _openClipVideoUri(uris[nextIdx], _activeClipIdx);
+      return;
+    }
+    if (_failedClipIndices.add(_activeClipIdx) && mounted) {
+      _openedClipUri = null;
+      _player?.pause();
+      setState(() {});
+    }
+  }
+
+  void _openClipVideoUri(String uri, int clipIdx) {
+    final player = _player;
+    if (player == null || uri.trim().isEmpty) return;
+    if (_openedClipUri == uri && _activeClipIdx == clipIdx) return;
+    _openedClipUri = uri;
+    player.setVolume(0.0);
+    player
+        .open(Media(uri), play: widget.playing)
+        .then((_) {
+          if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
+          player.setVolume(0.0);
+          return player.setRate(widget.playbackRate);
+        })
+        .catchError((Object _) {
+          if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
+          _handleClipPlaybackError();
+        });
+  }
+
+  Future<void> _startExternalAudioForClipPlaylist(int token) async {
+    final audioBytes = widget.externalAudioBytes;
+    if (widget.muted || audioBytes == null || audioBytes.isEmpty) return;
+    final audio = _extAudio ??= BoostedAudioPlayer();
+    await _extAudioDoneSub?.cancel();
+    _extAudioDoneSub = audio.onPlayerComplete.listen((_) {
+      if (!mounted ||
+          token != _playlistRunToken ||
+          _completedReported ||
+          !_isClipPlaylist ||
+          !widget.playing) {
+        return;
+      }
+      _completedReported = true;
+      _lastPlaylistTickAt = null;
+      widget.onCompleted?.call();
+    });
+    if (!mounted || token != _playlistRunToken || !_isClipPlaylist) return;
+    await audio.setVolume(widget.volume);
+    await audio.setPlaybackRate(widget.playbackRate);
+    if (!mounted || token != _playlistRunToken || !_isClipPlaylist || !widget.playing) {
+      return;
+    }
+    _extAudioStarted = true;
+    try {
+      final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
+      if (!mounted || token != _playlistRunToken || !_isClipPlaylist) return;
+      if (dur != null && dur.inMilliseconds >= 1000) {
+        _durationReported = true;
+        widget.onDurationMs?.call(dur.inMilliseconds);
+        widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
+      }
+    } catch (_) {
+      if (token == _playlistRunToken) {
+        _extAudioStarted = false;
+      }
+    }
+  }
+
   Future<void> _restartClipPlaylistClock() async {
     _playlistClockTimer?.cancel();
+    final token = ++_playlistRunToken;
     _completedReported = false;
     _activeClipIdx = -1;
+    _clipUriAttemptIdx = 0;
+    _openedClipUri = null;
+    _failedClipIndices.clear();
+    _extAudioStarted = false;
     _positionMs = 0;
     _playlistElapsedMs = 0;
     _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
 
     final audioBytes = widget.externalAudioBytes;
-    await _extAudio?.stop();
+    unawaited(_extAudio?.stop());
     final hasExternalAudio =
         !widget.muted && audioBytes != null && audioBytes.isNotEmpty;
-
-    if (hasExternalAudio) {
-      final audio = _extAudio ??= BoostedAudioPlayer();
-      await _extAudioDoneSub?.cancel();
-      _extAudioDoneSub = audio.onPlayerComplete.listen((_) {
-        if (!mounted || _completedReported || !_isClipPlaylist || !widget.playing) return;
-        _completedReported = true;
-        _lastPlaylistTickAt = null;
-        widget.onCompleted?.call();
-      });
-      await audio.setVolume(widget.volume);
-      await audio.setPlaybackRate(widget.playbackRate);
-      if (widget.playing) {
-        try {
-          final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
-          if (!mounted || !_isClipPlaylist) return;
-          if (dur != null && dur.inMilliseconds >= 1000) {
-            _durationReported = true;
-            widget.onDurationMs?.call(dur.inMilliseconds);
-            widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
-          }
-        } catch (_) {}
-      }
-    }
 
     if (!mounted || !_isClipPlaylist) return;
     if (!_readyReported) {
@@ -450,9 +554,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
     _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
 
+    // Start video clip switching immediately so audio decoding/resume can never block video.
     _switchClipForTime(0);
+    if (hasExternalAudio && widget.playing) {
+      unawaited(_startExternalAudioForClipPlaylist(token));
+    }
+
     _playlistClockTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      if (!mounted || !_isClipPlaylist) return;
+      if (!mounted || !_isClipPlaylist || token != _playlistRunToken) return;
       if (!widget.playing) {
         _lastPlaylistTickAt = null;
         return;
@@ -498,8 +607,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (idx == _activeClipIdx) return;
 
     _activeClipIdx = idx;
+    _clipUriAttemptIdx = 0;
     final clip = clips[idx];
-    if (clip.isImage) {
+    if (clip.isImage || _failedClipIndices.contains(idx)) {
+      _openedClipUri = null;
       _player?.pause();
       if (mounted) {
         setState(() => _kenBurnsZoomed = false);
@@ -510,18 +621,16 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       return;
     }
 
-    final player = _player;
-    if (player == null) return;
-    player.setVolume(0.0);
-    player
-        .open(Media(clip.uri), play: widget.playing)
-        .then((_) => player.setRate(widget.playbackRate))
-        .catchError((Object _) {
-      final fb = clip.fallbackUri;
-      if (fb != null && fb.isNotEmpty) {
-        player.open(Media(fb), play: widget.playing).then((_) => player.setRate(widget.playbackRate));
-      }
-    });
+    final uris = PartAVideoPlayer.preferredClipUris(
+      clip,
+      preferLightweight: kIsWeb,
+    );
+    if (uris.isEmpty) {
+      _failedClipIndices.add(idx);
+      if (mounted) setState(() {});
+      return;
+    }
+    _openClipVideoUri(uris.first, idx);
     if (mounted) setState(() {});
   }
 
@@ -552,7 +661,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           _lastPlaylistTickAt = DateTime.now();
           _player?.play();
           if (!widget.muted) {
-            _extAudio?.resume();
+            if (_extAudioStarted) {
+              _extAudio?.resume();
+            } else {
+              unawaited(_startExternalAudioForClipPlaylist(_playlistRunToken));
+            }
           }
         } else {
           _lastPlaylistTickAt = null;
@@ -690,7 +803,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       final clips = _resolved?.clips ?? const [];
       if (clips.isNotEmpty && _activeClipIdx >= 0 && _activeClipIdx < clips.length) {
         final clip = clips[_activeClipIdx];
-        if (clip.isImage) {
+        final posterUrl = (clip.posterUrl ?? '').trim();
+        if (clip.isImage || (_failedClipIndices.contains(_activeClipIdx) && posterUrl.isNotEmpty)) {
+          final imgUrl = clip.isImage ? clip.uri : posterUrl;
           return AnimatedScale(
             scale: _kenBurnsZoomed ? 1.08 : 1.0,
             duration: Duration(
@@ -698,12 +813,29 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
             ),
             curve: Curves.easeOut,
             child: Image.network(
-              clip.uri,
+              imgUrl,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => const Center(
                 child: Icon(Icons.landscape_rounded, size: 48, color: Colors.white38),
               ),
             ),
+          );
+        }
+        if (_controller != null && posterUrl.isNotEmpty) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.network(
+                posterUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
+              ),
+              Video(
+                controller: _controller!,
+                controls: NoVideoControls,
+                fill: Colors.transparent,
+              ),
+            ],
           );
         }
       } else if (clips.isEmpty) {
