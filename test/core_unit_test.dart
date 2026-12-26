@@ -1875,6 +1875,153 @@ Woman：Got it, thanks.
       expect(seen.last, 'GET /api/generate-paper/jobs/job-e2e-1/download');
     });
 
+    test('AiPaperService omits Content-Type on GET and recovers from transient poll/download errors', () async {
+      final fixturePaper = buildTestPaper();
+      final archive = Archive();
+      final manifestBytes = utf8.encode(jsonEncode(fixturePaper.toJson()));
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final fakeMp3 = Uint8List.fromList(List.filled(2048, 5));
+      for (final p in [
+        fixturePaper.partA.modelAudio,
+        fixturePaper.partB.dialogueAudio,
+        fixturePaper.partC.storyAudio,
+        ...fixturePaper.partB.threeQuestions.map((q) => q.computerReplyAudio),
+        ...fixturePaper.partB.fiveAnswers.map((q) => q.questionAudio),
+      ]) {
+        archive.addFile(ArchiveFile(p, fakeMp3.length, fakeMp3));
+      }
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      var pollAttempt = 0;
+      var dlAttempt = 0;
+      final getHadContentType = <String>[];
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-retry-1',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-retry-1') {
+          if (req.headers.keys.any((k) => k.toLowerCase() == 'content-type')) {
+            getHadContentType.add(req.url.path);
+          }
+          pollAttempt += 1;
+          if (pollAttempt == 1) {
+            throw http.ClientException('Failed to fetch', req.url);
+          }
+          if (pollAttempt == 2) {
+            return http.Response('error code: 502', 502);
+          }
+          if (pollAttempt == 3) {
+            return http.Response('Service Unavailable', 503);
+          }
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-retry-1',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '完成',
+              'elapsed_sec': 8,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-retry-1/download') {
+          if (req.headers.keys.any((k) => k.toLowerCase() == 'content-type')) {
+            getHadContentType.add(req.url.path);
+          }
+          dlAttempt += 1;
+          if (dlAttempt == 1) {
+            throw http.ClientException('Failed to fetch', req.url);
+          }
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {'content-type': 'application/zip'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      final events = <AiGenerationProgress>[];
+      final paper = await svc.generatePaper(
+        difficulty: ExamDifficulty.standard,
+        onProgress: events.add,
+      );
+
+      expect(paper.id, fixturePaper.id);
+      expect(getHadContentType, isEmpty);
+      expect(pollAttempt, 4);
+      expect(dlAttempt, 2);
+      expect(events.any((e) => e.detail.contains('网络波动')), isTrue);
+      expect(events.last.progress, 1.0);
+    });
+
+    test('AiPaperService fails after exceeding max consecutive transient poll errors', () async {
+      var pollCalls = 0;
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-retry-fail',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-retry-fail') {
+          pollCalls += 1;
+          throw http.ClientException('Failed to fetch', req.url);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      await expectLater(
+        () => svc.generatePaper(difficulty: ExamDifficulty.standard),
+        throwsA(isA<Exception>()),
+      );
+      expect(pollCalls, 7);
+    });
+
     test('AiPaperService falls back to legacy POST /api/generate-paper with estimated progress on 404', () async {
       final fixturePaper = buildTestPaper();
       final archive = Archive();

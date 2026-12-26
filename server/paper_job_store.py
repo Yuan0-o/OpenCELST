@@ -40,7 +40,7 @@ _SECRET_PATTERNS = (
 )
 
 
-def sanitize_error_text(text: Any, max_len: int = 400) -> str:
+def sanitize_error_text(text: Any, max_len: int = 800) -> str:
     msg = str(text or "").strip()
     if not msg:
         return "未知错误"

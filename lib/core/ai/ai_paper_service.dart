@@ -331,7 +331,7 @@ class AiPaperService {
     this.geminiClientFactory,
     this.sparkGraderFactory,
     this.httpClient,
-    this.pollInterval = const Duration(milliseconds: 700),
+    this.pollInterval = const Duration(milliseconds: 1200),
   });
 
   AiPaperConfig get config => _config;
@@ -878,8 +878,15 @@ class AiPaperService {
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
         : _config.apiBaseUrl;
-    final headers = <String, String>{
+    final postHeaders = <String, String>{
       'Content-Type': 'application/json',
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+    };
+    final getHeaders = <String, String>{
+      'Accept': 'application/json',
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+    };
+    final downloadHeaders = <String, String>{
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
     };
     final body = jsonEncode({
@@ -889,16 +896,38 @@ class AiPaperService {
     final ownsClient = httpClient == null;
     final client = httpClient ?? http.Client();
 
+    bool isTransientStatus(int code) =>
+        code == 429 || code == 502 || code == 503 || code == 504;
+
+    Duration retryDelay(int attempt) {
+      if (pollInterval == Duration.zero) return Duration.zero;
+      return Duration(
+        milliseconds: min(3000, pollInterval.inMilliseconds * attempt),
+      );
+    }
+
     try {
-      // Try async progress-job endpoint first.
+      // Try async progress-job endpoint first (retry once on transient fetch errors).
       onProgress?.call(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
-      final createResp = await client
-          .post(
-            Uri.parse('$base/api/generate-paper/jobs'),
-            headers: headers,
-            body: body,
-          )
-          .timeout(const Duration(seconds: 30));
+      http.Response createResp;
+      try {
+        createResp = await client
+            .post(
+              Uri.parse('$base/api/generate-paper/jobs'),
+              headers: postHeaders,
+              body: body,
+            )
+            .timeout(const Duration(seconds: 30));
+      } on http.ClientException {
+        await Future.delayed(retryDelay(1));
+        createResp = await client
+            .post(
+              Uri.parse('$base/api/generate-paper/jobs'),
+              headers: postHeaders,
+              body: body,
+            )
+            .timeout(const Duration(seconds: 30));
+      }
 
       if (createResp.statusCode == 200 ||
           createResp.statusCode == 201 ||
@@ -916,21 +945,63 @@ class AiPaperService {
           minProgress: maxProgress,
         );
         maxProgress = max(maxProgress, initial.progress);
+        var lastSnap = initial;
+        var consecutiveTransientErrors = 0;
+        const maxTransientPollErrors = 6;
         onProgress?.call(initial);
         onStatus?.call(initial.stageLabel);
 
         final deadline = DateTime.now().add(const Duration(seconds: 180));
         while (DateTime.now().isBefore(deadline)) {
-          final statusResp = await client
-              .get(
-                Uri.parse('$base/api/generate-paper/jobs/$jobId'),
-                headers: headers,
-              )
-              .timeout(const Duration(seconds: 30));
+          http.Response statusResp;
+          try {
+            statusResp = await client
+                .get(
+                  Uri.parse('$base/api/generate-paper/jobs/$jobId'),
+                  headers: getHeaders,
+                )
+                .timeout(const Duration(seconds: 30));
+          } on http.ClientException {
+            consecutiveTransientErrors += 1;
+            if (consecutiveTransientErrors > maxTransientPollErrors) rethrow;
+            onProgress?.call(
+              lastSnap.copyWith(
+                detail:
+                    '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
+              ),
+            );
+            await Future.delayed(retryDelay(consecutiveTransientErrors));
+            continue;
+          } on TimeoutException {
+            consecutiveTransientErrors += 1;
+            if (consecutiveTransientErrors > maxTransientPollErrors) rethrow;
+            onProgress?.call(
+              lastSnap.copyWith(
+                detail:
+                    '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
+              ),
+            );
+            await Future.delayed(retryDelay(consecutiveTransientErrors));
+            continue;
+          }
           if (statusResp.statusCode != 200) {
+            if (isTransientStatus(statusResp.statusCode)) {
+              consecutiveTransientErrors += 1;
+              if (consecutiveTransientErrors <= maxTransientPollErrors) {
+                onProgress?.call(
+                  lastSnap.copyWith(
+                    detail:
+                        '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
+                  ),
+                );
+                await Future.delayed(retryDelay(consecutiveTransientErrors));
+                continue;
+              }
+            }
             final msg = utf8.decode(statusResp.bodyBytes, allowMalformed: true);
             throw StateError('HTTP ${statusResp.statusCode}: $msg');
           }
+          consecutiveTransientErrors = 0;
           final statusJson = jsonDecode(
             utf8.decode(statusResp.bodyBytes, allowMalformed: true),
           ) as Map<String, dynamic>;
@@ -939,6 +1010,7 @@ class AiPaperService {
             minProgress: maxProgress,
           );
           maxProgress = max(maxProgress, snap.progress);
+          lastSnap = snap;
           final jobStatus = (statusJson['status'] ?? '').toString().toLowerCase();
 
           if (jobStatus == 'failed') {
@@ -953,17 +1025,40 @@ class AiPaperService {
               ),
             );
             onStatus?.call('正在下载并解析题包...');
-            final dlResp = await client
-                .get(
-                  Uri.parse('$base/api/generate-paper/jobs/$jobId/download'),
-                  headers: headers,
-                )
-                .timeout(const Duration(seconds: 60));
-            if (dlResp.statusCode != 200) {
-              final msg = utf8.decode(dlResp.bodyBytes, allowMalformed: true);
-              throw StateError('下载题包失败 HTTP ${dlResp.statusCode}: $msg');
+            http.Response? dlResp;
+            for (var attempt = 1; attempt <= 3; attempt++) {
+              try {
+                final candidate = await client
+                    .get(
+                      Uri.parse('$base/api/generate-paper/jobs/$jobId/download'),
+                      headers: downloadHeaders,
+                    )
+                    .timeout(const Duration(seconds: 60));
+                if (candidate.statusCode == 200 ||
+                    !isTransientStatus(candidate.statusCode) ||
+                    attempt == 3) {
+                  dlResp = candidate;
+                  break;
+                }
+              } on http.ClientException {
+                if (attempt == 3) rethrow;
+              } on TimeoutException {
+                if (attempt == 3) rethrow;
+              }
+              await Future.delayed(
+                pollInterval == Duration.zero
+                    ? Duration.zero
+                    : Duration(seconds: attempt),
+              );
             }
-            final paper = PaperRepository.importFromZipBytes(dlResp.bodyBytes);
+            final resolvedDlResp = dlResp!;
+            if (resolvedDlResp.statusCode != 200) {
+              final msg =
+                  utf8.decode(resolvedDlResp.bodyBytes, allowMalformed: true);
+              throw StateError('下载题包失败 HTTP ${resolvedDlResp.statusCode}: $msg');
+            }
+            final paper =
+                PaperRepository.importFromZipBytes(resolvedDlResp.bodyBytes);
             onProgress?.call(
               snap.copyWith(
                 progress: 1.0,
@@ -1040,7 +1135,7 @@ class AiPaperService {
         final resp = await client
             .post(
               Uri.parse('$base/api/generate-paper'),
-              headers: headers,
+              headers: postHeaders,
               body: body,
             )
             .timeout(const Duration(seconds: 180));

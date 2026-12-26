@@ -487,6 +487,138 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                 self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
                 self.assertEqual(res.fallback_from, "gemini")
 
+    def test_generate_with_failover_fast_aborts_after_two_consecutive_503(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "gk1",
+            "GEMINI_API_KEY_2": "gk2",
+            "GEMINI_API_KEY_3": "gk3",
+            "GEMINI_API_KEY_4": "gk4",
+            "SPARK_API_KEY": "ak-spark-fb",
+        }
+        gem_attempts: list[str] = []
+
+        def handler(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                gem_attempts.append(headers.get("x-goog-api-key", ""))
+                return _FakeResponse(
+                    503,
+                    body={
+                        "error": {
+                            "code": 503,
+                            "status": "UNAVAILABLE",
+                            "message": "This model is currently experiencing high demand.",
+                        }
+                    },
+                )
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"ok":true}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(gem_attempts, ["gk1", "gk2"])
+        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "gemini")
+
+    def test_call_openai_compat_retries_lowercase_model_on_10404_route_error(self) -> None:
+        spec = lf.ProviderSpec(
+            name="spark:Spark-X2.6-4B",
+            display="spark (Spark-X2.6-4B)",
+            kind="openai_compat",
+            api_key="ak-test-spark",
+            model="Spark-X2.6-4B",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            max_tokens=8192,
+        )
+        seen_models: list[str] = []
+
+        def handler(url, payload, headers):
+            seen_models.append(payload["model"])
+            if payload["model"] == "Spark-X2.6-4B":
+                return _FakeResponse(
+                    400,
+                    body={
+                        "error": {
+                            "code": 10404,
+                            "message": "no category route found",
+                        }
+                    },
+                )
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"ok":true}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            out = asyncio.run(
+                lf.call_openai_compat(spec, prompt_text="p", system_text="s")
+            )
+        self.assertEqual(seen_models, ["Spark-X2.6-4B", "spark-x2.6-4b"])
+        self.assertEqual(out, '{"ok":true}')
+
+    def test_all_failed_error_keeps_spark_reason_visible_after_gemini_503s(self) -> None:
+        from server import paper_job_store
+
+        env = {
+            "GEMINI_API_KEY": "gk1",
+            "GEMINI_API_KEY_2": "gk2",
+            "GEMINI_API_KEY_3": "gk3",
+            "SPARK_API_KEY": "ak-spark-fail",
+        }
+
+        def handler(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                return _FakeResponse(
+                    503,
+                    body={
+                        "error": {
+                            "code": 503,
+                            "status": "UNAVAILABLE",
+                            "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+                        }
+                    },
+                )
+            return _FakeResponse(
+                403,
+                body={
+                    "error": {
+                        "code": 11200,
+                        "message": "no valid authorization: insufficient quota",
+                    }
+                },
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            with self.assertRaises(lf.AllProvidersFailedError) as ctx:
+                asyncio.run(
+                    lf.generate_with_failover(
+                        prompt_text="p",
+                        system_text="s",
+                        env=env,
+                        log_fn=lambda _: None,
+                        rotator=lf.GeminiKeyRotator(),
+                    )
+                )
+        sanitized = paper_job_store.sanitize_error_text(str(ctx.exception))
+        self.assertIn("gemini#1", sanitized)
+        self.assertIn("UNAVAILABLE", sanitized)
+        self.assertIn("spark:Spark-X2.6-4B", sanitized)
+        self.assertIn("11200", sanitized)
+        self.assertNotIn("ak-spark-fail", sanitized)
+
 
 if __name__ == "__main__":
     unittest.main()

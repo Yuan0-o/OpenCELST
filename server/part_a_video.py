@@ -9,6 +9,7 @@
   - VPS 仅负责轻量级 edge-tts 纯音频合成（58~62s partA.mp3，约 480 KB）
     以及毫秒级零误差字幕时间轴规划。
 """
+import asyncio
 import os
 import random
 import re
@@ -708,7 +709,7 @@ async def build_part_a_audio_and_playlist(
             sp = td_path / f"s{i}.mp3"
             await _synthesize_sentence(sent, sp, voice=voice_name)
             sent_mp3s.append(sp)
-            raw_durations.append(probe_duration(sp))
+            raw_durations.append(await asyncio.to_thread(probe_duration, sp))
 
         plan = plan_timeline(raw_durations)
         speed = plan["speed"]
@@ -723,55 +724,57 @@ async def build_part_a_audio_and_playlist(
             for i, slot in enumerate(slots)
         ]
 
-        audio_parts: list[Path] = []
-        for i, (s_mp3, slot) in enumerate(zip(sent_mp3s, slots)):
-            adj_wav = td_path / f"adj{i}.wav"
-            af = f"atempo={speed:.4f}" if abs(speed - 1.0) > 0.01 else "anull"
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", str(s_mp3), "-af", af, "-ar", "24000", "-ac", "1", str(adj_wav)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            gap_wav = td_path / f"gap{i}.wav"
-            subprocess.run(
-                ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{slot['gap_sec']:.3f}", str(gap_wav)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            audio_parts.extend([adj_wav, gap_wav])
+        def _assemble_audio_sync() -> float:
+            audio_parts: list[Path] = []
+            for i, (s_mp3, slot) in enumerate(zip(sent_mp3s, slots)):
+                adj_wav = td_path / f"adj{i}.wav"
+                af = f"atempo={speed:.4f}" if abs(speed - 1.0) > 0.01 else "anull"
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(s_mp3), "-af", af, "-ar", "24000", "-ac", "1", str(adj_wav)],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                gap_wav = td_path / f"gap{i}.wav"
+                subprocess.run(
+                    ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{slot['gap_sec']:.3f}", str(gap_wav)],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                audio_parts.extend([adj_wav, gap_wav])
 
-        a_list = td_path / "a_list.txt"
-        a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")
-        narr_wav = td_path / "narr.wav"
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(narr_wav)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-
-        if bgm_enabled and DEFAULT_BGM_MP3.exists():
-            fade_out = max(1.0, total_sec - 2.2)
-            fc = (
-                f"[0:a]{LOUDNORM_FILTER}[narr];"
-                f"[1:a]volume=0.06,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
-                f"[narr][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]"
-            )
+            a_list = td_path / "a_list.txt"
+            a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")
+            narr_wav = td_path / "narr.wav"
             subprocess.run(
-                [
-                    "ffmpeg", "-y", "-i", str(narr_wav), "-stream_loop", "-1", "-i", str(DEFAULT_BGM_MP3),
-                    "-filter_complex", fc, "-map", "[out]",
-                    "-t", f"{total_sec:.3f}", "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
-                ],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        else:
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-i", str(narr_wav),
-                    "-af", LOUDNORM_FILTER,
-                    "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
-                ],
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(narr_wav)],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
 
-    final_dur = probe_duration(out_audio)
+            if bgm_enabled and DEFAULT_BGM_MP3.exists():
+                fade_out = max(1.0, total_sec - 2.2)
+                fc = (
+                    f"[0:a]{LOUDNORM_FILTER}[narr];"
+                    f"[1:a]volume=0.06,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
+                    f"[narr][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]"
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", str(narr_wav), "-stream_loop", "-1", "-i", str(DEFAULT_BGM_MP3),
+                        "-filter_complex", fc, "-map", "[out]",
+                        "-t", f"{total_sec:.3f}", "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            else:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", str(narr_wav),
+                        "-af", LOUDNORM_FILTER,
+                        "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            return probe_duration(out_audio)
+
+        final_dur = await asyncio.to_thread(_assemble_audio_sync)
     video_source_obj = assemble_clip_playlist_source(slots, clips, final_dur)
     return {
         "audio_path": str(out_audio),

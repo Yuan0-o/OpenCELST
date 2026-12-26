@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
 import re
@@ -186,6 +187,39 @@ def sanitize_error_text(text: str, secrets: Sequence[str] = ()) -> str:
     if len(out) > 300:
         out = out[:297] + "..."
     return out
+
+
+def _compact_provider_error(
+    status_code: Optional[int],
+    body_text: str,
+    secrets: Sequence[str] = (),
+) -> str:
+    """Condense verbose JSON API errors (e.g. Google/OpenAI) into a concise string."""
+    prefix = f"HTTP {status_code}" if status_code is not None else "Error"
+    raw = (body_text or "").strip()
+    detail = raw
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            obj = None
+        if isinstance(obj, dict):
+            err = obj.get("error")
+            if isinstance(err, dict):
+                err_status = str(err.get("status") or err.get("code") or "").strip()
+                err_msg = str(err.get("message") or "").strip()
+                if err_status and err_msg:
+                    detail = f"{err_status}: {err_msg}"
+                elif err_msg:
+                    detail = err_msg
+                elif err_status:
+                    detail = err_status
+            elif isinstance(err, str) and err.strip():
+                detail = err.strip()
+            elif isinstance(obj.get("message"), str) and obj["message"].strip():
+                detail = obj["message"].strip()
+    msg = f"{prefix} {detail}".strip() if detail else prefix
+    return sanitize_error_text(msg, secrets)
 
 
 def normalize_bearer_token(raw: str) -> str:
@@ -428,7 +462,7 @@ async def call_gemini(
     if r.status_code >= 400:
         body_text = r.text or ""
         quota = is_quota_error(r.status_code, body_text)
-        msg = sanitize_error_text(f"HTTP {r.status_code} {body_text}", (spec.api_key,))
+        msg = _compact_provider_error(r.status_code, body_text, (spec.api_key,))
         raise ProviderCallError(
             msg,
             provider=spec.name,
@@ -487,10 +521,15 @@ async def call_openai_compat(
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
+        if r.status_code in (400, 404) and spec.model != spec.model.lower():
+            lower_body = (r.text or "").lower()
+            if "10404" in lower_body or "no category route" in lower_body or "model" in lower_body:
+                retry_payload = {**payload, "model": spec.model.lower()}
+                r = await client.post(url, json=retry_payload, headers=headers)
     if r.status_code >= 400:
         body_text = r.text or ""
         quota = is_quota_error(r.status_code, body_text)
-        msg = sanitize_error_text(f"HTTP {r.status_code} {body_text}", (spec.api_key,))
+        msg = _compact_provider_error(r.status_code, body_text, (spec.api_key,))
         raise ProviderCallError(
             msg,
             provider=spec.name,
@@ -538,6 +577,7 @@ async def _try_gemini_rotated(
     single = len(gemini_keys) == 1
     key_index_map = {k: i for i, k in enumerate(gemini_keys, 1)}
     first_quota = False
+    consecutive_503 = 0
     started = time.monotonic()
     for key in attempt_keys:
         idx = key_index_map[key]
@@ -576,6 +616,10 @@ async def _try_gemini_rotated(
             is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
             if is_quota:
                 rotator.mark_quota_cooldown(key)
+            if isinstance(exc, ProviderCallError) and exc.status_code == 503:
+                consecutive_503 += 1
+            else:
+                consecutive_503 = 0
             if not errors:
                 first_quota = is_quota
             sanitized = sanitize_error_text(str(exc), all_secrets)
@@ -586,6 +630,12 @@ async def _try_gemini_rotated(
                 logger(
                     f"[OpenCELST] Fast-aborting remaining Gemini keys after '{label}' "
                     f"({type(exc).__name__})"
+                )
+                break
+            if consecutive_503 >= 2:
+                logger(
+                    f"[OpenCELST] Fast-aborting remaining Gemini keys after {consecutive_503} "
+                    f"consecutive HTTP 503s"
                 )
                 break
             if (time.monotonic() - started) >= max_total_sec:

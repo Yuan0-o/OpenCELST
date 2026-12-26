@@ -73,6 +73,25 @@ app.add_middleware(
     ],
 )
 
+_NO_CACHE_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Pragma": "no-cache",
+}
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request, exc: Exception):
+    del request
+    return JSONResponse(
+        {"detail": paper_job_store.sanitize_error_text(exc)},
+        status_code=500,
+        headers={
+            **_NO_CACHE_HEADERS,
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
 app.include_router(community.router)
 
 GEN_SEMAPHORE = asyncio.Semaphore(2)
@@ -352,7 +371,7 @@ async def _generate_with_failover(
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except llm_failover.AllProvidersFailedError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=503, detail=str(e))
 
 
 async def _generate_raw_with_failover(
@@ -487,7 +506,7 @@ async def resolve_video(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"视频解析失败: {e}")
+        raise HTTPException(status_code=503, detail=f"视频解析失败: {e}")
 
 
 @app.get("/videos/{filename}")
@@ -549,7 +568,7 @@ async def xf_ise_proxy(
         except xf_proxy.NoXfCredentialsError as e:
             raise HTTPException(status_code=503, detail=str(e))
         except xf_proxy.XfUpstreamError as e:
-            raise HTTPException(status_code=502, detail=str(e))
+            raise HTTPException(status_code=503, detail=str(e))
     return JSONResponse({"xml": xml_str})
 
 
@@ -568,7 +587,7 @@ async def xf_iat_proxy(
         except xf_proxy.NoXfCredentialsError as e:
             raise HTTPException(status_code=503, detail=str(e))
         except xf_proxy.XfUpstreamError as e:
-            raise HTTPException(status_code=502, detail=str(e))
+            raise HTTPException(status_code=503, detail=str(e))
     return JSONResponse({"transcript": transcript})
 
 
@@ -598,7 +617,7 @@ async def grade_open(
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except llm_failover.AllProvidersFailedError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=503, detail=str(e))
     return JSONResponse({
         "score": weighted.score,
         "hit": weighted.hit,
@@ -788,7 +807,7 @@ async def _run_paper_generation(
 
             errors = apg.check(manifest, dialogue_lines)
             if errors:
-                raise HTTPException(status_code=502, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")
+                raise HTTPException(status_code=503, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")
             part_a_words = count_english_words(manifest["partA"]["text"])
             _emit(current_step, "done", f"校验通过（Part A {part_a_words} 词）")
 
@@ -823,7 +842,7 @@ async def _run_paper_generation(
                 raise HTTPException(status_code=500, detail=f"配音打包失败: {proc.stderr or proc.stdout}")
 
             zip_path = GENERATED_DIR / f"{paper_id}.zip"
-            v_errors = validate_pack.validate(str(zip_path))
+            v_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
             _emit(current_step, "done", "Part B/C 配音已打包")
@@ -840,7 +859,8 @@ async def _run_paper_generation(
                     out_dir=vid_out_dir,
                     prefetched=prefetched,
                 )
-                repacked_ok = _repack_part_a_metadata(
+                repacked_ok = await asyncio.to_thread(
+                    _repack_part_a_metadata,
                     zip_path,
                     Path(tmpdir),
                     paper_id,
@@ -857,13 +877,15 @@ async def _run_paper_generation(
                 print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
 
             if not repacked_ok:
-                fallback_meta = _build_fallback_part_a_meta(
+                fallback_meta = await asyncio.to_thread(
+                    _build_fallback_part_a_meta,
                     zip_path,
                     manifest["partA"]["text"],
                     prefetched,
                     Path(tmpdir),
                 )
-                if fallback_meta and _repack_part_a_metadata(
+                if fallback_meta and await asyncio.to_thread(
+                    _repack_part_a_metadata,
                     zip_path,
                     Path(tmpdir),
                     paper_id,
@@ -881,7 +903,7 @@ async def _run_paper_generation(
 
             current_step = "zip_verify"
             _emit(current_step, "running", "正在执行最终题包完整性校验...")
-            final_errors = validate_pack.validate(str(zip_path))
+            final_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
             if final_errors:
                 raise HTTPException(status_code=500, detail=f"最终题包校验失败: {'; '.join(final_errors)}")
 
@@ -988,11 +1010,11 @@ async def create_generate_paper_job(
     )
     _BACKGROUND_JOB_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_JOB_TASKS.discard)
-    return JSONResponse(snapshot, status_code=202)
+    return JSONResponse(snapshot, status_code=202, headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/generate-paper/jobs/{job_id}")
-def get_generate_paper_job(
+async def get_generate_paper_job(
     job_id: str,
     x_access_token: Optional[str] = Header(default=None),
 ):
@@ -1000,7 +1022,7 @@ def get_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
-    return JSONResponse(snapshot)
+    return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/generate-paper/jobs/{job_id}/download")
@@ -1013,7 +1035,7 @@ def download_generate_paper_job(
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
     if snapshot["status"] == "failed":
-        raise HTTPException(status_code=502, detail=snapshot["error"] or "出卷任务失败")
+        raise HTTPException(status_code=503, detail=snapshot["error"] or "出卷任务失败")
     if snapshot["status"] != "succeeded":
         raise HTTPException(status_code=409, detail="出卷任务尚未完成")
     info = PAPER_JOBS.get_download_info(job_id)
@@ -1024,5 +1046,5 @@ def download_generate_paper_job(
         zip_path,
         media_type="application/zip",
         filename=zip_path.name,
-        headers=headers,
+        headers={**headers, **_NO_CACHE_HEADERS},
     )

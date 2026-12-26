@@ -394,6 +394,20 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")
         self.assertIn('"generate_paper_jobs": True', src)
+        self.assertIn("async def get_generate_paper_job(", src)
+        self.assertIn("no-store", src)
+        self.assertNotIn("status_code=502", src)
+        self.assertIn("@app.exception_handler(Exception)", src)
+
+        part_a_src = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
+        part_a_tree = ast.parse(part_a_src, filename="server/part_a_video.py")
+        build_fn = next(
+            node
+            for node in part_a_tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "build_part_a_audio_and_playlist"
+        )
+        build_segment = ast.get_source_segment(part_a_src, build_fn) or ""
+        self.assertIn("asyncio.to_thread", build_segment)
 
     def test_app_py_part_a_fallback_preserves_video_source_and_subtitles(self) -> None:
         src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
