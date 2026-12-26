@@ -479,10 +479,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     player.setVolume(0.0);
     player
         .open(Media(uri), play: widget.playing)
-        .then((_) {
+        .then((_) async {
           if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
-          player.setVolume(0.0);
-          return player.setRate(widget.playbackRate);
+          await player.setVolume(0.0);
+          await player.setRate(widget.playbackRate);
         })
         .catchError((Object _) {
           if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
