@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
+/// Unified maximum content width for desktop widescreen layouts.
+const double kDesktopMaxWidth = 1140.0;
+
 /// True when running on a desktop/landscape wide screen; false for portrait/mobile screens.
 bool isDesktopLandscape(BuildContext context) {
-  final size = MediaQuery.of(context).size;
-  return size.width >= 800 && size.width > size.height;
+  final size = MediaQuery.sizeOf(context);
+  return size.width >= 720 && size.width > size.height;
 }
 
 class CelstColors {

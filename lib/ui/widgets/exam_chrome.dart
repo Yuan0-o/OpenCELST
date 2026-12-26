@@ -28,99 +28,108 @@ class CelstTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
 
+    final row = Row(
+      children: [
+        if (showExit && onExit != null)
+          IconButton(
+            onPressed: onExit,
+            icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 17),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            tooltip: '返回',
+          )
+        else
+          Container(
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Text(
+              'GD',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+          ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: desktop ? 17 : 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),
+        if (desktop && onVolumeChanged != null) ...[
+          const SizedBox(width: 14),
+          Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.volume_up, color: Colors.white, size: 15),
+                SizedBox(
+                  width: 80,
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                      overlayShape: SliderComponentShape.noOverlay,
+                      activeTrackColor: Colors.white,
+                      inactiveTrackColor: Colors.white38,
+                      thumbColor: Colors.white,
+                    ),
+                    child: Slider(value: volume, onChanged: onVolumeChanged),
+                  ),
+                ),
+                Text(
+                  '${(volume * 100).round()}%',
+                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (onSkipStep != null) ...[
+          const SizedBox(width: 6),
+          IconButton(
+            onPressed: onSkipStep,
+            icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 22),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            tooltip: '下一步',
+          ),
+        ],
+      ],
+    );
+
     return Container(
-      height: desktop ? 54 : 48,
+      height: desktop ? 56 : 48,
       padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           colors: [CelstColors.blueDark, CelstColors.bluePrimary],
         ),
       ),
-      child: Row(
-        children: [
-          if (showExit && onExit != null)
-            IconButton(
-              onPressed: onExit,
-              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 17),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              tooltip: '返回',
+      child: desktop
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                child: row,
+              ),
             )
-          else
-            Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Text(
-                'GD',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
-              ),
-            ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: desktop ? 17 : 15,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),
-          if (desktop && onVolumeChanged != null) ...[
-            const SizedBox(width: 14),
-            Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.volume_up, color: Colors.white, size: 15),
-                  SizedBox(
-                    width: 80,
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 3,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                        overlayShape: SliderComponentShape.noOverlay,
-                        activeTrackColor: Colors.white,
-                        inactiveTrackColor: Colors.white38,
-                        thumbColor: Colors.white,
-                      ),
-                      child: Slider(value: volume, onChanged: onVolumeChanged),
-                    ),
-                  ),
-                  Text(
-                    '${(volume * 100).round()}%',
-                    style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (onSkipStep != null) ...[
-            const SizedBox(width: 6),
-            IconButton(
-              onPressed: onSkipStep,
-              icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 22),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-              tooltip: '下一步',
-            ),
-          ],
-        ],
-      ),
+          : row,
     );
   }
 
@@ -321,99 +330,104 @@ class CelstExamFooter extends StatelessWidget {
     }
 
     return Container(
-      height: 74,
+      height: 76,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
       ),
-      child: Row(
-        children: [
-          statusPill,
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Row(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+          child: Row(
+            children: [
+              statusPill,
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        stageText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: CelstColors.textBody,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            stageText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: CelstColors.textBody,
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Text(
+                          progressRight,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      progressRight,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
+                    const SizedBox(height: 7),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: progressPct.clamp(0.0, 1.0),
+                        minHeight: 7,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 7),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: progressPct.clamp(0.0, 1.0),
-                    minHeight: 7,
-                    backgroundColor: const Color(0xFFE2E8F0),
-                    valueColor: AlwaysStoppedAnimation<Color>(barColor),
+              ),
+              const SizedBox(width: 18),
+              Container(
+                width: 220,
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: state == ExamFooterState.record
+                        ? CelstColors.greenBorder
+                        : CelstColors.cardBorder,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 18),
-          Container(
-            width: 220,
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: state == ExamFooterState.record
-                    ? CelstColors.greenBorder
-                    : CelstColors.cardBorder,
-              ),
-            ),
-            child: state == ExamFooterState.record
-                ? Row(
-                    children: [
-                      const Icon(Icons.mic, size: 15, color: CelstColors.green),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: LiveWaveform(
-                          levels: waveLevels,
-                          barCount: 24,
-                          height: 26,
-                          active: true,
+                child: state == ExamFooterState.record
+                    ? Row(
+                        children: [
+                          const Icon(Icons.mic, size: 15, color: CelstColors.green),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: LiveWaveform(
+                              levels: waveLevels,
+                              barCount: 24,
+                              height: 26,
+                              active: true,
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Center(
+                        child: Text(
+                          '麦克风待机',
+                          style: TextStyle(fontSize: 12, color: CelstColors.textMuted, fontWeight: FontWeight.w600),
                         ),
                       ),
-                    ],
-                  )
-                : const Center(
-                    child: Text(
-                      '麦克风待机',
-                      style: TextStyle(fontSize: 12, color: CelstColors.textMuted, fontWeight: FontWeight.w600),
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 18),
+              SizedBox(
+                width: 86,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: timerWidget,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 18),
-          SizedBox(
-            width: 86,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: timerWidget,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -522,7 +522,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                       padding: EdgeInsets.all(desktop ? 24 : 10),
                       child: Center(
                         child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: desktop ? 960 : 600),
+                          constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
                           child: _buildPartCView(desktop),
                         ),
                       ),
@@ -531,7 +531,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                       padding: EdgeInsets.all(desktop ? 28 : 14),
                       child: Center(
                         child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: desktop ? 920 : 600),
+                          constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
                           child: _partNumber == 1
                               ? _buildPartAView(desktop)
                               : _buildPartBView(desktop),
@@ -858,11 +858,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                   color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.bluePrimary,
                 ),
                 Padding(
-                  padding: EdgeInsets.all(desktop ? 32 : 18),
+                  padding: EdgeInsets.all(desktop ? 36 : 18),
                   child: _buildHighlightedPassage(
                     paper.partA.text,
                     paper.partA.highlightSentence,
-                    desktop ? 21 : 17,
+                    desktop ? 22 : 17,
                   ),
                 ),
               ],
@@ -911,6 +911,82 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final inDialogue = _stage == _Stage.bDialogue1 || _stage == _Stage.bDialogue2;
     final inAsk = _stage == _Stage.bAskPrep || _stage == _Stage.bAskRecord || _stage == _Stage.bAskReply;
 
+    final scenarioCard = Container(
+      padding: EdgeInsets.all(desktop ? 22 : 14),
+      decoration: BoxDecoration(
+        color: CelstColors.infoBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: CelstColors.infoBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (desktop) ...[
+            const Text(
+              '情景说明',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: CelstColors.blueDark,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          Text(
+            paper.partB.scenarioZh,
+            style: TextStyle(
+              fontSize: desktop ? 15.5 : 13.5,
+              height: desktop ? 1.65 : 1.5,
+              color: CelstColors.textPrimary,
+            ),
+          ),
+          if (paper.partB.vocabHints.isNotEmpty) ...[
+            SizedBox(height: desktop ? 14 : 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: paper.partB.vocabHints
+                  .map((v) => Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: const Color(0xFFBFDBFE)),
+                        ),
+                        child: Text(v, style: const TextStyle(fontSize: 12.5, color: CelstColors.textBody)),
+                      ))
+                  .toList(),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final activePanel = inDialogue
+        ? Container(
+            padding: EdgeInsets.symmetric(vertical: desktop ? 64 : 42, horizontal: 20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: CelstColors.cardBorder),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.headphones_rounded, size: 52, color: CelstColors.bluePrimary),
+                const SizedBox(height: 14),
+                Text(
+                  _stage == _Stage.bDialogue1 ? '对话第 1 / 2 遍' : '对话第 2 / 2 遍',
+                  style: TextStyle(
+                    fontSize: desktop ? 21 : 17.5,
+                    fontWeight: FontWeight.w700,
+                    color: CelstColors.blueDark,
+                  ),
+                ),
+              ],
+            ),
+          )
+        : (inAsk ? _buildSingleAskCard(desktop) : _buildSingleAnsCard(desktop));
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -919,74 +995,21 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ('三问', inAsk, !inDialogue && !inAsk),
           ('五答', !inDialogue && !inAsk, false),
         ]),
-        SizedBox(height: desktop ? 16 : 10),
-        Container(
-          padding: EdgeInsets.all(desktop ? 18 : 14),
-          decoration: BoxDecoration(
-            color: CelstColors.infoBg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: CelstColors.infoBorder),
-          ),
-          child: Column(
+        SizedBox(height: desktop ? 20 : 10),
+        if (desktop)
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                paper.partB.scenarioZh,
-                style: TextStyle(
-                  fontSize: desktop ? 15 : 13.5,
-                  height: 1.5,
-                  color: CelstColors.textPrimary,
-                ),
-              ),
-              if (paper.partB.vocabHints.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: paper.partB.vocabHints
-                      .map((v) => Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(color: const Color(0xFFBFDBFE)),
-                            ),
-                            child: Text(v, style: const TextStyle(fontSize: 12, color: CelstColors.textBody)),
-                          ))
-                      .toList(),
-                ),
-              ],
+              Expanded(flex: 4, child: scenarioCard),
+              const SizedBox(width: 22),
+              Expanded(flex: 6, child: activePanel),
             ],
-          ),
-        ),
-        SizedBox(height: desktop ? 20 : 14),
-        if (inDialogue)
-          Container(
-            padding: EdgeInsets.symmetric(vertical: desktop ? 56 : 42, horizontal: 20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: CelstColors.cardBorder),
-            ),
-            child: Column(
-              children: [
-                const Icon(Icons.headphones_rounded, size: 48, color: CelstColors.bluePrimary),
-                const SizedBox(height: 14),
-                Text(
-                  _stage == _Stage.bDialogue1 ? '对话第 1 / 2 遍' : '对话第 2 / 2 遍',
-                  style: TextStyle(
-                    fontSize: desktop ? 20 : 17.5,
-                    fontWeight: FontWeight.w700,
-                    color: CelstColors.blueDark,
-                  ),
-                ),
-              ],
-            ),
           )
-        else if (inAsk)
-          _buildSingleAskCard(desktop)
-        else
-          _buildSingleAnsCard(desktop),
+        else ...[
+          scenarioCard,
+          const SizedBox(height: 14),
+          activePanel,
+        ],
       ],
     );
   }

@@ -232,9 +232,9 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           Expanded(
             child: Center(
               child: SingleChildScrollView(
-                padding: EdgeInsets.all(desktop ? 28 : 16),
+                padding: EdgeInsets.all(desktop ? 32 : 16),
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: desktop ? 960 : 520),
+                  constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
                   child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
                 ),
               ),
@@ -247,30 +247,37 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   Widget _buildDesktopLayout() {
     return Container(
-      padding: const EdgeInsets.all(32),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: CelstColors.cardBorder),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 6,
-            child: _buildStatusSection(desktop: true),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(13),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: 5,
+                child: Container(
+                  color: const Color(0xFFF8FAFC),
+                  padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
+                  child: Center(child: _buildStatusSection(desktop: true)),
+                ),
+              ),
+              Container(width: 1, color: CelstColors.cardBorder),
+              Expanded(
+                flex: 6,
+                child: Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 44),
+                  child: Center(child: _buildControlSection(desktop: true)),
+                ),
+              ),
+            ],
           ),
-          Container(
-            width: 1,
-            height: 220,
-            margin: const EdgeInsets.symmetric(horizontal: 32),
-            color: const Color(0xFFE5ECF4),
-          ),
-          Expanded(
-            flex: 5,
-            child: _buildControlSection(desktop: true),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -399,8 +406,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               Expanded(
                 child: LiveWaveform(
                   levels: _waveLevels,
-                  barCount: desktop ? 24 : 20,
-                  height: 32,
+                  barCount: desktop ? 28 : 20,
+                  height: desktop ? 44 : 32,
                   active: isRecording || _isPlayingBack,
                 ),
               ),

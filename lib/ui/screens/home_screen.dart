@@ -284,7 +284,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Expanded(
             child: desktop ? _buildDesktopBody() : _buildMobileBody(),
           ),
-          if (!desktop) _buildMobileBottomCta(),
+          desktop ? _buildDesktopBottomBar() : _buildMobileBottomCta(),
         ],
       ),
     );
@@ -293,60 +293,298 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildDesktopBody() {
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: CelstColors.cardBorder),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(height: 4, color: CelstColors.bluePrimary),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.all(28),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'OpenCELST',
+                                    style: TextStyle(
+                                      fontSize: 32,
+                                      fontWeight: FontWeight.w800,
+                                      color: CelstColors.blueDark,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    '广东省普通高考英语听说模拟',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: CelstColors.textBody,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 24),
+                                  _buildStructureList(compact: false),
+                                  const Spacer(),
+                                  const SizedBox(height: 20),
+                                  const Text(
+                                    '卷面 60 分 · 折算 20 分',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: CelstColors.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 24),
+                Expanded(
+                  flex: 7,
+                  child: _buildDesktopPaperPanel(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopPaperPanel() {
+    return Container(
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: CelstColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Expanded(
-                flex: 5,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'OpenCELST',
-                      style: TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.w800,
-                        color: CelstColors.blueDark,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      '广东省普通高考英语听说模拟',
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w600,
-                        color: CelstColors.textBody,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    _buildStructureList(compact: false),
-                    const SizedBox(height: 28),
-                    SizedBox(
-                      width: 220,
-                      height: 48,
-                      child: ElevatedButton.icon(
-                        onPressed: _enterSoundCheck,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: CelstColors.bluePrimary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        icon: const Icon(Icons.mic_none_rounded, size: 20),
-                        label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  ],
+              const Text(
+                '试卷选择',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: CelstColors.textPrimary,
                 ),
               ),
-              const SizedBox(width: 40),
+              const Spacer(),
+              ElevatedButton.icon(
+                onPressed: (_generatingPaper || _loadingPaper) ? null : _openAiGenerateDialog,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CelstColors.infoBg,
+                  foregroundColor: CelstColors.blueDark,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: const BorderSide(color: CelstColors.infoBorder),
+                  ),
+                ),
+                icon: const Icon(Icons.auto_awesome, size: 16),
+                label: const Text('AI 生成新卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: (_loadingPaper || _generatingPaper) ? null : _importZipPaper,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: CelstColors.textBody,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  side: const BorderSide(color: CelstColors.cardBorder),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.folder_open_outlined, size: 16),
+                label: const Text('导入本地试卷', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: CelstColors.infoBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: CelstColors.infoBorder),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, size: 18, color: CelstColors.bluePrimary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '当前已选：${_selectedPaper.title}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: CelstColors.blueDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (_onlinePapers.isNotEmpty)
+            Column(
+              children: _onlinePapers.map((entry) {
+                final selected = _selectedOnline?.url == entry.url;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    onTap: _loadingPaper ? null : () => _selectOnlinePaper(entry),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: selected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: selected ? CelstColors.bluePrimary : CelstColors.cardBorder,
+                          width: selected ? 1.4 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            selected ? Icons.radio_button_checked : Icons.description_outlined,
+                            size: 18,
+                            color: selected ? CelstColors.bluePrimary : CelstColors.textMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              entry.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (selected)
+                            const Icon(Icons.check, size: 17, color: CelstColors.bluePrimary),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: CelstColors.cardBorder),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.description_outlined, size: 18, color: CelstColors.bluePrimary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _selectedPaper.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CelstColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.check, size: 17, color: CelstColors.bluePrimary),
+                ],
+              ),
+            ),
+          if (_loadingPaper) ...[
+            const SizedBox(height: 14),
+            const LinearProgressIndicator(color: CelstColors.bluePrimary),
+          ],
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _statusMessage!,
+              style: const TextStyle(fontSize: 12.5, color: CelstColors.blueDark, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopBottomBar() {
+    return Container(
+      height: 74,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+          child: Row(
+            children: [
+              const Icon(Icons.assignment_outlined, size: 18, color: CelstColors.textMuted),
+              const SizedBox(width: 8),
               Expanded(
-                flex: 6,
-                child: _buildPaperCard(compact: false),
+                child: Text(
+                  _selectedPaper.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: CelstColors.textBody,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 20),
+              SizedBox(
+                width: 200,
+                height: 46,
+                child: ElevatedButton.icon(
+                  onPressed: _enterSoundCheck,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CelstColors.bluePrimary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.mic_none_rounded, size: 20),
+                  label: const Text('开始试音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                ),
               ),
             ],
           ),

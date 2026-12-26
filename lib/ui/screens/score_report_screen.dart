@@ -180,10 +180,10 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: EdgeInsets.all(compact ? 12 : 18),
+              padding: EdgeInsets.all(compact ? 12 : 24),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
+                  constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -217,69 +217,85 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildHeroBanner(ExamRecord rec, bool compact) {
+    final scoreBadge = Container(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22, vertical: compact ? 8 : 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        children: [
+          const Text('折算高考分', style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 11.5)),
+          Text(
+            '${rec.gaokaoScore20} / 20',
+            style: TextStyle(color: Colors.white, fontSize: compact ? 26 : 32, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+    );
+
+    final titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          rec.paperTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 18.5, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          '卷面 ${rec.rawTotal60.toStringAsFixed(1)} / 60',
+          style: const TextStyle(color: Color(0xFFE0F2FE), fontSize: 12.5),
+        ),
+      ],
+    );
+
     return Container(
-      padding: EdgeInsets.all(compact ? 14 : 20),
+      padding: EdgeInsets.all(compact ? 14 : 24),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF134E9B), CelstColors.bluePrimary, CelstColors.blueLight],
         ),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-                ),
-                child: Column(
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    const Text('折算高考分', style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 11)),
-                    Text(
-                      '${rec.gaokaoScore20} / 20',
-                      style: TextStyle(color: Colors.white, fontSize: compact ? 26 : 32, fontWeight: FontWeight.w800),
-                    ),
+                    scoreBadge,
+                    const SizedBox(width: 14),
+                    Expanded(child: titleBlock),
                   ],
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 12),
+                Row(
                   children: [
-                    Text(
-                      rec.paperTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 17.5, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '卷面 ${rec.rawTotal60.toStringAsFixed(1)} / 60',
-                      style: const TextStyle(color: Color(0xFFE0F2FE), fontSize: 12),
-                    ),
+                    Expanded(child: _miniScoreCard('Part A', rec.partA.score20.toStringAsFixed(1), '/20')),
+                    const SizedBox(width: 8),
+                    Expanded(child: _miniScoreCard('Part B', rec.partBScore16.toStringAsFixed(1), '/16')),
+                    const SizedBox(width: 8),
+                    Expanded(child: _miniScoreCard('Part C', rec.partC.score.toStringAsFixed(1), '/24')),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _miniScoreCard('Part A', rec.partA.score20.toStringAsFixed(1), '/20')),
-              const SizedBox(width: 8),
-              Expanded(child: _miniScoreCard('Part B', rec.partBScore16.toStringAsFixed(1), '/16')),
-              const SizedBox(width: 8),
-              Expanded(child: _miniScoreCard('Part C', rec.partC.score.toStringAsFixed(1), '/24')),
-            ],
-          ),
-        ],
-      ),
+              ],
+            )
+          : Row(
+              children: [
+                scoreBadge,
+                const SizedBox(width: 22),
+                Expanded(child: titleBlock),
+                const SizedBox(width: 20),
+                SizedBox(width: 106, child: _miniScoreCard('Part A', rec.partA.score20.toStringAsFixed(1), '/20')),
+                const SizedBox(width: 10),
+                SizedBox(width: 106, child: _miniScoreCard('Part B', rec.partBScore16.toStringAsFixed(1), '/16')),
+                const SizedBox(width: 10),
+                SizedBox(width: 106, child: _miniScoreCard('Part C', rec.partC.score.toStringAsFixed(1), '/24')),
+              ],
+            ),
     );
   }
 
@@ -634,43 +650,77 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   Widget _buildCompareFooter(bool compact) {
     final modelBytes = widget.paper.audioAssets[widget.paper.partA.modelAudio];
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 20, vertical: 10),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
       ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ElevatedButton.icon(
-                onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
-                style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
-                icon: const Icon(Icons.play_arrow, size: 18),
-                label: Text(compact ? '我的录音' : '播放我的整段录音', style: const TextStyle(fontSize: 13)),
+      child: compact
+          ? Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
+                      style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
+                      icon: const Icon(Icons.play_arrow, size: 18),
+                      label: const Text('我的录音', style: TextStyle(fontSize: 13)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _playBytes(modelBytes, 'audio/mpeg', '标准原音'),
+                      icon: const Icon(Icons.volume_up, size: 17),
+                      label: const Text('原音', style: TextStyle(fontSize: 13)),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
+                    OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
+                  ],
+                ),
+              ],
+            )
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
+                          style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
+                          icon: const Icon(Icons.play_arrow, size: 18),
+                          label: const Text('播放我的整段录音', style: TextStyle(fontSize: 13.5)),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton.icon(
+                          onPressed: () => _playBytes(modelBytes, 'audio/mpeg', '标准原音'),
+                          icon: const Icon(Icons.volume_up, size: 17),
+                          label: const Text('标准原音对比', style: TextStyle(fontSize: 13.5)),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13.5))),
+                        const SizedBox(width: 10),
+                        OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              OutlinedButton.icon(
-                onPressed: () => _playBytes(modelBytes, 'audio/mpeg', '标准原音'),
-                icon: const Icon(Icons.volume_up, size: 17),
-                label: Text(compact ? '原音' : '标准原音对比', style: const TextStyle(fontSize: 13)),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
-              OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
-            ],
-          ),
-        ],
-      ),
+            ),
     );
   }
 }

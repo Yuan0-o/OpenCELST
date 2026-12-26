@@ -24,6 +24,7 @@ void main() {
   for (final entry in const [
     ('mobile portrait 360x640', Size(360, 640)),
     ('desktop landscape 1280x720', Size(1280, 720)),
+    ('desktop wide 1920x1080', Size(1920, 1080)),
   ]) {
     final label = entry.$1;
     final size = entry.$2;
@@ -311,32 +312,44 @@ void main() {
     expect(footerRect.bottom, lessThanOrEqualTo(640));
   });
 
-  testWidgets('Part C renders cleanly at desktop landscape 1280x720',
-      (tester) async {
-    await setViewport(tester, const Size(1280, 720));
-    final paper = CelstPaper.demoPaper();
-    final cfg = ExamStartConfig(
-      candidateNo: '20260001',
-      candidateName: '考生',
-      practiceMode: false,
-      volume: 1.0,
-      paper: paper,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CelstColors.theme(),
-        home: ExamFlowScreen(
-          config: cfg,
-          evaluator: CelstEvaluator(XfKeyPool()),
-          onFinished: (_) {},
-          onExit: () {},
-          startAtPartC: true,
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    expect(find.text('故事梗概'), findsOneWidget);
-    expect(find.text('关键词'), findsOneWidget);
-  });
+  for (final wideEntry in const [
+    ('desktop landscape 1280x720', Size(1280, 720)),
+    ('desktop wide 1920x1080', Size(1920, 1080)),
+  ]) {
+    testWidgets('Part A, Part B and Part C render cleanly at ${wideEntry.$1}',
+        (tester) async {
+      await setViewport(tester, wideEntry.$2);
+      final paper = CelstPaper.demoPaper();
+      final cfg = ExamStartConfig(
+        candidateNo: '20260001',
+        candidateName: '考生',
+        practiceMode: false,
+        volume: 1.0,
+        paper: paper,
+      );
+      for (final st in const [
+        ExamInitialStage.partA,
+        ExamInitialStage.partBAsk,
+        ExamInitialStage.partBAns,
+        ExamInitialStage.partC,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: ExamFlowScreen(
+              config: cfg,
+              evaluator: CelstEvaluator(XfKeyPool()),
+              onFinished: (_) {},
+              onExit: () {},
+              initialStage: st,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.text('故事梗概'), findsOneWidget);
+      expect(find.text('关键词'), findsOneWidget);
+    });
+  }
 }
