@@ -432,30 +432,35 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         repack_meta = ns["_repack_part_a_metadata"]
 
         manifest = json.loads(_build_valid_llm_payload("fallback-test"))["manifest"]
+        if shutil.which("ffmpeg"):
+            with tempfile.TemporaryDirectory(prefix="celst-tone-") as tone_td:
+                mp3_path = Path(tone_td) / "tone.mp3"
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=440:duration=1.2",
+                        "-ar",
+                        "24000",
+                        "-ac",
+                        "1",
+                        "-b:a",
+                        "64k",
+                        str(mp3_path),
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                tone_bytes = mp3_path.read_bytes()
+        else:
+            tone_bytes = b"ID3" + (b"\x00" * 2048)
+
         with tempfile.TemporaryDirectory(prefix="celst-fallback-e2e-") as td:
             td_path = Path(td)
-            mp3_path = td_path / "tone.mp3"
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "sine=frequency=440:duration=1.2",
-                    "-ar",
-                    "24000",
-                    "-ac",
-                    "1",
-                    "-b:a",
-                    "64k",
-                    str(mp3_path),
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            tone_bytes = mp3_path.read_bytes()
             zip_path = td_path / "fallback-test.zip"
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
                 zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
