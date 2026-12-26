@@ -59,6 +59,31 @@ def validate(path):
 
     if re.search(r"[()\[\]]", manifest.get("partA", {}).get("text", "")):
         errors.append("partA.text 包含括号 ( ) [ ]")
+
+    part_a = manifest.get("partA", {})
+    video_asset = part_a.get("videoAsset")
+    if video_asset:
+        if video_asset not in names:
+            errors.append(f"缺少视频文件 {video_asset}")
+        elif names[video_asset] <= 10240:
+            errors.append(f"视频文件 {video_asset} 过小（{names[video_asset]} 字节，须 > 10KB）")
+
+    subtitles = part_a.get("subtitles")
+    if subtitles is not None:
+        if not isinstance(subtitles, list):
+            errors.append("partA.subtitles 须为数组")
+        else:
+            for idx, cue in enumerate(subtitles, 1):
+                if not isinstance(cue, dict):
+                    errors.append(f"partA.subtitles[{idx}] 须为对象")
+                    continue
+                s_ms = cue.get("startMs")
+                e_ms = cue.get("endMs")
+                txt = str(cue.get("text", "")).strip()
+                if not isinstance(s_ms, (int, float)) or not isinstance(e_ms, (int, float)) or s_ms < 0 or e_ms < s_ms:
+                    errors.append(f"partA.subtitles[{idx}] 时间轴非法 ({s_ms}..{e_ms})")
+                if not txt:
+                    errors.append(f"partA.subtitles[{idx}] text 为空")
     return errors
 
 

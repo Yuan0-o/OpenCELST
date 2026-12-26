@@ -248,7 +248,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 51);
+        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 59);
       case _Stage.aIntro:
         await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
@@ -881,6 +881,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               volume: _volume,
               muted: _stage == _Stage.aRecord,
               playing: true,
+              showSubtitleOverlay: !paper.partA.burnedInSubtitles,
               playToken: _partAVideoToken,
               compact: !desktop,
               onDurationSeconds: (sec) {

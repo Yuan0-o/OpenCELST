@@ -331,9 +331,12 @@ void main() {
       expect(SubtitleCue.activeTextAt(cues, 4900), isNull);
       expect(SubtitleCue.activeTextAt(cues, 7000), 'Second sentence.');
 
+      expect(CelstPaper.demoPaper().partA.burnedInSubtitles, isFalse);
+
       final demoJson = CelstPaper.demoPaper().toJson();
       (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'video/partA.mp4';
       (demoJson['partA'] as Map<String, dynamic>)['videoUrl'] = '/videos/demo_partA.mp4';
+      (demoJson['partA'] as Map<String, dynamic>)['burnedInSubtitles'] = true;
       (demoJson['partA'] as Map<String, dynamic>)['subtitles'] =
           cues.map((e) => e.toJson()).toList();
 
@@ -348,6 +351,8 @@ void main() {
       expect(imported.hasPartAVideo, isTrue);
       expect(imported.partAVideoBytes, fakeMp4);
       expect(imported.partA.videoUrl, '/videos/demo_partA.mp4');
+      expect(imported.partA.burnedInSubtitles, isTrue);
+      expect(imported.partA.toJson()['burnedInSubtitles'], isTrue);
       expect(imported.partA.subtitles.length, 2);
     });
   });

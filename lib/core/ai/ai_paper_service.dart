@@ -387,6 +387,7 @@ class AiPaperService {
           modelAudio: paper.partA.modelAudio,
           videoAsset: paper.partA.videoAsset,
           videoUrl: resolved,
+          burnedInSubtitles: paper.partA.burnedInSubtitles,
           subtitles: paper.partA.subtitles,
           text: paper.partA.text,
           highlightSentence: paper.partA.highlightSentence,

@@ -90,7 +90,7 @@ class PaperRepository {
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
     final resp = await http
         .get(resolvePaperUri(entry.url))
-        .timeout(const Duration(seconds: 30));
+        .timeout(const Duration(seconds: 60));
     if (resp.statusCode != 200) {
       throw StateError('下载试卷失败 (${resp.statusCode})');
     }

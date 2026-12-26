@@ -212,7 +212,8 @@ def health():
         "status": "ok",
         "providers": _active_providers(),
         "ffmpeg": bool(shutil.which("ffmpeg")),
-        "voice_clone_engine": part_a_video.active_voice_engine(),
+        "part_a_voice": part_a_video.active_voice_engine(),
+        "part_a_voice_presets": part_a_video.PARTA_VOICES,
         "stock_video_source": part_a_video.active_video_source(),
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
@@ -321,7 +322,7 @@ async def generate_paper(
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
 
-            # Upgrade Part A with voice-cloned 58~62s documentary video + synced subtitles
+            # Upgrade Part A with unified Microsoft Neural 58~62s documentary video + synced subtitles
             video_meta = None
             try:
                 vid_out_dir = Path(tmpdir) / "partA_vid"

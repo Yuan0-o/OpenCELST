@@ -9,8 +9,10 @@
   papers/<id>.celst.zip  根目录含 manifest.json 与 audio/*.mp3
   papers/index.json      自动追加/更新该卷的索引条目（相对路径）
 
-音色：英音女声 en-GB-SoniaNeural（旁白/李华）、英音男声 en-GB-RyanNeural（对话男声/提问），
-语速 rate=-10% 贴合高考语速。MP3 统一转码 64kbps 单声道，单卷控制在 4MB 以内。
+音色：Part A 旁白固定使用美式 Neural 音色 en-US-AndrewNeural（可通过 PARTA_VOICE=female 切换备选
+女声 en-US-AriaNeural，rate=-6%）；Part B/C 使用英音女声 en-GB-SoniaNeural（旁白/李华）、
+英音男声 en-GB-RyanNeural（对话男声/提问），语速 rate=-10% 贴合高考语速。
+MP3 统一转码 64kbps 单声道，单卷控制在 4MB 以内。
 若环境里有 https_proxy/HTTPS_PROXY，会自动经代理连接 edge-tts 服务。
 
 用法：
@@ -29,17 +31,32 @@ import zipfile
 
 import edge_tts
 
+PARTA_VOICE_MALE = "en-US-AndrewNeural"
+PARTA_VOICE_FEMALE = "en-US-AriaNeural"
+PARTA_VOICES = {
+    "male": PARTA_VOICE_MALE,
+    "female": PARTA_VOICE_FEMALE,
+}
+PARTA_RATE = "-6%"
 VOICE_F = "en-GB-SoniaNeural"
 VOICE_M = "en-GB-RyanNeural"
 RATE = "-10%"
+
+
+def resolve_part_a_voice():
+    raw = os.environ.get("PARTA_VOICE", "").strip()
+    if not raw:
+        return PARTA_VOICE_MALE
+    lower = raw.lower()
+    return PARTA_VOICES.get(lower, raw)
 
 
 def proxy():
     return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
 
 
-async def synth(text, voice, out_path):
-    communicate = edge_tts.Communicate(text, voice, rate=RATE, proxy=proxy())
+async def synth(text, voice, out_path, rate=RATE):
+    communicate = edge_tts.Communicate(text, voice, rate=rate, proxy=proxy())
     await communicate.save(out_path)
 
 
@@ -67,20 +84,21 @@ def concat_with_silence(parts, dst, tmpdir):
 
 
 async def build_audio(manifest, dialogue_lines, audio_dir, tmpdir):
-    jobs = []  # (text, voice, 目标文件名)
+    part_a_voice = resolve_part_a_voice()
+    jobs = []  # (text, voice, rate, 目标文件名)
 
-    jobs.append((manifest["partA"]["text"], VOICE_F, "partA.mp3"))
+    jobs.append((manifest["partA"]["text"], part_a_voice, PARTA_RATE, "partA.mp3"))
     for i, q in enumerate(manifest["partB"]["threeQuestions"], 1):
-        jobs.append((q["computerReplyTranscript"], VOICE_M, f"partB_reply{i}.mp3"))
+        jobs.append((q["computerReplyTranscript"], VOICE_M, RATE, f"partB_reply{i}.mp3"))
     for i, q in enumerate(manifest["partB"]["fiveAnswers"], 1):
-        jobs.append((q["questionEn"], VOICE_M, f"partB_q{i}.mp3"))
-    jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, "partC_story.mp3"))
+        jobs.append((q["questionEn"], VOICE_M, RATE, f"partB_q{i}.mp3"))
+    jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, "partC_story.mp3"))
 
-    for text, voice, name in jobs:
+    for text, voice, rate, name in jobs:
         raw = os.path.join(tmpdir, "raw_" + name)
-        await synth(text, voice, raw)
+        await synth(text, voice, raw, rate=rate)
         to_mono_64k(raw, os.path.join(audio_dir, name))
-        print(f"  配音完成 audio/{name}")
+        print(f"  配音完成 audio/{name} ({voice})")
 
     # Part B 双人对话：逐句合成（男女声交替）后句间 0.5 秒静音合并
     line_files = []

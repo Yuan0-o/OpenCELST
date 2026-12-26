@@ -235,6 +235,7 @@ class PartAData {
   final String modelAudio;
   final String? videoAsset;
   final String? videoUrl;
+  final bool burnedInSubtitles;
   final List<SubtitleCue> subtitles;
   final String text;
   final String? highlightSentence;
@@ -248,6 +249,7 @@ class PartAData {
     required this.modelAudio,
     this.videoAsset,
     this.videoUrl,
+    this.burnedInSubtitles = false,
     this.subtitles = const [],
     required this.text,
     this.highlightSentence,
@@ -262,6 +264,7 @@ class PartAData {
         modelAudio: j['modelAudio'] as String? ?? 'audio/partA.mp3',
         videoAsset: j['videoAsset'] as String?,
         videoUrl: j['videoUrl'] as String?,
+        burnedInSubtitles: j['burnedInSubtitles'] as bool? ?? false,
         subtitles: (j['subtitles'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(SubtitleCue.fromJson)
@@ -279,6 +282,7 @@ class PartAData {
         'modelAudio': modelAudio,
         if (videoAsset != null) 'videoAsset': videoAsset,
         if (videoUrl != null) 'videoUrl': videoUrl,
+        if (burnedInSubtitles) 'burnedInSubtitles': true,
         if (subtitles.isNotEmpty)
           'subtitles': subtitles.map((e) => e.toJson()).toList(),
         'text': text,

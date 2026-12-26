@@ -18,6 +18,7 @@ class PartAVideoPlayer extends StatefulWidget {
   final double volume; // 0.0..1.0
   final bool muted;
   final bool playing;
+  final bool showSubtitleOverlay;
   final int playToken; // Increment to restart playback from 00:00
   final bool compact;
   final ValueChanged<int>? onDurationSeconds;
@@ -31,6 +32,7 @@ class PartAVideoPlayer extends StatefulWidget {
     this.volume = 1.0,
     this.muted = false,
     this.playing = true,
+    this.showSubtitleOverlay = true,
     this.playToken = 0,
     this.compact = false,
     this.onDurationSeconds,
@@ -90,7 +92,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       _durSub = player.stream.duration.listen((d) {
         if (!mounted || _durationReported || d.inSeconds < 5) return;
         _durationReported = true;
-        widget.onDurationSeconds?.call(d.inSeconds);
+        widget.onDurationSeconds?.call((d.inMilliseconds / 1000.0).ceil());
       });
       _doneSub = player.stream.completed.listen((done) {
         if (!mounted || !done || _completedReported) return;
@@ -98,8 +100,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         widget.onCompleted?.call();
       });
 
-      await player.setVolume(widget.muted ? 0.0 : (widget.volume * 100.0).clamp(0.0, 100.0));
+      final targetVol =
+          widget.muted ? 0.0 : (widget.volume * 100.0).clamp(0.0, 100.0);
+      await player.setVolume(targetVol);
       await player.open(Media(prepared.uri), play: widget.playing);
+      await player.setVolume(targetVol);
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) setState(() => _initFailed = true);
@@ -148,7 +153,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final activeCue = SubtitleCue.activeTextAt(widget.subtitles, _positionMs);
+    final activeCue = widget.showSubtitleOverlay
+        ? SubtitleCue.activeTextAt(widget.subtitles, _positionMs)
+        : null;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),

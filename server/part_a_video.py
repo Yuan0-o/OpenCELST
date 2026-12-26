@@ -2,11 +2,10 @@
 """OpenCELST Part A 纪录片视频自动合成管线（运行于洛杉矶 Linux VPS）。
 
 核心能力：
-  1. 声音克隆 / 固定纪录片音色（每套卷声音一致）：
-     - 优先：Fish Audio API（FISH_AUDIO_API_KEY），默认内联携带从参考视频提取的
-       server/assets/partA_voice_ref.mp3（19s 纯净男声）+ partA_voice_ref.txt
-     - 次选：OpenAI 兼容语音克隆端点（VOICE_CLONE_API_URL / VOICE_CLONE_API_KEY）
-     - 零成本兜底：edge-tts 锁定美式温暖纪录片男声 en-US-AndrewNeural（rate=-6%）
+  1. 固定微软 Neural 纪录片音色（无需声音克隆，跨卷声音 100% 统一）：
+     - 默认男声：en-US-AndrewNeural（温暖沉稳，最接近参考视频）
+     - 备选女声：en-US-AriaNeural（可通过环境变量 PARTA_VOICE=female 切换）
+     - 也支持通过 PARTA_VOICE 直接指定其他微软 Neural 音色全名
   2. 精准锁定 58~62 秒 + 毫秒级零误差字幕：
      - 逐句合成并探测精确时长，自动平分句间画面留白（0.8~2.6s），超时轻微加速（<=1.15x）
      - 字幕在说话时显示、句间留白时消失，与参考视频完全一致
@@ -30,11 +29,16 @@ from typing import Optional
 import httpx
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
-VOICE_REF_MP3 = ASSETS_DIR / "partA_voice_ref.mp3"
-VOICE_REF_TXT = ASSETS_DIR / "partA_voice_ref.txt"
 DEFAULT_BGM_MP3 = ASSETS_DIR / "partA_bgm_default.mp3"
 
-DEFAULT_EDGE_VOICE = "en-US-AndrewNeural"
+PARTA_VOICE_MALE = "en-US-AndrewNeural"
+PARTA_VOICE_FEMALE = "en-US-AriaNeural"
+PARTA_VOICES = {
+    "male": PARTA_VOICE_MALE,
+    "female": PARTA_VOICE_FEMALE,
+}
+DEFAULT_EDGE_VOICE = PARTA_VOICE_MALE
+PARTA_VOICE_RATE = "-6%"
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "they", "them", "their",
@@ -46,12 +50,18 @@ STOPWORDS = {
 }
 
 
+def resolve_part_a_voice() -> str:
+    raw = os.environ.get("PARTA_VOICE", "").strip()
+    if not raw:
+        return PARTA_VOICE_MALE
+    lower = raw.lower()
+    if lower in PARTA_VOICES:
+        return PARTA_VOICES[lower]
+    return raw
+
+
 def active_voice_engine() -> str:
-    if os.environ.get("FISH_AUDIO_API_KEY", "").strip():
-        return f"fish_audio ({os.environ.get('FISH_AUDIO_MODEL', 's1').strip() or 's1'})"
-    if os.environ.get("VOICE_CLONE_API_URL", "").strip() and os.environ.get("VOICE_CLONE_API_KEY", "").strip():
-        return "custom_voice_clone"
-    return f"edge_tts ({DEFAULT_EDGE_VOICE})"
+    return f"edge_tts ({resolve_part_a_voice()})"
 
 
 def active_video_source() -> str:
@@ -149,78 +159,21 @@ def probe_duration(path: Path) -> float:
     return max(0.1, float(out))
 
 
-async def _synth_fish_audio(sentence: str, out_mp3: Path) -> None:
-    import msgpack
-
-    api_key = os.environ["FISH_AUDIO_API_KEY"].strip()
-    ref_id = os.environ.get("FISH_AUDIO_REFERENCE_ID", "").strip()
-    model = os.environ.get("FISH_AUDIO_MODEL", "s1").strip() or "s1"
-
-    body: dict = {"text": sentence, "format": "mp3", "mp3_bitrate": 64}
-    if ref_id:
-        body["reference_id"] = ref_id
-    elif VOICE_REF_MP3.exists() and VOICE_REF_TXT.exists():
-        body["references"] = [{
-            "audio": VOICE_REF_MP3.read_bytes(),
-            "text": VOICE_REF_TXT.read_text(encoding="utf-8").strip(),
-        }]
-    payload = msgpack.packb(body, use_bin_type=True)
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.post(
-            "https://api.fish.audio/v1/tts",
-            content=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/msgpack",
-                "model": model,
-            },
-        )
-        r.raise_for_status()
-        out_mp3.write_bytes(r.content)
-
-
-async def _synth_custom_clone(sentence: str, out_mp3: Path) -> None:
-    url = os.environ["VOICE_CLONE_API_URL"].strip()
-    api_key = os.environ["VOICE_CLONE_API_KEY"].strip()
-    model = os.environ.get("VOICE_CLONE_MODEL", "FunAudioLLM/CosyVoice2-0.5B").strip()
-    voice_id = os.environ.get("VOICE_CLONE_VOICE_ID", "").strip()
-    payload: dict = {"model": model, "input": sentence, "response_format": "mp3"}
-    if voice_id:
-        payload["voice"] = voice_id
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.post(
-            url,
-            json=payload,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        )
-        r.raise_for_status()
-        out_mp3.write_bytes(r.content)
-
-
-async def _synth_edge_tts(sentence: str, out_mp3: Path) -> None:
+async def _synth_edge_tts(sentence: str, out_mp3: Path, voice: str) -> None:
     import edge_tts
 
     proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
-    await edge_tts.Communicate(sentence, DEFAULT_EDGE_VOICE, rate="-6%", proxy=proxy).save(str(out_mp3))
+    await edge_tts.Communicate(sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy).save(str(out_mp3))
 
 
-async def _synthesize_sentence(sentence: str, out_mp3: Path) -> str:
-    if os.environ.get("FISH_AUDIO_API_KEY", "").strip():
-        try:
-            await _synth_fish_audio(sentence, out_mp3)
-            if out_mp3.exists() and out_mp3.stat().st_size > 512:
-                return "fish_audio"
-        except Exception:
-            pass
-    if os.environ.get("VOICE_CLONE_API_URL", "").strip() and os.environ.get("VOICE_CLONE_API_KEY", "").strip():
-        try:
-            await _synth_custom_clone(sentence, out_mp3)
-            if out_mp3.exists() and out_mp3.stat().st_size > 512:
-                return "custom_voice_clone"
-        except Exception:
-            pass
-    await _synth_edge_tts(sentence, out_mp3)
-    return DEFAULT_EDGE_VOICE
+async def _synthesize_sentence(
+    sentence: str,
+    out_mp3: Path,
+    voice: Optional[str] = None,
+) -> str:
+    target_voice = voice or resolve_part_a_voice()
+    await _synth_edge_tts(sentence, out_mp3, target_voice)
+    return target_voice
 
 
 async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
@@ -443,7 +396,8 @@ async def build_part_a_video(
 
     used: set[str] = set()
     sources_used: set[str] = set()
-    voice_engine = DEFAULT_EDGE_VOICE
+    voice_name = resolve_part_a_voice()
+    voice_engine = f"edge_tts ({voice_name})"
 
     with tempfile.TemporaryDirectory(prefix="celst-partA-") as td:
         td_path = Path(td)
@@ -452,7 +406,7 @@ async def build_part_a_video(
 
         for i, sent in enumerate(sentences):
             sp = td_path / f"s{i}.mp3"
-            voice_engine = await _synthesize_sentence(sent, sp)
+            await _synthesize_sentence(sent, sp, voice=voice_name)
             sent_mp3s.append(sp)
             raw_durations.append(probe_duration(sp))
 
