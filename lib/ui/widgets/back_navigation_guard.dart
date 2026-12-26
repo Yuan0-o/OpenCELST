@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/navigation/web_back_guard.dart';
-import '../theme/celst_theme.dart';
+import '../ios/ios_ui.dart';
 
-/// Displays a confirmation dialog before exiting an active exam back to Home.
+/// Displays an iOS frosted-glass confirmation dialog before exiting an active exam back to Home.
 /// Returns `true` if the user confirms exiting, `false` otherwise.
 Future<bool> showExamExitConfirmDialog(
   BuildContext context, {
@@ -20,66 +20,24 @@ Future<bool> showExamExitConfirmDialog(
       barrierDismissible: true,
       builder: (ctx) {
         onDialogContextChanged?.call(ctx);
-        final p = CelstColors.of(ctx);
-        return AlertDialog(
-          backgroundColor: p.dialogBg,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          title: Row(
-            children: [
-              Icon(
-                Icons.warning_amber_rounded,
-                color: p.red,
-                size: 24,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                isGrading ? '退出评分？' : '退出考试？',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: p.textPrimary,
-                ),
-              ),
-            ],
-          ),
+        return CelstAlertDialog(
+          title: Text(isGrading ? '退出评分？' : '退出考试？'),
           content: Text(
             isGrading
                 ? '当前正在上传评分，确定要中断并返回首页吗？'
                 : '确定要退出当前考试吗？退出后本次考试进度和未提交录音将不会保留，并返回首页。',
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: p.textBody,
-            ),
           ),
           actions: [
-            TextButton(
+            CelstAlertAction(
+              label: Text(isGrading ? '继续等待' : '继续考试'),
+              isDefault: true,
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(
-                isGrading ? '继续等待' : '继续考试',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: p.textBody,
-                ),
-              ),
             ),
-            ElevatedButton(
+            CelstAlertAction(
+              label: const Text('退出考试'),
+              isDestructive: true,
+              isDefault: true,
               onPressed: () => Navigator.of(ctx).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: p.red,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              child: const Text(
-                '退出考试',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
             ),
           ],
         );

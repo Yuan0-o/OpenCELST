@@ -840,9 +840,12 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         }
       } else if (clips.isEmpty) {
         return Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [Color(0xFF133C72), Color(0xFF1F639E)],
+              colors: [
+                CelstColors.of(context).indigo,
+                CelstColors.of(context).accent,
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -879,7 +882,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     final page = widget.sourcePage ?? widget.videoSource?.page;
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(22),
       child: AspectRatio(
         aspectRatio: 16 / 9,
         child: Container(
@@ -954,8 +957,8 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
                         vertical: widget.compact ? 5 : 8,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xCC000000),
-                        borderRadius: BorderRadius.circular(6),
+                        color: Colors.black.withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
                         activeCue,

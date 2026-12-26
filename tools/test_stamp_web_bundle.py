@@ -195,8 +195,8 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertIn('<meta name="color-scheme" content="dark light">', stamped)
             self.assertIn('<style id="oc-shell-theme">', stamped)
             self.assertIn('<script id="oc-theme-init">', stamped)
-            self.assertIn("#0B111C", stamped)
-            self.assertIn("#F4F7FB", stamped)
+            self.assertIn("#000000", stamped)
+            self.assertIn("#F2F2F7", stamped)
             self.assertIn("min-height: 100dvh", stamped)
             # Pre-boot script must stay read-only on URL/cookie so Dart owns persistence & replaceState
             script_match = mod._SHELL_SCRIPT_RE.search(stamped)

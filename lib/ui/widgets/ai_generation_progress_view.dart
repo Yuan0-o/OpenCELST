@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 
-/// High-contrast, theme-aware progress card for AI paper generation.
-/// Displays a solid progress track (never transparent), percentage, elapsed time,
-/// engine/mode badge, 6-step real-time checklist, and sanitized error box.
+/// High-contrast, frosted iOS progress card for AI paper generation.
+/// Displays a capsule gradient progress bar, tabular percentage & timer,
+/// engine badge, 6-step real-time checklist, and sanitized error box.
 class AiGenerationProgressView extends StatelessWidget {
   final AiGenerationProgress progress;
   final int? elapsedSecOverride;
@@ -29,17 +32,22 @@ class AiGenerationProgressView extends StatelessWidget {
         ? progress.engineLabel.trim()
         : (progress.isEstimated ? '估算进度' : '云端实时进度');
 
-    final barColors = progress.failed
-        ? [p.red, const Color(0xFFF97316)]
-        : [p.accent, const Color(0xFF06B6D4), p.green];
+    final barColors =
+        progress.failed ? [p.red, p.orange] : [p.accent, p.teal, p.green];
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surfaceAlt,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: progress.failed ? p.redBorder : p.border),
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.md,
+        side: BorderSide(
+          color: progress.failed ? p.redBorder : p.borderSubtle,
+          width: 0.7,
+        ),
       ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(IosSpacing.s12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -55,103 +63,92 @@ class AiGenerationProgressView extends StatelessWidget {
                           : progress.stageLabel),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: progress.failed ? p.redText : p.textPrimary,
-                  ),
+                  style: IosText.footnote(
+                    color: progress.failed ? p.redText : p.label,
+                  ).copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: IosSpacing.s8),
               Text(
                 '$pct%',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: progress.failed ? p.red : p.accentDark,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                style: IosText.subheadline(
+                  color: progress.failed ? p.red : p.accent,
+                ).copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: IosText.tabular,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: IosSpacing.s8),
           Container(
-            height: 8,
+            height: 7,
             decoration: BoxDecoration(
-              color: p.progressTrack,
-              borderRadius: BorderRadius.circular(999),
+              color: p.fill,
+              borderRadius: BorderRadius.circular(IosRadius.capsule),
             ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: fillFrac,
                 child: Container(
-                  height: 8,
+                  height: 7,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
                     gradient: LinearGradient(colors: barColors),
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: IosSpacing.s8),
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: p.infoBg,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: p.infoBorder),
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  border: Border.all(color: p.accentBorder, width: 0.6),
                 ),
                 child: Text(
                   badgeLabel,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: p.accentDark,
-                  ),
+                  style: IosText.caption2(color: p.accentDark)
+                      .copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               const Spacer(),
-              Icon(Icons.schedule_rounded, size: 13, color: p.textMuted),
+              Icon(Icons.schedule_rounded, size: 13, color: p.secondaryLabel),
               const SizedBox(width: 3),
               Text(
                 formatMmSs(elapsed),
-                style: TextStyle(
-                  fontSize: 11.5,
+                style: IosText.caption2(color: p.secondaryLabel).copyWith(
                   fontWeight: FontWeight.w600,
-                  color: p.textMuted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontFeatures: IosText.tabular,
                 ),
               ),
             ],
           ),
           if (progress.steps.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Divider(height: 1, color: p.divider),
-            const SizedBox(height: 8),
+            Divider(height: 0.5, thickness: 0.5, color: p.separator),
+            const SizedBox(height: IosSpacing.s8),
             ...progress.steps.map((step) => _buildStepRow(p, step)),
           ],
           if (progress.failed &&
               (progress.errorMessage?.trim().isNotEmpty ?? false)) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: IosSpacing.s8),
             Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
+              padding: const EdgeInsets.all(10),
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.xs,
                 color: p.redBg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.redBorder),
+                side: BorderSide(color: p.redBorder, width: 0.6),
               ),
               child: Text(
                 progress.errorMessage!,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.4,
-                  color: p.redText,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: IosText.caption1(color: p.redText)
+                    .copyWith(height: 1.4, fontWeight: FontWeight.w600),
               ),
             ),
           ],
@@ -172,6 +169,7 @@ class AiGenerationProgressView extends StatelessWidget {
           height: 14,
           child: CircularProgressIndicator(
             strokeWidth: 2,
+            strokeCap: StrokeCap.round,
             color: p.accent,
           ),
         ),
@@ -183,15 +181,15 @@ class AiGenerationProgressView extends StatelessWidget {
       AiStepStatus.pending => Icon(
           Icons.radio_button_unchecked_rounded,
           size: 14,
-          color: p.textSubtle,
+          color: p.tertiaryLabel,
         ),
     };
 
     final titleColor = switch (step.status) {
-      AiStepStatus.done => p.textPrimary,
-      AiStepStatus.running => p.accentDark,
+      AiStepStatus.done => p.label,
+      AiStepStatus.running => p.accent,
       AiStepStatus.failed => p.redText,
-      AiStepStatus.pending => p.textMuted,
+      AiStepStatus.pending => p.secondaryLabel,
     };
 
     return Padding(
@@ -210,12 +208,10 @@ class AiGenerationProgressView extends StatelessWidget {
               children: [
                 Text(
                   step.label,
-                  style: TextStyle(
-                    fontSize: 12,
+                  style: IosText.caption1(color: titleColor).copyWith(
                     fontWeight: step.status == AiStepStatus.running
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                    color: titleColor,
+                        ? FontWeight.w600
+                        : FontWeight.w400,
                   ),
                 ),
                 if (step.detail.trim().isNotEmpty)
@@ -225,11 +221,10 @@ class AiGenerationProgressView extends StatelessWidget {
                       step.detail,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
+                      style: IosText.caption2(
                         color: step.status == AiStepStatus.failed
                             ? p.redText
-                            : p.textMuted,
+                            : p.secondaryLabel,
                       ),
                     ),
                   ),

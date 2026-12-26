@@ -1,9 +1,10 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
 
 /// Height of the floating frosted glass navigation pill (excluding safe area & margin).
 const double kFloatingNavBarHeight = 64.0;
@@ -28,8 +29,10 @@ class FloatingNavItem {
   });
 }
 
-/// Liquid frosted glass floating bottom navigation bar with a sliding icy capsule
-/// indicator, specular sheen, and full safe-area / cutout clearance.
+/// iOS 26 Liquid Glass floating bottom navigation bar with a frosted chrome pill,
+/// sliding liquid droplet capsule indicator, and full safe-area clearance.
+///
+/// Invariant: contains exactly one [BackdropFilter] and four [MouseRegion] slots.
 class FloatingGlassNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
@@ -49,7 +52,9 @@ class FloatingGlassNavBar extends StatelessWidget {
     final safePad = MediaQuery.paddingOf(context);
     final desktop = isDesktopLandscape(context);
     final p = CelstColors.of(context);
+    final spec = GlassSpec.of(GlassMaterial.chrome);
     final clampedIndex = selectedIndex.clamp(0, items.length - 1);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     final pill = Container(
       height: kFloatingNavBarHeight,
@@ -57,21 +62,14 @@ class FloatingGlassNavBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(32),
         boxShadow: [
           BoxShadow(
-            color: p.isDark
-                ? const Color(0x2693C5FD)
-                : const Color(0x2E1F72D4),
-            blurRadius: 0,
-            spreadRadius: 1,
-          ),
-          BoxShadow(
-            color: p.glassShadow,
+            color: spec.shadow(isDark: p.isDark),
             blurRadius: 28,
             spreadRadius: -4,
             offset: const Offset(0, 10),
           ),
           BoxShadow(
-            color: p.accent.withValues(alpha: p.isDark ? 0.16 : 0.10),
-            blurRadius: 12,
+            color: p.accent.withValues(alpha: p.isDark ? 0.14 : 0.08),
+            blurRadius: 16,
             offset: const Offset(0, 2),
           ),
         ],
@@ -79,19 +77,17 @@ class FloatingGlassNavBar extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(32),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          filter: buildGlassImageFilter(
+            sigma: spec.blurSigma,
+            saturate: spec.saturate,
+          ),
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(32),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [p.glassStart, p.glassMid, p.glassEnd],
-                stops: const [0.0, 0.5, 1.0],
-              ),
+              color: spec.tint(isDark: p.isDark),
               border: Border.all(
-                color: p.glassBorder,
-                width: 1.2,
+                color: spec.border(isDark: p.isDark),
+                width: 0.9,
               ),
             ),
             child: Stack(
@@ -100,7 +96,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                   top: 0,
                   left: 20,
                   right: 20,
-                  height: 18,
+                  height: 20,
                   child: IgnorePointer(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -111,8 +107,8 @@ class FloatingGlassNavBar extends StatelessWidget {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            p.glassSheen,
-                            p.glassSheen.withValues(alpha: 0.0),
+                            spec.sheen(isDark: p.isDark),
+                            spec.sheen(isDark: p.isDark).withValues(alpha: 0.0),
                           ],
                         ),
                       ),
@@ -127,7 +123,9 @@ class FloatingGlassNavBar extends StatelessWidget {
                       return Stack(
                         children: [
                           AnimatedPositioned(
-                            duration: const Duration(milliseconds: 280),
+                            duration: disableAnim
+                                ? Duration.zero
+                                : const Duration(milliseconds: 300),
                             curve: Curves.easeOutCubic,
                             left: clampedIndex * slotWidth,
                             top: 0,
@@ -136,7 +134,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                             child: IgnorePointer(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(26),
+                                  borderRadius: BorderRadius.circular(27),
                                   gradient: LinearGradient(
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
@@ -147,12 +145,12 @@ class FloatingGlassNavBar extends StatelessWidget {
                                   ),
                                   border: Border.all(
                                     color: p.glassPillBorder,
-                                    width: 1.0,
+                                    width: 0.7,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: p.accent.withValues(
-                                        alpha: p.isDark ? 0.24 : 0.16,
+                                      color: Colors.black.withValues(
+                                        alpha: p.isDark ? 0.28 : 0.08,
                                       ),
                                       blurRadius: 10,
                                       offset: const Offset(0, 2),
@@ -171,7 +169,12 @@ class FloatingGlassNavBar extends StatelessWidget {
                                   item: item,
                                   selected: selected,
                                   palette: p,
-                                  onTap: () => onSelected(i),
+                                  onTap: () {
+                                    if (!selected) {
+                                      triggerIosHaptic(selection: true);
+                                    }
+                                    onSelected(i);
+                                  },
                                 ),
                               );
                             }),
@@ -229,7 +232,7 @@ class _FloatingNavSlotState extends State<_FloatingNavSlot> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final selected = widget.selected;
-    final fgColor = selected ? p.glassActiveFg : p.glassInactiveFg;
+    final fgColor = selected ? p.accent : p.secondaryLabel;
     final showHover = _hovered && !selected;
 
     return Semantics(
@@ -251,9 +254,9 @@ class _FloatingNavSlotState extends State<_FloatingNavSlot> {
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(26),
+              borderRadius: BorderRadius.circular(27),
               color: showHover
-                  ? p.accent.withValues(alpha: p.isDark ? 0.12 : 0.07)
+                  ? p.accent.withValues(alpha: p.isDark ? 0.12 : 0.06)
                   : Colors.transparent,
             ),
             child: Center(
@@ -263,9 +266,9 @@ class _FloatingNavSlotState extends State<_FloatingNavSlot> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AnimatedScale(
-                      scale: selected ? 1.08 : 1.0,
+                      scale: selected ? 1.06 : 1.0,
                       duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
+                      curve: Curves.easeOutBack,
                       child: Icon(
                         selected ? widget.item.activeIcon : widget.item.icon,
                         size: 21,
@@ -277,12 +280,10 @@ class _FloatingNavSlotState extends State<_FloatingNavSlot> {
                       widget.item.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
+                      style: IosText.caption2(color: fgColor).copyWith(
                         height: 1.15,
                         fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        color: fgColor,
+                            selected ? FontWeight.w600 : FontWeight.w500,
                       ),
                     ),
                   ],

@@ -298,16 +298,16 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", ma_txt)
             self.assertIn("Color.TRANSPARENT", ma_txt)
             self.assertIn("isNavigationBarContrastEnforced = false", ma_txt)
-            self.assertIn("#F4F7FB", day_bg_snap.decode("utf-8"))
-            self.assertIn("#0B111C", night_bg_snap.decode("utf-8"))
+            self.assertIn("#F2F2F7", day_bg_snap.decode("utf-8"))
+            self.assertIn("#000000", night_bg_snap.decode("utf-8"))
             day_st = day_st_snap.decode("utf-8")
             night_st = night_st_snap.decode("utf-8")
             self.assertEqual(day_st.count('name="android:navigationBarColor"'), 2)
             self.assertEqual(day_st.count('name="android:statusBarColor"'), 2)
-            self.assertIn('<item name="android:windowBackground">#F4F7FB</item>', day_st)
+            self.assertIn('<item name="android:windowBackground">#F2F2F7</item>', day_st)
             self.assertEqual(night_st.count('name="android:navigationBarColor"'), 2)
             self.assertEqual(night_st.count('name="android:statusBarColor"'), 2)
-            self.assertIn('<item name="android:windowBackground">#0B111C</item>', night_st)
+            self.assertIn('<item name="android:windowBackground">#000000</item>', night_st)
 
             # iOS smoke
             pbx = root / "ios" / "Runner.xcodeproj" / "project.pbxproj"

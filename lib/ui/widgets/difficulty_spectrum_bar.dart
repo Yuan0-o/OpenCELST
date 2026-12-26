@@ -3,11 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../ios/glass_button.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
 
-/// Four-segment horizontal difficulty progress bar inspired by modern AI
-/// reasoning-effort selectors, featuring a flowing multi-color gradient
-/// tailored to each difficulty tier from left (basic) to right (challenge).
+/// Four-segment horizontal difficulty progress bar styled with iOS system colors
+/// and a flowing gradient tailored to each difficulty tier.
 class DifficultySpectrumBar extends StatefulWidget {
   final ExamDifficulty value;
   final ValueChanged<ExamDifficulty>? onChanged;
@@ -54,39 +55,19 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
     super.dispose();
   }
 
-  static List<Color> _gradientColorsFor(ExamDifficulty d) => switch (d) {
-        ExamDifficulty.basic => const [
-            Color(0xFF10B981),
-            Color(0xFF06B6D4),
-            Color(0xFF38BDF8),
-            Color(0xFF10B981),
-          ],
-        ExamDifficulty.standard => const [
-            Color(0xFF2563EB),
-            Color(0xFF38BDF8),
-            Color(0xFF6366F1),
-            Color(0xFF2563EB),
-          ],
-        ExamDifficulty.advanced => const [
-            Color(0xFF6366F1),
-            Color(0xFFA855F7),
-            Color(0xFFEC4899),
-            Color(0xFF6366F1),
-          ],
-        ExamDifficulty.challenge => const [
-            Color(0xFF9333EA),
-            Color(0xFFEC4899),
-            Color(0xFFF97316),
-            Color(0xFFEF4444),
-            Color(0xFF9333EA),
-          ],
+  static List<Color> _gradientColorsFor(CelstPalette p, ExamDifficulty d) =>
+      switch (d) {
+        ExamDifficulty.basic => [p.green, p.teal, p.accent, p.green],
+        ExamDifficulty.standard => [p.accent, p.teal, p.indigo, p.accent],
+        ExamDifficulty.advanced => [p.indigo, p.pink, p.orange, p.indigo],
+        ExamDifficulty.challenge => [p.indigo, p.pink, p.orange, p.red, p.indigo],
       };
 
-  static Color _accentFor(ExamDifficulty d) => switch (d) {
-        ExamDifficulty.basic => const Color(0xFF059669),
-        ExamDifficulty.standard => const Color(0xFF2563EB),
-        ExamDifficulty.advanced => const Color(0xFF9333EA),
-        ExamDifficulty.challenge => const Color(0xFFEA580C),
+  static Color _accentFor(CelstPalette p, ExamDifficulty d) => switch (d) {
+        ExamDifficulty.basic => p.green,
+        ExamDifficulty.standard => p.accent,
+        ExamDifficulty.advanced => p.indigo,
+        ExamDifficulty.challenge => p.red,
       };
 
   void _selectAtDx(double dx, double width) {
@@ -95,6 +76,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
     final idx = (ratio * ExamDifficulty.values.length).floor();
     final next = ExamDifficulty.values[idx];
     if (next != widget.value) {
+      triggerIosHaptic(selection: true);
       widget.onChanged!(next);
     }
   }
@@ -104,8 +86,8 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
     const levels = ExamDifficulty.values;
     final p = CelstColors.of(context);
     final selectedIdx = levels.indexOf(widget.value);
-    final accent = _accentFor(widget.value);
-    final colors = _gradientColorsFor(widget.value);
+    final accent = _accentFor(p, widget.value);
+    final colors = _gradientColorsFor(p, widget.value);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -116,10 +98,12 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
             final trackWidth = constraints.maxWidth;
             final segWidth = trackWidth / levels.length;
             final fillRatio = (selectedIdx + 1) / levels.length;
-            const trackHeight = 16.0;
-            const thumbSize = 22.0;
-            final thumbCenterX = (trackWidth * fillRatio)
-                .clamp(thumbSize / 2, math.max(thumbSize / 2, trackWidth - thumbSize / 2));
+            const trackHeight = 14.0;
+            const thumbSize = 24.0;
+            final thumbCenterX = (trackWidth * fillRatio).clamp(
+              thumbSize / 2,
+              math.max(thumbSize / 2, trackWidth - thumbSize / 2),
+            );
 
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -139,23 +123,23 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                       alignment: Alignment.centerLeft,
                       clipBehavior: Clip.none,
                       children: [
-                        // Base 4-segment track
                         Container(
                           height: trackHeight,
                           decoration: BoxDecoration(
-                            color: p.progressTrack,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: p.border),
+                            color: p.fill,
+                            borderRadius:
+                                BorderRadius.circular(IosRadius.capsule),
                           ),
                         ),
-                        // Flowing gradient fill across selected segments
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 260),
                           curve: Curves.easeOutCubic,
-                          width: (trackWidth * fillRatio).clamp(trackHeight, trackWidth),
+                          width: (trackWidth * fillRatio)
+                              .clamp(trackHeight, trackWidth),
                           height: trackHeight,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius:
+                                BorderRadius.circular(IosRadius.capsule),
                             gradient: LinearGradient(
                               begin: Alignment(-1.0 + shift, 0),
                               end: Alignment(1.0 + shift, 0),
@@ -164,27 +148,25 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: accent.withValues(alpha: 0.34),
+                                color: accent.withValues(alpha: 0.30),
                                 blurRadius: 10,
                                 offset: const Offset(0, 2),
                               ),
                             ],
                           ),
                         ),
-                        // Crisp 4-segment dividers
                         for (var i = 1; i < levels.length; i++)
                           Positioned(
-                            left: segWidth * i - 1,
+                            left: segWidth * i - 0.75,
                             child: IgnorePointer(
                               child: Container(
-                                width: 2,
+                                width: 1.5,
                                 height: trackHeight,
                                 color: (p.isDark ? Colors.black : Colors.white)
                                     .withValues(alpha: p.isDark ? 0.55 : 0.85),
                               ),
                             ),
                           ),
-                        // Indicator thumb
                         AnimatedPositioned(
                           duration: const Duration(milliseconds: 240),
                           curve: Curves.easeOutCubic,
@@ -194,11 +176,19 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                             height: thumbSize,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: p.surface,
-                              border: Border.all(color: accent, width: 3),
+                              color: Colors.white,
+                              border: Border.all(
+                                color: accent.withValues(alpha: 0.28),
+                                width: 1.0,
+                              ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: accent.withValues(alpha: 0.35),
+                                  color: Colors.black.withValues(alpha: 0.16),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                                BoxShadow(
+                                  color: accent.withValues(alpha: 0.24),
                                   blurRadius: 8,
                                   offset: const Offset(0, 2),
                                 ),
@@ -214,17 +204,20 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
             );
           },
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: IosSpacing.s8),
         Row(
           children: List.generate(levels.length, (i) {
             final d = levels[i];
             final active = i == selectedIdx;
-            final tierAccent = _accentFor(d);
+            final tierAccent = _accentFor(p, d);
             return Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.enabled && widget.onChanged != null
-                    ? () => widget.onChanged!(d)
+                    ? () {
+                        triggerIosHaptic(selection: true);
+                        widget.onChanged!(d);
+                      }
                     : null,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
@@ -233,10 +226,10 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                      color: active ? tierAccent : p.textMuted,
+                    style: IosText.caption1(
+                      color: active ? tierAccent : p.secondaryLabel,
+                    ).copyWith(
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
                 ),

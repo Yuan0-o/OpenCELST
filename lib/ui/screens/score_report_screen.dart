@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,10 @@ import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/xfyun/celst_evaluator.dart';
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 
@@ -260,19 +264,46 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildHeroBanner(ExamRecord rec, bool compact) {
-    final scoreBadge = Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 22, vertical: compact ? 8 : 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-      ),
-      child: Column(
+    final p = CelstColors.of(context);
+    final ringSize = compact ? 92.0 : 112.0;
+
+    final scoreRings = SizedBox(
+      width: ringSize,
+      height: ringSize,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          const Text('折算高考分', style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 11.5)),
-          Text(
-            '${rec.gaokaoScore20} / 20',
-            style: TextStyle(color: Colors.white, fontSize: compact ? 26 : 32, fontWeight: FontWeight.w800),
+          CustomPaint(
+            size: Size(ringSize, ringSize),
+            painter: _ActivityRingsPainter(
+              overallRatio: (rec.gaokaoScore20 / 20.0).clamp(0.0, 1.0),
+              partARatio: (rec.partA.score20 / 20.0).clamp(0.0, 1.0),
+              partBRatio: (rec.partBScore16 / 16.0).clamp(0.0, 1.0),
+              partCRatio: (rec.partC.score / 24.0).clamp(0.0, 1.0),
+              trackColor: p.fill,
+              mainColor: p.accent,
+              partAColor: p.green,
+              partBColor: p.indigo,
+              partCColor: p.orange,
+            ),
+          ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${rec.gaokaoScore20} / 20',
+                style: TextStyle(
+                  color: p.label,
+                  fontSize: compact ? 15 : 18,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: IosText.tabular,
+                ),
+              ),
+              Text(
+                '折算分',
+                style: IosText.caption2(color: p.secondaryLabel),
+              ),
+            ],
           ),
         ],
       ),
@@ -285,78 +316,151 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           rec.paperTitle,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: Colors.white, fontSize: compact ? 14.5 : 18.5, fontWeight: FontWeight.w700),
+          style: (compact
+                  ? IosText.headline(color: p.label)
+                  : IosText.title3(color: p.label))
+              .copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 5),
         Text(
           '卷面 ${rec.rawTotal60.toStringAsFixed(1)} / 60',
-          style: const TextStyle(color: Color(0xFFE0F2FE), fontSize: 12.5),
+          style: IosText.subheadline(color: p.secondaryLabel).copyWith(
+            fontWeight: FontWeight.w600,
+            fontFeatures: IosText.tabular,
+          ),
         ),
       ],
     );
 
-    return Container(
-      padding: EdgeInsets.all(compact ? 14 : 24),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF134E9B), CelstColors.bluePrimary, CelstColors.blueLight],
-        ),
-        borderRadius: BorderRadius.circular(10),
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
       ),
+      glow: p.accent.withValues(alpha: p.isDark ? 0.22 : 0.12),
+      backdrop: false,
+      padding: EdgeInsets.all(compact ? 16 : 24),
       child: compact
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    scoreBadge,
-                    const SizedBox(width: 14),
+                    scoreRings,
+                    const SizedBox(width: 16),
                     Expanded(child: titleBlock),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
                   children: [
-                    Expanded(child: _miniScoreCard('Part A', rec.partA.score20.toStringAsFixed(1), '/20')),
+                    Expanded(
+                      child: _miniScoreCard(
+                        'Part A',
+                        rec.partA.score20.toStringAsFixed(1),
+                        '/20',
+                        p.green,
+                      ),
+                    ),
                     const SizedBox(width: 8),
-                    Expanded(child: _miniScoreCard('Part B', rec.partBScore16.toStringAsFixed(1), '/16')),
+                    Expanded(
+                      child: _miniScoreCard(
+                        'Part B',
+                        rec.partBScore16.toStringAsFixed(1),
+                        '/16',
+                        p.indigo,
+                      ),
+                    ),
                     const SizedBox(width: 8),
-                    Expanded(child: _miniScoreCard('Part C', rec.partC.score.toStringAsFixed(1), '/24')),
+                    Expanded(
+                      child: _miniScoreCard(
+                        'Part C',
+                        rec.partC.score.toStringAsFixed(1),
+                        '/24',
+                        p.orange,
+                      ),
+                    ),
                   ],
                 ),
               ],
             )
           : Row(
               children: [
-                scoreBadge,
-                const SizedBox(width: 22),
+                scoreRings,
+                const SizedBox(width: 24),
                 Expanded(child: titleBlock),
                 const SizedBox(width: 20),
-                SizedBox(width: 106, child: _miniScoreCard('Part A', rec.partA.score20.toStringAsFixed(1), '/20')),
+                SizedBox(
+                  width: 108,
+                  child: _miniScoreCard(
+                    'Part A',
+                    rec.partA.score20.toStringAsFixed(1),
+                    '/20',
+                    p.green,
+                  ),
+                ),
                 const SizedBox(width: 10),
-                SizedBox(width: 106, child: _miniScoreCard('Part B', rec.partBScore16.toStringAsFixed(1), '/16')),
+                SizedBox(
+                  width: 108,
+                  child: _miniScoreCard(
+                    'Part B',
+                    rec.partBScore16.toStringAsFixed(1),
+                    '/16',
+                    p.indigo,
+                  ),
+                ),
                 const SizedBox(width: 10),
-                SizedBox(width: 106, child: _miniScoreCard('Part C', rec.partC.score.toStringAsFixed(1), '/24')),
+                SizedBox(
+                  width: 108,
+                  child: _miniScoreCard(
+                    'Part C',
+                    rec.partC.score.toStringAsFixed(1),
+                    '/24',
+                    p.orange,
+                  ),
+                ),
               ],
             ),
     );
   }
 
-  Widget _miniScoreCard(String label, String val, String den) {
+  Widget _miniScoreCard(String label, String val, String den, Color dotColor) {
+    final p = CelstColors.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.sm,
+        color: p.fill.withValues(alpha: 0.55),
       ),
       child: Column(
         children: [
-          Text(label, style: const TextStyle(color: Color(0xFFE0F2FE), fontSize: 11.5)),
-          const SizedBox(height: 2),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: IosText.caption2(color: p.secondaryLabel)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
           Text(
             '$val$den',
-            style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w700),
+            style: IosText.subheadline(color: p.label).copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: IosText.tabular,
+            ),
           ),
         ],
       ),
@@ -364,38 +468,17 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   }
 
   Widget _buildTabs(bool compact) {
-    final p = CelstColors.of(context);
-    final labels = compact ? ['Part A', 'Part B', 'Part C'] : ['Part A 模仿朗读', 'Part B 角色扮演', 'Part C 故事复述'];
-    return Row(
-      children: List.generate(labels.length, (i) {
-        final active = _tabIndex == i;
-        return Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(right: i < 2 ? 6 : 0),
-            child: InkWell(
-              onTap: () => setState(() => _tabIndex = i),
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: active ? CelstColors.bluePrimary : p.surface,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: active ? CelstColors.blueDark : p.border),
-                ),
-                child: Text(
-                  labels[i],
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: active ? Colors.white : p.textBody,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }),
+    final labels = compact
+        ? const ['Part A', 'Part B', 'Part C']
+        : const ['Part A 模仿朗读', 'Part B 角色扮演', 'Part C 故事复述'];
+    return CelstSegmentedControl<int>(
+      value: _tabIndex,
+      height: 40,
+      onChanged: (i) => setState(() => _tabIndex = i),
+      segments: [
+        for (var i = 0; i < labels.length; i++)
+          CelstSegment(value: i, label: labels[i]),
+      ],
     );
   }
 
@@ -404,13 +487,16 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     final pa = widget.record.partA;
     final wide = isDesktopLandscape(context);
 
-    return Container(
-      padding: EdgeInsets.all(compact ? 14 : 18),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.border),
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
       ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: EdgeInsets.all(compact ? 14 : 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -519,14 +605,14 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         ),
       );
     }
-    final warnFg = p.isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
-    final warnBg = p.isDark ? const Color(0xFF2D2410) : const Color(0xFFFFFBEB);
+    final warnFg = p.orangeText;
+    final warnBg = p.orange.withValues(alpha: 0.18);
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.border),
+      padding: const EdgeInsets.all(14),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.md,
+        color: p.secondaryGroupedBg,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
       ),
       child: Wrap(
         spacing: 6,
@@ -534,19 +620,23 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         children: words.map((w) {
           final isSel = _selectedWord == w;
           final fg = w.isMissed
-              ? p.textSubtle
-              : (w.isBad ? p.red : (w.isWarning ? warnFg : p.greenText));
+              ? p.secondaryLabel
+              : (w.isBad ? p.redText : (w.isWarning ? warnFg : p.greenText));
           final bg = w.isMissed
-              ? p.surfaceMuted
-              : (w.isBad ? p.redBg : (w.isWarning ? warnBg : Colors.transparent));
+              ? p.fill
+              : (w.isBad
+                  ? p.red.withValues(alpha: 0.18)
+                  : (w.isWarning
+                      ? warnBg
+                      : p.green.withValues(alpha: 0.16)));
           return InkWell(
             onTap: () => setState(() => _selectedWord = w),
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(IosRadius.xs),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
                 color: bg,
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(IosRadius.xs),
                 border: isSel ? Border.all(color: fg, width: 1.5) : null,
               ),
               child: Text(
@@ -611,11 +701,21 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             style: TextStyle(fontSize: 12, height: 1.45, color: p.textBody),
           ),
           const SizedBox(height: 10),
-          ElevatedButton.icon(
+          GlassButton(
             onPressed: w.isMissed ? null : () => _playSelectedWordSlice(w),
-            style: ElevatedButton.styleFrom(backgroundColor: CelstColors.red, foregroundColor: Colors.white),
-            icon: const Icon(Icons.play_arrow, size: 17),
-            label: Text('回放片段 (${(w.begPosFrames / 100).toStringAsFixed(1)}s)', style: const TextStyle(fontSize: 12.5)),
+            tintColor: p.red,
+            size: GlassButtonSize.medium,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.play_arrow_rounded, size: 18),
+                const SizedBox(width: 4),
+                Text(
+                  '回放片段 (${(w.begPosFrames / 100).toStringAsFixed(1)}s)',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -756,85 +856,194 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   Widget _buildCompareFooter(bool compact) {
     final p = CelstColors.of(context);
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border(top: BorderSide(color: p.stepBarBorder, width: 1.5)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
-          child: compact
-              ? Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ElevatedButton.icon(
-                          onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
-                          style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
-                          icon: const Icon(Icons.play_arrow, size: 18),
-                          label: const Text('我的录音', style: TextStyle(fontSize: 13)),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _playModelAudio,
-                          icon: const Icon(Icons.volume_up, size: 17),
-                          label: const Text('原音', style: TextStyle(fontSize: 13)),
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
-                        OutlinedButton(onPressed: _exitToHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
-                      ],
-                    ),
-                  ],
-                )
-              : Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            ElevatedButton.icon(
-                              onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
-                              style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
-                              icon: const Icon(Icons.play_arrow, size: 18),
-                              label: const Text('播放我的整段录音', style: TextStyle(fontSize: 13.5)),
+    return GlassSurface(
+      material: GlassMaterial.chrome,
+      shape: const RoundedRectangleBorder(),
+      sheen: false,
+      elevated: false,
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: p.separator, width: 0.5)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding:
+                EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
+            child: compact
+                ? Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: () => _playBytes(
+                              widget.record.partA.recordingWav,
+                              'audio/wav',
+                              '我的整段录音',
                             ),
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
-                              onPressed: _playModelAudio,
-                              icon: const Icon(Icons.volume_up, size: 17),
-                              label: const Text('标准原音对比', style: TextStyle(fontSize: 13.5)),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13.5))),
-                            const SizedBox(width: 10),
-                            OutlinedButton(onPressed: _exitToHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
-                          ],
-                        ),
-                      ],
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: const Text('我的录音',
+                                style: TextStyle(fontSize: 13)),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _playModelAudio,
+                            icon: const Icon(Icons.volume_up_rounded, size: 17),
+                            label:
+                                const Text('原音', style: TextStyle(fontSize: 13)),
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: widget.onRetry,
+                            child: const Text('重考',
+                                style: TextStyle(fontSize: 13)),
+                          ),
+                          OutlinedButton(
+                            onPressed: _exitToHome,
+                            child: const Text('首页',
+                                style: TextStyle(fontSize: 13)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Center(
+                    child: ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () => _playBytes(
+                                  widget.record.partA.recordingWav,
+                                  'audio/wav',
+                                  '我的整段录音',
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded,
+                                    size: 18),
+                                label: const Text('播放我的整段录音',
+                                    style: TextStyle(fontSize: 13.5)),
+                              ),
+                              const SizedBox(width: 10),
+                              OutlinedButton.icon(
+                                onPressed: _playModelAudio,
+                                icon: const Icon(Icons.volume_up_rounded,
+                                    size: 17),
+                                label: const Text('标准原音对比',
+                                    style: TextStyle(fontSize: 13.5)),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              OutlinedButton(
+                                onPressed: widget.onRetry,
+                                child: const Text('重考',
+                                    style: TextStyle(fontSize: 13.5)),
+                              ),
+                              const SizedBox(width: 10),
+                              OutlinedButton(
+                                onPressed: _exitToHome,
+                                child: const Text('首页',
+                                    style: TextStyle(fontSize: 13.5)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+          ),
         ),
       ),
     );
+  }
+}
+
+class _ActivityRingsPainter extends CustomPainter {
+  final double overallRatio;
+  final double partARatio;
+  final double partBRatio;
+  final double partCRatio;
+  final Color trackColor;
+  final Color mainColor;
+  final Color partAColor;
+  final Color partBColor;
+  final Color partCColor;
+
+  const _ActivityRingsPainter({
+    required this.overallRatio,
+    required this.partARatio,
+    required this.partBRatio,
+    required this.partCRatio,
+    required this.trackColor,
+    required this.mainColor,
+    required this.partAColor,
+    required this.partBColor,
+    required this.partCColor,
+  });
+
+  void _drawRing(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    double strokeWidth,
+    double ratio,
+    Color color,
+  ) {
+    final trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = trackColor;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final sweep = (ratio.clamp(0.0, 1.0)) * math.pi * 2;
+    if (sweep <= 0.01) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      sweep,
+      false,
+      paint,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final outer = math.min(size.width, size.height) / 2 - 4;
+    _drawRing(canvas, center, outer, 6.0, overallRatio, mainColor);
+    _drawRing(canvas, center, outer - 8.5, 3.0, partARatio, partAColor);
+    _drawRing(canvas, center, outer - 13.0, 3.0, partBRatio, partBColor);
+    _drawRing(canvas, center, outer - 17.5, 3.0, partCRatio, partCColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ActivityRingsPainter oldDelegate) {
+    return oldDelegate.overallRatio != overallRatio ||
+        oldDelegate.partARatio != partARatio ||
+        oldDelegate.partBRatio != partBRatio ||
+        oldDelegate.partCRatio != partCRatio ||
+        oldDelegate.trackColor != trackColor;
   }
 }
 

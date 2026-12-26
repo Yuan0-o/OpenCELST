@@ -610,17 +610,17 @@ void main() {
     expect(find.text('点评：疑问句语序正确，时态准确。'), findsOneWidget);
   });
 
-  testWidgets('HomeScreen loads 40 bundled papers and starts with 2025-A without demo paper',
+  testWidgets('HomeScreen loads 48 bundled papers and starts with 2026-A without demo paper',
       (tester) async {
     final realRepo = PaperRepository();
     final realCatalog = await tester.runAsync(() => realRepo.fetchOnlineCatalog());
     expect(realCatalog, isNotNull);
-    expect(realCatalog!.length, 40);
+    expect(realCatalog!.length, 48);
     final firstPaper = await tester.runAsync(
       () => realRepo.downloadOnlinePaper(realCatalog.first),
     );
     expect(firstPaper, isNotNull);
-    expect(firstPaper!.id, '2025-A');
+    expect(firstPaper!.id, '2026-A');
 
     ExamStartConfig? capturedConfig;
     await setViewport(tester, const Size(1280, 720));
@@ -640,15 +640,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('全部 (40)'), findsOneWidget);
-    expect(find.textContaining('2025年广东高考英语听说考试 A卷'), findsWidgets);
+    expect(find.text('全部 (48)'), findsOneWidget);
+    expect(find.textContaining('2026年广东高考英语听说考试 A卷'), findsWidgets);
     expect(find.textContaining('内置示范'), findsNothing);
     expect(find.textContaining('celst-demo'), findsNothing);
 
     await tester.tap(find.text('进入考试'));
     await tester.pump();
     expect(capturedConfig, isNotNull);
-    expect(capturedConfig!.paper.id, '2025-A');
+    expect(capturedConfig!.paper.id, '2026-A');
   });
 
   testWidgets('Part A initial listen timer starts at 01:00 for 60s paper',
@@ -940,8 +940,8 @@ void main() {
       ),
     );
     expect(region.value.statusBarColor, Colors.transparent);
-    expect(region.value.statusBarIconBrightness, Brightness.light);
-    expect(region.value.statusBarBrightness, Brightness.dark);
+    expect(region.value.statusBarIconBrightness, Brightness.dark);
+    expect(region.value.statusBarBrightness, Brightness.light);
 
     // SoundCheckScreen
     await tester.pumpWidget(

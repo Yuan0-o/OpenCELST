@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/tab_hero_card.dart';
 
@@ -19,16 +22,19 @@ class SectionTrainingPlaceholderView extends StatelessWidget {
           icon: Icons.record_voice_over_rounded,
           title: 'Part A · 模仿朗读特训',
           description: '逐句跟读、音素纠音与语速节奏训练',
+          tone: _FeatureTone.accent,
         ),
         _PlaceholderFeature(
           icon: Icons.forum_rounded,
           title: 'Part B · 角色扮演特训',
           description: '三问句型专项与五答快速反应训练',
+          tone: _FeatureTone.indigo,
         ),
         _PlaceholderFeature(
           icon: Icons.auto_stories_rounded,
           title: 'Part C · 故事复述特训',
           description: '要点抓取、笔记速记与连贯复述训练',
+          tone: _FeatureTone.teal,
         ),
       ],
     );
@@ -59,13 +65,13 @@ class AccountPlaceholderView extends StatelessWidget {
       title: '账号',
       badge: '即将上线',
       subtitle: '功能开发中，敬请期待',
-      headerExtra: _ThemePreferenceCard(),
+      headerExtra: _AppearanceSettingsSection(),
     );
   }
 }
 
-class _ThemePreferenceCard extends StatelessWidget {
-  const _ThemePreferenceCard();
+class _AppearanceSettingsSection extends StatelessWidget {
+  const _AppearanceSettingsSection();
 
   @override
   Widget build(BuildContext context) {
@@ -73,120 +79,127 @@ class _ThemePreferenceCard extends StatelessWidget {
     final controller = ThemeControllerScope.maybeOf(context);
     final current = controller?.mode ??
         (p.isDark ? ThemeMode.dark : ThemeMode.light);
+    final reduceTransparency = controller?.reduceTransparency ?? false;
 
-    const options = [
-      (ThemeMode.system, '跟随系统', Icons.brightness_auto_rounded),
-      (ThemeMode.light, '浅色', Icons.light_mode_rounded),
-      (ThemeMode.dark, '深色', Icons.dark_mode_rounded),
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GlassSurface(
+          material: GlassMaterial.regular,
+          shape: CelstShape.squircle(
+            IosRadius.md,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
+          ),
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          padding: const EdgeInsets.all(IosSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.palette_outlined, size: 18, color: p.accent),
-              const SizedBox(width: 8),
-              Text(
-                '外观主题',
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: p.textPrimary,
-                ),
+              Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: CelstShape.squircleDecoration(
+                      radius: IosRadius.xs,
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [p.indigo, p.accent],
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.palette_rounded,
+                      size: 17,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: IosSpacing.s12),
+                  Text(
+                    '外观主题',
+                    style: IosText.subheadline(color: p.label)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const Spacer(),
+                  Text(
+                    switch (current) {
+                      ThemeMode.system => '跟随系统',
+                      ThemeMode.light => '浅色模式',
+                      ThemeMode.dark => '深色模式',
+                    },
+                    style: IosText.footnote(color: p.secondaryLabel),
+                  ),
+                ],
               ),
-              const Spacer(),
-              Text(
-                switch (current) {
-                  ThemeMode.system => '跟随系统',
-                  ThemeMode.light => '浅色模式',
-                  ThemeMode.dark => '深色模式',
-                },
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: p.textMuted,
-                ),
+              const SizedBox(height: IosSpacing.s12),
+              CelstSegmentedControl<ThemeMode>(
+                value: current,
+                onChanged: controller == null
+                    ? null
+                    : (mode) => controller.setMode(mode),
+                segments: const [
+                  CelstSegment(
+                    value: ThemeMode.system,
+                    label: '跟随系统',
+                    icon: Icons.brightness_auto_rounded,
+                  ),
+                  CelstSegment(
+                    value: ThemeMode.light,
+                    label: '浅色',
+                    icon: Icons.light_mode_rounded,
+                  ),
+                  CelstSegment(
+                    value: ThemeMode.dark,
+                    label: '深色',
+                    icon: Icons.dark_mode_rounded,
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: p.surfaceMuted,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.borderSubtle),
+        ),
+        const SizedBox(height: IosSpacing.s12),
+        CelstGroupedList(
+          children: [
+            CelstGroupedRow(
+              icon: Icons.blur_off_rounded,
+              iconBg: p.teal,
+              title: '减少透明度',
+              subtitle: '降低磨砂玻璃模糊效果以提升可读性与性能',
+              trailing: Switch.adaptive(
+                value: reduceTransparency,
+                activeTrackColor: p.green,
+                onChanged: controller == null
+                    ? null
+                    : (v) {
+                        triggerIosHaptic(selection: true);
+                        controller.setReduceTransparency(v);
+                      },
+              ),
             ),
-            child: Row(
-              children: options.map((opt) {
-                final active = current == opt.$1;
-                return Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: controller == null
-                        ? null
-                        : () => controller.setMode(opt.$1),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      decoration: BoxDecoration(
-                        color: active ? p.surface : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        border: active
-                            ? Border.all(color: p.accentBorder)
-                            : Border.all(color: Colors.transparent),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            opt.$3,
-                            size: 16,
-                            color: active ? p.accentDark : p.textMuted,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            opt.$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight:
-                                  active ? FontWeight.w700 : FontWeight.w500,
-                              color: active ? p.accentDark : p.textBody,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
+
+enum _FeatureTone { accent, indigo, teal }
 
 class _PlaceholderFeature {
   final IconData icon;
   final String title;
   final String description;
+  final _FeatureTone tone;
 
   const _PlaceholderFeature({
     required this.icon,
     required this.title,
     required this.description,
+    this.tone = _FeatureTone.accent,
   });
 }
 
@@ -233,73 +246,21 @@ class _PlaceholderTabBody extends StatelessWidget {
               ],
               if (features.isNotEmpty) ...[
                 SizedBox(height: desktop ? 16 : 14),
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: desktop ? 22 : 16,
-                    vertical: desktop ? 10 : 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Column(
-                    children: List.generate(features.length, (i) {
-                      final feat = features[i];
-                      return Column(
-                        children: [
-                          Padding(
-                            padding: EdgeInsets.symmetric(vertical: desktop ? 14 : 12),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: p.infoBg,
-                                    borderRadius: BorderRadius.circular(9),
-                                  ),
-                                  child: Icon(
-                                    feat.icon,
-                                    size: 20,
-                                    color: p.accentDark,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        feat.title,
-                                        style: TextStyle(
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: p.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        feat.description,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          height: 1.4,
-                                          color: p.textMuted,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (i < features.length - 1)
-                            Divider(height: 1, color: p.divider),
-                        ],
-                      );
-                    }),
-                  ),
+                CelstGroupedList(
+                  children: features.map((feat) {
+                    final color = switch (feat.tone) {
+                      _FeatureTone.accent => p.accent,
+                      _FeatureTone.indigo => p.indigo,
+                      _FeatureTone.teal => p.teal,
+                    };
+                    return CelstGroupedRow(
+                      icon: feat.icon,
+                      iconBg: color,
+                      title: feat.title,
+                      subtitle: feat.description,
+                      showChevron: true,
+                    );
+                  }).toList(),
                 ),
               ],
             ],

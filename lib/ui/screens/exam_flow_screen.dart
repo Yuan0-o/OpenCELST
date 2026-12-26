@@ -1895,23 +1895,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     return Container(
       padding: EdgeInsets.all(desktop ? 14 : 6),
       decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
+        color: p.secondaryGroupedBg,
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: muted ? p.redBorder : p.border,
-          width: muted ? 1.5 : 1,
+          color: muted ? p.redBorder : p.borderSubtle,
+          width: muted ? 1.5 : 0.7,
         ),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(18),
         child: AspectRatio(
           aspectRatio: 16 / 9,
           child: Container(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xFF0F2942), Color(0xFF1A4369), Color(0xFF12304A)],
+                colors: [p.indigo, p.accent, p.teal],
               ),
             ),
             child: Stack(
@@ -1995,7 +1995,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     minHeight: 4,
                     backgroundColor: Colors.white24,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      muted ? CelstColors.red : const Color(0xFF60A5FA),
+                      muted ? p.red : p.accent,
                     ),
                   ),
                 ),

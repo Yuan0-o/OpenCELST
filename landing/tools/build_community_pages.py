@@ -142,6 +142,10 @@ def page(parts: dict, *, title: str, desc: str, url: str, pg: str, csp: str, css
     header = parts["header"].replace('<span class="pg">下载</span>', f'<span class="pg">{pg}</span>')
     if f'<span class="pg">{pg}</span>' not in header:
         raise SystemExit("header page label replace failed")
+    ios_glass_block = ""
+    m_ios = re.search(r'<style id="oc-ios-glass">.*?</style>', SRC.read_text(encoding="utf-8"), re.S)
+    if m_ios:
+        ios_glass_block = m_ios.group(0) + "\n"
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -151,13 +155,13 @@ def page(parts: dict, *, title: str, desc: str, url: str, pg: str, csp: str, css
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>{title}</title>
 <meta name="description" content="{desc}">
-<meta name="theme-color" content="#07090d" id="metaTheme">
+<meta name="theme-color" content="#161618" id="metaTheme">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:url" content="{url}">
 <meta property="og:type" content="website">
 {parts["favicon"]}
-{parts["head_script"]}
+{ios_glass_block}{parts["head_script"]}
 <meta name="color-scheme" content="dark light" id="metaColorScheme">
 <style>
 {parts["css_base"]}

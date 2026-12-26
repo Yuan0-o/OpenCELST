@@ -109,7 +109,7 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF0F172A),
+      color: Colors.black,
       alignment: Alignment.center,
       padding: const EdgeInsets.all(20),
       child: Column(

@@ -37,7 +37,7 @@ _THEME_COLOR_META_RE = re.compile(
     r'<meta\b[^>]*\bname\s*=\s*["\']theme-color["\'][^>]*>',
     re.IGNORECASE,
 )
-_THEME_COLOR_META_TAG = '<meta name="theme-color" content="#1557A8">'
+_THEME_COLOR_META_TAG = '<meta name="theme-color" content="#F9F9F9">'
 _HEAD_CLOSE_RE = re.compile(r'(</head\s*>)', re.IGNORECASE)
 _SHELL_STYLE_RE = re.compile(
     r'<style\b[^>]*\bid\s*=\s*["\']oc-shell-theme["\'][^>]*>.*?</style>',
@@ -55,25 +55,45 @@ _SHELL_STYLE_TAG = """<style id="oc-shell-theme">
     height: 100%;
     min-height: 100%;
     min-height: 100dvh;
-    background-color: #F4F7FB;
+    background-color: #F2F2F7;
+    background-image:
+      radial-gradient(60% 50% at 16% 12%, rgba(0, 122, 255, 0.22), transparent 70%),
+      radial-gradient(55% 48% at 86% 20%, rgba(88, 86, 214, 0.16), transparent 70%),
+      radial-gradient(55% 50% at 24% 86%, rgba(48, 176, 199, 0.14), transparent 70%),
+      radial-gradient(45% 42% at 82% 76%, rgba(255, 45, 85, 0.08), transparent 70%);
     color-scheme: light;
     overscroll-behavior: none;
   }
   @media (prefers-color-scheme: dark) {
     html:not([data-theme="light"]),
     html:not([data-theme="light"]) body {
-      background-color: #0B111C;
+      background-color: #000000;
+      background-image:
+        radial-gradient(60% 50% at 18% 14%, rgba(10, 132, 255, 0.28), transparent 70%),
+        radial-gradient(55% 48% at 86% 22%, rgba(94, 92, 230, 0.22), transparent 70%),
+        radial-gradient(55% 50% at 26% 84%, rgba(64, 200, 224, 0.14), transparent 70%),
+        radial-gradient(48% 44% at 80% 78%, rgba(31, 114, 212, 0.18), transparent 70%);
       color-scheme: dark;
     }
   }
   html[data-theme="dark"],
   html[data-theme="dark"] body {
-    background-color: #0B111C;
+    background-color: #000000;
+    background-image:
+      radial-gradient(60% 50% at 18% 14%, rgba(10, 132, 255, 0.28), transparent 70%),
+      radial-gradient(55% 48% at 86% 22%, rgba(94, 92, 230, 0.22), transparent 70%),
+      radial-gradient(55% 50% at 26% 84%, rgba(64, 200, 224, 0.14), transparent 70%),
+      radial-gradient(48% 44% at 80% 78%, rgba(31, 114, 212, 0.18), transparent 70%);
     color-scheme: dark;
   }
   html[data-theme="light"],
   html[data-theme="light"] body {
-    background-color: #F4F7FB;
+    background-color: #F2F2F7;
+    background-image:
+      radial-gradient(60% 50% at 16% 12%, rgba(0, 122, 255, 0.22), transparent 70%),
+      radial-gradient(55% 48% at 86% 20%, rgba(88, 86, 214, 0.16), transparent 70%),
+      radial-gradient(55% 50% at 24% 86%, rgba(48, 176, 199, 0.14), transparent 70%),
+      radial-gradient(45% 42% at 82% 76%, rgba(255, 45, 85, 0.08), transparent 70%);
     color-scheme: light;
   }
 </style>"""
@@ -88,7 +108,7 @@ _SHELL_SCRIPT_TAG = (
     'p=p||"system";'
     'var dark=false;try{dark=matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}'
     'var isDark=p==="dark"||(p==="system"&&dark);'
-    'var t=isDark?"dark":"light",bg=isDark?"#0B111C":"#F4F7FB",tc=isDark?"#0D2548":"#1557A8";'
+    'var t=isDark?"dark":"light",bg=isDark?"#000000":"#F2F2F7",tc=isDark?"#161618":"#F9F9F9";'
     'var root=document.documentElement;'
     'if(root){root.setAttribute("data-theme",t);root.style.backgroundColor=bg;root.style.colorScheme=t;}'
     'var cs=document.querySelector(\'meta[name="color-scheme"]\');if(cs)cs.setAttribute("content",t);'
@@ -191,7 +211,7 @@ def has_web_shell_chrome(index_html: str) -> bool:
     if style_match is None:
         return False
     style_text = style_match.group(0)
-    if "#0B111C" not in style_text or "#F4F7FB" not in style_text or "min-height: 100dvh" not in style_text:
+    if "#000000" not in style_text or "#F2F2F7" not in style_text or "min-height: 100dvh" not in style_text:
         return False
     if _SHELL_SCRIPT_RE.search(uncommented) is None:
         return False

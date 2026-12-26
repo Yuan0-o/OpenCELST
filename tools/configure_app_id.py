@@ -151,7 +151,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                 "</layer-list>\n"
             )
 
-        for folder, color in (("drawable", "#F4F7FB"), ("drawable-night", "#0B111C")):
+        for folder, color in (("drawable", "#F2F2F7"), ("drawable-night", "#000000")):
             bg_dir = res_dir / folder
             bg_dir.mkdir(parents=True, exist_ok=True)
             (bg_dir / "launch_background.xml").write_text(_launch_bg_xml(color), encoding="utf-8")
@@ -178,7 +178,7 @@ def _configure_android(root: Path, app_id: str) -> None:
 
             return pat.sub(_repl, xml_text)
 
-        for folder, bg_hex in (("values", "#F4F7FB"), ("values-night", "#0B111C")):
+        for folder, bg_hex in (("values", "#F2F2F7"), ("values-night", "#000000")):
             styles_path = res_dir / folder / "styles.xml"
             if styles_path.exists():
                 stxt = styles_path.read_text(encoding="utf-8")

@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/live_waveform.dart';
@@ -326,46 +329,45 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   Widget _buildDesktopLayout() {
     final p = CelstColors.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.border),
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(13),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              flex: 5,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 360),
-                color: p.surfaceAlt,
-                padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
-                child: Center(
-                  child: _buildStatusSection(desktop: true),
-                ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            flex: 5,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 360),
+              color: p.fill.withValues(alpha: 0.35),
+              padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
+              child: Center(
+                child: _buildStatusSection(desktop: true),
               ),
             ),
-            Expanded(
-              flex: 6,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 360),
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  border: Border(
-                    left: BorderSide(color: p.borderSubtle),
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
-                child: Center(
-                  child: _buildControlSection(desktop: true),
+          ),
+          Expanded(
+            flex: 6,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 360),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: p.separator, width: 0.5),
                 ),
               ),
+              padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+              child: Center(
+                child: _buildControlSection(desktop: true),
+              ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -375,23 +377,29 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: p.border),
+        GlassSurface(
+          material: GlassMaterial.regular,
+          shape: CelstShape.squircle(
+            IosRadius.lg,
+            side: BorderSide(color: p.borderSubtle, width: 0.7),
           ),
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
           child: _buildStatusSection(desktop: false),
         ),
         const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: p.border),
+        GlassSurface(
+          material: GlassMaterial.regular,
+          shape: CelstShape.squircle(
+            IosRadius.lg,
+            side: BorderSide(color: p.borderSubtle, width: 0.7),
           ),
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          padding: const EdgeInsets.all(20),
           child: _buildControlSection(desktop: false),
         ),
       ],
@@ -529,11 +537,10 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: p.surfaceAlt,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.borderSubtle),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.md,
+        color: p.fill.withValues(alpha: 0.45),
       ),
       child: Column(
         children: [
@@ -548,12 +555,12 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               await _player.setVolume(v);
             },
           ),
-          Divider(height: 6, color: p.borderSubtle),
+          Divider(height: 8, thickness: 0.5, color: p.separator),
           sliderRow(
             icon: Icons.mic_rounded,
             label: '录音音量',
             value: _recordVolume,
-            color: p.green,
+            color: p.red,
             onChanged: (v) {
               setState(() => _recordVolume = v);
               _recorder.recordVolume = v;
@@ -575,12 +582,13 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: EdgeInsets.symmetric(horizontal: 12, vertical: desktop ? 12 : 10),
-          decoration: BoxDecoration(
-            color: p.surfaceAlt,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isRecording ? p.greenBorder : p.border,
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: desktop ? 12 : 10),
+          decoration: CelstShape.squircleDecoration(
+            radius: IosRadius.md,
+            color: p.fill.withValues(alpha: 0.45),
+            side: BorderSide(
+              color: isRecording ? p.redBorder : Colors.transparent,
+              width: 0.8,
             ),
           ),
           child: Row(
@@ -588,7 +596,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               Icon(
                 isRecording ? Icons.mic_rounded : Icons.graphic_eq_rounded,
                 size: 18,
-                color: isRecording ? p.green : p.textMuted,
+                color: isRecording ? p.red : p.secondaryLabel,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -597,6 +605,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   barCount: desktop ? 28 : 20,
                   height: desktop ? 36 : 30,
                   active: isRecording || _isPlayingBack,
+                  isRecording: isRecording,
                 ),
               ),
               const SizedBox(width: 8),
@@ -640,31 +649,22 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       case SoundCheckPhase.readyToRecord:
         return [
           SizedBox(
-            height: 46,
-            child: ElevatedButton.icon(
-              onPressed: _startRecording,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CelstColors.bluePrimary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            height: 48,
+            child: PressableScale(
+              child: ElevatedButton.icon(
+                onPressed: _startRecording,
+                icon: const Icon(Icons.mic_rounded, size: 19),
+                label: const Text('开始录音', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
               ),
-              icon: const Icon(Icons.mic_rounded, size: 19),
-              label: const Text('开始录音', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: 46,
+            height: 48,
             child: OutlinedButton.icon(
               onPressed: _playSample,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: p.accentDark,
-                side: BorderSide(color: p.infoBorder),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
               icon: const Icon(Icons.replay_rounded, size: 19),
-              label: const Text('再听一次', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              label: const Text('再听一次', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             ),
           ),
         ];
@@ -673,10 +673,10 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         return [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.md,
               color: p.redBg,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: p.redBorder),
+              side: BorderSide(color: p.redBorder, width: 0.7),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -686,18 +686,18 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: p.redText,
                   ),
                 ),
                 const SizedBox(height: 8),
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
+                  borderRadius: BorderRadius.circular(IosRadius.capsule),
                   child: LinearProgressIndicator(
                     value: ((kRecordDurationSec - _recordRemainSec) / kRecordDurationSec)
                         .clamp(0.0, 1.0),
                     minHeight: 6,
-                    backgroundColor: p.progressTrack,
+                    backgroundColor: p.fill,
                     valueColor: AlwaysStoppedAnimation<Color>(p.red),
                   ),
                 ),
@@ -715,11 +715,6 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   height: 44,
                   child: OutlinedButton.icon(
                     onPressed: _togglePlayback,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: p.accentDark,
-                      side: BorderSide(color: p.infoBorder),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
                     icon: Icon(_isPlayingBack ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 19),
                     label: Text(
                       _isPlayingBack ? '停止回放' : '听回放',
@@ -734,11 +729,6 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   height: 44,
                   child: OutlinedButton.icon(
                     onPressed: _startRecording,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: p.textBody,
-                      side: BorderSide(color: p.border),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                     label: const Text('重新录音', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   ),
@@ -749,16 +739,19 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           const SizedBox(height: 12),
           SizedBox(
             height: 48,
-            child: ElevatedButton.icon(
+            child: GlassButton(
               onPressed: _confirmAndContinue,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CelstColors.green,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              variant: GlassButtonVariant.filled,
+              size: GlassButtonSize.large,
+              tintColor: p.green,
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.check_rounded, size: 20),
+                  SizedBox(width: 6),
+                  Text('确认完成录音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                ],
               ),
-              icon: const Icon(Icons.check_rounded, size: 20),
-              label: const Text('确认完成录音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
             ),
           ),
         ];

@@ -134,8 +134,8 @@ void persistWebThemePreference(String mode) {
 void applyWebThemeDocument({required bool isDark}) {
   try {
     final scheme = isDark ? 'dark' : 'light';
-    final canvasBg = isDark ? '#0B111C' : '#F4F7FB';
-    final themeColor = isDark ? '#0D2548' : '#1557A8';
+    final canvasBg = isDark ? '#000000' : '#F2F2F7';
+    final themeColor = isDark ? '#161618' : '#F9F9F9';
 
     final root = web.document.documentElement;
     root?.setAttribute('data-theme', scheme);
@@ -167,4 +167,14 @@ void applyWebThemeDocument({required bool isDark}) {
     }
     meta.setAttribute('content', themeColor);
   } catch (_) {}
+}
+
+bool readPrefersReducedTransparency() {
+  try {
+    return web.window
+        .matchMedia('(prefers-reduced-transparency: reduce)')
+        .matches;
+  } catch (_) {
+    return false;
+  }
 }

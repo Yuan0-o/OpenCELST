@@ -1,17 +1,24 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'ios_tokens.dart';
+import 'squircle.dart';
 
 /// Unified maximum content width for desktop widescreen layouts.
 const double kDesktopMaxWidth = 1140.0;
 
-/// System bar styling matching the dark-blue [CelstTopBar] and themed bottom bars
+/// System bar styling matching the frosted [CelstTopBar] and themed bottom bars
 /// across Android (including API 35+ edge-to-edge) and iOS.
+///
+/// Light mode uses dark status bar icons over light chrome glass; dark mode uses
+/// light status bar icons over dark chrome glass.
 SystemUiOverlayStyle celstSystemUiOverlayStyle(Brightness brightness) {
   final isDark = brightness == Brightness.dark;
   return SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    statusBarBrightness: Brightness.dark,
+    statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
     systemStatusBarContrastEnforced: false,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarIconBrightness:
@@ -24,8 +31,8 @@ SystemUiOverlayStyle celstSystemUiOverlayStyle(Brightness brightness) {
 /// Default light system bar overlay style kept for backwards compatibility.
 const SystemUiOverlayStyle kCelstSystemUiOverlayStyle = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
-  statusBarIconBrightness: Brightness.light,
-  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
   systemStatusBarContrastEnforced: false,
   systemNavigationBarColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.dark,
@@ -39,6 +46,39 @@ bool isDesktopLandscape(BuildContext context) {
   return size.width >= 720 && size.width > size.height;
 }
 
+/// Cross-platform iOS-like bouncing scroll behavior allowing mouse/trackpad drag on desktop.
+class CelstScrollBehavior extends MaterialScrollBehavior {
+  const CelstScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+  }
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return RawScrollbar(
+      controller: details.controller,
+      thickness: 3.0,
+      radius: const Radius.circular(IosRadius.capsule),
+      thumbColor: CelstColors.of(context).tertiaryLabel,
+      child: child,
+    );
+  }
+}
+
 @immutable
 class CelstPalette extends ThemeExtension<CelstPalette> {
   final bool isDark;
@@ -50,6 +90,20 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final Color border;
   final Color borderSubtle;
   final Color divider;
+
+  // Modern iOS semantic tokens
+  final Color label;
+  final Color secondaryLabel;
+  final Color tertiaryLabel;
+  final Color separator;
+  final Color fill;
+  final Color secondaryGroupedBg;
+  final Color tertiaryGroupedBg;
+  final Color chromeBg;
+  final Color chromeBorder;
+  final Color indigo;
+  final Color teal;
+  final Color pink;
 
   final Color topBarStart;
   final Color topBarEnd;
@@ -106,6 +160,18 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     required this.border,
     required this.borderSubtle,
     required this.divider,
+    required this.label,
+    required this.secondaryLabel,
+    required this.tertiaryLabel,
+    required this.separator,
+    required this.fill,
+    required this.secondaryGroupedBg,
+    required this.tertiaryGroupedBg,
+    required this.chromeBg,
+    required this.chromeBorder,
+    required this.indigo,
+    required this.teal,
+    required this.pink,
     required this.topBarStart,
     required this.topBarEnd,
     required this.accent,
@@ -148,102 +214,126 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
 
   static const CelstPalette light = CelstPalette(
     isDark: false,
-    canvasBg: Color(0xFFF4F7FB),
-    surface: Color(0xFFFFFFFF),
-    surfaceAlt: Color(0xFFF8FAFC),
-    surfaceMuted: Color(0xFFF1F5F9),
-    dialogBg: Color(0xFFFFFFFF),
-    border: Color(0xFFDCE4EE),
-    borderSubtle: Color(0xFFE5ECF4),
-    divider: Color(0xFFEEF2F7),
-    topBarStart: Color(0xFF1557A8),
-    topBarEnd: Color(0xFF1F72D4),
-    accent: Color(0xFF1F72D4),
-    accentDark: Color(0xFF1557A8),
-    accentSoft: Color(0xFFEFF6FF),
-    accentBorder: Color(0xFF93C5FD),
-    stepBarBg: Color(0xFFEBF2FC),
-    stepBarBorder: Color(0xFFCFDDF2),
-    infoBg: Color(0xFFEFF6FF),
-    infoBorder: Color(0xFF93C5FD),
-    progressTrack: Color(0xFFE2E8F0),
-    textPrimary: Color(0xFF0F172A),
-    textBody: Color(0xFF334155),
-    textMuted: Color(0xFF64748B),
-    textSubtle: Color(0xFF94A3B8),
-    green: Color(0xFF16A34A),
-    greenText: Color(0xFF166534),
-    greenBg: Color(0xFFF0FDF4),
-    greenBorder: Color(0xFF86EFAC),
-    red: Color(0xFFDC2626),
-    redText: Color(0xFF991B1B),
-    redBg: Color(0xFFFEF2F2),
-    redBorder: Color(0xFFFECACA),
-    orange: Color(0xFFEA580C),
-    orangeText: Color(0xFFC2410C),
-    orangeBg: Color(0xFFFFF7ED),
-    orangeBorder: Color(0xFFFDBA74),
-    glassStart: Color(0xC7FFFFFF),
-    glassMid: Color(0x99EDF5FF),
-    glassEnd: Color(0xBDFFFFFF),
-    glassBorder: Color(0xE0FFFFFF),
-    glassSheen: Color(0x8CFFFFFF),
-    glassPillStart: Color(0x332B85E4),
-    glassPillEnd: Color(0x1F1F72D4),
-    glassPillBorder: Color(0xEBFFFFFF),
-    glassShadow: Color(0x240F2D5C),
-    glassActiveFg: Color(0xFF1557A8),
-    glassInactiveFg: Color(0xFF64748B),
+    canvasBg: IosColors.systemGroupedBgLight,
+    surface: IosColors.secondaryGroupedBgLight,
+    surfaceAlt: Color(0xFFF9F9FB),
+    surfaceMuted: IosColors.tertiaryGroupedBgLight,
+    dialogBg: Color(0xF5FFFFFF),
+    border: Color(0x263C3C43),
+    borderSubtle: Color(0x143C3C43),
+    divider: IosColors.separatorLight,
+    label: IosColors.labelLight,
+    secondaryLabel: IosColors.secondaryLabelLight,
+    tertiaryLabel: IosColors.tertiaryLabelLight,
+    separator: IosColors.separatorLight,
+    fill: IosColors.fillLight,
+    secondaryGroupedBg: IosColors.secondaryGroupedBgLight,
+    tertiaryGroupedBg: IosColors.tertiaryGroupedBgLight,
+    chromeBg: IosColors.chromeLight,
+    chromeBorder: Color(0x99FFFFFF),
+    indigo: IosColors.systemIndigoLight,
+    teal: IosColors.systemTealLight,
+    pink: IosColors.systemPinkLight,
+    topBarStart: IosColors.chromeLight,
+    topBarEnd: IosColors.chromeLight,
+    accent: IosColors.systemBlueLight,
+    accentDark: IosColors.accentTextLight,
+    accentSoft: Color(0x1A007AFF),
+    accentBorder: Color(0x52007AFF),
+    stepBarBg: Color(0x14007AFF),
+    stepBarBorder: Color(0x33007AFF),
+    infoBg: Color(0x17007AFF),
+    infoBorder: Color(0x47007AFF),
+    progressTrack: IosColors.fillLight,
+    textPrimary: IosColors.labelLight,
+    textBody: Color(0xCC000000),
+    textMuted: IosColors.secondaryLabelLight,
+    textSubtle: IosColors.tertiaryLabelLight,
+    green: IosColors.systemGreenLight,
+    greenText: IosColors.greenTextLight,
+    greenBg: Color(0x1F34C759),
+    greenBorder: Color(0x5934C759),
+    red: IosColors.systemRedLight,
+    redText: IosColors.redTextLight,
+    redBg: Color(0x1FFF3B30),
+    redBorder: Color(0x59FF3B30),
+    orange: IosColors.systemOrangeLight,
+    orangeText: IosColors.orangeTextLight,
+    orangeBg: Color(0x1FFF9500),
+    orangeBorder: Color(0x59FF9500),
+    glassStart: Color(0xC2FFFFFF),
+    glassMid: Color(0xA6F7F9FF),
+    glassEnd: Color(0xB8FFFFFF),
+    glassBorder: Color(0x99FFFFFF),
+    glassSheen: Color(0x73FFFFFF),
+    glassPillStart: Color(0xCCFFFFFF),
+    glassPillEnd: Color(0x99FFFFFF),
+    glassPillBorder: Color(0xE6FFFFFF),
+    glassShadow: Color(0x1A000000),
+    glassActiveFg: IosColors.systemBlueLight,
+    glassInactiveFg: IosColors.secondaryLabelLight,
   );
 
   static const CelstPalette dark = CelstPalette(
     isDark: true,
-    canvasBg: Color(0xFF0B111C),
-    surface: Color(0xFF131C2B),
-    surfaceAlt: Color(0xFF182336),
-    surfaceMuted: Color(0xFF1E2B42),
-    dialogBg: Color(0xFF162032),
-    border: Color(0xFF243247),
-    borderSubtle: Color(0xFF1E2B3E),
-    divider: Color(0xFF223047),
-    topBarStart: Color(0xFF0D2548),
-    topBarEnd: Color(0xFF143A70),
-    accent: Color(0xFF4C9AFF),
-    accentDark: Color(0xFF93C5FD),
-    accentSoft: Color(0xFF172844),
-    accentBorder: Color(0xFF2F5B9E),
-    stepBarBg: Color(0xFF132036),
-    stepBarBorder: Color(0xFF253B5E),
-    infoBg: Color(0xFF162640),
-    infoBorder: Color(0xFF2E5796),
-    progressTrack: Color(0xFF26354C),
-    textPrimary: Color(0xFFF1F5F9),
-    textBody: Color(0xFFCBD5E1),
-    textMuted: Color(0xFF94A3B8),
-    textSubtle: Color(0xFF64748B),
-    green: Color(0xFF22C55E),
-    greenText: Color(0xFF86EFAC),
-    greenBg: Color(0xFF0E261B),
-    greenBorder: Color(0xFF1E563B),
-    red: Color(0xFFEF4444),
-    redText: Color(0xFFFCA5A5),
-    redBg: Color(0xFF2D1519),
-    redBorder: Color(0xFF6B2830),
-    orange: Color(0xFFF97316),
-    orangeText: Color(0xFFFDBA74),
-    orangeBg: Color(0xFF2E1D11),
-    orangeBorder: Color(0xFF6E4122),
-    glassStart: Color(0xC2131D2E),
-    glassMid: Color(0xAD1A2840),
-    glassEnd: Color(0xC2131D2E),
-    glassBorder: Color(0x33FFFFFF),
-    glassSheen: Color(0x1FFFFFFF),
-    glassPillStart: Color(0x474C9AFF),
-    glassPillEnd: Color(0x2E1F72D4),
-    glassPillBorder: Color(0x4D93C5FD),
-    glassShadow: Color(0x66000000),
-    glassActiveFg: Color(0xFFE0EEFF),
-    glassInactiveFg: Color(0xFF94A3B8),
+    canvasBg: IosColors.systemGroupedBgDark,
+    surface: IosColors.secondaryGroupedBgDark,
+    surfaceAlt: Color(0xFF232326),
+    surfaceMuted: IosColors.tertiaryGroupedBgDark,
+    dialogBg: Color(0xE61C1C1E),
+    border: Color(0x38FFFFFF),
+    borderSubtle: Color(0x1FFFFFFF),
+    divider: IosColors.separatorDark,
+    label: IosColors.labelDark,
+    secondaryLabel: IosColors.secondaryLabelDark,
+    tertiaryLabel: IosColors.tertiaryLabelDark,
+    separator: IosColors.separatorDark,
+    fill: IosColors.fillDark,
+    secondaryGroupedBg: IosColors.secondaryGroupedBgDark,
+    tertiaryGroupedBg: IosColors.tertiaryGroupedBgDark,
+    chromeBg: IosColors.chromeDark,
+    chromeBorder: Color(0x1FFFFFFF),
+    indigo: IosColors.systemIndigoDark,
+    teal: IosColors.systemTealDark,
+    pink: IosColors.systemPinkDark,
+    topBarStart: IosColors.chromeDark,
+    topBarEnd: IosColors.chromeDark,
+    accent: IosColors.systemBlueDark,
+    accentDark: IosColors.accentTextDark,
+    accentSoft: Color(0x2E0A84FF),
+    accentBorder: Color(0x660A84FF),
+    stepBarBg: Color(0x240A84FF),
+    stepBarBorder: Color(0x470A84FF),
+    infoBg: Color(0x290A84FF),
+    infoBorder: Color(0x5C0A84FF),
+    progressTrack: IosColors.fillDark,
+    textPrimary: IosColors.labelDark,
+    textBody: Color(0xDDEBEBF5),
+    textMuted: IosColors.secondaryLabelDark,
+    textSubtle: IosColors.tertiaryLabelDark,
+    green: IosColors.systemGreenDark,
+    greenText: IosColors.greenTextDark,
+    greenBg: Color(0x2E30D158),
+    greenBorder: Color(0x6130D158),
+    red: IosColors.systemRedDark,
+    redText: IosColors.redTextDark,
+    redBg: Color(0x2EFF453A),
+    redBorder: Color(0x61FF453A),
+    orange: IosColors.systemOrangeDark,
+    orangeText: IosColors.orangeTextDark,
+    orangeBg: Color(0x2EFF9F0A),
+    orangeBorder: Color(0x61FF9F0A),
+    glassStart: Color(0xB81C1C1E),
+    glassMid: Color(0xA6222226),
+    glassEnd: Color(0xB818181A),
+    glassBorder: Color(0x1FFFFFFF),
+    glassSheen: Color(0x1AFFFFFF),
+    glassPillStart: Color(0x38FFFFFF),
+    glassPillEnd: Color(0x24FFFFFF),
+    glassPillBorder: Color(0x33FFFFFF),
+    glassShadow: Color(0x73000000),
+    glassActiveFg: IosColors.systemBlueDark,
+    glassInactiveFg: IosColors.secondaryLabelDark,
   );
 
   @override
@@ -257,6 +347,18 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     Color? border,
     Color? borderSubtle,
     Color? divider,
+    Color? label,
+    Color? secondaryLabel,
+    Color? tertiaryLabel,
+    Color? separator,
+    Color? fill,
+    Color? secondaryGroupedBg,
+    Color? tertiaryGroupedBg,
+    Color? chromeBg,
+    Color? chromeBorder,
+    Color? indigo,
+    Color? teal,
+    Color? pink,
     Color? topBarStart,
     Color? topBarEnd,
     Color? accent,
@@ -306,6 +408,18 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       border: border ?? this.border,
       borderSubtle: borderSubtle ?? this.borderSubtle,
       divider: divider ?? this.divider,
+      label: label ?? this.label,
+      secondaryLabel: secondaryLabel ?? this.secondaryLabel,
+      tertiaryLabel: tertiaryLabel ?? this.tertiaryLabel,
+      separator: separator ?? this.separator,
+      fill: fill ?? this.fill,
+      secondaryGroupedBg: secondaryGroupedBg ?? this.secondaryGroupedBg,
+      tertiaryGroupedBg: tertiaryGroupedBg ?? this.tertiaryGroupedBg,
+      chromeBg: chromeBg ?? this.chromeBg,
+      chromeBorder: chromeBorder ?? this.chromeBorder,
+      indigo: indigo ?? this.indigo,
+      teal: teal ?? this.teal,
+      pink: pink ?? this.pink,
       topBarStart: topBarStart ?? this.topBarStart,
       topBarEnd: topBarEnd ?? this.topBarEnd,
       accent: accent ?? this.accent,
@@ -361,6 +475,18 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       border: l(border, other.border),
       borderSubtle: l(borderSubtle, other.borderSubtle),
       divider: l(divider, other.divider),
+      label: l(label, other.label),
+      secondaryLabel: l(secondaryLabel, other.secondaryLabel),
+      tertiaryLabel: l(tertiaryLabel, other.tertiaryLabel),
+      separator: l(separator, other.separator),
+      fill: l(fill, other.fill),
+      secondaryGroupedBg: l(secondaryGroupedBg, other.secondaryGroupedBg),
+      tertiaryGroupedBg: l(tertiaryGroupedBg, other.tertiaryGroupedBg),
+      chromeBg: l(chromeBg, other.chromeBg),
+      chromeBorder: l(chromeBorder, other.chromeBorder),
+      indigo: l(indigo, other.indigo),
+      teal: l(teal, other.teal),
+      pink: l(pink, other.pink),
       topBarStart: l(topBarStart, other.topBarStart),
       topBarEnd: l(topBarEnd, other.topBarEnd),
       accent: l(accent, other.accent),
@@ -404,40 +530,42 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
 }
 
 class CelstColors {
-  static const Color blueDark = Color(0xFF1557A8);
-  static const Color bluePrimary = Color(0xFF1F72D4);
-  static const Color blueLight = Color(0xFF2B85E4);
-  static const Color stepBarBg = Color(0xFFEBF2FC);
-  static const Color stepBarBorder = Color(0xFFCFDDF2);
-  static const Color canvasBg = Color(0xFFF4F7FB);
-  static const Color cardBorder = Color(0xFFDCE4EE);
-  static const Color infoBg = Color(0xFFEFF6FF);
-  static const Color infoBorder = Color(0xFF93C5FD);
+  static const Color blueDark = IosColors.accentTextLight;
+  static const Color bluePrimary = IosColors.systemBlueLight;
+  static const Color blueLight = Color(0xFF2E93FF);
+  static const Color stepBarBg = Color(0x14007AFF);
+  static const Color stepBarBorder = Color(0x33007AFF);
+  static const Color canvasBg = IosColors.systemGroupedBgLight;
+  static const Color cardBorder = Color(0x263C3C43);
+  static const Color infoBg = Color(0x17007AFF);
+  static const Color infoBorder = Color(0x47007AFF);
 
-  static const Color textPrimary = Color(0xFF0F172A);
-  static const Color textBody = Color(0xFF334155);
-  static const Color textMuted = Color(0xFF64748B);
-  static const Color textSubtle = Color(0xFF94A3B8);
+  static const Color textPrimary = IosColors.labelLight;
+  static const Color textBody = Color(0xCC000000);
+  static const Color textMuted = IosColors.secondaryLabelLight;
+  static const Color textSubtle = IosColors.tertiaryLabelLight;
 
-  static const Color green = Color(0xFF16A34A);
-  static const Color greenDark = Color(0xFF166534);
-  static const Color greenBg = Color(0xFFF0FDF4);
-  static const Color greenBorder = Color(0xFF86EFAC);
+  static const Color green = IosColors.systemGreenLight;
+  static const Color greenDark = IosColors.greenTextLight;
+  static const Color greenBg = Color(0x1F34C759);
+  static const Color greenBorder = Color(0x5934C759);
 
-  static const Color red = Color(0xFFDC2626);
-  static const Color redDark = Color(0xFF991B1B);
-  static const Color redBg = Color(0xFFFEF2F2);
-  static const Color redBorder = Color(0xFFFECACA);
+  static const Color red = IosColors.systemRedLight;
+  static const Color redDark = IosColors.redTextLight;
+  static const Color redBg = Color(0x1FFF3B30);
+  static const Color redBorder = Color(0x59FF3B30);
 
-  static const Color orange = Color(0xFFEA580C);
-  static const Color orangeDark = Color(0xFFC2410C);
-  static const Color orangeBg = Color(0xFFFFF7ED);
-  static const Color orangeBorder = Color(0xFFFDBA74);
-  static const Color amber = Color(0xFFF59E0B);
+  static const Color orange = IosColors.systemOrangeLight;
+  static const Color orangeDark = IosColors.orangeTextLight;
+  static const Color orangeBg = Color(0x1FFF9500);
+  static const Color orangeBorder = Color(0x59FF9500);
+  static const Color amber = Color(0xFFFFCC00);
 
   static const List<String> fontFallback = [
-    'NotoSansSC',
+    '-apple-system',
+    'SF Pro Text',
     'PingFang SC',
+    'Inter',
     'Microsoft YaHei',
     'Noto Sans SC',
     'sans-serif',
@@ -451,78 +579,275 @@ class CelstColors {
             : CelstPalette.light);
   }
 
-  static ThemeData theme() {
-    final base = ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      fontFamily: 'NotoSansSC',
-      scaffoldBackgroundColor: CelstPalette.light.canvasBg,
-      dividerColor: CelstPalette.light.divider,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: bluePrimary,
-        brightness: Brightness.light,
-        primary: bluePrimary,
-        surface: CelstPalette.light.surface,
+  static ThemeData _buildTheme(CelstPalette p) {
+    final brightness = p.isDark ? Brightness.dark : Brightness.light;
+    final baseColorScheme = ColorScheme.fromSeed(
+      seedColor: p.accent,
+      brightness: brightness,
+      primary: p.accent,
+      surface: p.surface,
+      onSurface: p.label,
+    );
+
+    final filledBtnStyle = ButtonStyle(
+      elevation: const WidgetStatePropertyAll(0),
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       ),
-      cardTheme: CardThemeData(
-        color: CelstPalette.light.surface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: CelstPalette.light.border),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
+      foregroundColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) {
+          return Colors.white.withValues(alpha: 0.65);
+        }
+        return Colors.white;
+      }),
+      backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return Colors.white.withValues(alpha: 0.16);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return Colors.white.withValues(alpha: 0.08);
+        }
+        return Colors.transparent;
+      }),
+      textStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: -0.2),
+      ),
+      backgroundBuilder: (context, states, child) {
+        final disabled = states.contains(WidgetState.disabled);
+        final pressed = states.contains(WidgetState.pressed);
+        final hovered = states.contains(WidgetState.hovered);
+        final baseBg = Color.lerp(
+              p.accent,
+              Colors.white,
+              hovered && !pressed ? 0.10 : 0.0,
+            ) ??
+            p.accent;
+        final topBg = Color.lerp(baseBg, Colors.white, pressed ? 0.04 : 0.14) ??
+            baseBg;
+        return Opacity(
+          opacity: disabled ? 0.40 : 1.0,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: const StadiumBorder(),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [topBg, baseBg],
+              ),
+              shadows: disabled
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: p.accent.withValues(alpha: p.isDark ? 0.42 : 0.34),
+                        blurRadius: pressed ? 10 : 18,
+                        offset: Offset(0, pressed ? 4 : 8),
+                      ),
+                    ],
+            ),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 10,
+                  right: 10,
+                  height: 18,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: const StadiumBorder(),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.white.withValues(alpha: pressed ? 0.25 : 0.36),
+                            Colors.white.withValues(alpha: 0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (child != null) child,
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    final glassBtnStyle = ButtonStyle(
+      elevation: const WidgetStatePropertyAll(0),
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      ),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
+      foregroundColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) {
+          return p.accent.withValues(alpha: 0.40);
+        }
+        return p.accent;
+      }),
+      backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+      side: WidgetStatePropertyAll(
+        BorderSide(
+          color: p.isDark ? const Color(0x2EFFFFFF) : const Color(0x38007AFF),
+          width: 0.8,
         ),
       ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: CelstPalette.light.dialogBg,
-        surfaceTintColor: Colors.transparent,
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return p.accent.withValues(alpha: 0.12);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return p.accent.withValues(alpha: 0.06);
+        }
+        return Colors.transparent;
+      }),
+      textStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: -0.2),
       ),
-      bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: CelstPalette.light.dialogBg,
-        surfaceTintColor: Colors.transparent,
-      ),
-      extensions: const [CelstPalette.light],
+      backgroundBuilder: (context, states, child) {
+        final spec = GlassSpec.of(GlassMaterial.thin);
+        return DecoratedBox(
+          decoration: ShapeDecoration(
+            color: spec.tint(isDark: p.isDark),
+            shape: StadiumBorder(
+              side: BorderSide(color: spec.border(isDark: p.isDark), width: 0.7),
+            ),
+          ),
+          child: child,
+        );
+      },
     );
-    return base.copyWith(
-      textTheme: base.textTheme.apply(
-        fontFamily: 'NotoSansSC',
-        fontFamilyFallback: fontFallback,
-      ),
-    );
-  }
 
-  static ThemeData darkTheme() {
-    final p = CelstPalette.dark;
+    final plainBtnStyle = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      ),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
+      foregroundColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) {
+          return p.accent.withValues(alpha: 0.35);
+        }
+        if (states.contains(WidgetState.pressed)) {
+          return p.accent.withValues(alpha: 0.45);
+        }
+        return p.accent;
+      }),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      textStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 15, fontWeight: FontWeight.w500, letterSpacing: -0.2),
+      ),
+    );
+
     final base = ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: brightness,
       fontFamily: 'NotoSansSC',
-      scaffoldBackgroundColor: p.canvasBg,
-      dividerColor: p.divider,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: bluePrimary,
-        brightness: Brightness.dark,
-        primary: p.accent,
-        surface: p.surface,
-        onSurface: p.textPrimary,
+      scaffoldBackgroundColor: Colors.transparent,
+      canvasColor: p.canvasBg,
+      dividerColor: p.separator,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      colorScheme: baseColorScheme,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+        },
       ),
       cardTheme: CardThemeData(
         color: p.surface,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: p.border),
+        shape: CelstShape.squircle(
+          IosRadius.lg,
+          side: BorderSide(color: p.borderSubtle, width: 0.7),
         ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: filledBtnStyle),
+      filledButtonTheme: FilledButtonThemeData(style: filledBtnStyle),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: glassBtnStyle),
+      textButtonTheme: TextButtonThemeData(style: plainBtnStyle),
+      chipTheme: ChipThemeData(
+        backgroundColor: GlassSpec.of(GlassMaterial.thin).tint(isDark: p.isDark),
+        selectedColor: p.accentSoft,
+        disabledColor: p.fill,
+        checkmarkColor: p.accent,
+        showCheckmark: false,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
+        shape: const StadiumBorder(),
+        labelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: p.textBody,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: p.accentDark,
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 4,
+        activeTrackColor: p.accent,
+        inactiveTrackColor: p.fill,
+        thumbColor: Colors.white,
+        overlayColor: p.accent.withValues(alpha: 0.12),
+        thumbShape: const RoundSliderThumbShape(
+          enabledThumbRadius: 12,
+          elevation: 3,
+          pressedElevation: 5,
+        ),
+        showValueIndicator: ShowValueIndicator.never,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: p.accent,
+        linearTrackColor: p.fill,
+        linearMinHeight: 5,
+        borderRadius: BorderRadius.circular(IosRadius.capsule),
+        strokeCap: StrokeCap.round,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: p.dialogBg,
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: CelstShape.squircle(IosRadius.xl),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: p.dialogBg,
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(IosRadius.xl)),
+        ),
       ),
-      extensions: const [CelstPalette.dark],
+      popupMenuTheme: PopupMenuThemeData(
+        color: GlassSpec.of(GlassMaterial.thick).tint(isDark: p.isDark),
+        surfaceTintColor: Colors.transparent,
+        elevation: 12,
+        shadowColor: GlassSpec.of(GlassMaterial.thick).shadow(isDark: p.isDark),
+        shape: CelstShape.squircle(
+          14,
+          side: BorderSide(
+            color: GlassSpec.of(GlassMaterial.thick).border(isDark: p.isDark),
+            width: 0.7,
+          ),
+        ),
+      ),
+      extensions: [p],
     );
+
     return base.copyWith(
       textTheme: base.textTheme.apply(
         fontFamily: 'NotoSansSC',
@@ -532,6 +857,10 @@ class CelstColors {
       ),
     );
   }
+
+  static ThemeData theme() => _buildTheme(CelstPalette.light);
+
+  static ThemeData darkTheme() => _buildTheme(CelstPalette.dark);
 }
 
 String formatMmSs(int seconds) {

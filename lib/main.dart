@@ -12,6 +12,7 @@ import 'core/papers/paper_repository.dart';
 import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'core/xfyun/xf_spark_grader.dart';
+import 'ui/ios/ios_ui.dart';
 import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
@@ -116,67 +117,90 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         builder: (context, child) {
           final brightness = Theme.of(context).brightness;
           _themeController.syncPlatformChrome(brightness);
+          final animateBg = _route == _AppRoute.home;
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: celstSystemUiOverlayStyle(brightness),
             child: ThemeControllerScope(
               controller: _themeController,
-              child: child ?? const SizedBox.shrink(),
+              child: ScrollConfiguration(
+                behavior: const CelstScrollBehavior(),
+                child: CelstAmbientBackground(
+                  animate: animateBg,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
             ),
           );
         },
-        home: switch (_route) {
-        _AppRoute.home => HomeScreen(
-            keyPool: _keyPool,
-            paperRepository: _paperRepo,
-            aiPaperService: _aiPaperService,
-            onEnterSoundCheck: (cfg) {
-              setState(() {
-                _activeConfig = cfg;
-                _route = _AppRoute.soundCheck;
-              });
+        home: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 280),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) {
+            final scale = Tween<double>(begin: 0.985, end: 1.0).animate(anim);
+            return FadeTransition(
+              opacity: anim,
+              child: ScaleTransition(scale: scale, child: child),
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey(_route),
+            child: switch (_route) {
+              _AppRoute.home => HomeScreen(
+                  keyPool: _keyPool,
+                  paperRepository: _paperRepo,
+                  aiPaperService: _aiPaperService,
+                  onEnterSoundCheck: (cfg) {
+                    setState(() {
+                      _activeConfig = cfg;
+                      _route = _AppRoute.soundCheck;
+                    });
+                  },
+                ),
+              _AppRoute.soundCheck => SoundCheckScreen(
+                  initialVolume: _activeConfig!.volume,
+                  initialRecordVolume: _activeConfig!.recordVolume,
+                  onVolumeChanged: (v) {
+                    _activeConfig = _activeConfig!.copyWith(volume: v);
+                  },
+                  onRecordVolumeChanged: (rv) {
+                    _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
+                  },
+                  onBack: () => setState(() => _route = _AppRoute.home),
+                  onConfirmed: (vol, recVol) {
+                    setState(() {
+                      _activeConfig = _activeConfig!.copyWith(
+                        volume: vol,
+                        recordVolume: recVol,
+                      );
+                      _route = _AppRoute.exam;
+                    });
+                  },
+                ),
+              _AppRoute.exam => ExamFlowScreen(
+                  config: _activeConfig!,
+                  evaluator: _evaluator,
+                  onFinished: (record) {
+                    setState(() {
+                      _lastRecord = record;
+                      _route = _AppRoute.report;
+                    });
+                  },
+                  onExit: () => setState(() => _route = _AppRoute.home),
+                ),
+              _AppRoute.report => ScoreReportScreen(
+                  paper: _activeConfig!.paper,
+                  record: _lastRecord!,
+                  volume: _activeConfig!.volume,
+                  evaluator: _evaluator,
+                  onRecordUpdated: (updated) =>
+                      setState(() => _lastRecord = updated),
+                  onRetry: () => setState(() => _route = _AppRoute.exam),
+                  onHome: () => setState(() => _route = _AppRoute.home),
+                ),
             },
           ),
-        _AppRoute.soundCheck => SoundCheckScreen(
-            initialVolume: _activeConfig!.volume,
-            initialRecordVolume: _activeConfig!.recordVolume,
-            onVolumeChanged: (v) {
-              _activeConfig = _activeConfig!.copyWith(volume: v);
-            },
-            onRecordVolumeChanged: (rv) {
-              _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
-            },
-            onBack: () => setState(() => _route = _AppRoute.home),
-            onConfirmed: (vol, recVol) {
-              setState(() {
-                _activeConfig = _activeConfig!.copyWith(
-                  volume: vol,
-                  recordVolume: recVol,
-                );
-                _route = _AppRoute.exam;
-              });
-            },
-          ),
-        _AppRoute.exam => ExamFlowScreen(
-            config: _activeConfig!,
-            evaluator: _evaluator,
-            onFinished: (record) {
-              setState(() {
-                _lastRecord = record;
-                _route = _AppRoute.report;
-              });
-            },
-            onExit: () => setState(() => _route = _AppRoute.home),
-          ),
-        _AppRoute.report => ScoreReportScreen(
-            paper: _activeConfig!.paper,
-            record: _lastRecord!,
-            volume: _activeConfig!.volume,
-            evaluator: _evaluator,
-            onRecordUpdated: (updated) => setState(() => _lastRecord = updated),
-            onRetry: () => setState(() => _route = _AppRoute.exam),
-            onHome: () => setState(() => _route = _AppRoute.home),
-          ),
-      },
+        ),
       ),
     );
   }
