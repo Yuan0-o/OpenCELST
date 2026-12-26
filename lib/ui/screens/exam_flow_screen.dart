@@ -12,6 +12,7 @@ import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
+import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/part_a_video_player.dart';
 import 'home_screen.dart';
@@ -167,6 +168,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int _gradeDone = 0;
   int _gradeTotal = 10;
   String _gradingHint = '正在上传评分...';
+  bool _exitDialogOpen = false;
+  bool _exiting = false;
+  BuildContext? _exitDialogContext;
 
   // Local audio buffers: uploaded in one batch after the entire exam ends.
   RecordedAudio? _partAAudio;
@@ -1080,7 +1084,59 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         });
       },
     );
-    if (mounted) widget.onFinished(record);
+    if (!mounted || _exiting) return;
+    if (_exitDialogOpen) {
+      final dlgCtx = _exitDialogContext;
+      if (dlgCtx != null && dlgCtx.mounted) {
+        Navigator.of(dlgCtx).pop(false);
+      }
+    }
+    widget.onFinished(record);
+  }
+
+  Future<void> _stopAllExamMedia() async {
+    _stageEpoch += 1;
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    _stopSubtitleTicker();
+    try {
+      await _recorder.stop();
+    } catch (_) {}
+    try {
+      await _player.stop();
+    } catch (_) {}
+  }
+
+  Future<bool> _confirmExitExam() async {
+    if (!mounted || _exiting || _exitDialogOpen) return false;
+    _exitDialogOpen = true;
+    try {
+      return await showExamExitConfirmDialog(
+        context,
+        isGrading: _stage == _Stage.grading,
+        onDialogContextChanged: (ctx) => _exitDialogContext = ctx,
+      );
+    } finally {
+      _exitDialogOpen = false;
+      _exitDialogContext = null;
+    }
+  }
+
+  Future<void> _requestExitExam() async {
+    final confirmed = await _confirmExitExam();
+    if (!confirmed || !mounted || _exiting) return;
+    _exiting = true;
+    await _stopAllExamMedia();
+    if (!mounted) return;
+    widget.onExit();
+  }
+
+  Future<bool> _confirmWindowExit() async {
+    final confirmed = await _confirmExitExam();
+    if (!confirmed || !mounted) return false;
+    _exiting = true;
+    await _stopAllExamMedia();
+    return true;
   }
 
   int get _partNumber {
@@ -1149,44 +1205,49 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final (fState, fTitle, fStageText) = _footerMeta();
     final elapsedSec = (_totalSec - _remainSec).clamp(0, _totalSec);
 
-    return Scaffold(
-      body: Column(
-        children: [
-          CelstTopBar(
-            title: _headerTitle,
-            activePart: _partNumber,
-            volume: _volume,
-            showExit: true,
-            onExit: widget.onExit,
-            playbackSpeed: _stage == _Stage.grading ? null : _playbackSpeed,
-            onPlaybackSpeedChanged: _stage == _Stage.grading ? null : _setPlaybackSpeed,
-            isPaused: _stage == _Stage.grading ? null : _isPaused,
-            onTogglePause: _stage == _Stage.grading ? null : _togglePause,
-            onSkipStep: _stage == _Stage.grading ? null : _advanceStage,
-            onVolumeChanged: (v) async {
-              setState(() => _volume = v);
-              await _player.setVolume(v);
-            },
-          ),
-          Expanded(
-            child: _buildStageBody(desktop),
-          ),
-          if (_stage != _Stage.grading &&
-              _stage != _Stage.examIntro &&
-              _stage != _Stage.examIntroGap &&
-              _stage != _Stage.bCountdown321)
-            CelstExamFooter(
-              state: fState,
-              statusTitle: _isPaused ? '已暂停' : fTitle,
-              stageText: fStageText,
-              progressRight: '${formatMmSs(elapsedSec)} / ${formatMmSs(_totalSec)}',
-              progressPct: _progressPct,
-              remainingSec: _remainSec,
-              isLoading: _waitingForMedia,
-              isPaused: _isPaused,
-              waveLevels: _waveLevels,
+    return BackNavigationGuard(
+      onBackRequested: _requestExitExam,
+      enableWebBeforeUnload: true,
+      onConfirmAppExit: _confirmWindowExit,
+      child: Scaffold(
+        body: Column(
+          children: [
+            CelstTopBar(
+              title: _headerTitle,
+              activePart: _partNumber,
+              volume: _volume,
+              showExit: true,
+              onExit: _requestExitExam,
+              playbackSpeed: _stage == _Stage.grading ? null : _playbackSpeed,
+              onPlaybackSpeedChanged: _stage == _Stage.grading ? null : _setPlaybackSpeed,
+              isPaused: _stage == _Stage.grading ? null : _isPaused,
+              onTogglePause: _stage == _Stage.grading ? null : _togglePause,
+              onSkipStep: _stage == _Stage.grading ? null : _advanceStage,
+              onVolumeChanged: (v) async {
+                setState(() => _volume = v);
+                await _player.setVolume(v);
+              },
             ),
-        ],
+            Expanded(
+              child: _buildStageBody(desktop),
+            ),
+            if (_stage != _Stage.grading &&
+                _stage != _Stage.examIntro &&
+                _stage != _Stage.examIntroGap &&
+                _stage != _Stage.bCountdown321)
+              CelstExamFooter(
+                state: fState,
+                statusTitle: _isPaused ? '已暂停' : fTitle,
+                stageText: fStageText,
+                progressRight: '${formatMmSs(elapsedSec)} / ${formatMmSs(_totalSec)}',
+                progressPct: _progressPct,
+                remainingSec: _remainSec,
+                isLoading: _waitingForMedia,
+                isPaused: _isPaused,
+                waveLevels: _waveLevels,
+              ),
+          ],
+        ),
       ),
     );
   }

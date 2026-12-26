@@ -8,6 +8,7 @@ import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
+import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 
 /// Screen 5: Responsive, overflow-proof score report screen with per-item re-upload retry.
@@ -42,6 +43,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   WordEvalResult? _selectedWord;
   String? _toast;
   bool _retrying = false;
+  bool _exiting = false;
 
   Future<void> _retryPartA() async {
     final ev = widget.evaluator;
@@ -181,64 +183,77 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     await _playBytes(slice, 'audio/wav', '单词 "${w.word}" 片段');
   }
 
+  Future<void> _exitToHome() async {
+    if (!mounted || _exiting) return;
+    _exiting = true;
+    try {
+      await _player.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    widget.onHome();
+  }
+
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
     final compact = !desktop;
     final rec = widget.record;
 
-    return Scaffold(
-      body: Column(
-        children: [
-          CelstTopBar(
-            title: '模考诊断成绩单',
-            activePart: 4,
-            volume: _volume,
-            showExit: true,
-            onExit: widget.onHome,
-            onVolumeChanged: (v) async {
-              setState(() => _volume = v);
-              await _player.setVolume(v);
-            },
-          ),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              bottom: false,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.all(compact ? 12 : 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildHeroBanner(rec, compact),
-                        const SizedBox(height: 12),
-                        _buildTabs(compact),
-                        const SizedBox(height: 10),
-                        if (_toast != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Text(
-                              _toast!,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.blueDark),
+    return BackNavigationGuard(
+      onBackRequested: _exitToHome,
+      child: Scaffold(
+        body: Column(
+          children: [
+            CelstTopBar(
+              title: '模考诊断成绩单',
+              activePart: 4,
+              volume: _volume,
+              showExit: true,
+              onExit: _exitToHome,
+              onVolumeChanged: (v) async {
+                setState(() => _volume = v);
+                await _player.setVolume(v);
+              },
+            ),
+            Expanded(
+              child: SafeArea(
+                top: false,
+                bottom: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(compact ? 12 : 24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildHeroBanner(rec, compact),
+                          const SizedBox(height: 12),
+                          _buildTabs(compact),
+                          const SizedBox(height: 10),
+                          if (_toast != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                _toast!,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.blueDark),
+                              ),
                             ),
-                          ),
-                        switch (_tabIndex) {
-                          0 => _buildPartATab(compact),
-                          1 => _buildPartBTab(),
-                          _ => _buildPartCTab(),
-                        },
-                      ],
+                          switch (_tabIndex) {
+                            0 => _buildPartATab(compact),
+                            1 => _buildPartBTab(),
+                            _ => _buildPartCTab(),
+                          },
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          _buildCompareFooter(compact),
-        ],
+            _buildCompareFooter(compact),
+          ],
+        ),
       ),
     );
   }
@@ -769,7 +784,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                       spacing: 8,
                       children: [
                         OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
-                        OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
+                        OutlinedButton(onPressed: _exitToHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
                       ],
                     ),
                   ],
@@ -800,7 +815,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                           children: [
                             OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13.5))),
                             const SizedBox(width: 10),
-                            OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
+                            OutlinedButton(onPressed: _exitToHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
                           ],
                         ),
                       ],

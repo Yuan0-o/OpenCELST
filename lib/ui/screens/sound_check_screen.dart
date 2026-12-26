@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
 import '../theme/celst_theme.dart';
+import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/live_waveform.dart';
 
@@ -63,6 +64,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   Uint8List? _recordedWav;
   int _recordedDurationMs = 0;
   String? _errorMsg;
+  bool _exiting = false;
 
   @override
   void initState() {
@@ -237,47 +239,58 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     widget.onConfirmed(_volume, _recordVolume);
   }
 
+  Future<void> _exitToHome() async {
+    if (!mounted || _exiting) return;
+    _exiting = true;
+    _audioOpGen += 1;
+    _initialDelayTimer?.cancel();
+    _fallbackTimer?.cancel();
+    _recordTimer?.cancel();
+    if (_phase == SoundCheckPhase.recording) {
+      try {
+        await _recorder.stop();
+      } catch (_) {}
+    }
+    try {
+      await _player.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    widget.onBack();
+  }
+
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
 
-    return Scaffold(
-      body: Column(
-        children: [
-          CelstTopBar(
-            title: '试音',
-            activePart: 0,
-            volume: _volume,
-            showExit: true,
-            onSkipStep: _confirmAndContinue,
-            onExit: () async {
-              _audioOpGen += 1;
-              _initialDelayTimer?.cancel();
-              _fallbackTimer?.cancel();
-              _recordTimer?.cancel();
-              if (_phase == SoundCheckPhase.recording) {
-                await _recorder.stop();
-              }
-              await _player.stop();
-              if (!mounted) return;
-              widget.onBack();
-            },
-          ),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.all(desktop ? 28 : 16),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
-                    child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
+    return BackNavigationGuard(
+      onBackRequested: _exitToHome,
+      child: Scaffold(
+        body: Column(
+          children: [
+            CelstTopBar(
+              title: '试音',
+              activePart: 0,
+              volume: _volume,
+              showExit: true,
+              onSkipStep: _confirmAndContinue,
+              onExit: _exitToHome,
+            ),
+            Expanded(
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.all(desktop ? 28 : 16),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
+                      child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
