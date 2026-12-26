@@ -54,7 +54,15 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["X-Paper-Id", "X-Paper-Title", "X-LLM-Provider"],
+    expose_headers=[
+        "X-Paper-Id",
+        "X-Paper-Title",
+        "X-LLM-Provider",
+        "X-Paper-Difficulty",
+        "X-PartA-Words",
+        "X-PartA-Voice",
+        "X-PartA-Video-Source",
+    ],
 )
 
 GEN_SEMAPHORE = asyncio.Semaphore(2)
@@ -297,10 +305,20 @@ def _sanitize_id(raw_id: Optional[str]) -> str:
     return "celst-srv-" + datetime.datetime.utcnow().strftime("%Y%m%d%H%M%S")
 
 
+def _read_generated_index() -> list:
+    idx_file = GENERATED_DIR / "index.json"
+    if not idx_file.exists():
+        return []
+    try:
+        data = json.loads(idx_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
 @app.get("/health")
 def health():
-    idx_file = GENERATED_DIR / "index.json"
-    count = len(json.loads(idx_file.read_text(encoding="utf-8"))) if idx_file.exists() else 0
+    count = len(_read_generated_index())
     return {
         "status": "ok",
         "providers": _active_providers(),
@@ -360,10 +378,7 @@ def get_video_file(filename: str):
 
 @app.get("/papers/index.json")
 def list_papers():
-    idx_file = GENERATED_DIR / "index.json"
-    if not idx_file.exists():
-        return JSONResponse([])
-    return JSONResponse(json.loads(idx_file.read_text(encoding="utf-8")))
+    return JSONResponse(_read_generated_index())
 
 
 @app.get("/papers/{filename}")

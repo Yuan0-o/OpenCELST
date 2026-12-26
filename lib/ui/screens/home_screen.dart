@@ -232,6 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       return;
     }
+    final prevOnline = _selectedOnline;
     setState(() {
       _loadingPaper = true;
       _selectedOnline = entry;
@@ -247,9 +248,12 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      if (fromUser) {
-        setState(() => _statusMessage = '加载失败，请稍后重试');
-      }
+      setState(() {
+        _selectedOnline = prevOnline;
+        if (fromUser) {
+          _statusMessage = '加载失败，请稍后重试';
+        }
+      });
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
@@ -290,7 +294,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 onSelected: _generatingPaper
                                     ? null
                                     : (sel) {
-                                        if (sel) setDlg(() => selectedDifficulty = d);
+                                        if (sel && ctx.mounted) {
+                                          setDlg(() => selectedDifficulty = d);
+                                        }
                                       },
                               ))
                           .toList(),
@@ -328,14 +334,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           _generatingPaper = true;
                           _aiStatusText = '正在生成...';
                         });
-                        setDlg(() {});
+                        if (ctx.mounted) setDlg(() {});
                         try {
                           final paper = await svc.generatePaper(
                             difficulty: selectedDifficulty,
                             onStatus: (msg) {
                               if (!mounted) return;
                               setState(() => _aiStatusText = msg);
-                              setDlg(() {});
+                              if (ctx.mounted) setDlg(() {});
                             },
                           );
                           if (!mounted) return;
@@ -349,7 +355,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             _aiStatusText = '生成失败，请稍后重试';
                             _statusMessage = '生成失败，请稍后重试';
                           });
-                          setDlg(() {});
+                          if (ctx.mounted) setDlg(() {});
                         }
                       },
                 style: ElevatedButton.styleFrom(

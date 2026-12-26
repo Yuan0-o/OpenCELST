@@ -115,15 +115,27 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     if (mounted) setState(() => _retrying = false);
   }
 
+  WordEvalResult? _pickDefaultWord(List<WordEvalResult> words) {
+    final badWords = words.where((w) => w.isBad || w.isWarning);
+    if (badWords.isNotEmpty) return badWords.first;
+    if (words.isNotEmpty) return words.first;
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
     _volume = widget.volume;
-    final badWords = widget.record.partA.words.where((w) => w.isBad || w.isWarning);
-    if (badWords.isNotEmpty) {
-      _selectedWord = badWords.first;
-    } else if (widget.record.partA.words.isNotEmpty) {
-      _selectedWord = widget.record.partA.words.first;
+    _selectedWord = _pickDefaultWord(widget.record.partA.words);
+  }
+
+  @override
+  void didUpdateWidget(covariant ScoreReportScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.record.partA.words, widget.record.partA.words)) {
+      if (_selectedWord == null || !widget.record.partA.words.contains(_selectedWord)) {
+        _selectedWord = _pickDefaultWord(widget.record.partA.words);
+      }
     }
   }
 
@@ -135,14 +147,17 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   Future<void> _playBytes(Uint8List? bytes, String mime, String label) async {
     if (bytes == null || bytes.length <= 44) {
-      setState(() => _toast = '$label：暂无可回放音频');
+      if (mounted) setState(() => _toast = '$label：暂无可回放音频');
       return;
     }
     try {
       await _player.setVolume(_volume);
+      if (!mounted) return;
       await _player.playBytes(bytes, mimeType: mime);
+      if (!mounted) return;
       setState(() => _toast = '正在播放：$label');
     } catch (e) {
+      if (!mounted) return;
       setState(() => _toast = '播放失败：$e');
     }
   }
@@ -622,6 +637,29 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           if (q.referenceAnswer.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text('参考：${q.referenceAnswer}', style: const TextStyle(fontSize: 12, color: CelstColors.greenDark, fontWeight: FontWeight.w600)),
+          ],
+          if (q.feedback.trim().isNotEmpty && (q.hasError || !q.isDemoScore)) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: q.hasError ? CelstColors.redBg : CelstColors.infoBg,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: q.hasError ? CelstColors.redBorder : CelstColors.infoBorder,
+                ),
+              ),
+              child: Text(
+                q.hasError ? q.feedback : '点评：${q.feedback}',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: q.hasError ? CelstColors.redDark : CelstColors.blueDark,
+                  fontWeight: q.hasError ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
           ],
           const SizedBox(height: 8),
           Wrap(

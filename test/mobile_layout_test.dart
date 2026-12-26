@@ -423,4 +423,101 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets('ScoreReportScreen updates selected word on retry and renders real feedback',
+      (tester) async {
+    await setViewport(tester, const Size(1280, 720));
+    final paper = CelstPaper.demoPaper();
+
+    ExamRecord buildRecord({
+      required List<WordEvalResult> words,
+      required String partBFeedback,
+      required bool partBIsDemo,
+    }) {
+      return ExamRecord(
+        id: 'rec-sync',
+        paperId: paper.id,
+        paperTitle: paper.title,
+        candidateNo: '20260001',
+        finishedAt: DateTime.now(),
+        partA: PartAResult(
+          score20: 18,
+          accuracy: 88,
+          fluency: 90,
+          integrity: 92,
+          words: words,
+        ),
+        partBQuestions: [
+          OpenQuestionResult(
+            label: '三问 第1题',
+            prompt: '你什么时候加入社团的？',
+            transcript: 'When did you join the club?',
+            score: 2,
+            fullScore: 2,
+            keyPointsHit: const ['when', 'join'],
+            feedback: partBFeedback,
+            isDemoScore: partBIsDemo,
+            referenceAnswer: 'When did you join the club?',
+          ),
+        ],
+        partC: const OpenQuestionResult(
+          label: 'Part C 故事复述',
+          prompt: '故事梗概',
+          transcript: 'Tom joined the music festival.',
+          score: 20,
+          fullScore: 24,
+        ),
+      );
+    }
+
+    final initial = buildRecord(
+      words: const [
+        WordEvalResult(word: 'OldWord', score: 45, phonemeNote: '旧词错误提示'),
+      ],
+      partBFeedback: '演示评分模式提示不应展示',
+      partBIsDemo: true,
+    );
+    final retried = buildRecord(
+      words: const [
+        WordEvalResult(word: 'NewWord', score: 52, phonemeNote: '新词重评提示'),
+      ],
+      partBFeedback: '疑问句语序正确，时态准确。',
+      partBIsDemo: false,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ScoreReportScreen(
+          paper: paper,
+          record: initial,
+          volume: 1.0,
+          onRetry: () {},
+          onHome: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('旧词错误提示'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ScoreReportScreen(
+          paper: paper,
+          record: retried,
+          volume: 1.0,
+          onRetry: () {},
+          onHome: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('新词重评提示'), findsOneWidget);
+    expect(find.text('旧词错误提示'), findsNothing);
+
+    await tester.tap(find.text('Part B 角色扮演'));
+    await tester.pump();
+    expect(find.text('点评：疑问句语序正确，时态准确。'), findsOneWidget);
+  });
 }
