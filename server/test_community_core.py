@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Pure stdlib unit tests for server.community_core (changelog + private feedback)."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from server import community_core as core  # noqa: E402
+
+
+def _commit(sha: str, msg: str, date: str = "2026-12-26T03:00:00Z", parents: int = 1) -> dict:
+    return {
+        "sha": sha,
+        "parents": [{"sha": f"p{i}"} for i in range(parents)],
+        "commit": {"message": msg, "committer": {"date": date}, "author": {"date": date}},
+    }
+
+
+class ChangelogTests(unittest.TestCase):
+    def test_classify_keeps_user_facing_types(self):
+        self.assertEqual(core.classify_commit("feat(server): add X")["category"], "feature")
+        self.assertEqual(core.classify_commit("fix(eval): y")["category"], "fix")
+        self.assertEqual(core.classify_commit("perf: faster")["category"], "improve")
+        self.assertEqual(core.classify_commit("feat(papers): new paper")["category"], "papers")
+
+    def test_classify_drops_internal(self):
+        for msg in (
+            "test(eval): set header",
+            "ci: bump",
+            "chore: tidy",
+            "docs: readme",
+            "fix(ci,tools): pillow",
+            "refactor: internal",
+            "Merge pull request #3 from x/y",
+            "Revert \"feat: x\"",
+            "random message",
+            "",
+        ):
+            self.assertIsNone(core.classify_commit(msg), msg)
+
+    def test_refactor_with_user_scope_kept(self):
+        self.assertEqual(core.classify_commit("refactor(ui): cleaner menu")["category"], "improve")
+
+    def test_extract_skips_merge_commits_and_uses_shanghai_date(self):
+        commits = [
+            _commit("a" * 40, "feat: late night", "2026-12-25T17:30:00Z"),  # 01:30 +08 next day
+            _commit("b" * 40, "feat: merged", parents=2),
+            _commit("c" * 40, "test: nope"),
+        ]
+        out = core.extract_entries(commits)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["date"], "2026-12-26")
+        self.assertEqual(out[0]["raw"], "late night")
+
+    def test_overrides_priority_and_hide(self):
+        entries = core.extract_entries(
+            [_commit("a" * 40, "feat: one"), _commit("b" * 40, "fix: two"), _commit("c" * 40, "fix: three")]
+        )
+        shown = core.apply_overrides(
+            entries, {"a" * 40: "新增一", "b" * 40: "修复二"}, {"b" * 40: "人工二", "c" * 40: None}
+        )
+        self.assertEqual([(e["text"], e["source"]) for e in shown], [("新增一", "spark"), ("人工二", "manual")])
+
+    def test_group_released_flag(self):
+        entries = core.apply_overrides(
+            core.extract_entries(
+                [
+                    _commit("a" * 40, "feat: new", "2026-12-26T05:00:00Z"),
+                    _commit("b" * 40, "fix: old", "2026-12-24T05:00:00Z"),
+                    _commit("c" * 40, "feat: old2", "2026-12-24T04:00:00Z"),
+                ]
+            ),
+            {},
+            {},
+        )
+        days = core.group_changelog(entries, "2026-12-25T00:00:00Z")
+        self.assertEqual([d["date"] for d in days], ["2026-12-26", "2026-12-24"])
+        self.assertFalse(days[0]["released"])
+        self.assertTrue(days[1]["released"])
+        self.assertEqual([g["category"] for g in days[1]["groups"]], ["feature", "fix"])
+        self.assertIsNone(core.group_changelog(entries, "")[0]["released"])
+
+    def test_spark_prompt_and_parse(self):
+        items = [
+            {"sha": "a" * 40, "category": "fix", "scopes": ["eval"], "raw": "remove null op"},
+            {"sha": "b" * 40, "category": "feature", "scopes": [], "raw": "add rotation"},
+            {"sha": "c" * 40, "category": "feature", "scopes": [], "raw": "x"},
+            {"sha": "d" * 40, "category": "feature", "scopes": [], "raw": "y"},
+        ]
+        prompt = core.build_spark_rewrite_prompt(items)
+        self.assertIn("id=" + "a" * 12, prompt)
+        raw = "```json\n" + json.dumps(
+            {
+                "a" * 12: "修复评分偶尔出错的问题",
+                "id=" + "b" * 12: "新增 Gemini 轮换",  # 供应商名 → 丢弃
+                "c" * 12: "see https://x.y 新增",  # URL → 丢弃
+                "d" * 12: "English only",  # 无中文 → 丢弃
+                "e" * 12: "未知",
+            },
+            ensure_ascii=False,
+        ) + "\n```"
+        got = core.parse_spark_rewrite(raw, items)
+        self.assertEqual(got, {"a" * 40: "修复评分偶尔出错的问题"})
+        self.assertEqual(core.parse_spark_rewrite("not json", items), {})
+
+
+class FeedbackTests(unittest.TestCase):
+    def _payload(self, **kw):
+        p = {"category": "bug", "title": "没有声音的问题", "body": "Part B 第三问播放时没有声音。", "elapsed_ms": 9000}
+        p.update(kw)
+        return p
+
+    def test_validate_ok(self):
+        clean = core.validate_feedback(self._payload(contact="qq 123456", nickname="小明"))
+        self.assertEqual(clean["category"], "bug")
+        self.assertEqual(clean["contact"], "qq 123456")
+
+    def test_validate_errors(self):
+        for kw in ({"category": "x"}, {"title": "ab"}, {"body": "short"}, {"body": "x" * 5001}):
+            with self.assertRaises(core.FeedbackError):
+                core.validate_feedback(self._payload(**kw))
+        with self.assertRaises(core.FeedbackError):
+            core.validate_feedback("nope")  # type: ignore[arg-type]
+
+    def test_bot_detection(self):
+        self.assertTrue(core.is_probably_bot(self._payload(website="http://spam")))
+        self.assertTrue(core.is_probably_bot(self._payload(elapsed_ms=500)))
+        self.assertTrue(core.is_probably_bot(self._payload(elapsed_ms="bad")))
+        self.assertFalse(core.is_probably_bot(self._payload()))
+
+    def test_ticket_and_key(self):
+        t = core.new_ticket_id()
+        self.assertRegex(t, core.TICKET_RE)
+        k = core.new_access_key()
+        h = core.hash_access_key(k, "pep")
+        self.assertTrue(core.verify_access_key(k, h, "pep"))
+        self.assertFalse(core.verify_access_key(k, h, "other"))
+        self.assertFalse(core.verify_access_key("", h, "pep"))
+        self.assertFalse(core.verify_access_key(k, "", "pep"))
+        self.assertIsNone(core.TICKET_RE.match("OC-../../etc"))
+
+    def test_issue_body_never_contains_contact(self):
+        rec = core.validate_feedback(self._payload(contact="secret@mail.com", body="@octocat 见 #12 <script>x</script>"))
+        rec["ticket"] = "OC-ABCDEFGH"
+        body = core.format_issue_body(rec)
+        self.assertNotIn("secret@mail.com", body)
+        self.assertIn("提交者留了联系方式", body)
+        self.assertNotIn("@octocat", body)
+        self.assertNotIn("<script>", body)
+        self.assertNotIn(" #12", body.replace("#\u200b12", ""))
+        self.assertTrue(core.format_issue_title(rec).startswith("[Bug] "))
+
+    def test_thread_view_filters_to_maintainer_and_own_replies(self):
+        rec = core.validate_feedback(self._payload())
+        rec.update(ticket="OC-ABCDEFGH", created_at="2026-12-26T01:00:00Z", local_replies=[])
+        comments = [
+            {
+                "body": core.format_user_reply(rec, "补充 @someone"),
+                "user": {"type": "Bot"},
+                "author_association": "NONE",
+                "created_at": "2026-12-26T02:00:00Z",
+            },
+            {
+                "body": "收到，已修复",
+                "body_text": "收到，已修复",
+                "user": {"type": "User"},
+                "author_association": "OWNER",
+                "created_at": "2026-12-26T03:00:00Z",
+            },
+            {"body": "路人评论", "user": {"type": "User"}, "author_association": "NONE", "created_at": "2026-12-26T04:00:00Z"},
+        ]
+        view = core.thread_view(rec, {"state": "open"}, comments)
+        self.assertEqual([m["role"] for m in view["messages"]], ["user", "user", "maintainer"])
+        self.assertEqual(view["messages"][1]["text"], "补充 @someone")
+        self.assertEqual(view["status"], "replied")
+        self.assertNotIn("contact", json.dumps(view, ensure_ascii=False))
+        self.assertEqual(core.thread_view(rec, {"state": "closed", "state_reason": "completed"}, [])["status"], "resolved")
+        self.assertEqual(core.thread_view(rec, {"state": "closed", "state_reason": "not_planned"}, [])["status"], "not_planned")
+        self.assertEqual(core.thread_view(rec, None, None)["status"], "received")
+
+    def test_thread_view_local_only_reply_not_marked_pending(self):
+        rec = core.validate_feedback(self._payload())
+        rec.update(
+            ticket="OC-ABCDEFGH",
+            created_at="2026-12-26T01:00:00Z",
+            local_replies=[{"text": "补充说明", "at": "2026-12-26T02:00:00Z"}],
+        )
+        rec["sync"] = "local_only"
+        view_local = core.thread_view(rec, None, None)
+        self.assertFalse(view_local["messages"][1]["pending"])
+        rec["sync"] = "pending"
+        view_pending = core.thread_view(rec, None, None)
+        self.assertTrue(view_pending["messages"][1]["pending"])
+
+
+class CommunityContractTests(unittest.TestCase):
+    def test_community_router_privacy_and_spark_only_contracts(self):
+        comm_path = ROOT_DIR / "server" / "community.py"
+        src = comm_path.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(comm_path))
+
+        get_routes: set[str] = set()
+        post_routes: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if (
+                        isinstance(dec, ast.Call)
+                        and isinstance(dec.func, ast.Attribute)
+                        and isinstance(dec.func.value, ast.Name)
+                        and dec.func.value.id == "router"
+                        and dec.args
+                        and isinstance(dec.args[0], ast.Constant)
+                        and isinstance(dec.args[0].value, str)
+                    ):
+                        if dec.func.attr == "get":
+                            get_routes.add(dec.args[0].value)
+                        elif dec.func.attr == "post":
+                            post_routes.add(dec.args[0].value)
+
+        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback/{ticket}"})
+        self.assertNotIn("/issues", get_routes)
+        self.assertNotIn("/feedback", get_routes)
+        self.assertEqual(post_routes, {"/feedback", "/feedback/{ticket}/reply", "/webhook"})
+
+        self.assertIn("resolve_spark_provider", src)
+        self.assertIn("call_openai_compat", src)
+        self.assertNotIn("call_gemini", src)
+        self.assertNotIn("generate_with_failover", src)
+
+    def test_app_mounts_community_router(self):
+        app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("from server import community", app_src)
+        self.assertIn("app.include_router(community.router)", app_src)
+
+    def test_env_example_keeps_community_secrets_empty(self):
+        env_src = (ROOT_DIR / "server" / ".env.example").read_text(encoding="utf-8")
+        for key in (
+            "GH_TOKEN",
+            "GH_APP_PRIVATE_KEY_B64",
+            "FEEDBACK_KEY_PEPPER",
+            "TURNSTILE_SECRET",
+            "GH_WEBHOOK_SECRET",
+        ):
+            m = re.search(rf"^{key}=(.*)$", env_src, flags=re.MULTILINE)
+            self.assertIsNotNone(m, f"Missing {key} in server/.env.example")
+            self.assertEqual(m.group(1).strip(), "", f"{key} must be empty in server/.env.example")
+
+
+class UtilTests(unittest.TestCase):
+    def test_limiter(self):
+        lim = core.SlidingWindowLimiter(2, 10)
+        self.assertTrue(lim.hit("a", 0))
+        self.assertTrue(lim.hit("a", 1))
+        self.assertFalse(lim.hit("a", 2))
+        self.assertTrue(lim.hit("b", 2))
+        self.assertTrue(lim.hit("a", 10.5))
+
+    def test_signature(self):
+        import hashlib
+        import hmac
+
+        body = b'{"x":1}'
+        sig = "sha256=" + hmac.new(b"s3", body, hashlib.sha256).hexdigest()
+        self.assertTrue(core.verify_github_signature("s3", body, sig))
+        self.assertFalse(core.verify_github_signature("", body, sig))
+        self.assertFalse(core.verify_github_signature("s3", body, "sha256=00"))
+
+    def test_user_agent(self):
+        ua = "Mozilla/5.0 (Linux; Android 15; Pixel) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+        self.assertEqual(core.summarize_user_agent(ua), "Android 15 · Chrome 131")
+        self.assertEqual(core.summarize_user_agent(""), "")
+        self.assertNotEqual(core.hash_ip("1.1.1.1", "a"), core.hash_ip("1.1.1.1", "b"))
+
+
+if __name__ == "__main__":
+    unittest.main()

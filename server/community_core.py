@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""OpenCELST 社区子站（issue.opencelst.cv / changelog.opencelst.cv）纯逻辑层。
+
+只依赖标准库，便于在 CI 中直接 `python3 -m unittest` 测试；所有网络 I/O 在 server/community.py。
+
+隐私铁律（反馈）：
+  * 网站上**没有任何**列出他人反馈的接口；只能凭「工单号 + 查看密钥」查看自己的那一条。
+  * 联系方式只存 VPS 本地，绝不写进 GitHub issue。
+  * 只允许把反馈同步到**私有**仓库；目标仓库若是公开的，服务端拒绝同步（只保留在 VPS）。
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import time
+from collections import deque
+from typing import Any, Iterable, Optional
+
+SHANGHAI_TZ = _dt.timezone(_dt.timedelta(hours=8))
+
+# ---------------------------------------------------------------------------
+# Changelog
+# ---------------------------------------------------------------------------
+
+_CC_RE = re.compile(r"^(?P<type>[a-zA-Z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s*(?P<subject>.+)$")
+_MERGE_RE = re.compile(r"^Merge (pull request|branch|remote-tracking branch)\b", re.I)
+_REVERT_RE = re.compile(r"^Revert\b", re.I)
+
+# 对普通用户无意义的 scope：一条提交的 scope 全部落在这里时整条隐藏
+INTERNAL_SCOPES = {"test", "tests", "ci", "lint", "deps", "build", "docs", "chore", "style", "tools"}
+DROP_TYPES = {"test", "ci", "chore", "build", "style", "docs", "revert"}
+
+CATEGORY_ORDER = ["feature", "fix", "improve", "papers"]
+CATEGORY_LABELS = {
+    "feature": "新功能",
+    "fix": "修复",
+    "improve": "优化",
+    "papers": "题库",
+}
+
+
+def parse_conventional(message: str) -> Optional[dict]:
+    """解析 Conventional Commits 首行；不符合格式返回 None。"""
+    first = (message or "").strip().splitlines()[0].strip() if (message or "").strip() else ""
+    if not first or _MERGE_RE.match(first) or _REVERT_RE.match(first):
+        return None
+    m = _CC_RE.match(first)
+    if not m:
+        return None
+    scopes = [s.strip().lower() for s in (m.group("scope") or "").split(",") if s.strip()]
+    return {
+        "type": m.group("type").lower(),
+        "scopes": scopes,
+        "breaking": bool(m.group("bang")),
+        "subject": m.group("subject").strip(),
+    }
+
+
+def classify_commit(message: str) -> Optional[dict]:
+    """返回 {category, scopes, subject}；对用户不可见的提交返回 None。"""
+    cc = parse_conventional(message)
+    if cc is None:
+        return None
+    t = cc["type"]
+    scopes = cc["scopes"]
+    if t in DROP_TYPES:
+        return None
+    if scopes and all(s in INTERNAL_SCOPES for s in scopes):
+        return None
+    if t == "feat":
+        cat = "feature"
+    elif t == "fix":
+        cat = "fix"
+    elif t == "perf":
+        cat = "improve"
+    elif t == "refactor":
+        # 纯重构默认不展示，除非显式标了用户可见的 scope
+        if not scopes or not (set(scopes) & {"ui", "ux", "app", "partA", "parta", "partb", "partc", "eval"}):
+            return None
+        cat = "improve"
+    else:
+        return None
+    if "papers" in scopes or "paper" in scopes:
+        cat = "papers"
+    return {"category": cat, "scopes": scopes, "subject": cc["subject"], "breaking": cc["breaking"]}
+
+
+def commit_date_shanghai(iso: str) -> str:
+    """GitHub ISO 时间 → 上海时区日期 YYYY-MM-DD。"""
+    try:
+        dt = _dt.datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_dt.timezone.utc)
+    return dt.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d")
+
+
+def _parse_iso(iso: str) -> Optional[_dt.datetime]:
+    try:
+        dt = _dt.datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=_dt.timezone.utc)
+
+
+def extract_entries(commits: Iterable[dict]) -> list[dict]:
+    """把 GitHub /commits 返回值转成可展示条目（已过滤）。"""
+    out: list[dict] = []
+    for c in commits or []:
+        if not isinstance(c, dict):
+            continue
+        parents = c.get("parents") or []
+        if len(parents) > 1:
+            continue  # merge commit
+        commit = c.get("commit") or {}
+        msg = str(commit.get("message") or "")
+        info = classify_commit(msg)
+        if info is None:
+            continue
+        when = ((commit.get("committer") or {}).get("date")) or ((commit.get("author") or {}).get("date")) or ""
+        out.append(
+            {
+                "sha": str(c.get("sha") or ""),
+                "date": commit_date_shanghai(when),
+                "time": when,
+                "category": info["category"],
+                "scopes": info["scopes"],
+                "raw": info["subject"],
+            }
+        )
+    return out
+
+
+def apply_overrides(entries: list[dict], rewrites: dict, overrides: dict) -> list[dict]:
+    """overrides（人工，最高优先级，null=隐藏）> rewrites（星火）> 英文原文。"""
+    out = []
+    for e in entries:
+        sha = e["sha"]
+        if sha in overrides:
+            ov = overrides[sha]
+            if ov is None:
+                continue
+            text, source = str(ov), "manual"
+        elif rewrites.get(sha):
+            text, source = str(rewrites[sha]), "spark"
+        else:
+            text, source = e["raw"], "raw"
+        out.append({**e, "text": text, "source": source})
+    return out
+
+
+def group_changelog(entries: list[dict], released_at: str = "") -> list[dict]:
+    """按日期分组，组内按 CATEGORY_ORDER 分类；released: True 已发布 / False 即将发布 / None 未知。"""
+    rel = _parse_iso(released_at) if released_at else None
+    days: dict[str, dict] = {}
+    for e in entries:
+        d = e.get("date") or ""
+        if not d:
+            continue
+        day = days.setdefault(d, {"date": d, "released": True if rel is not None else None, "groups": {}})
+        t = _parse_iso(e.get("time") or "")
+        if rel is not None and t is not None and t > rel:
+            day["released"] = False
+        day["groups"].setdefault(e["category"], []).append(
+            {"text": e["text"], "raw": e["raw"], "scopes": e["scopes"], "source": e.get("source", "raw")}
+        )
+    result = []
+    for d in sorted(days, reverse=True):
+        day = days[d]
+        groups = [
+            {"category": cat, "label": CATEGORY_LABELS[cat], "items": day["groups"][cat]}
+            for cat in CATEGORY_ORDER
+            if cat in day["groups"]
+        ]
+        result.append({"date": d, "released": day["released"], "groups": groups})
+    return result
+
+
+SPARK_REWRITE_SYSTEM = (
+    "你是 OpenCELST（广东高考英语听说模拟练习软件）的更新日志编辑。"
+    "把开发者写的英文提交说明改写成面向高中生的简体中文更新说明。"
+)
+
+
+def build_spark_rewrite_prompt(items: list[dict]) -> str:
+    lines = [
+        "请逐条改写下列提交说明，要求：",
+        "1. 每条只输出一句简体中文，不超过 40 个汉字，以动词开头（如「新增」「修复」「优化」）；",
+        "2. 面向高中生，不出现任何技术术语、API 名称、文件名、供应商/模型名称、密钥、HTTP 状态码；",
+        "3. 涉及安全、密钥、权限的修改统一写成「修复安全问题」或「增强安全性」；",
+        "4. 不要编造原文没有的内容；",
+        "5. 只输出一个 JSON 对象，键为下面给出的 id，值为中文句子，不要 Markdown 代码块，不要解释。",
+        "",
+        "待改写：",
+    ]
+    for it in items:
+        cat = CATEGORY_LABELS.get(it.get("category", ""), "")
+        scope = ",".join(it.get("scopes") or [])
+        lines.append(f'- id={it["sha"][:12]} [{cat}{"/" + scope if scope else ""}] {it["raw"]}')
+    return "\n".join(lines)
+
+
+_URL_RE = re.compile(r"https?://|www\.", re.I)
+_BAD_REWRITE_RE = re.compile(r"(api[_ ]?key|secret|token|gemini|spark|星火|讯飞|iflytek|openai|http\s*\d{3})", re.I)
+
+
+def parse_spark_rewrite(raw: str, items: list[dict]) -> dict:
+    """解析星火返回，按 sha 前缀映射回完整 sha；不合格的句子丢弃（回退英文原文）。"""
+    text = (raw or "").strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.M).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        obj = json.loads(text[start : end + 1])
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    by_prefix = {it["sha"][:12]: it["sha"] for it in items}
+    out: dict[str, str] = {}
+    for k, v in obj.items():
+        key = str(k).strip().replace("id=", "")
+        sha = by_prefix.get(key[:12])
+        if not sha or not isinstance(v, str):
+            continue
+        sent = re.sub(r"\s+", " ", v).strip().strip("“”\"'")
+        if not sent or len(sent) > 60 or _URL_RE.search(sent) or _BAD_REWRITE_RE.search(sent):
+            continue
+        if not re.search(r"[\u4e00-\u9fff]", sent):
+            continue
+        out[sha] = sent
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Feedback（私密）
+# ---------------------------------------------------------------------------
+
+FEEDBACK_CATEGORIES = {
+    "bug": ("Bug", "bug"),
+    "paper": ("题目纠错", "paper"),
+    "feature": ("功能建议", "enhancement"),
+    "other": ("其他", "question"),
+}
+
+_TICKET_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+TICKET_RE = re.compile(r"^OC-[A-HJ-NP-Z2-9]{8}$")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_URL_COUNT_RE = re.compile(r"https?://", re.I)
+
+
+class FeedbackError(ValueError):
+    """面向用户的校验错误（中文 message 直接返回前端）。"""
+
+
+def new_ticket_id() -> str:
+    return "OC-" + "".join(secrets.choice(_TICKET_ALPHABET) for _ in range(8))
+
+
+def new_access_key() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def hash_access_key(key: str, pepper: str = "") -> str:
+    return hashlib.sha256((pepper + "|" + (key or "")).encode("utf-8")).hexdigest()
+
+
+def verify_access_key(key: str, stored_hash: str, pepper: str = "") -> bool:
+    if not key or not stored_hash:
+        return False
+    return hmac.compare_digest(hash_access_key(key, pepper), stored_hash)
+
+
+def _clean_text(v: Any, *, field: str, lo: int, hi: int, required: bool) -> str:
+    s = _CTRL_RE.sub("", str(v or "")).replace("\r\n", "\n").strip()
+    if not s:
+        if required:
+            raise FeedbackError(f"{field}不能为空")
+        return ""
+    if len(s) < lo:
+        raise FeedbackError(f"{field}至少 {lo} 个字")
+    if len(s) > hi:
+        raise FeedbackError(f"{field}最多 {hi} 个字")
+    return s
+
+
+def validate_feedback(payload: dict) -> dict:
+    """校验并清洗提交内容；返回干净的 dict，或抛 FeedbackError。"""
+    if not isinstance(payload, dict):
+        raise FeedbackError("请求格式错误")
+    cat = str(payload.get("category") or "").strip()
+    if cat not in FEEDBACK_CATEGORIES:
+        raise FeedbackError("请选择反馈分类")
+    title = _clean_text(payload.get("title"), field="标题", lo=4, hi=80, required=True)
+    title = re.sub(r"\s+", " ", title)
+    body = _clean_text(payload.get("body"), field="描述", lo=10, hi=5000, required=True)
+    paper = _clean_text(payload.get("paper"), field="卷号", lo=1, hi=40, required=False)
+    nickname = _clean_text(payload.get("nickname"), field="昵称", lo=1, hi=24, required=False)
+    contact = _clean_text(payload.get("contact"), field="联系方式", lo=3, hi=100, required=False)
+    device = _clean_text(payload.get("device"), field="设备信息", lo=1, hi=200, required=False)
+    source = _clean_text(payload.get("source"), field="来源", lo=1, hi=100, required=False)
+    return {
+        "category": cat,
+        "title": title,
+        "body": body,
+        "paper": paper,
+        "nickname": nickname,
+        "contact": contact,
+        "device": device,
+        "source": source,
+        "url_count": len(_URL_COUNT_RE.findall(body)),
+    }
+
+
+def is_probably_bot(payload: dict, *, min_elapsed_ms: int = 3000) -> bool:
+    """蜜罐字段有值，或从打开表单到提交不足 3 秒。"""
+    if str(payload.get("website") or "").strip():
+        return True
+    try:
+        elapsed = int(payload.get("elapsed_ms") or 0)
+    except (TypeError, ValueError):
+        elapsed = 0
+    return elapsed < min_elapsed_ms
+
+
+def neutralize_markdown(text: str) -> str:
+    """防止 @提及无关用户、#数字 误关联、HTML 注入；保留换行。"""
+    s = (text or "").replace("<", "&lt;").replace(">", "&gt;")
+    s = re.sub(r"@(?=[A-Za-z0-9-])", "@\u200b", s)
+    s = re.sub(r"(?<![&\w])#(?=\d)", "#\u200b", s)
+    s = re.sub(r"(?i)\b(gh-\d)", lambda m: m.group(1)[:2] + "\u200b" + m.group(1)[2:], s)
+    return s
+
+
+def format_issue_title(rec: dict) -> str:
+    label = FEEDBACK_CATEGORIES[rec["category"]][0]
+    return f"[{label}] {rec['title']}"[:120]
+
+
+def format_issue_body(rec: dict) -> str:
+    """私有仓库 issue 正文。联系方式绝不写入，只标记「留了联系方式」。"""
+    nick = neutralize_markdown(rec.get("nickname") or "匿名用户")
+    lines = [
+        f"> 来自 issue.opencelst.cv 的私密反馈 · 工单 `{rec['ticket']}` · 提交者：{nick}",
+        "",
+        neutralize_markdown(rec["body"]),
+        "",
+        "---",
+        "<details><summary>附加信息</summary>",
+        "",
+    ]
+    if rec.get("paper"):
+        lines.append(f"- 卷号：{neutralize_markdown(rec['paper'])}")
+    if rec.get("device"):
+        lines.append(f"- 设备：{neutralize_markdown(rec['device'])}")
+    if rec.get("source"):
+        lines.append(f"- 来源：{neutralize_markdown(rec['source'])}")
+    lines.append(f"- 联系方式：{'提交者留了联系方式（仅存于服务器）' if rec.get('contact') else '未留'}")
+    lines.append("")
+    lines.append("</details>")
+    lines.append("")
+    lines.append("<!-- 在此 issue 下的回复会显示给提交者本人（仅凭工单密钥可见）。不要在回复中写入他人信息。 -->")
+    return "\n".join(lines)
+
+
+REPLY_MARKER = "<!-- oc-user-reply -->"
+
+
+def format_user_reply(rec: dict, text: str) -> str:
+    nick = neutralize_markdown(rec.get("nickname") or "匿名用户")
+    return f"{REPLY_MARKER}\n**{nick}** 补充：\n\n{neutralize_markdown(text)}"
+
+
+MAINTAINER_ASSOC = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+
+def thread_view(rec: dict, issue: Optional[dict], comments: Optional[list]) -> dict:
+    """提交者本人看到的视图：自己的原文 + 维护者回复 + 自己的补充。绝不包含联系方式以外的他人数据。"""
+    messages: list[dict] = [
+        {"role": "user", "text": rec["body"], "at": rec.get("created_at", "")},
+    ]
+    status = "received"
+    if issue:
+        state = issue.get("state")
+        reason = issue.get("state_reason")
+        if state == "closed":
+            status = "not_planned" if reason == "not_planned" else "resolved"
+        else:
+            status = "open"
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        body = str(c.get("body") or "")
+        user = c.get("user") or {}
+        if body.startswith(REPLY_MARKER):
+            txt = body.split("补充：", 1)[-1].strip()
+            txt = txt.replace("@\u200b", "@").replace("#\u200b", "#").replace("&lt;", "<").replace("&gt;", ">")
+            messages.append({"role": "user", "text": txt, "at": c.get("created_at", "")})
+        elif str(c.get("author_association") or "") in MAINTAINER_ASSOC and user.get("type") != "Bot":
+            text = str(c.get("body_text") or body).strip()
+            if text:
+                messages.append({"role": "maintainer", "text": text, "at": c.get("created_at", "")})
+    for r in rec.get("local_replies") or []:
+        messages.append(
+            {"role": "user", "text": r.get("text", ""), "at": r.get("at", ""), "pending": rec.get("sync") != "local_only"}
+        )
+    messages.sort(key=lambda m: m.get("at") or "")
+    if status == "open" and any(m["role"] == "maintainer" for m in messages):
+        status = "replied"
+    return {
+        "ticket": rec["ticket"],
+        "category": rec["category"],
+        "category_label": FEEDBACK_CATEGORIES[rec["category"]][0],
+        "title": rec["title"],
+        "created_at": rec.get("created_at", ""),
+        "status": status,
+        "messages": messages,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 通用工具
+# ---------------------------------------------------------------------------
+
+
+class SlidingWindowLimiter:
+    """内存滑动窗口限流（单进程 uvicorn 足够）。"""
+
+    def __init__(self, limit: int, window_sec: float) -> None:
+        self.limit = limit
+        self.window = window_sec
+        self._hits: dict[str, deque] = {}
+
+    def hit(self, key: str, now: Optional[float] = None) -> bool:
+        """记录一次；超限返回 False（不计入）。"""
+        t = time.monotonic() if now is None else now
+        q = self._hits.setdefault(key, deque())
+        while q and t - q[0] >= self.window:
+            q.popleft()
+        if len(q) >= self.limit:
+            return False
+        q.append(t)
+        if len(self._hits) > 20000:  # 防止内存无限增长
+            for k in list(self._hits)[:5000]:
+                if not self._hits[k] or t - self._hits[k][-1] >= self.window:
+                    self._hits.pop(k, None)
+        return True
+
+
+def hash_ip(ip: str, pepper: str = "") -> str:
+    return hashlib.sha256(("ip|" + pepper + "|" + (ip or "")).encode()).hexdigest()[:24]
+
+
+def verify_github_signature(secret: str, body: bytes, header: str) -> bool:
+    if not secret or not header or not header.startswith("sha256="):
+        return False
+    mac = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest("sha256=" + mac, header)
+
+
+def summarize_user_agent(ua: str) -> str:
+    """把 UA 压成「Android 15 · Chrome 131」这类短文本。"""
+    ua = ua or ""
+    os_name = ""
+    m = re.search(r"Android (\d+)", ua)
+    if m:
+        os_name = f"Android {m.group(1)}"
+    elif re.search(r"iPhone|iPad|iPod", ua):
+        m = re.search(r"OS (\d+)[_.]?(\d+)?", ua)
+        os_name = f"iOS {m.group(1)}" if m else "iOS"
+    elif "Windows" in ua:
+        os_name = "Windows"
+    elif "Mac OS X" in ua or "Macintosh" in ua:
+        os_name = "macOS"
+    elif "Linux" in ua:
+        os_name = "Linux"
+    browser = ""
+    for name, pat in (
+        ("Edge", r"Edg/(\d+)"),
+        ("微信", r"MicroMessenger/(\d+)"),
+        ("QQ", r"QQ/(\d+)"),
+        ("Firefox", r"Firefox/(\d+)"),
+        ("Chrome", r"Chrome/(\d+)"),
+        ("Safari", r"Version/(\d+).*Safari"),
+    ):
+        m = re.search(pat, ua)
+        if m:
+            browser = f"{name} {m.group(1)}"
+            break
+    return " · ".join(p for p in (os_name, browser) if p)[:120]

@@ -33,3 +33,4 @@ __pycache__/
 server/.env
 server/.venv/
 server/generated_papers/
+server/data/

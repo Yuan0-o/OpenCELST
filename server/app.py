@@ -45,6 +45,7 @@ load_dotenv(ROOT_DIR / ".env")
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
+from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
@@ -70,6 +71,8 @@ app.add_middleware(
         "X-PartA-Video-Source",
     ],
 )
+
+app.include_router(community.router)
 
 GEN_SEMAPHORE = asyncio.Semaphore(2)
 XF_SEMAPHORE = asyncio.Semaphore(4)
@@ -441,6 +444,11 @@ def health():
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
         "grading_strategy": "gemini(55%)+spark(45%) -> spark(100%)",
+        "community": {
+            "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
+            "feedback_private_repo": bool(os.environ.get("FEEDBACK_REPO", "").strip()),
+            "turnstile": bool(os.environ.get("TURNSTILE_SECRET", "").strip()),
+        },
     }
 
 

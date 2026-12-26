@@ -84,3 +84,29 @@ sudo systemctl restart opencelst-api
    ```
 2. 接入前端（永久内嵌给三端，用户开箱即用）：
    - 进 GitHub 仓库 **Settings → Secrets → Actions**，新增 `AI_API_BASE_URL` = `https://api.opencelst.cv`（以及可选 `AI_API_TOKEN`、`GEMINI_API_KEY`），重跑一次 Actions，网页 / APK / EXE 全部自动启用带 Part A 纪录片视频与统一旁白的 AI 出卷！
+
+---
+
+## 附：问题反馈 / 更新日志子站（issue.opencelst.cv · changelog.opencelst.cv）
+
+后端已内置在 `server/community.py`（路由 `/api/community/*`），随 `app.py` 一起启动，无需另起服务。
+
+| 接口 | 说明 |
+|------|------|
+| `GET /api/community/changelog` | 更新日志（公开仓库 main 的 feat/fix/perf 提交，星火改写成中文，按 commit 永久缓存在 `server/data/changelog-zh.json`） |
+| `GET /api/community/config` | 前端读取 Turnstile site key 等公开配置 |
+| `POST /api/community/feedback` | 提交私密反馈，返回 `工单号 + 查看密钥` |
+| `GET /api/community/feedback/{工单号}` | 头部 `X-Feedback-Key`，只能看自己的那一条 |
+| `POST /api/community/feedback/{工单号}/reply` | 提交者补充说明 |
+| `POST /api/community/webhook` | GitHub webhook（可选） |
+
+**隐私设计**：网站上没有任何列出反馈的接口；公开仓库的 issue 无法设为私密，所以反馈只同步到一个 **private** 仓库（`FEEDBACK_REPO`），服务端每 10 分钟核验 `private=true`，不是私有仓库就拒绝同步、只存在 VPS 本地。联系方式只存在 VPS 的 `server/data/feedback/*.json`（权限 600），不会写进任何 issue。你在私有仓库 issue 下的回复，只有持查看密钥的提交者本人能在 issue.opencelst.cv 看到。
+
+**上线步骤**：
+
+1. 在 GitHub 新建私有仓库（例如 `Yuan0-o/OpenCELST-feedback`）。
+2. 生成 fine-grained PAT：Repository access 只选这个私有仓库（再加上 `OpenCELST` 只读也可），权限 *Issues: Read and write*、*Metadata: Read-only*。或者建一个 GitHub App（权限相同）并安装到该仓库。
+3. 在 `server/.env` 填 `FEEDBACK_REPO`、`GH_TOKEN`（或 `GH_APP_*`）、`FEEDBACK_KEY_PEPPER`（`python3 -c "import secrets;print(secrets.token_urlsafe(32))"`）。星火 `SPARK_API_KEY` 已经有了，更新日志改写直接生效。
+4. （建议）Cloudflare → Turnstile 新建站点，域名填 `issue.opencelst.cv`，把 site key / secret 填进 `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET`。
+5. 在仓库目录执行 `git pull && server/.venv/bin/pip install -r server/requirements.txt && sudo systemctl restart opencelst-api`，然后 `curl https://api.opencelst.cv/api/community/changelog | head -c 300` 验证。
+6. 维护者通知：私有仓库的新 issue 会按 GitHub 默认设置给仓库所有者发邮件 / App 推送，不需要另配。
