@@ -556,6 +556,14 @@ void main() {
         ),
       ),
     );
+    // rootBundle asset loading runs real I/O outside Flutter's fake async zone.
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    });
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    });
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
