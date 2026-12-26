@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 2,
+  "id": "2018-E",
+  "title": "2018年广东高考英语听说考试 E卷",
+  "description": "广东高考英语听说真题（2018年 E卷 · 话题：平衡工作与家庭）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-E_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518970187,
+    "biliPage": 33,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.9,
+    "listenEndSec": 77.8,
+    "recStartSec": 221.1,
+    "recEndSec": 283.0,
+    "videoTimeline": {
+      "listenStartSec": 15.9,
+      "listenEndSec": 77.8,
+      "recStartSec": 221.1,
+      "recEndSec": 283.0
+    },
+    "text": "The consumer revolution created both a huge opportunity and a problem for manufacturers. The potential to increase trade was there. But at the beginning of the 18th century, the difficulty of getting raw materials to their workshops, and the finished products to the market was obvious. From 1706, the length of roads increased from 3 hundred miles to 15 thousand miles just 70 years later. And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country. As the roads improved in Britain, so journey time's decreased.",
+    "highlightSentence": "And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country.",
+    "speakerHint": "原真题视频 · 103 词",
+    "prepareSec": 60,
+    "recordSec": 62,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 33,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=33",
+    "sourceCid": 518970187,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 33,
+      "cacheKey": "bili_BV1MS4y1673R_518970187",
+      "window": {
+        "listenStartMs": 15900,
+        "listenEndMs": 77800,
+        "recordStartMs": 221100,
+        "recordEndMs": 283000
+      },
+      "cid": 518970187,
+      "durationMs": 283000,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-E_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「平衡工作与家庭」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-E/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-E/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 60.6,
+    "dialogueTranscript": "W: Hi, Tom. How did you spend your summer holiday?\nM: I had a trip with my parents to Germany.\nW: That's amazing. How long did you stay there?\nM: Altogether, 23 days.\nW: Wow! That's a long holiday. But I heard that your parents had been so busy with their work and had little time with you. How did they managed to be away with you for so long?\nM: Well, they worked it out with their managers and colleagues. And my parents have realized the importance of family activities. The trip is also part of the project called Perfect Family.",
+    "threeQuestions": [
+      {
+        "promptZh": "这是个什么项目？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "project"
+        ],
+        "references": [
+          "What project is this?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It is about balancing people's work and family, but it is not easy to keep the balance. This project offers people some professional advice. According to a recent report, over 1,800 families in our city have joined the project.",
+        "replyStartSec": 94.3,
+        "replyEndSec": 134.2
+      },
+      {
+        "promptZh": "为什么这么多家庭加入了这个项目？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "many",
+          "families",
+          "join",
+          "project"
+        ],
+        "references": [
+          "Why did so many families join the project?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Because nowadays the pace of life is getting faster and faster. Many people have crazy schedules. They are very busy with their work and they have little time for their families. A study last year showed that about 86% of the families had a serious problem with their work schedules, with at least one parent regularly working on nights or weekend shifts.",
+        "replyStartSec": 168.0,
+        "replyEndSec": 224.4
+      },
+      {
+        "promptZh": "他们怎么做才能改变这种情况？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "change",
+          "situation"
+        ],
+        "references": [
+          "What can they do to change the situation?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "The most important thing is to develop their time management abilities, so they can give their family more time. Time management means how to divide their time properly between work and family. Sometimes it may mean they need to give up some opportunities at work.",
+        "replyStartSec": 257.9,
+        "replyEndSec": 319.3
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where did Tom spend his summer vacation?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "germany"
+        ],
+        "references": [
+          "In Germany."
+        ],
+        "questionStartSec": 319.3,
+        "questionEndSec": 322.1
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long was Tom's trip?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "days"
+        ],
+        "references": [
+          "23 days."
+        ],
+        "questionStartSec": 345.8,
+        "questionEndSec": 352.5
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "How many families joined the project?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "over",
+          "800",
+          "families",
+          "joined",
+          "project"
+        ],
+        "references": [
+          "Over 1,800 families joined the project."
+        ],
+        "questionStartSec": 376.2,
+        "questionEndSec": 384.2
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "ccording to the study last year, what was the serious problem with the work schedules in 86% of the families?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "least",
+          "one",
+          "parent",
+          "regularly",
+          "working",
+          "nights",
+          "weekend",
+          "shifts"
+        ],
+        "references": [
+          "t least one parent regularly working on nights or weekend shifts"
+        ],
+        "questionStartSec": 417.6,
+        "questionEndSec": 429.6
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does time management mean?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "means",
+          "how",
+          "divide",
+          "time",
+          "properly",
+          "between",
+          "work",
+          "family"
+        ],
+        "references": [
+          "It means how to divide the time properly between work and family."
+        ],
+        "questionStartSec": 453.2,
+        "questionEndSec": 461.2
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary想用捡到的钱来买玩具娃娃，受奶奶来电触动，将钱包物归原主。",
+    "keywords": [
+      {
+        "en": "doll",
+        "zh": "玩具娃娃"
+      },
+      {
+        "en": "wallet",
+        "zh": "钱包"
+      },
+      {
+        "en": "ID",
+        "zh": "身份证件"
+      },
+      {
+        "en": "grandma",
+        "zh": "奶奶"
+      },
+      {
+        "en": "get back",
+        "zh": "拿回"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-E/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-E/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 91.0,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 91.0,
+    "storyTranscript": "Mary stared at the doll in a store window, which was recently advertised for the Christmas season. She wanted to have it so much. She did not have even one dollar. As she was walking home with a deep sigh, something caught her eyes. A shiny little thing have buried in the snow. She removed it from the snow and found out it was a leather wallet. Inside, there was a lot of money, some bank cards and an ID card. Seeing the money, Mary felt excited. She could buy the doll now. She walked back quickly to the store and picked up the doll. She had long dreamed about this moment. Just then, her mobile phone rang. It was grandma calling. Her heart filled with love as she thought of her sweet old grandma. After hanging up the phone, Mary took a look at the wallet again. The smile of the ID card owner reminded her of grandma. She felt ashamed. Then she made a decision. She put the doll down and rang to the address on the ID card. The woman cried with joy and relief as she got her wallet back.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary stared at the doll in a store window, which was recently advertised for the Christmas season. She wanted to have it so much.",
+      "She did not have even one dollar. As she was walking home with a deep sigh, something caught her eyes.",
+      "A shiny little thing have buried in the snow. She removed it from the snow and found out it was a leather wallet.",
+      "Inside, there was a lot of money, some bank cards and an ID card. Seeing the money, Mary felt excited.",
+      "She could buy the doll now. She walked back quickly to the store and picked up the doll. She had long dreamed about this moment.",
+      "Just then, her mobile phone rang. It was grandma calling.",
+      "Her heart filled with love as she thought of her sweet old grandma. After hanging up the phone, Mary took a look at the wallet again.",
+      "The smile of the ID card owner reminded her of grandma. She felt ashamed.",
+      "Then she made a decision. She put the doll down and rang to the address on the ID card. The woman cried with joy and relief as she got her wallet back."
+    ],
+    "sampleAnswer": "Mary stared at the doll in a store window, which was recently advertised for the Christmas season. She wanted to have it so much. She did not have even one dollar. As she was walking home with a deep sigh, something caught her eyes. A shiny little thing have buried in the snow. She removed it from the snow and found out it was a leather wallet. Inside, there was a lot of money, some bank cards and an ID card. Seeing the money, Mary felt excited. She could buy the doll now. She walked back quickly to the store and picked up the doll. She had long dreamed about this moment. Just then, her mobile phone rang. It was grandma calling. Her heart filled with love as she thought of her sweet old grandma. After hanging up the phone, Mary took a look at the wallet again. The smile of the ID card owner reminded her of grandma. She felt ashamed. Then she made a decision. She put the doll down and rang to the address on the ID card. The woman cried with joy and relief as she got her wallet back."
+  }
+}

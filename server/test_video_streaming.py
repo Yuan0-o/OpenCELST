@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""纯标准库测试：验证零 VPS 视频存储重构、video_resolver、part_a_video 与 import_real_papers。"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = ROOT_DIR.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from server import part_a_video, video_resolver  # noqa: E402
+from tools import import_real_papers  # noqa: E402
+
+
+class VideoResolverUnitTests(unittest.TestCase):
+    def test_validate_bvid_and_youtube_id(self) -> None:
+        self.assertEqual(video_resolver.validate_bvid("BV1MS4y1673R"), "BV1MS4y1673R")
+        with self.assertRaises(ValueError):
+            video_resolver.validate_bvid("../etc/passwd")
+        with self.assertRaises(ValueError):
+            video_resolver.validate_bvid("av12345")
+
+        self.assertEqual(video_resolver.validate_youtube_id("dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        with self.assertRaises(ValueError):
+            video_resolver.validate_youtube_id("bad")
+        with self.assertRaises(ValueError):
+            video_resolver.validate_youtube_id("bad/id/12345")
+
+    def test_sign_wbi_params_deterministic(self) -> None:
+        signed = video_resolver.sign_wbi_params(
+            {"bvid": "BV1MS4y1673R", "cid": 32035898100, "qn": 64},
+            img_key="7cd084941338484aae1ad9425b84077c",
+            sub_key="4932caff0ff746eab6f01bf08b70ac45",
+            wts=1700000000,
+        )
+        self.assertEqual(signed["wts"], "1700000000")
+        self.assertEqual(len(signed["w_rid"]), 32)
+        self.assertTrue(all(c in "0123456789abcdef" for c in signed["w_rid"]))
+
+    def test_build_bilibili_and_youtube_results(self) -> None:
+        bili = video_resolver.build_bilibili_result(
+            bvid="BV1MS4y1673R",
+            cid=32035898100,
+            page=1,
+            durl_item={
+                "url": "https://upos-sz-mirrorcosov.bilivideo.com/test.mp4?deadline=1800000000",
+                "backup_url": ["https://backup.example.com/test.mp4"],
+                "length": 285773,
+                "size": 12393826,
+            },
+            duration_ms=285773,
+            quality=64,
+        )
+        self.assertEqual(bili["provider"], "bilibili")
+        self.assertEqual(bili["mode"], "single_stream")
+        self.assertTrue(bili["noReferrer"])
+        self.assertEqual(bili["backupUrls"], ["https://backup.example.com/test.mp4"])
+        self.assertIn("2027-", bili["expiresAt"])
+
+        yt = video_resolver.build_youtube_result("dQw4w9WgXcQ", origin="https://opencelst.cv")
+        self.assertEqual(yt["provider"], "youtube")
+        self.assertEqual(yt["mode"], "youtube_embed")
+        self.assertFalse(yt["cacheAllowed"])
+        self.assertIn("youtube-nocookie.com/embed/dQw4w9WgXcQ", yt["embedUrl"])
+        self.assertIn("enablejsapi=1", yt["embedUrl"])
+        self.assertIn("origin=https%3A%2F%2Fopencelst.cv", yt["embedUrl"])
+
+    def test_ttl_cache(self) -> None:
+        cache = video_resolver.TTLCache(max_size=2, default_ttl_sec=60.0)
+        cache.set("a", 1)
+        cache.set("b", 2)
+        self.assertEqual(cache.get("a"), 1)
+        cache.set("c", 3)  # evicts 'b'
+        self.assertIsNone(cache.get("b"))
+        self.assertEqual(cache.get("a"), 1)
+        self.assertEqual(cache.get("c"), 3)
+
+    def test_part_a_video_playlist_and_zero_mp4_contract(self) -> None:
+        src_code = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
+        self.assertNotIn("write_bytes(", src_code)
+        self.assertNotIn("libx264", src_code)
+        self.assertNotIn("partA.mp4", src_code)
+
+        plan = part_a_video.plan_timeline([6.0, 7.0, 6.5, 7.5, 6.0])
+        self.assertGreaterEqual(plan["total_sec"], 40.0)
+        playlist = part_a_video.assemble_clip_playlist_source(
+            plan["slots"],
+            [
+                {
+                    "url": "https://storage.coverr.co/s/clip1.mp4",
+                    "fallback_url": "https://storage.coverr.co/p/clip1.mp4",
+                    "poster_url": "https://storage.coverr.co/t/clip1.jpg",
+                    "kind": "video",
+                    "source": "coverr",
+                    "asset_id": "c1",
+                    "title": "Park Morning",
+                },
+                {
+                    "url": "https://upload.wikimedia.org/wikipedia/commons/test.jpg",
+                    "kind": "image",
+                    "source": "wikimedia",
+                    "asset_id": "w1",
+                    "title": "Forest",
+                },
+            ],
+            plan["total_sec"],
+        )
+        self.assertEqual(playlist["mode"], "clip_playlist")
+        self.assertEqual(playlist["provider"], "stock_playlist")
+        self.assertFalse(playlist["hasAudioTrack"])
+        self.assertEqual(len(playlist["clips"]), 5)
+        self.assertEqual(playlist["clips"][0]["startMs"], 0)
+        self.assertGreater(playlist["clips"][0]["endMs"], playlist["clips"][0]["startMs"])
+
+    def test_server_app_zero_video_storage_contract(self) -> None:
+        app_code = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        self.assertIn('@app.get("/api/video/resolve")', app_code)
+        self.assertIn('"vps_video_storage": False', app_code)
+        self.assertIn("status_code=410", app_code)
+        self.assertNotIn("stream_video_path", app_code)
+        self.assertNotIn('arcname="video/partA.mp4"', app_code)
+        self.assertIn('updated_manifest["partA"]["videoSource"] = video_meta["video_source"]', app_code)
+
+    def test_import_real_papers_emits_unified_bilibili_video_source(self) -> None:
+        papers_json = WORKSPACE_DIR / "celst" / "data" / "papers.json"
+        if not papers_json.exists():
+            self.skipTest("celst/data/papers.json not present")
+        raw = json.loads(papers_json.read_text(encoding="utf-8"))
+        sample = next(p for p in raw["papers"] if p.get("isComplete") and p["id"] == "2025-A")
+        manifest, _ = import_real_papers.convert_paper(sample)
+        pa = manifest["partA"]
+        self.assertEqual(pa["sourceBvid"], "BV1MS4y1673R")
+        self.assertEqual(pa["sourceCid"], 32035898100)
+        self.assertEqual(pa["sourcePage"], 1)
+        vs = pa["videoSource"]
+        self.assertEqual(vs["provider"], "bilibili")
+        self.assertEqual(vs["mode"], "single_stream")
+        self.assertEqual(vs["bvid"], "BV1MS4y1673R")
+        self.assertEqual(vs["cid"], 32035898100)
+        self.assertGreater(vs["window"]["recordEndMs"], vs["window"]["recordStartMs"])
+        self.assertGreater(vs["window"]["listenEndMs"], vs["window"]["listenStartMs"])
+
+
+class LiveBilibiliProbeTest(unittest.TestCase):
+    def test_bilibili_html5_durl_and_no_referrer_206(self) -> None:
+        req = urllib.request.Request(
+            "https://api.bilibili.com/x/player/playurl"
+            "?bvid=BV1MS4y1673R&cid=32035898100&qn=64&fnval=1&platform=html5&high_quality=1",
+            headers={
+                "User-Agent": video_resolver.DEFAULT_UA,
+                "Referer": video_resolver.BILI_REFERER,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(payload.get("code"), 0)
+        durl = payload["data"]["durl"][0]
+        result = video_resolver.build_bilibili_result(
+            bvid="BV1MS4y1673R",
+            cid=32035898100,
+            page=1,
+            durl_item=durl,
+            duration_ms=int(payload["data"].get("timelength") or 0),
+            quality=int(payload["data"].get("quality") or 64),
+        )
+        cdn_req = urllib.request.Request(
+            result["url"],
+            headers={
+                "User-Agent": video_resolver.DEFAULT_UA,
+                "Origin": "https://opencelst.cv",
+                "Range": "bytes=0-1023",
+            },
+        )
+        with urllib.request.urlopen(cdn_req, timeout=12) as cdn_resp:
+            self.assertEqual(cdn_resp.status, 206)
+            self.assertIn("video/mp4", cdn_resp.headers.get("Content-Type", ""))
+            acao = cdn_resp.headers.get("Access-Control-Allow-Origin", "")
+            self.assertIn(acao, ("*", "https://opencelst.cv"))
+            self.assertEqual(len(cdn_resp.read()), 1024)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

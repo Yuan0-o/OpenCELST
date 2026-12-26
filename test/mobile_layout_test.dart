@@ -11,6 +11,14 @@ import 'package:opencelst/ui/screens/score_report_screen.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
 
+class _FakeCatalogPaperRepository extends PaperRepository {
+  final List<OnlinePaperEntry> entries;
+  _FakeCatalogPaperRepository(this.entries);
+
+  @override
+  Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async => entries;
+}
+
 void main() {
   Future<void> setViewport(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
@@ -371,6 +379,48 @@ void main() {
       expect(find.text('故事梗概'), findsOneWidget);
       expect(find.text('关键词'), findsOneWidget);
       expect(find.text('录音音量'), findsNothing);
+    }
+  });
+
+  testWidgets('HomeScreen handles 40 real papers with year filters without overflow',
+      (tester) async {
+    final catalog = <OnlinePaperEntry>[
+      for (var i = 0; i < 40; i++)
+        OnlinePaperEntry(
+          id: '${2025 - (i ~/ 4)}-${String.fromCharCode(65 + (i % 4))}',
+          title: '${2025 - (i ~/ 4)}年广东高考英语听说考试 ${String.fromCharCode(65 + (i % 4))}卷',
+          url: 'papers/real/${2025 - (i ~/ 4)}-${String.fromCharCode(65 + (i % 4))}.json',
+          topic: '真题话题 ${i + 1}',
+          category: 'real',
+          year: 2025 - (i ~/ 4),
+          set: String.fromCharCode(65 + (i % 4)),
+          hasPartAVideo: true,
+          isRealExam: true,
+        ),
+    ];
+
+    for (final sz in const [Size(360, 640), Size(1280, 720)]) {
+      await setViewport(tester, sz);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: HomeScreen(
+            keyPool: XfKeyPool(),
+            paperRepository: _FakeCatalogPaperRepository(catalog),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('全部 (40)'), findsOneWidget);
+      expect(find.text('2025'), findsWidgets);
+      if (sz.width < 600) {
+        expect(find.text('选择在线试卷'), findsOneWidget);
+      }
+      await tester.tap(find.widgetWithText(ChoiceChip, '2025'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     }
   });
 }

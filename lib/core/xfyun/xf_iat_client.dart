@@ -100,7 +100,7 @@ class XfIatClient {
             'business': {
               'language': 'en_us',
               'domain': 'iat',
-              'vad_eos': 5000,
+              'vad_eos': 10000,
               'ptt': 1,
             },
           // Note: IAT uses data.audio (whereas ISE uses data.data)
@@ -113,10 +113,10 @@ class XfIatClient {
         };
         channel.sink.add(jsonEncode(payload));
         if (!isLast) {
-          await Future.delayed(const Duration(milliseconds: 25));
+          await Future.delayed(const Duration(milliseconds: 15));
         }
       }
-      return await completer.future.timeout(const Duration(seconds: 25));
+      return await completer.future.timeout(const Duration(seconds: 35));
     } finally {
       await sub.cancel();
       await channel.sink.close(1000);

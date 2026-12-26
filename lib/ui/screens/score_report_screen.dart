@@ -646,8 +646,20 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     );
   }
 
-  Widget _buildCompareFooter(bool compact) {
+  Future<void> _playModelAudio() async {
     final modelBytes = widget.paper.audioAssets[widget.paper.partA.modelAudio];
+    if (modelBytes == null || modelBytes.length <= 44) {
+      setState(() {
+        _toast = widget.paper.hasPartAVideo
+            ? '真题 Part A 原音为在线视频流，可点「重考」重新观看原声视频'
+            : '标准原音：暂无可回放音频';
+      });
+      return;
+    }
+    await _playBytes(modelBytes, 'audio/mpeg', '标准原音');
+  }
+
+  Widget _buildCompareFooter(bool compact) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
       decoration: const BoxDecoration(
@@ -672,7 +684,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                       label: const Text('我的录音', style: TextStyle(fontSize: 13)),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => _playBytes(modelBytes, 'audio/mpeg', '标准原音'),
+                      onPressed: _playModelAudio,
                       icon: const Icon(Icons.volume_up, size: 17),
                       label: const Text('原音', style: TextStyle(fontSize: 13)),
                     ),
@@ -703,7 +715,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                         ),
                         const SizedBox(width: 10),
                         OutlinedButton.icon(
-                          onPressed: () => _playBytes(modelBytes, 'audio/mpeg', '标准原音'),
+                          onPressed: _playModelAudio,
                           icon: const Icon(Icons.volume_up, size: 17),
                           label: const Text('标准原音对比', style: TextStyle(fontSize: 13.5)),
                         ),

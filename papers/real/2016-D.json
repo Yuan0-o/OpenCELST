@@ -1,0 +1,267 @@
+{
+  "schemaVersion": 2,
+  "id": "2016-D",
+  "title": "2016年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2016年 D卷 · 话题：喜剧表演）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518973568,
+    "biliPage": 43,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.6,
+    "listenEndSec": 73.1,
+    "recStartSec": 210.4,
+    "recEndSec": 267.9,
+    "videoTimeline": {
+      "listenStartSec": 15.6,
+      "listenEndSec": 73.1,
+      "recStartSec": 210.4,
+      "recEndSec": 267.9
+    },
+    "text": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers. One by one, the sea beans start on theirvoyages. This one is setting off down a small river in Africa.After a few miles,even, perhaps,a few hundred miles, the seed arrives at the mouth of its river. It can voyage through groups of islands and out into the open sea to ride the great ocean currents for as much as a year and still remain alive.",
+    "highlightSentence": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers.",
+    "speakerHint": "原真题视频 · 97 词",
+    "prepareSec": 60,
+    "recordSec": 57,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 43,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=43",
+    "sourceCid": 518973568,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 43,
+      "cacheKey": "bili_BV1MS4y1673R_518973568",
+      "window": {
+        "listenStartMs": 15600,
+        "listenEndMs": 73100,
+        "recordStartMs": 210400,
+        "recordEndMs": 267900
+      },
+      "cid": 518973568,
+      "durationMs": 267900,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「喜剧表演」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 68.0,
+    "dialogueTranscript": "W: Hello, Tom! That was a perfect show!\nM: Thanks, Mary. I'm glad that people liked it.\nW: You did a wonderful job. You must have done a lot to give us such a show.\nM: Yes. I practiced many times in front of the mirror. I needed to make sure my body language and facial expressions were really amusing.\nW: Yeah. The audience burst into laughter many times during your one-hour show. They were indeed amused.\nM: I like to see people laughing. Laughter is good for your health. It reduces stress.\nW: But we really laugh when we are on our own, do we?\nM: No. That's why people need us comedians to make them laugh.",
+    "threeQuestions": [
+      {
+        "promptZh": "你会做什么来让观众大笑？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "let",
+          "audience",
+          "laugh",
+          "make"
+        ],
+        "references": [
+          "What do you do to let the audience laugh?",
+          "What do you do to make the audience laugh?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Usually, I tell jokes. To get close to my audience, I catch up with the latest news in society and I put them in my jokes. I think the audience loves this kind of jokes most. Sometimes I make fun of some famous people and pop stars.",
+        "replyStartSec": 101.8,
+        "replyEndSec": 145.2
+      },
+      {
+        "promptZh": "你是怎么成为一名喜剧演员的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "become",
+          "comedian"
+        ],
+        "references": [
+          "How did you become a comedian?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, my father was once a comedian. I watched to show since I was a little boy. I learned some skills from him and then I took a two-year course in comedian training center when I was sixteen. After that, I began to perform everywhere in the country.",
+        "replyStartSec": 179.4,
+        "replyEndSec": 223.1
+      },
+      {
+        "promptZh": "你有什么成功的秘诀吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "any",
+          "secrets",
+          "success"
+        ],
+        "references": [
+          "Do you have any secrets to success?",
+          "What secrets to success do you have?",
+          "Are there any secrets to success?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "There are no secrets to success. It takes a lot of effort. You have to work harder than anyone else. It doesn't happen by itself. A good comedian should read a lot so as to create more jokes. If you don't update your jokes, you'll soon lose your audience.",
+        "replyStartSec": 257.4,
+        "replyEndSec": 316.7
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How long was Tom's show?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "one",
+          "hour"
+        ],
+        "references": [
+          "One hour."
+        ],
+        "questionStartSec": 316.7,
+        "questionEndSec": 328.7
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Why is laughter good for our health?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "reduces",
+          "stress"
+        ],
+        "references": [
+          "It reduces stress.",
+          "Because it reduces stress."
+        ],
+        "questionStartSec": 352.9,
+        "questionEndSec": 360.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What kind of jokes do audiences like most?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "jokes",
+          "latest",
+          "news",
+          "society",
+          "like",
+          "most"
+        ],
+        "references": [
+          "Jokes about the latest news in society.",
+          "They like jokes about the latest news in society most."
+        ],
+        "questionStartSec": 385.0,
+        "questionEndSec": 395.1
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How long did Tom study in the comedian training center?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "two",
+          "years",
+          "studied"
+        ],
+        "references": [
+          "Two years.",
+          "He studied two years."
+        ],
+        "questionStartSec": 419.3,
+        "questionEndSec": 429.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why should a comedian read a lot?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "create",
+          "more",
+          "jokes",
+          "order"
+        ],
+        "references": [
+          "To create more jokes.",
+          "In order to create more jokes."
+        ],
+        "questionStartSec": 454.1,
+        "questionEndSec": 462.0
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 开新车行驶时被一只鞋砸中车门，生气地质问光脚女孩。女孩无法说话并比划求助，Tom 发现轮椅旁的受伤男孩，将他抱回轮椅并送往医院。",
+    "keywords": [
+      {
+        "en": "shoe",
+        "zh": "鞋子"
+      },
+      {
+        "en": "angry",
+        "zh": "生气的"
+      },
+      {
+        "en": "gestures",
+        "zh": "手势"
+      },
+      {
+        "en": "wheelchair",
+        "zh": "轮椅"
+      },
+      {
+        "en": "hospital",
+        "zh": "医院"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 100.1,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 100.1,
+    "storyTranscript": "Tom was happily traveling down to town in his expensive new car. Attracted by the scenery, he slowed down. Suddenly, something hit the side door of the car. Tom stopped the car, stepped out, and found it was a shoe. He looked around and saw a little girl with one bare foot. He believed it was the girl who threw the shoe at his car. He was angry, walked to her and shouted, \"Why did you do it? It is a new car. Don't you know it is expensive?\" The girl tried to explain but was unable to speak. With tears in her eyes, she tried her best to make gestures. It seemed that she wanted to take Tom somewhere. In the direction she was pointing to, Tom saw a big boy lying on the ground, a wheelchair beside him. Tom realized the girl was asking for help. She could not put the boy back into the wheelchair, because he was too heavy for her. Tom ran to the boy, lifted him back up into the wheelchair, wiped the dirt off his face with a handkerchief and sent him to a nearby hospital.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was happily traveling down to town in his expensive new car.",
+      "Attracted by the scenery, he slowed down. Suddenly, something hit the side door of the car.",
+      "Tom stopped the car, stepped out, and found it was a shoe. He looked around and saw a little girl with one bare foot.",
+      "He believed it was the girl who threw the shoe at his car. He was angry, walked to her and shouted, \"Why did you do it?",
+      "It is a new car.",
+      "Don't you know it is expensive?\" The girl tried to explain but was unable to speak.",
+      "With tears in her eyes, she tried her best to make gestures. It seemed that she wanted to take Tom somewhere.",
+      "In the direction she was pointing to, Tom saw a big boy lying on the ground, a wheelchair beside him. Tom realized the girl was asking for help.",
+      "She could not put the boy back into the wheelchair, because he was too heavy for her. Tom ran to the boy, lifted him back up into the wheelchair, wiped the dirt off his face with a handkerchief and sent him to a nearby hospital."
+    ],
+    "sampleAnswer": "Tom went to travel in his new car. When he was seeing the scenery, suddenly something hit the door of his car. Tom stopped, stepped out and found it was a shoe. He saw a girl standing without a shoe in her foot. He believed the girl threw the shoe at his car. He shouted to the girl to ask why the girl did that. The girl tried to make gestures to explain. Tom knew that she wanted to take him to some place. Then Tom saw a boy lying on the ground, a wheelchair beside him. He realized that the girl was asking for help. He immediately put the boy back in the wheelchair, wiped the dirt off his face and sent him to a hospital."
+  }
+}

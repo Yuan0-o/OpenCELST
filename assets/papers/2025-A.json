@@ -1,0 +1,282 @@
+{
+  "schemaVersion": 2,
+  "id": "2025-A",
+  "title": "2025年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2025年 A卷 · 话题：拍摄鱼尾照片）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 32035898100,
+    "biliPage": 1,
+    "burnedInSubtitles": true,
+    "listenStartSec": 18.0,
+    "listenEndSec": 78.8,
+    "recStartSec": 225.0,
+    "recEndSec": 285.8,
+    "videoTimeline": {
+      "listenStartSec": 18.0,
+      "listenEndSec": 78.8,
+      "recStartSec": 225.0,
+      "recEndSec": 285.8
+    },
+    "text": "As Chinese New Year draws near, while some are having fun on ice, for others, ice is an obstruction. While sailing an ice-bound sea, a ship can very easily get stuck. But it can't suppress people's desire to go home for reunion. That's why people have come up with this combination. Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely. This is what Chinese people are like. No matter how far away they are or how difficult it is, they get together for reunion on this day.",
+    "highlightSentence": "Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely.",
+    "speakerHint": "原真题视频 · 104 词",
+    "prepareSec": 60,
+    "recordSec": 61,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 1,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=1",
+    "sourceCid": 32035898100,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 1,
+      "cacheKey": "bili_BV1MS4y1673R_32035898100",
+      "window": {
+        "listenStartMs": 18000,
+        "listenEndMs": 78800,
+        "recordStartMs": 225000,
+        "recordEndMs": 285800
+      },
+      "cid": 32035898100,
+      "durationMs": 285800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1) 与朋友Tom谈论拍摄鱼尾照片的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n下面请用英语提出三个问题。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 59.5,
+    "dialogueTranscript": "女主持：Hi, Tom, I heard that you were on TV last week.\nTom回答：Yes, a friend invited me to a TV interview. It was my first time sitting in front of the cameras.\n女主持：How did it go?\nTom回答：It was okay. I was a bit nervous at the beginning, though.\n女主持：What was the interview about?\nTom回答：About my photos of fishtails. Let me show you some.\n女主持：Wow, I never knew fishtails could be so beautiful. Where did you take these photos?\nTom回答：In Hainan. I've been taking photos of fishtails for 2 years there.",
+    "threeQuestions": [
+      {
+        "promptZh": "你是怎么有这个想法的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "come",
+          "idea",
+          "led",
+          "occur"
+        ],
+        "references": [
+          "How did you come up with this idea?",
+          "What led you to this idea?",
+          "How did this idea occur to you?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It all started from a first trip to Hainan. On that trip, I noticed the fishtails were very different in colors and patterns. So I took photos of the tails only. Later, I put some of the fishtail photos online. Surprisingly, they attracted the attention of many people across the country. A teacher even sent me an email. That email meant a lot to me.",
+        "replyStartSec": 93.8,
+        "replyEndSec": 158.9
+      },
+      {
+        "promptZh": "那位老师在邮件里说了什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "teacher",
+          "say",
+          "email",
+          "mentioned"
+        ],
+        "references": [
+          "What did that teacher say in the email?",
+          "What was mentioned by that teacher in the email?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "The teacher said her students liked my photos very much. The photos of fishtails made the students curious about what the whole fish might look like. They started to use their imagination to draw pictures of the whole fish based on the tails. I didn't expect that my photos could be so inspiring. This encouraged me a lot and I went on taking more photos of fish tails.",
+        "replyStartSec": 192.8,
+        "replyEndSec": 256.0
+      },
+      {
+        "promptZh": "到目前为止，你拍了多少张照片？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "many",
+          "photos",
+          "you",
+          "taken",
+          "far",
+          "what's",
+          "total",
+          "number",
+          "you've"
+        ],
+        "references": [
+          "How many photos have you taken so far?",
+          "What's the total number of photos you've taken up to now?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "About 800. Recently, one of the photos earned me the first prize in the photo competition. A company learned about it and offered to publish a fishtail photo book for me. When I was selecting photos for the book, I came to realize that no two fishtails looked exactly the same. What a wonderful world!",
+        "replyStartSec": 290.9,
+        "replyEndSec": 321.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Who invited Tom to the TV interview?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "friend",
+          "one",
+          "friends"
+        ],
+        "references": [
+          "A friend of his",
+          "One of his friends."
+        ],
+        "questionStartSec": 357.8,
+        "questionEndSec": 369.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long has Tom been taking photos of fishtails?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "he's",
+          "taking",
+          "photos",
+          "fishtails",
+          "years"
+        ],
+        "references": [
+          "He's been taking photos of fishtails for 2 years.",
+          "For 2 years."
+        ],
+        "questionStartSec": 393.0,
+        "questionEndSec": 402.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom notice about fishtails on his first trip to Hainan?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "noticed",
+          "fishtails",
+          "different",
+          "colors",
+          "patterns"
+        ],
+        "references": [
+          "He noticed the fishtails were very different in colors and patterns."
+        ],
+        "questionStartSec": 426.5,
+        "questionEndSec": 439.0
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What were the students curious about?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "curious",
+          "whole",
+          "fish",
+          "might",
+          "look",
+          "like"
+        ],
+        "references": [
+          "They were curious about what the whole fish might look like."
+        ],
+        "questionStartSec": 462.5,
+        "questionEndSec": 469.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did the company offer to do?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "company",
+          "offered",
+          "publish",
+          "fishtail",
+          "photo",
+          "book",
+          "tom"
+        ],
+        "references": [
+          "The company offered to publish a fishtail photo book for Tom."
+        ],
+        "questionStartSec": 493.4,
+        "questionEndSec": 501.1
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom向Mary推荐自己最喜爱的作家，后来发现Mary就是该作家。",
+    "keywords": [
+      {
+        "en": "same",
+        "zh": "同样的"
+      },
+      {
+        "en": "favorite writer",
+        "zh": "最喜欢的作家"
+      },
+      {
+        "en": "meeting",
+        "zh": "见面会"
+      },
+      {
+        "en": "arrived",
+        "zh": "到达"
+      },
+      {
+        "en": "surprised",
+        "zh": "惊讶的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 97.0,
+    "secondPlayStartSec": 103.5,
+    "secondPlayEndSec": 203.2,
+    "storyTranscript": "Tom loved reading very much. Recently, he joined a book club. There he met Mary. Tom found they had the same taste for books. One day at a book club event, Tom recommended to Mary a book he had just read. Tom said the author of the book was his favorite writer, but there was little information about the writer except for the pen name. Tom told Mary that he really wanted to meet the writer in person. Mary smiled and said, \"I'm sure you will.\" Several months later, the book club organized a meeting for writers to meet with their readers. Tom was excited to know that his favorite writer would be there too. On the day of the meeting, Tom arrived early. When he entered the room, he saw Mary sitting in the front row. He went over and sat next to her. They chatted for a while, then the meeting started. When his favorite writer's name was announced, Tom was surprised to see Mary stand up. She nodded at Tom with a smile and then walked right to the stage. At that moment, Tom realized that Mary was the very writer he had always wanted to meet.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom loved reading very much.",
+      "Recently, he joined a book club. There he met Mary.",
+      "Tom found they had the same taste for books. One day at a book club event, Tom recommended to Mary a book he had just read.",
+      "Tom said the author of the book was his favorite writer, but there was little information about the writer except for the pen name. Tom told Mary that he really wanted to meet the writer in person.",
+      "Mary smiled and said, \"I'm sure you will.\" Several months later, the book club organized a meeting for writers to meet with their readers.",
+      "Tom was excited to know that his favorite writer would be there too. On the day of the meeting, Tom arrived early.",
+      "When he entered the room, he saw Mary sitting in the front row. He went over and sat next to her.",
+      "They chatted for a while, then the meeting started. When his favorite writer's name was announced, Tom was surprised to see Mary stand up.",
+      "She nodded at Tom with a smile and then walked right to the stage. At that moment, Tom realized that Mary was the very writer he had always wanted to meet."
+    ],
+    "sampleAnswer": "Tom loved reading books. He joined a book club not long ago. There, he met Mary and noticed they liked the same kinds of books. One day at the club, Tom told Mary about a book he had just read. He said the writer was his favorite, but no one knew much about the person except the pen name. Tom said he really hoped to meet the writer. Mary smiled and said, \"I think you will.\" 7 Months later, the club held an event where writers met readers. Tom was happy to hear his favorite writer would come. He got there early on the day of the meeting and saw Mary sitting in front. He sat next to her. When the writer's name was called, Mary stood up. She smiled at Tom and walked to the stage. Tom finally understood - Mary was the writer he wanted to meet all along."
+  }
+}

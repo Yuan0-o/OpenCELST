@@ -20,7 +20,7 @@ import re
 import sys
 import urllib.request
 
-SYSTEM_PROMPT = """你是一名广东省高考英语听说考试（CELST）命题专家。请按给定主题命制一套完整的模拟卷，只输出一个 JSON 对象，不要输出任何解释文字或 Markdown 代码块标记。
+SYSTEM_PROMPT = """你是一名资深广东省高考英语听说考试（CELST）命题专家。请严格参照 2016–2025 年 40 套广东高考真题的实测规律，按给定主题命制一套全真模拟卷，只输出一个合法 JSON 对象，不要输出任何解释文字或 Markdown 代码块标记。
 
 JSON 结构（字段名必须完全一致）：
 {
@@ -28,72 +28,74 @@ JSON 结构（字段名必须完全一致）：
     "schemaVersion": 1,
     "id": "<试卷ID>",
     "title": "AI 模拟卷 · <主题>",
-    "description": "由 OpenCELST AI 出卷流水线生成（含双人对话与英音双音色配音）",
+    "description": "由 OpenCELST AI 出卷流水线生成（对标 2016–2025 广东高考真题规律）",
     "partA": {
       "title": "Part A Reading Aloud（模仿朗读）",
       "fullScore": 20,
       "modelAudio": "audio/partA.mp3",
-      "text": "95~115 词的英文朗读短文，高考难度，禁止出现括号或方括号",
+      "text": "95~110 词（中位数 101 词，6~8 句）科普/自然/人文纪录片旁白短文，禁止出现括号或方括号",
       "highlightSentence": "从 text 中原样截取的一句代表性长句",
       "speakerHint": "British English · 约 135 词/分钟",
       "prepareSec": 60,
-      "recordSec": 55
+      "recordSec": 58
     },
     "partB": {
       "title": "Part B Role Play（角色扮演）",
       "fullScore": 16,
-      "scenarioZh": "角色：你是学生李华。任务：（1）向……询问……；（2）回答电脑的 5 个提问。",
+      "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论<具体话题>的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
       "vocabHints": ["word（中文）", "word（中文）"],
       "dialogueAudio": "audio/partB_dialogue.mp3",
-      "dialogueTranscript": "双人对话英文全文，每句一行，句首标 M: 或 F:",
+      "dialogueTranscript": "双人对话英文全文（85~115 词，6~8 轮），每句一行，句首标 W: 或 M:",
       "threeQuestions": [
         {
-          "promptZh": "中文提问提示",
+          "promptZh": "10~18字中文提问提示",
           "prepareSec": 20,
           "recordSec": 10,
           "keyPoints": ["关键词"],
-          "references": ["参考英文问句"],
+          "references": ["参考英文问句1", "参考英文问句2"],
           "computerReplyAudio": "audio/partB_reply1.mp3",
-          "computerReplyTranscript": "电脑回答的英文原句"
+          "computerReplyTranscript": "45~70 词（4~5 句）自然口语回答，埋设时间/地点/数字/原因等可考细节"
         }
       ],
       "fiveAnswers": [
         {
           "questionAudio": "audio/partB_q1.mp3",
-          "questionEn": "英文提问",
+          "questionEn": "具体事实细节英文提问（What/How/When/Why/Where/Who）",
           "prepareSec": 10,
           "recordSec": 10,
           "keyPoints": ["答案踩分点"],
-          "references": ["参考答案"]
+          "references": ["简短答", "完整句参考答案"]
         }
       ]
     },
     "partC": {
       "title": "Part C Retelling（故事复述）",
       "fullScore": 24,
-      "storyHintZh": "梗概：2~3 句中文交代主角、起因、转折与结局。",
+      "storyHintZh": "梗概：1 句精炼中文（25~45 字）概括主角、核心冲突与结局。",
       "keywords": [{"en": "word", "zh": "中文"}],
       "storyAudio": "audio/partC_story.mp3",
-      "storyTranscript": "145~165 词的英文记叙文独白（约 1 分钟），禁止出现括号或方括号",
+      "storyTranscript": "185~210 词（中位数 198 词，约 90~100 秒）第三人称过去时英文记叙文独白，禁止出现括号或方括号",
       "playCount": 2,
       "prepareSec": 60,
       "recordSec": 120,
-      "keyPoints": ["8~10 条简洁英文核心踩分点"],
-      "sampleAnswer": "110~150 词的第三人称转述范文"
+      "keyPoints": ["按时间顺序排列的 9 条简洁英文核心踩分点"],
+      "sampleAnswer": "130~165 词的第三人称转述范文"
     }
   },
   "dialogueLines": [{"speaker": "F", "text": "英文台词"}, {"speaker": "M", "text": "英文台词"}]
 }
 
-硬性要求：
-- threeQuestions 正好 3 题，computerReplyAudio 依次为 audio/partB_reply1.mp3 ~ reply3.mp3
-- fiveAnswers 正好 5 题，questionAudio 依次为 audio/partB_q1.mp3 ~ q5.mp3
-- partC.keywords 正好 5 个中英对照
-- partA.text 严格 95~115 词；partC.storyTranscript 145~165 词（约 1 分钟）；sampleAnswer 110~150 词
-- partA.text 与 storyTranscript 禁止出现 ( ) [ ] 等舞台指示符
-- Part B 对话为一男一女双人对话（约 180~220 词），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致
-- 五答的答案必须能在对话或三问的电脑回答中找到依据；三问的电脑回答要给出具体信息
-- 词汇难度贴合高考 3500 词，话题贴近高中生生活
+基于 40 套真题的硬性命题规范：
+1. 【Part A 模仿朗读】：词数严格 95~110 词（理想 98~106 词），6~8 句；体裁为纪录片科普/自然/人文旁白，遵循“画面/现象引入 → 原理/历史/细节展开 → 简洁升华收尾”结构；禁止出现 ( ) [ ]。
+2. 【Part B 角色扮演】：
+   - 角色固定 Mary（提问方/女声）与 Tom（受访方/男声），话题必须具体鲜活（如“拍摄鱼尾照片”“舞狮”“维修咖啡馆”“老年时装模特”“古扇展览”等，避免空泛口号）。
+   - 情景对话严格 85~115 词（中位数 98 词，6~8 轮自然交流，绝不冗长），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致。
+   - threeQuestions 正好 3 题，computerReplyAudio 依次为 audio/partB_reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高。
+   - fiveAnswers 正好 5 题，questionAudio 依次为 audio/partB_q1.mp3 ~ q5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）。
+3. 【Part C 故事复述】：
+   - 主角使用 Tom / Mary（符合广东高考传统）；第三人称过去时；词数严格 **185~210 词（中位数 198 词，约 90~100 秒）**；具备清晰“背景起因 → 意外转折 → 行动选择 → 温暖/反转结局”四段叙事弧线；禁止出现 ( ) [ ]。
+   - storyHintZh 为 1 句精炼中文（25~45 字）；keywords 正好 5 个按事件时间顺序排列的中英对照；keyPoints 为 8~10 条（标准 9 条）按时间顺序排列的英文要点；sampleAnswer 130~165 词。
+4. 词汇难度严格贴合广东高考 3500 词考纲，全卷人名、数字、时态前后完全一致。
 """
 
 
@@ -159,8 +161,11 @@ def check(manifest, dialogue_lines):
         errors.append("partA.text 或 partC.storyTranscript 为空")
     else:
         wc = len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", part_a_text))
-        if not (95 <= wc <= 115):
-            errors.append(f"partA.text 词数应为 95~115 词，实际 {wc} 词")
+        if not (94 <= wc <= 115):
+            errors.append(f"partA.text 词数应为 94~115 词（真题中位数 101 词），实际 {wc} 词")
+        c_wc = len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", part_c.get("storyTranscript", "")))
+        if not (160 <= c_wc <= 240):
+            errors.append(f"partC.storyTranscript 词数应为 160~240 词（真题中位数 198 词），实际 {c_wc} 词")
     return errors
 
 

@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "2018-A",
+  "title": "2018年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2018年 A卷 · 话题：睡眠与健康）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969598,
+    "biliPage": 29,
+    "burnedInSubtitles": true,
+    "listenStartSec": 16.9,
+    "listenEndSec": 74.3,
+    "recStartSec": 213.8,
+    "recEndSec": 271.2,
+    "videoTimeline": {
+      "listenStartSec": 16.9,
+      "listenEndSec": 74.3,
+      "recStartSec": 213.8,
+      "recEndSec": 271.2
+    },
+    "text": "This is one of the greatest masterpieces of Chinese landscape painting. When westerners first discovered Chinese paintings like this one, they could not see their value. To understand painting, you need to understand calligraphy. The character is not a picture of an object in the real world, but a symbol for an idea. As Chinese characters are symbols for ideas, so elements in a Chinese landscape, rocks, water, trees and mountains, became symbols of concepts. For the Chinese, pictures painted with a brush are symbols that carry both the surface meaning and additional hidden meanings. Chinese paintings are not just pretty pictures. They mean something.",
+    "highlightSentence": "As Chinese characters are symbols for ideas, so elements in a Chinese landscape, rocks, water, trees and mountains, became symbols of concepts.",
+    "speakerHint": "原真题视频 · 105 词",
+    "prepareSec": 60,
+    "recordSec": 57,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 29,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=29",
+    "sourceCid": 518969598,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 29,
+      "cacheKey": "bili_BV1MS4y1673R_518969598",
+      "window": {
+        "listenStartMs": 16900,
+        "listenEndMs": 74300,
+        "recordStartMs": 213800,
+        "recordEndMs": 271200
+      },
+      "cid": 518969598,
+      "durationMs": 271200,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「睡眠与健康」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 63.0,
+    "dialogueTranscript": "W: Good afternoon, Dr. Brown. We are very honored to have you with us today.\nM: Thanks for inviting me, Mary.\nW: We know that you have been studying sleep and health for many years.\nM: Yes, I started my research in 2010.\nW: I know that good sleep makes me feel better, but I am not so sure about the specific health benefits of good sleep.\nM: Well, recently I have published a book named Sleep and Health. According to my research, good sleep benefits our mind, weight, heart and more. Yet, few of us realize that. Now more and more people, including young students, are having sleep problems.",
+    "threeQuestions": [
+      {
+        "promptZh": "学生是如何受到睡眠影响的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "students",
+          "affected",
+          "sleep"
+        ],
+        "references": [
+          "How are students affected by sleep?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "For children between the ages of 10 and 16, if they haven't got enough sleep, they are more likely to have problems with attention and learning. College students who don't get enough sleep have worse grades than those who do. So don't sacrifice sleep even if you are trying to meet a deadline. Get a good sleep and you might get a good score.",
+        "replyStartSec": 96.6,
+        "replyEndSec": 149.2
+      },
+      {
+        "promptZh": "睡眠好还有其他什么好处吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "any",
+          "other",
+          "benefit",
+          "good",
+          "sleep"
+        ],
+        "references": [
+          "Is there any other benefit of good sleep?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, good sleep also helps you have a healthy weight. If you are thinking about going on a diet, you might need to plan an earlier bed time. People tend to feel more hungry and eat more when they get less sleep. Researchers find that dieter who sleep well lose more fat than those don't.",
+        "replyStartSec": 182.7,
+        "replyEndSec": 234.1
+      },
+      {
+        "promptZh": "那意味着我们应该多睡觉吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "mean",
+          "should",
+          "sleep",
+          "more"
+        ],
+        "references": [
+          "Does that mean we should sleep more?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, it depends. Too much or too little sleep is associated with a shorter lifespan. But sleep surely affects the quality of life. If you sleep better, you will certainly live better. It's pretty clear.",
+        "replyStartSec": 267.7,
+        "replyEndSec": 316.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Dr. Brown start his research on sleep and health?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "started",
+          "2010"
+        ],
+        "references": [
+          "He started it in 2010."
+        ],
+        "questionStartSec": 316.4,
+        "questionEndSec": 328.4
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What is the name of Dr. Brown's book?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "sleep",
+          "health"
+        ],
+        "references": [
+          "Sleep and Health."
+        ],
+        "questionStartSec": 351.9,
+        "questionEndSec": 360.8
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What is Dr. Brown's suggestion for students who are trying to meet a deadline?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "sacrifice",
+          "sleep"
+        ],
+        "references": [
+          "Do not sacrifice sleep."
+        ],
+        "questionStartSec": 384.3,
+        "questionEndSec": 398.9
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why do people need to plan an earlier bed time if they go on a diet?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "tend",
+          "feel",
+          "more",
+          "hungry",
+          "eat",
+          "get",
+          "less",
+          "sleep"
+        ],
+        "references": [
+          "People tend to feel more hungry and eat more when they get less sleep."
+        ],
+        "questionStartSec": 422.5,
+        "questionEndSec": 436.1
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What is associated with a shorter life?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "too",
+          "much",
+          "little",
+          "sleep"
+        ],
+        "references": [
+          "Too much or too little sleep."
+        ],
+        "questionStartSec": 459.7,
+        "questionEndSec": 468.4
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom担心妹妹缺粮过冬，偷偷送米给她，却发现妹妹也在做同样的事情。",
+    "keywords": [
+      {
+        "en": "worry",
+        "zh": "担心"
+      },
+      {
+        "en": "add",
+        "zh": "添加"
+      },
+      {
+        "en": "strange",
+        "zh": "奇怪的"
+      },
+      {
+        "en": "hide",
+        "zh": "藏"
+      },
+      {
+        "en": "same",
+        "zh": "同样的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 96.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 96.7,
+    "storyTranscript": "Tom and Mary were brother and sister. They lived in the same village. Tom had many children to feed and Mary also had a big family to raise. They worked very hard every day on their farms. They were poor but both lived a happy life. One year, there was little rain and the rice did not grow well. They got the smallest harvest ever. At night, Tom could not sleep, worrying that Mary might not have enough food to survive the long winter. He got up and went to his farm house while he filled the bag with rice. Then he went to Mary's house and secretly add the rice to her pile. Every night, when every one was asleep, Tom did the same thing. After two weeks, Tom noticed something strange. His pile did not seem to be any smaller. He decided to find out what had happened. One midnight, he hid himself in the farm house and waited. After a while, a shadow appeared. Tom was surprised to find it was Mary. She was coming in, carrying a bag of rice. She had been doing the same thing, taking her rice and adding it to Tom's pile.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom and Mary were brother and sister. They lived in the same village.",
+      "Tom had many children to feed and Mary also had a big family to raise. They worked very hard every day on their farms.",
+      "They were poor but both lived a happy life. One year, there was little rain and the rice did not grow well.",
+      "They got the smallest harvest ever. At night, Tom could not sleep, worrying that Mary might not have enough food to survive the long winter.",
+      "He got up and went to his farm house while he filled the bag with rice. Then he went to Mary's house and secretly add the rice to her pile.",
+      "Every night, when every one was asleep, Tom did the same thing. After two weeks, Tom noticed something strange.",
+      "His pile did not seem to be any smaller. He decided to find out what had happened.",
+      "One midnight, he hid himself in the farm house and waited. After a while, a shadow appeared.",
+      "Tom was surprised to find it was Mary. She was coming in, carrying a bag of rice. She had been doing the same thing, taking her rice and adding it to Tom's pile."
+    ],
+    "sampleAnswer": "Tom and Mary were brother and sister. They lived in the same village. Tom had many children to feed and Mary also had a big family to raise. They worked very hard every day on their farms. They were poor but both lived a happy life. One year, there was little rain and the rice did not grow well. They got the smallest harvest ever. At night, Tom could not sleep, worrying that Mary might not have enough food to survive the long winter. He got up and went to his farm house while he filled the bag with rice. Then he went to Mary's house and secretly add the rice to her pile. Every night, when every one was asleep, Tom did the same thing. After two weeks, Tom noticed something strange. His pile did not seem to be any smaller. He decided to find out what had happened. One midnight, he hid himself in the farm house and waited. After a while, a shadow appeared. Tom was surprised to find it was Mary. She was coming in, carrying a bag of rice. She had been doing the same thing, taking her rice and adding it to Tom's pile."
+  }
+}

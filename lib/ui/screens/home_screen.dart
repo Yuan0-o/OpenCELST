@@ -67,26 +67,99 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _aiStatusText;
 
   late final CelstPaper _demoPaper = CelstPaper.demoPaper();
-  late final OnlinePaperEntry _demoEntry = OnlinePaperEntry(
-    id: _demoPaper.id,
-    title: _demoPaper.title,
-    url: 'builtin://demo',
-  );
   late CelstPaper _selectedPaper = _demoPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
+  String _selectedYear = 'all'; // 'all' | '2025' | '2024' | ...
+  bool _userPickedPaper = false;
+  final ScrollController _desktopListCtrl = ScrollController();
+
+  bool _isRealPaper(OnlinePaperEntry e) =>
+      e.isRealExam ||
+      e.category == 'real' ||
+      e.id.startsWith('gaokao-') ||
+      RegExp(r'^20\d{2}-[A-Z]$').hasMatch(e.id);
+
+  List<int> get _availableYears {
+    final years = <int>{};
+    for (final e in _onlinePapers) {
+      if (e.year != null && e.year! > 2000) years.add(e.year!);
+    }
+    final list = years.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
+  List<OnlinePaperEntry> get _filteredOnlinePapers {
+    if (_selectedYear == 'all') return _onlinePapers;
+    final y = int.tryParse(_selectedYear);
+    if (y == null) return _onlinePapers;
+    return _onlinePapers.where((e) => e.year == y).toList();
+  }
+
+  String _badgeLabelFor(OnlinePaperEntry e) {
+    if (e.url.startsWith('local://')) return '本地';
+    if (e.year != null) return '${e.year}';
+    if (_isRealPaper(e)) return '真题';
+    return 'AI';
+  }
+
+  Widget _buildFilterChips({bool compact = false}) {
+    final chips = <(String, String)>[
+      ('all', '全部 (${_onlinePapers.length})'),
+      ..._availableYears.map((y) => ('$y', '$y')),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: List.generate(chips.length, (i) {
+          final (key, label) = chips[i];
+          final selected = _selectedYear == key;
+          return Padding(
+            padding: EdgeInsets.only(right: i < chips.length - 1 ? 6 : 0),
+            child: ChoiceChip(
+              label: Text(
+                label,
+                style: TextStyle(
+                  fontSize: compact ? 11.5 : 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? CelstColors.blueDark : CelstColors.textBody,
+                ),
+              ),
+              selected: selected,
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              selectedColor: CelstColors.infoBg,
+              backgroundColor: const Color(0xFFF8FAFC),
+              side: BorderSide(
+                color: selected ? CelstColors.bluePrimary : const Color(0xFFE5ECF4),
+              ),
+              onSelected: (sel) {
+                if (sel) setState(() => _selectedYear = key);
+              },
+            ),
+          );
+        }),
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
-    _selectedOnline = _demoEntry;
     _loadOnlinePapers();
+  }
+
+  @override
+  void dispose() {
+    _desktopListCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadOnlinePapers() async {
     final items = await widget.paperRepository.fetchOnlineCatalog();
     if (!mounted) return;
+    OnlinePaperEntry? autoSelect;
     setState(() {
       final localEntries = _onlinePapers
           .where((e) => e.url.startsWith('local://'))
@@ -96,7 +169,13 @@ class _HomeScreenState extends State<HomeScreen> {
         ...localEntries,
         ...items.where((e) => !localIds.contains(e.id)),
       ];
+      if (!_userPickedPaper && _selectedOnline == null && _onlinePapers.isNotEmpty) {
+        autoSelect = _onlinePapers.first;
+      }
     });
+    if (autoSelect != null) {
+      await _selectOnlinePaper(autoSelect!, fromUser: false);
+    }
   }
 
   void _addAndSelectLocalPaper(CelstPaper paper, {String? status}) {
@@ -106,6 +185,7 @@ class _HomeScreenState extends State<HomeScreen> {
       url: 'local://${paper.id}',
     );
     _localPaperCache[paper.id] = paper;
+    _userPickedPaper = true;
     setState(() {
       _onlinePapers = [
         entry,
@@ -113,6 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ];
       _selectedPaper = paper;
       _selectedOnline = entry;
+      _selectedYear = 'all';
       _statusMessage = status;
     });
   }
@@ -140,15 +221,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _selectOnlinePaper(OnlinePaperEntry entry) async {
-    if (entry.id == _demoEntry.id) {
-      setState(() {
-        _selectedPaper = _demoPaper;
-        _selectedOnline = _demoEntry;
-        _statusMessage = null;
-      });
-      return;
-    }
+  Future<void> _selectOnlinePaper(OnlinePaperEntry entry, {bool fromUser = true}) async {
+    if (fromUser) _userPickedPaper = true;
     final cached = _localPaperCache[entry.id];
     if (cached != null) {
       setState(() {
@@ -161,7 +235,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _loadingPaper = true;
       _selectedOnline = entry;
-      _statusMessage = '正在加载试卷...';
+      _statusMessage = fromUser ? '正在加载试卷...' : null;
     });
     try {
       final paper = await widget.paperRepository.downloadOnlinePaper(entry);
@@ -173,7 +247,9 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _statusMessage = '加载失败，请稍后重试');
+      if (fromUser) {
+        setState(() => _statusMessage = '加载失败，请稍后重试');
+      }
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
@@ -337,145 +413,60 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: CelstColors.cardBorder),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(11),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Container(height: 4, color: CelstColors.bluePrimary),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.all(28),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 5,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CelstColors.cardBorder),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(height: 4, color: CelstColors.bluePrimary),
+                        Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.center,
-                                    children: [
-                                      Image.asset(
-                                        'assets/brand/logo.png',
-                                        width: 52,
-                                        height: 52,
-                                        fit: BoxFit.contain,
-                                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                      ),
-                                      const SizedBox(width: 14),
-                                      const Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              'OpenCELST',
-                                              style: TextStyle(
-                                                fontSize: 30,
-                                                fontWeight: FontWeight.w800,
-                                                color: CelstColors.blueDark,
-                                                letterSpacing: -0.5,
-                                              ),
-                                            ),
-                                            SizedBox(height: 4),
-                                            Text(
-                                              '广东省普通高考英语听说模拟',
-                                              style: TextStyle(
-                                                fontSize: 15.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: CelstColors.textBody,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
+                                  Image.asset(
+                                    'assets/brand/logo.png',
+                                    width: 52,
+                                    height: 52,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                                   ),
-                                  const SizedBox(height: 24),
-                                  ...List.generate(items.length, (i) {
-                                    final (code, name, score) = items[i];
-                                    return Column(
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 11),
-                                          child: Row(
-                                            children: [
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                                decoration: BoxDecoration(
-                                                  color: CelstColors.infoBg,
-                                                  borderRadius: BorderRadius.circular(5),
-                                                ),
-                                                child: Text(
-                                                  code,
-                                                  style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: CelstColors.blueDark,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 14),
-                                              Expanded(
-                                                child: Text(
-                                                  name,
-                                                  style: const TextStyle(
-                                                    fontSize: 15,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: CelstColors.textPrimary,
-                                                  ),
-                                                ),
-                                              ),
-                                              Text(
-                                                score,
-                                                style: const TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: CelstColors.textMuted,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (i < items.length - 1)
-                                          const Divider(height: 1, color: Color(0xFFEEF2F7)),
-                                      ],
-                                    );
-                                  }),
-                                  const Spacer(),
-                                  const SizedBox(height: 20),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: const Color(0xFFE5ECF4)),
-                                    ),
-                                    child: const Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  const SizedBox(width: 14),
+                                  const Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          '卷面 60 分',
+                                          'OpenCELST',
                                           style: TextStyle(
-                                            fontSize: 13,
+                                            fontSize: 30,
+                                            fontWeight: FontWeight.w800,
+                                            color: CelstColors.blueDark,
+                                            letterSpacing: -0.5,
+                                          ),
+                                        ),
+                                        SizedBox(height: 4),
+                                        Text(
+                                          '广东省普通高考英语听说真题',
+                                          style: TextStyle(
+                                            fontSize: 15.5,
                                             fontWeight: FontWeight.w600,
                                             color: CelstColors.textBody,
-                                          ),
-                                        ),
-                                        Text(
-                                          '折算 20 分',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: CelstColors.blueDark,
                                           ),
                                         ),
                                       ],
@@ -483,13 +474,95 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ],
                               ),
-                            ),
+                              const SizedBox(height: 24),
+                              ...List.generate(items.length, (i) {
+                                final (code, name, score) = items[i];
+                                return Column(
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: CelstColors.infoBg,
+                                              borderRadius: BorderRadius.circular(5),
+                                            ),
+                                            child: Text(
+                                              code,
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: CelstColors.blueDark,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Text(
+                                              name,
+                                              style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w600,
+                                                color: CelstColors.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            score,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: CelstColors.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (i < items.length - 1)
+                                      const Divider(height: 1, color: Color(0xFFEEF2F7)),
+                                  ],
+                                );
+                              }),
+                              const SizedBox(height: 28),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFE5ECF4)),
+                                ),
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '卷面 60 分',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: CelstColors.textBody,
+                                      ),
+                                    ),
+                                    Text(
+                                      '折算 20 分',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: CelstColors.blueDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
                 const SizedBox(width: 24),
                 Expanded(
                   flex: 7,
@@ -570,37 +643,65 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 12),
+                        _buildFilterChips(),
+                        const SizedBox(height: 10),
                         if (_loadingPaper)
                           const Padding(
                             padding: EdgeInsets.only(bottom: 10),
                             child: LinearProgressIndicator(color: CelstColors.bluePrimary),
                           ),
-                        _buildPaperRow(
-                          title: _demoPaper.title,
-                          selected: (_selectedOnline == null || _selectedOnline?.id == _demoEntry.id) &&
-                              _selectedPaper.id == _demoPaper.id,
-                          icon: Icons.description_outlined,
-                          onTap: _loadingPaper
-                              ? null
-                              : () => setState(() {
-                                    _selectedPaper = _demoPaper;
-                                    _selectedOnline = _demoEntry;
-                                    _statusMessage = null;
-                                  }),
-                        ),
-                        ..._onlinePapers.map(
-                          (entry) => Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: _buildPaperRow(
-                              title: entry.title,
-                              selected: _selectedOnline?.id == entry.id,
-                              icon: entry.url.startsWith('local://')
-                                  ? Icons.auto_awesome_outlined
-                                  : Icons.cloud_outlined,
-                              onTap: _loadingPaper ? null : () => _selectOnlinePaper(entry),
-                            ),
-                          ),
+                        Builder(
+                          builder: (_) {
+                            final entries = _filteredOnlinePapers;
+                            if (entries.isEmpty) {
+                              return const SizedBox(
+                                height: 120,
+                                child: Center(
+                                  child: Text(
+                                    '正在加载真题题库...',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: CelstColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return SizedBox(
+                              height: 340,
+                              child: Scrollbar(
+                                controller: _desktopListCtrl,
+                                thumbVisibility: true,
+                                child: ListView.separated(
+                                  controller: _desktopListCtrl,
+                                  itemCount: entries.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (_, i) {
+                                    final entry = entries[i];
+                                    final isLocal = entry.url.startsWith('local://');
+                                    final isReal = _isRealPaper(entry);
+                                    final selected = _selectedOnline?.id == entry.id;
+                                    return _buildPaperRow(
+                                      title: entry.title,
+                                      subtitle: entry.topic,
+                                      badge: _badgeLabelFor(entry),
+                                      isReal: isReal,
+                                      selected: selected,
+                                      icon: isLocal
+                                          ? Icons.auto_awesome_outlined
+                                          : (isReal
+                                              ? Icons.menu_book_outlined
+                                              : Icons.cloud_outlined),
+                                      onTap: _loadingPaper
+                                          ? null
+                                          : () => _selectOnlinePaper(entry),
+                                    );
+                                  },
+                                ),
+                              ),
+                            );
+                          },
                         ),
                         if (_statusMessage != null) ...[
                           const SizedBox(height: 12),
@@ -621,12 +722,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildPaperRow({
     required String title,
+    String? subtitle,
+    String? badge,
+    bool isReal = false,
     required bool selected,
     required IconData icon,
     required VoidCallback? onTap,
@@ -635,7 +738,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
           color: selected ? const Color(0xFFF0F7FF) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(8),
@@ -651,17 +754,57 @@ class _HomeScreenState extends State<HomeScreen> {
               size: 18,
               color: selected ? CelstColors.bluePrimary : CelstColors.textMuted,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
+            if (badge != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isReal ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: isReal ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0),
+                  ),
                 ),
+                child: Text(
+                  badge,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: isReal ? CelstColors.blueDark : CelstColors.textMuted,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? CelstColors.blueDark : CelstColors.textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        subtitle.trim(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: CelstColors.textMuted,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             if (selected)
@@ -841,14 +984,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMobilePaperCard() {
+    final filtered = _filteredOnlinePapers;
     final dropdownItems = <OnlinePaperEntry>[
-      _demoEntry,
-      ..._onlinePapers.where((e) => e.id != _demoEntry.id),
+      ...filtered,
+      if (_selectedOnline != null &&
+          !filtered.any((e) => e.id == _selectedOnline!.id))
+        _selectedOnline!,
     ];
-    final activeEntry = dropdownItems.firstWhere(
-      (e) => e.id == (_selectedOnline?.id ?? _demoEntry.id),
-      orElse: () => _demoEntry,
-    );
+    final activeEntry = dropdownItems.isEmpty
+        ? null
+        : dropdownItems.firstWhere(
+            (e) => e.id == _selectedOnline?.id,
+            orElse: () => dropdownItems.first,
+          );
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -864,28 +1012,50 @@ class _HomeScreenState extends State<HomeScreen> {
             '当前试卷',
             style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: CelstColors.textMuted),
           ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<OnlinePaperEntry>(
-            key: ValueKey('mobile-paper-${activeEntry.id}-${dropdownItems.length}'),
-            initialValue: activeEntry,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '选择在线试卷',
-              isDense: true,
-              border: OutlineInputBorder(),
+          const SizedBox(height: 8),
+          _buildFilterChips(compact: true),
+          const SizedBox(height: 12),
+          if (dropdownItems.isNotEmpty && activeEntry != null)
+            DropdownButtonFormField<OnlinePaperEntry>(
+              key: ValueKey('mobile-paper-$_selectedYear-${activeEntry.id}-${dropdownItems.length}'),
+              initialValue: activeEntry,
+              isExpanded: true,
+              menuMaxHeight: 380,
+              decoration: const InputDecoration(
+                labelText: '选择在线试卷',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              items: dropdownItems
+                  .map((e) => DropdownMenuItem(
+                        value: e,
+                        child: Text(
+                          e.topic != null && e.topic!.isNotEmpty
+                              ? '${e.title} · ${e.topic}'
+                              : e.title,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13.5),
+                        ),
+                      ))
+                  .toList(),
+              onChanged: _loadingPaper
+                  ? null
+                  : (v) {
+                      if (v != null) _selectOnlinePaper(v);
+                    },
+            )
+          else
+            const InputDecorator(
+              decoration: InputDecoration(
+                labelText: '选择在线试卷',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              child: Text(
+                '正在加载真题题库...',
+                style: TextStyle(fontSize: 13.5, color: CelstColors.textMuted),
+              ),
             ),
-            items: dropdownItems
-                .map((e) => DropdownMenuItem(
-                      value: e,
-                      child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
-                    ))
-                .toList(),
-            onChanged: _loadingPaper
-                ? null
-                : (v) {
-                    if (v != null) _selectOnlinePaper(v);
-                  },
-          ),
           const SizedBox(height: 18),
           Row(
             children: [

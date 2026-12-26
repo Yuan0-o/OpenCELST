@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 2,
+  "id": "2017-A",
+  "title": "2017年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2017年 A卷 · 话题：打工度假）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518970706,
+    "biliPage": 34,
+    "burnedInSubtitles": true,
+    "listenStartSec": 14.7,
+    "listenEndSec": 82.1,
+    "recStartSec": 231.1,
+    "recEndSec": 298.5,
+    "videoTimeline": {
+      "listenStartSec": 14.7,
+      "listenEndSec": 82.1,
+      "recStartSec": 231.1,
+      "recEndSec": 298.5
+    },
+    "text": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls. But then everything changed, as richer farmland and gold were discovered in the west. And many of the settlers chased their fortunes elsewhere. Towns like Livermore disappeared as quickly as they had been formed. Slowly, the trees of New England grew around the ruins and reclaimed the land. This new forest was very different. By chopping down the old-growth trees, people had given fast-growing maples and oaks a chance to claim the land. They grew back in greater numbers than ever before.",
+    "highlightSentence": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls.",
+    "speakerHint": "原真题视频 · 109 词",
+    "prepareSec": 60,
+    "recordSec": 67,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 34,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=34",
+    "sourceCid": 518970706,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 34,
+      "cacheKey": "bili_BV1MS4y1673R_518970706",
+      "window": {
+        "listenStartMs": 14700,
+        "listenEndMs": 82100,
+        "recordStartMs": 231100,
+        "recordEndMs": 298500
+      },
+      "cid": 518970706,
+      "durationMs": 298500,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是 Mary。\n任务：（1）与同学 Tom 谈论打工度假的话题；\n（2）根据谈话容回答另一同学的提问。\n生词：hostel 青年旅馆；work exchange 打工度假",
+    "vocabHints": [
+      "hostel 青年旅馆",
+      "work exchange 打工度假"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 51.1,
+    "dialogueTranscript": "W: Hi, Tom. Where did you go for the winter holiday?\nM: Oh, I went to Australia.\nW: That must be very exciting! How long was your stay?\nM: I spent twenty days there.\nW: Wow! That's a long holiday. Did you go there with family?\nM: No. I went there alone, and enjoyed the trip very much.\nW: Cool. But I don't think I can afford a holiday there. It must be very expensive.\nM: Not at all. I did that through work exchange.",
+    "threeQuestions": [
+      {
+        "promptZh": "那是什么意思呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "mean",
+          "meaning",
+          "work",
+          "exchange"
+        ],
+        "references": [
+          "What do you mean?",
+          "What does it mean?",
+          "What does that mean?",
+          "What's the meaning of that?",
+          "What's the meaning of work exchange?",
+          "What does work exchange mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, work exchange is a great way to save money when you travel. You just work to get a free bed and some free food and you meet new people. For example, I worked on a farm this time in Australia. In exchange, the host there afforded me very nice accommodation and food, and I even made a good friend there, who was also on work exchange.",
+        "replyStartSec": 84.4,
+        "replyEndSec": 140.4
+      },
+      {
+        "promptZh": "你有很多空闲时间旅游吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "lot",
+          "free",
+          "time",
+          "travelling",
+          "much",
+          "leisure",
+          "plenty",
+          "spare",
+          "travel"
+        ],
+        "references": [
+          "Did you have a lot of free time for travelling?",
+          "Did you have much leisure time for travelling?",
+          "Was there plenty of spare time for you to travel?",
+          "Did you have plenty of time to travel?",
+          "Did you have a lot of spare time for travelling?",
+          "Did you have a lot of spare time to travel?",
+          "Did you have much free time for travelling?",
+          "Did you have much free time to travel?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Sure. In Australia, I had two days a week for travelling, while last year in India, I worked only three days a week. It really depends. How many hours you work is decided by the host.",
+        "replyStartSec": 173.5,
+        "replyEndSec": 201.5
+      },
+      {
+        "promptZh": "游客能找到哪些工作呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "kinds",
+          "jobs",
+          "travelers",
+          "find",
+          "work",
+          "tourists",
+          "get",
+          "tourist",
+          "types"
+        ],
+        "references": [
+          "What kinds of jobs can the travelers find?",
+          "What kinds of work can the tourists get?",
+          "What kinds of work can the travelers find?",
+          "What kinds of jobs can the tourist get?",
+          "What types of work can tourists find?",
+          "What types of work can tourists get?",
+          "What types of jobs can travelers find?",
+          "What types of jobs can travelers get?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "There're jobs available in hostels, art galleries, local families and so on. It really depends on the host and the country. For example, in Australia, there're more jobs on farms than in hostels. In some countries, there're many job opportunities offered by local families. The parents of those families mostly want you to teach their kids English. But I guess a hostel job is the most popular one.",
+        "replyStartSec": 234.5,
+        "replyEndSec": 306.6
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where did Tom spend his winter holiday?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "australia",
+          "spent",
+          "holiday",
+          "tom",
+          "winter",
+          "vacation"
+        ],
+        "references": [
+          "In Australia.",
+          "He spent his holiday in Australia.",
+          "Tom spent his winter holiday in Australia.",
+          "He spent it in Australia.",
+          "Tom spent the holiday in Australia.",
+          "Tom spent it in Australia.",
+          "He spent the vacation in Australia.",
+          "He spent his winter vacation in Australia."
+        ],
+        "questionStartSec": 306.6,
+        "questionEndSec": 318.6
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long was Tom's stay in Australia?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "twenty",
+          "days",
+          "stayed",
+          "tom",
+          "australia",
+          "spent"
+        ],
+        "references": [
+          "Twenty days.",
+          "He stayed for twenty days.",
+          "Tom stayed there for twenty days.",
+          "He stayed in Australia for twenty days.",
+          "Tom stayed in Australia for twenty days.",
+          "He spent twenty days in Australia.",
+          "Tom spent twenty days in Australia.",
+          "关键字Twenty days"
+        ],
+        "questionStartSec": 341.6,
+        "questionEndSec": 350.5
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom get from the work on the farm?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "nice",
+          "accommodation",
+          "food",
+          "got",
+          "tom",
+          "great",
+          "work",
+          "farm",
+          "good",
+          "australia"
+        ],
+        "references": [
+          "Very nice accommodation and food.",
+          "He got very nice accommodation and food.",
+          "Tom got great accommodation and food from the work on the farm.",
+          "He got very good accommodation and food from the work on the farm in Australia.",
+          "Tom got nice accommodation and food from the work on the farm.",
+          "He got very nice accommodation and food from the work on the farm in Australia.",
+          "Great accommodation and food.",
+          "Very good accommodation and food."
+        ],
+        "questionStartSec": 373.4,
+        "questionEndSec": 382.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Who makes the decision on the working hours of the traveler?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "host",
+          "makes",
+          "decision",
+          "working",
+          "hours",
+          "traveler",
+          "made"
+        ],
+        "references": [
+          "The host.",
+          "It is the host.",
+          "The host makes the decision on the working hours of the traveler.",
+          "The host makes the decision.",
+          "The decision on the working hours of the traveler is made by the host.",
+          "It's the host that makes the decision.",
+          "It's the host that makes the decision on the working hours of the traveler.",
+          "关键字host"
+        ],
+        "questionStartSec": 405.3,
+        "questionEndSec": 415.7
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What is the job that the local families mostly offer?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "teach",
+          "kids",
+          "english",
+          "job",
+          "local",
+          "families",
+          "mostly",
+          "offer",
+          "want",
+          "travelers"
+        ],
+        "references": [
+          "To teach their kids English.",
+          "The job that the local families mostly offer is to teach their kids English.",
+          "The local families mostly want the travelers to teach their children English.",
+          "To teach their children English.",
+          "The job they offer is to teach their kids English.",
+          "Teaching their kids English.",
+          "Teaching their children English."
+        ],
+        "questionStartSec": 438.6,
+        "questionEndSec": 448.9
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 偷拿了一块珠宝想送给妈妈，妈妈批评教育了他。",
+    "keywords": [
+      {
+        "en": "jewel",
+        "zh": "珠宝"
+      },
+      {
+        "en": "birthday party",
+        "zh": "生日聚会"
+      },
+      {
+        "en": "simply dressed",
+        "zh": "穿着简朴"
+      },
+      {
+        "en": "steal",
+        "zh": "偷"
+      },
+      {
+        "en": "break",
+        "zh": "毁坏"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 90.6,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 90.6,
+    "storyTranscript": "Mary was not very rich and could not afford any jewels. But she was as beautiful as a queen in the eyes of little Tom, her son. One day, her friend Emma invited Mary to her birthday party. Mary accepted the invitation and went with Tom. She went there simply dressed and wore no rings or necklace. Emma was rich and was wearing a fancy dress and shining jewels. Tom was impressed. At the party, Emma received a lot of gifts and showed them to the guests. Some of them were beautiful jewels. Tom thought his mother must look great with those jewels. He wished his mother could have one of them. So he secretly took one and hid it in his pocket. On their way home, Tom took out the jewel and gave it to Mary. Surprised and angry, Mary blamed Tom for stealing the jewel. Tom cried, \"Mom, I just wanted you to have a jewel like a queen.\" Mary held Tom in her arms and said, \"My dear, you are my jewel. If you can't be an honest person, you break my jewel.\" Then they went back, apologized to Emma and returned the jewel.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary was not very rich and could not afford any jewels. But she was as beautiful as a queen in the eyes of little Tom, her son.",
+      "One day, her friend Emma invited Mary to her birthday party. Mary accepted the invitation and went with Tom.",
+      "She went there simply dressed and wore no rings or necklace. Emma was rich and was wearing a fancy dress and shining jewels.",
+      "Tom was impressed. At the party, Emma received a lot of gifts and showed them to the guests.",
+      "Some of them were beautiful jewels. Tom thought his mother must look great with those jewels.",
+      "He wished his mother could have one of them. So he secretly took one and hid it in his pocket.",
+      "On their way home, Tom took out the jewel and gave it to Mary. Surprised and angry, Mary blamed Tom for stealing the jewel.",
+      "Tom cried, \"Mom, I just wanted you to have a jewel like a queen.\" Mary held Tom in her arms and said, \"My dear, you are my jewel. If you can't be an honest person, you break my jewel.\" Then they went back, apologized to Emma and returned the jewel."
+    ],
+    "sampleAnswer": "Mary was not very rich and could not afford any jewels. But she was as beautiful as a queen in the eyes of little Tom, her son. One day, her friend Emma invited Mary to her birthday party. Mary accepted the invitation and went with Tom. She went there simply dressed and wore no rings or necklace. Emma was rich and was wearing a fancy dress and shining jewels. Tom was impressed. At the party, Emma received a lot of gifts and showed them to the guests. Some of them were beautiful jewels. Tom thought his mother must look great with those jewels. He wished his mother could have one of them. So he secretly took one and hid it in his pocket. On their way home, Tom took out the jewel and gave it to Mary. Surprised and angry, Mary blamed Tom for stealing the jewel. Tom cried, \"Mom, I just wanted you to have a jewel like a queen.\" Mary held Tom in her arms and said, \"My dear, you are my jewel. If you can't be an honest person, you break my jewel.\" Then they went back, apologized to Emma and returned the jewel."
+  }
+}

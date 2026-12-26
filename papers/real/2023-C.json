@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "2023-C",
+  "title": "2023年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2023年 C卷 · 话题：寻找钻石）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2023/2023-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409193,
+    "biliPage": 11,
+    "burnedInSubtitles": true,
+    "listenStartSec": 4.5,
+    "listenEndSec": 69.5,
+    "recStartSec": 219.0,
+    "recEndSec": 284.0,
+    "videoTimeline": {
+      "listenStartSec": 4.5,
+      "listenEndSec": 69.5,
+      "recStartSec": 219.0,
+      "recEndSec": 284.0
+    },
+    "text": "Greece is located at the crossroads of Europe, Asia and Africa. Greece is rich in color, spectacle and beauty. It's the birthplace of democracy , Western philosophy, drama and the Olympic Games. The stories of this nation stretch back to before history began. Every new year begins with the whole country undergoing a dramatic transformation. Across the country, Greek cities are gearing up for a busy tourist season. One in ten jobs rely on the 33 million visitors that come to Greece every year. And one city attracts more tourists than any other: the capital, Athens .",
+    "highlightSentence": "It's the birthplace of democracy , Western philosophy, drama and the Olympic Games.",
+    "speakerHint": "原真题视频 · 96 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 11,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=11",
+    "sourceCid": 28223409193,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 11,
+      "cacheKey": "bili_BV1MS4y1673R_28223409193",
+      "window": {
+        "listenStartMs": 4500,
+        "listenEndMs": 69500,
+        "recordStartMs": 219000,
+        "recordEndMs": 284000
+      },
+      "cid": 28223409193,
+      "durationMs": 286000,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2023/2023-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1) 与朋友Tom谈论寻找钻石的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n生词：hammer 锤子\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "hammer 锤子"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2023-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2023-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 52.9,
+    "dialogueTranscript": "W: Hello, Tom. Can you spare me a few minutes?\nM: Sure. I'm free right now. I just handed in my chemistry homework. Anything I can help?\nW: I'm planning a trip to the national park this summer. Maybe you can give me some suggestions.\nM: I've been there three times, but the park is so big. I can't say I know much about it. How long do you plan to stay there?\nW: About two or three days.\nM: Then you must go diamond hunting in the park. If lucky, you may bring some diamonds back.",
+    "threeQuestions": [
+      {
+        "promptZh": "公园里真有钻石吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "really",
+          "diamonds",
+          "park"
+        ],
+        "references": [
+          "Are there really diamonds in the park?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "I'm not very sure, but many visitors go there to try their luck. It only costs seven dollars to enter the national park. For most visitors, diamond hunting is a fun activity, but some people take it as a real job. They even buy monthly tickets to go there every day and hunt for diamonds and other valuable rocks with special tools.",
+        "replyStartSec": 86.7,
+        "replyEndSec": 140.9
+      },
+      {
+        "promptZh": "那我要带些什么工具呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "tools",
+          "need",
+          "take"
+        ],
+        "references": [
+          "What tools do I need to take then?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "You don't need to bring any tools of your own. You can rent them at the entrance of the park. You can get almost all kinds of tools there, from knives, brushes to hammers. The rent is quite reasonable. You can also hire a guide at the entrance. The guide can provide information about the value of different rocks.",
+        "replyStartSec": 174.3,
+        "replyEndSec": 225.6
+      },
+      {
+        "promptZh": "你在那里找到过钻石吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "ever",
+          "found",
+          "diamonds"
+        ],
+        "references": [
+          "Have you ever found diamonds there?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "No, I've never found one. But I found some beautiful rocks there and took them home. I cleaned them and put them in the box. To know more about the rocks, I borrowed some books from the library. Whenever I show these rocks to my friends, I'm able to tell them the story behind each rock. They all admire me and call me little rock expert. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
+        "replyStartSec": 259.1,
+        "replyEndSec": 322.2
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What did Tom hand in?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "chemistry",
+          "homework"
+        ],
+        "references": [
+          "His chemistry homework."
+        ],
+        "questionStartSec": 322.2,
+        "questionEndSec": 334.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many times has Tom been to the park?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "three",
+          "times"
+        ],
+        "references": [
+          "Three times."
+        ],
+        "questionStartSec": 357.6,
+        "questionEndSec": 365.8
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What is diamond hunting for most visitors?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "most",
+          "visitors",
+          "diamond",
+          "hunting",
+          "fun",
+          "activity"
+        ],
+        "references": [
+          "For most visitors, diamond hunting is a fun activity."
+        ],
+        "questionStartSec": 389.4,
+        "questionEndSec": 397.8
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What information can a guide provide?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "guide",
+          "provide",
+          "information",
+          "value",
+          "different",
+          "rocks"
+        ],
+        "references": [
+          "The guide can provide information about the value of different rocks."
+        ],
+        "questionStartSec": 421.2,
+        "questionEndSec": 429.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Tom do with the rocks he took home?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "cleaned",
+          "them",
+          "put",
+          "box"
+        ],
+        "references": [
+          "He cleaned them and put them in the box."
+        ],
+        "questionStartSec": 452.7,
+        "questionEndSec": 461.6
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary想给哥哥Tom的画添几笔，意外弄脏，Tom却很喜欢画作效果。",
+    "keywords": [
+      {
+        "en": "painting",
+        "zh": "画画"
+      },
+      {
+        "en": "trouble",
+        "zh": "麻烦"
+      },
+      {
+        "en": "juice",
+        "zh": "果汁"
+      },
+      {
+        "en": "mess",
+        "zh": "脏乱"
+      },
+      {
+        "en": "love",
+        "zh": "喜欢"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2023-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2023-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 102.1,
+    "secondPlayStartSec": 107.8,
+    "secondPlayEndSec": 209.7,
+    "storyTranscript": "Mary admired her brother Tom who was good at painting. Whenever Tom painted, she tried to help a bit, but Tom thought his little sister would just give him trouble. One day, when Tom was painting a picture, Mary stood by and watched. She soon felt bored and went away. Hours past, Tom went out to buy some paints, leaving the picture on the desk. A few minutes later, Mary returned with a bottle of orange juice in her hand. She went up to the desk to see if Tom had finished the picture. Mary watched it closely. It looked beautiful and seemed almost done. Mary thought that one more flower would make the picture perfect. She placed the bottle on the desk and started to paint. Accidentally, she knocked over the bottle. Before she knew what happened, the juice was all over the picture. Mary was frightened. She hurried to clean it up. This caused a greater mess. The picture seemed totally ruined. At that moment, Tom came back. Mary cried and pointed at the picture. Tom looked at it for a while and said happily, \"How did you do that? I love it!\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary admired her brother Tom who was good at painting. Whenever Tom painted, she tried to help a bit, but Tom thought his little sister would just give him trouble.",
+      "One day, when Tom was painting a picture, Mary stood by and watched. She soon felt bored and went away.",
+      "Hours past, Tom went out to buy some paints, leaving the picture on the desk. A few minutes later, Mary returned with a bottle of orange juice in her hand. She went up to the desk to see if Tom had finished the picture.",
+      "Mary watched it closely. It looked beautiful and seemed almost done.",
+      "Mary thought that one more flower would make the picture perfect. She placed the bottle on the desk and started to paint.",
+      "Accidentally, she knocked over the bottle. Before she knew what happened, the juice was all over the picture. Mary was frightened.",
+      "She hurried to clean it up. This caused a greater mess.",
+      "The picture seemed totally ruined. At that moment, Tom came back.",
+      "Mary cried and pointed at the picture. Tom looked at it for a while and said happily, \"How did you do that? I love it!\""
+    ],
+    "sampleAnswer": "Mary respected her brother Tom for his painting abilities, and she would always try to help him out whenever he was painting. However, Tom didn't think Mary's assistance would be very helpful, so he often rejected her help. One day, while Tom was painting a picture, Mary was standing nearby, but soon became bored and went away. Tom left to buy more paints, leaving the painting on his desk. When Mary returned with a bottle of orange juice, she saw the almost-finished painting and thought that one more flower would make it perfect. She accidentally spilled the juice on the painting while trying to paint the flower, causing a big mess. When Tom returned, Mary was very upset and showed him the ruined painting. However, to Mary's surprise, Tom loved it and was very happy with what she had done to the painting."
+  }
+}

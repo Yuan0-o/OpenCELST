@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "id": "2021-A",
+  "title": "2021年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2021年 A卷 · 话题：观赏树叶）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 516934700,
+    "biliPage": 16,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.1,
+    "listenEndSec": 80.5,
+    "recStartSec": 225.6,
+    "recEndSec": 289.0,
+    "videoTimeline": {
+      "listenStartSec": 17.1,
+      "listenEndSec": 80.5,
+      "recStartSec": 225.6,
+      "recEndSec": 289.0
+    },
+    "text": "In recent years, more and more ice has been melting. And for one animal, this is a critical issue. A mother bear and her cub rest on a small piece of sea ice. With the melt, they're forced to swim greater distances to hunt for seals. Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal. If future ice melts are as extreme as this one, bears like these may starve or drown, lost at sea. This is one of the last pieces of ice now floating. The polar bear's icy world has melted away.",
+    "highlightSentence": "Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal.",
+    "speakerHint": "原真题视频 · 106 词",
+    "prepareSec": 60,
+    "recordSec": 63,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 16,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=16",
+    "sourceCid": 516934700,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 16,
+      "cacheKey": "bili_BV1MS4y1673R_516934700",
+      "window": {
+        "listenStartMs": 17100,
+        "listenEndMs": 80500,
+        "recordStartMs": 225600,
+        "recordEndMs": 289000
+      },
+      "cid": 516934700,
+      "durationMs": 289000,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学May谈论观赏树叶的话题；\n(2)根据谈话内容回答另一同学的提问。\n生词：leaf peeping 观赏树叶；app 手机应用程序\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "leaf peeping 观赏树叶",
+      "app 手机应用程序"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 57.4,
+    "dialogueTranscript": "M: Mary, it's been quite some time since you arrived here. How do you like Guangzhou?\nW: I love the city , although I've been here for only two months.\nM: Is it different from where you are from?\nW: Yes, it's really different from Canada, especially the weather here. I've never experienced summer in March.\nM: Haha, summer in Guangzhou may last for half a year, but autumn here is cool and beautiful.\nW: Autumn is the most beautiful season in Canada too. If I go back to Canada in autumn, I would do a lot of outdoor activities like leaf peeping.",
+    "threeQuestions": [
+      {
+        "promptZh": "：那是什么意思呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "mean"
+        ],
+        "references": [
+          "What does that mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Leaf peeping means going to see beautiful autumn tree leaves. It's my favorite thing to do in autumn. Fortunately, there's a big park near my house, just ten minutes' walk away. When I was in Canada, I often went there in autumn, watching trees change colors, from green to red, yellow, purple and more.",
+        "replyStartSec": 91.3,
+        "replyEndSec": 140.5
+      },
+      {
+        "promptZh": "：你只是看树叶吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "just",
+          "watch",
+          "tree",
+          "leaves"
+        ],
+        "references": [
+          "Did you just watch the tree leaves?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Of course not. Leaf peeping is also an occasion for photography and camping in the forest. In this season, many photographers and campers use a special app to find out the most colorful leaves. For me, the best way to watch tree leaves in autumn is to ride my mountain bike in the forest, watching the colorful trees on both sides and feeling the tree leaves under the bike wheel.",
+        "replyStartSec": 173.7,
+        "replyEndSec": 235.5
+      },
+      {
+        "promptZh": "：什么时候看树叶最好？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "best",
+          "time",
+          "watch",
+          "tree",
+          "leaves"
+        ],
+        "references": [
+          "When is the best time to watch the tree leaves?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Different people may have different preferences for the best time to watch tree leaves. The leave peeping season is rather short, only about six to eight weeks. My mom thinks late October is the best time to watch leaves when entire forest changes color. Fo rme, mid-September is the most beautiful time when maples begin to change, creating red and orange spots in a sea of green.",
+        "replyStartSec": 268.5,
+        "replyEndSec": 345.7
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How long has Mary stayed in Guangzhou?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "two",
+          "months"
+        ],
+        "references": [
+          "Two months."
+        ],
+        "questionStartSec": 345.7,
+        "questionEndSec": 354.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Where is Mary from?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "canada"
+        ],
+        "references": [
+          "She is from Canada."
+        ],
+        "questionStartSec": 378.1,
+        "questionEndSec": 384.1
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "How far is the big park from Mary's house?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "ten",
+          "minutes",
+          "walk"
+        ],
+        "references": [
+          "It's ten minutes' walk."
+        ],
+        "questionStartSec": 407.5,
+        "questionEndSec": 416.8
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What is the best way for Mary to watch tree leaves in autumn?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "ride",
+          "mountain",
+          "bike",
+          "forest"
+        ],
+        "references": [
+          "Ride her mountain bike in the forest."
+        ],
+        "questionStartSec": 440.2,
+        "questionEndSec": 451.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does Mary think is the best time to watch tree leaves?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mid-september"
+        ],
+        "references": [
+          "Mid-September."
+        ],
+        "questionStartSec": 474.6,
+        "questionEndSec": 484.8
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom儿时扔掉的画被奶奶用心收藏，成名后办画展派上用场。",
+    "keywords": [
+      {
+        "en": "drawing",
+        "zh": "画"
+      },
+      {
+        "en": "throw",
+        "zh": "扔"
+      },
+      {
+        "en": "grandma",
+        "zh": "奶奶"
+      },
+      {
+        "en": "exhibition",
+        "zh": "展览"
+      },
+      {
+        "en": "touched",
+        "zh": "感动"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 96.6,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 96.6,
+    "storyTranscript": "When Tom was a little boy, he loved drawing very much and always wanted to draw perfect pictures. If he felt bad about his drawings, he'd roll them up and throw them into the dustbin. Whenever this happened, his grandma would come to him and encourage him to try again. Years went by, Tom was now a famous painter whose works were collected by many art galleries across the country. One day Tom received a letter from a well-known art gallery, saying that the gallery was going to hold an exhibition to show how Tom grew from a young learner to a famous painter. So they needed Tom's earlier works. Tom likes this idea. He searched the house for the works he had completed as a boy. He found a several pieces of his works but not enough for the exhibition. Tom felt upset. Knowing this, his grandma asked Tom to go down to the basement with her. She showed him a huge box. Tom opened it. Inside the box were drawings he threw away in the past. Every drawing was well kept and marked with the date when Tom drew it. Tom felt deeply touched and gave his grandma a big hug.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "When Tom was a little boy, he loved drawing very much and always wanted to draw perfect pictures.",
+      "If he felt bad about his drawings, he'd roll them up and throw them into the dustbin. Whenever this happened, his grandma would come to him and encourage him to try again.",
+      "Years went by, Tom was now a famous painter whose works were collected by many art galleries across the country. One day Tom received a letter from a well-known art gallery, saying that the gallery was going to hold an exhibition to show how Tom grew from a young learner to a famous painter.",
+      "So they needed Tom's earlier works. Tom likes this idea.",
+      "He searched the house for the works he had completed as a boy.",
+      "He found a several pieces of his works but not enough for the exhibition. Tom felt upset.",
+      "Knowing this, his grandma asked Tom to go down to the basement with her. She showed him a huge box.",
+      "Tom opened it. Inside the box were drawings he threw away in the past.",
+      "Every drawing was well kept and marked with the date when Tom drew it. Tom felt deeply touched and gave his grandma a big hug."
+    ],
+    "sampleAnswer": "When Tom was a little boy, he loved drawing very much and always wanted to draw perfect pictures. If he felt bad about his drawings, he'd roll them up and throw them into the dustbin. Whenever this happened, his grandma would come to him and encourage him to try again. Years went by, Tom was now a famous painter whose works were collected by many art galleries across the country. One day Tom received a letter from a well-known art gallery, saying that the gallery was going to hold an exhibition to show how Tom grew from a young learner to a famous painter. So they needed Tom's earlier works. Tom likes this idea. He searched the house for the works he had completed as a boy. He found a several pieces of his works but not enough for the exhibition. Tom felt upset. Knowing this, his grandma asked Tom to go down to the basement with her. She showed him a huge box. Tom opened it. Inside the box were drawings he threw away in the past. Every drawing was well kept and marked with the date when Tom drew it. Tom felt deeply touched and gave his grandma a big hug."
+  }
+}

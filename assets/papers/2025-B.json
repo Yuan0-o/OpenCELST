@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 2,
+  "id": "2025-B",
+  "title": "2025年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2025年 B卷 · 话题：舞狮）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 32035898127,
+    "biliPage": 2,
+    "burnedInSubtitles": true,
+    "listenStartSec": 18.5,
+    "listenEndSec": 81.5,
+    "recStartSec": 230.0,
+    "recEndSec": 293.0,
+    "videoTimeline": {
+      "listenStartSec": 18.5,
+      "listenEndSec": 81.5,
+      "recStartSec": 230.0,
+      "recEndSec": 293.0
+    },
+    "text": "Caffeine occurs naturally in coffee beans, tea leaves and some tree nuts. People have been consuming it for centuries, but daily consumption took off at different times in different places around the world. Coffee became popular in the 15th and 16th centuries. Tea became popular by the 14th century in China, but didn't catch on in Britain until almost 400 years later. Today, caffeine can be found nearly everywhere, and more and more caffeine-infused products are hitting the shelves every day. While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
+    "highlightSentence": "While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
+    "speakerHint": "原真题视频 · 105 词",
+    "prepareSec": 60,
+    "recordSec": 63,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 2,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=2",
+    "sourceCid": 32035898127,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 2,
+      "cacheKey": "bili_BV1MS4y1673R_32035898127",
+      "window": {
+        "listenStartMs": 18500,
+        "listenEndMs": 81500,
+        "recordStartMs": 230000,
+        "recordEndMs": 293000
+      },
+      "cid": 32035898127,
+      "durationMs": 293300,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与同学Mary谈论舞狮的话题；\n(2) 根据谈话内容回答另一同学的提问。\n下面请用英语提出三个问题。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 59.3,
+    "dialogueTranscript": "Tom: Hi, Mary! I saw you girls practicing lion dance yesterday. Your team looked awesome!\nMary: Thanks, Tom. We've been preparing for a performance.\nTom: When will you perform?\nMary: Next Saturday. Our team will perform lion dance at the city theatre.\nTom: Is it for a big event?\nMary: Yeah, it's for the celebration of the coming Women's Day. We got the invitation a month ago. Since then, we've been practicing every day.\nTom: I see. You must be very tired practicing so much.\nMary: Yes, but I don't mind because I enjoy every minute of it.",
+    "threeQuestions": [
+      {
+        "promptZh": "你为什么这么热爱舞狮？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "you",
+          "love",
+          "lion",
+          "dance",
+          "much",
+          "passionate",
+          "such",
+          "strong",
+          "your"
+        ],
+        "references": [
+          "Why do you love lion dance so much?",
+          "Why are you so passionate about lion dance?",
+          "Why do you have such strong love for lion dance?",
+          "Why is your love for lion dance so deep?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Perhaps because I was born into a family of lion dancers. My father and my uncles often practiced lion dance in the backyard when I was little. I enjoyed watching them practice. When they danced, it seemed as if we had a lovely lion in the house. I gradually grew interested in lion dancing. Then I asked my father to teach me, but he didn't agree.",
+        "replyStartSec": 93.4,
+        "replyEndSec": 156.6
+      },
+      {
+        "promptZh": "你爸爸为什么拒绝教你？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "your",
+          "father",
+          "refuse",
+          "teach",
+          "you",
+          "say",
+          "teaching",
+          "wouldn't",
+          "agree"
+        ],
+        "references": [
+          "Why did your father refuse to teach you?",
+          "Why did your father say no to teaching you?",
+          "Why wouldn't your father agree to teach you?",
+          "Why was your father unwilling to teach you?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Because he was afraid that I was too little to handle lion dancing. But I didn't give up. I kept doing physical training every day. One year later, my father changed his mind because he saw I was really determined and strong enough. He started to teach me some lion-dancing skills. I learned quickly. Soon I gave my first show at a traditional celebration in our village.",
+        "replyStartSec": 190.9,
+        "replyEndSec": 256.7
+      },
+      {
+        "promptZh": "你的第一次表演怎么样？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "your",
+          "first",
+          "performance",
+          "like"
+        ],
+        "references": [
+          "How was your first performance?",
+          "What was your first performance like?",
+          "How did your first performance go?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "I think it went well. Some girls in the village found my performance cool and attractive. They started to learn lion dance with me. We added elements of modern dance to our lion dance to make it more interesting. We had so much fun that we formed a team. It was the first girls' lion-dance team in the village.",
+        "replyStartSec": 291.6,
+        "replyEndSec": 368.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where will Mary's team perform lion dance next Saturday?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "city",
+          "theatre"
+        ],
+        "references": [
+          "At the city theatre."
+        ],
+        "questionStartSec": 368.4,
+        "questionEndSec": 371.9
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When did Mary's team get the invitation to perform lion dance?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "month",
+          "ago"
+        ],
+        "references": [
+          "A month ago."
+        ],
+        "questionStartSec": 396.8,
+        "questionEndSec": 408.9
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Who often practiced lion dance in the backyard?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mary's",
+          "father",
+          "uncles"
+        ],
+        "references": [
+          "Mary's father and uncles."
+        ],
+        "questionStartSec": 432.7,
+        "questionEndSec": 441.8
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why did Mary's father change his mind one year later?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "saw",
+          "mary",
+          "really",
+          "determined",
+          "strong",
+          "enough"
+        ],
+        "references": [
+          "Because he saw Mary was really determined and strong enough."
+        ],
+        "questionStartSec": 466.0,
+        "questionEndSec": 476.1
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Mary's team add to their lion dance?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "elements",
+          "modern",
+          "dance"
+        ],
+        "references": [
+          "Elements of modern dance."
+        ],
+        "questionStartSec": 499.9,
+        "questionEndSec": 510.9
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom购得一旧屋，翻修厨房时，发现有历史价值的物品，捐给博物馆。",
+    "keywords": [
+      {
+        "en": "old house",
+        "zh": "旧屋"
+      },
+      {
+        "en": "removing",
+        "zh": "拆除"
+      },
+      {
+        "en": "items",
+        "zh": "物品"
+      },
+      {
+        "en": "value",
+        "zh": "价值"
+      },
+      {
+        "en": "donated",
+        "zh": "捐赠"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 95.4,
+    "secondPlayStartSec": 104.3,
+    "secondPlayEndSec": 206.8,
+    "storyTranscript": "Tom always wanted to live far from big cities. One lovely summer day, he went on a trip to a small town. He liked the place so much that he decided to settle down there. Tom was especially fond of an old house in the town because it had a wonderful view. So he bought it, luckily at a good price. However, the house was in rather bad condition. Tom decided to repair the house by himself. He started with the kitchen. While removing the old floor of the kitchen, Tom was surprised to find a secret room down below. It was dark inside, so Tom entered the room with a candle. In the candle light, Tom found boxes of cups, plates and teapots. These items seemed to have quite some history. Tom asked some experts to come over for further examination. It turned out that the items were of some historical value. Tom thought the items should be given better care, so he donated all of them to the local museum. The museum set up a special exhibition room for the items. In honor of Tom's generous donations, the exhibition room was named after him.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom always wanted to live far from big cities.",
+      "One lovely summer day, he went on a trip to a small town. He liked the place so much that he decided to settle down there.",
+      "Tom was especially fond of an old house in the town because it had a wonderful view. So he bought it, luckily at a good price.",
+      "However, the house was in rather bad condition. Tom decided to repair the house by himself.",
+      "He started with the kitchen. While removing the old floor of the kitchen, Tom was surprised to find a secret room down below.",
+      "It was dark inside, so Tom entered the room with a candle. In the candle light, Tom found boxes of cups, plates and teapots.",
+      "These items seemed to have quite some history. Tom asked some experts to come over for further examination.",
+      "It turned out that the items were of some historical value. Tom thought the items should be given better care, so he donated all of them to the local museum.",
+      "The museum set up a special exhibition room for the items. In honor of Tom's generous donations, the exhibition room was named after him."
+    ],
+    "sampleAnswer": "Tom always wanted to live far from big cities. One summer day, he visited a small town and loved it so much that he stayed. He bought an old house there because it had a great view and was cheap. But the house was broken. Tom started fixing it himself. When he removed the kitchen floor, he found a hidden room below. He took a candle inside and saw boxes of old cups, plates, and teapots. Experts said these things were important to history. Tom gave them all to the local museum. To thank him, the museum made a special room for the items and named it after Tom."
+  }
+}

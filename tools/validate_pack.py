@@ -120,6 +120,50 @@ def validate(path):
                     errors.append(f"partA.subtitles[{idx}] 时间轴非法 ({s_ms}..{e_ms})")
                 if not txt:
                     errors.append(f"partA.subtitles[{idx}] text 为空")
+
+    vt = part_a.get("videoTimeline")
+    if vt is not None:
+        if not isinstance(vt, dict):
+            errors.append("partA.videoTimeline 须为对象")
+        else:
+            for k in ("listenStartSec", "listenEndSec", "recStartSec", "recEndSec"):
+                v = vt.get(k)
+                if not isinstance(v, (int, float)) or v < 0:
+                    errors.append(f"partA.videoTimeline.{k} 非法 ({v})")
+            if (
+                isinstance(vt.get("listenStartSec"), (int, float))
+                and isinstance(vt.get("listenEndSec"), (int, float))
+                and vt["listenEndSec"] <= vt["listenStartSec"]
+            ):
+                errors.append("partA.videoTimeline.listenEndSec 须大于 listenStartSec")
+            if (
+                isinstance(vt.get("recStartSec"), (int, float))
+                and isinstance(vt.get("recEndSec"), (int, float))
+                and vt["recEndSec"] <= vt["recStartSec"]
+            ):
+                errors.append("partA.videoTimeline.recEndSec 须大于 recStartSec")
+
+    vs = part_a.get("videoSource")
+    if vs is not None:
+        if not isinstance(vs, dict):
+            errors.append("partA.videoSource 须为对象")
+        else:
+            if not str(vs.get("provider", "")).strip():
+                errors.append("partA.videoSource 缺少 provider")
+            if not str(vs.get("mode", "")).strip():
+                errors.append("partA.videoSource 缺少 mode")
+            clips = vs.get("clips")
+            if clips is not None:
+                if not isinstance(clips, list):
+                    errors.append("partA.videoSource.clips 须为数组")
+                else:
+                    for idx, clip in enumerate(clips, 1):
+                        if not isinstance(clip, dict):
+                            errors.append(f"partA.videoSource.clips[{idx}] 须为对象")
+                            continue
+                        u = str(clip.get("url", "")).strip()
+                        if not u or not u.startswith(("http://", "https://")):
+                            errors.append(f"partA.videoSource.clips[{idx}] url 非法 ({u})")
     return errors
 
 

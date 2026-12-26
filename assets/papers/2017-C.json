@@ -1,0 +1,355 @@
+{
+  "schemaVersion": 2,
+  "id": "2017-C",
+  "title": "2017年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2017年 C卷 · 话题：儿童挑食）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518970949,
+    "biliPage": 36,
+    "burnedInSubtitles": true,
+    "listenStartSec": 14.9,
+    "listenEndSec": 77.2,
+    "recStartSec": 220.3,
+    "recEndSec": 282.6,
+    "videoTimeline": {
+      "listenStartSec": 14.9,
+      "listenEndSec": 77.2,
+      "recStartSec": 220.3,
+      "recEndSec": 282.6
+    },
+    "text": "At the time Hawking was working on black holes, he'd achieved amazing insights into the workings of these objects. Black holes are the most terrifying places in the universe. Created when a giant star dies, at their dark hearts is a point of infinite gravity. So powerful, nothing can escape it, not even light. Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information. Every black hole has a boundary. It's the point of no return. If anything passes the boundary, it takes its information with it.",
+    "highlightSentence": "Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information.",
+    "speakerHint": "原真题视频 · 97 词",
+    "prepareSec": 60,
+    "recordSec": 62,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 36,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=36",
+    "sourceCid": 518970949,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 36,
+      "cacheKey": "bili_BV1MS4y1673R_518970949",
+      "window": {
+        "listenStartMs": 14900,
+        "listenEndMs": 77200,
+        "recordStartMs": 220300,
+        "recordEndMs": 282600
+      },
+      "cid": 518970949,
+      "durationMs": 282600,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是校电台记者。\n任务：（1）就儿童挑食的话题采访 Dr. Brown；（2）根据谈话容回答另一同学的提问。\n生词：picky eater 挑食者； preschool 学龄前",
+    "vocabHints": [
+      "picky eater 挑食者",
+      "preschool 学龄前"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 62.4,
+    "dialogueTranscript": "Y: Dr. Brown, welcome to our campus video program.\nO: Thank you.\nY: I know you're going to publish a new book in December. What's it about?\nX: It's about how parents can help their children who are picky eaters.\nX: Picky eaters? What are they like?\nN: Picky eaters are those who may choose one or two food they like and refuse to eat anything else, or those who are unwilling to try new foods.\nX: Oh, my little brother often refuses to eat certain foods only because of the taste or the colour. My mum is worried.\nN: Well, I understand how she feels.",
+    "threeQuestions": [
+      {
+        "promptZh": "为什么家长认为这是个问题？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "parents",
+          "think",
+          "problem",
+          "question"
+        ],
+        "references": [
+          "Why do parents think it is a problem?",
+          "Why do parents think that is a problem?",
+          "Why do parents think that's a question?",
+          "Why do parents think it is a question?",
+          "Why do parents think that is a question?",
+          "Why do parents think that's a problem?",
+          "Why do parents think it's a problem?",
+          "Why do parents think it's a question?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Parents don't understand the taste varies from person to person. Some children are picky about their food choices because they are more sensitive to what they see, feel, hear and taste.",
+        "replyStartSec": 95.7,
+        "replyEndSec": 127.1
+      },
+      {
+        "promptZh": "这仅仅发生在童年吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "only",
+          "happen",
+          "childhood",
+          "occur",
+          "our",
+          "take",
+          "place",
+          "during",
+          "picky",
+          "eating"
+        ],
+        "references": [
+          "Does it only happen in childhood?",
+          "Does it only occur in our childhood?",
+          "Does it only take place during our childhood?",
+          "Does picky eating only happen during our childhood?",
+          "Does it only happen during our childhood?",
+          "Does picky eating only happen in our childhood?",
+          "Does it only occur during our childhood?",
+          "Does picky eating only occur in our childhood?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes. Research shows picky eating mostly happens to children under the age of seven. Picky eating is normal at preschool age. About 20% of the children eat only a very small number of food. However, when they get older, such behaviors will go away with time.",
+        "replyStartSec": 160.2,
+        "replyEndSec": 205.9
+      },
+      {
+        "promptZh": "你有什么建议给家长呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "your",
+          "advice",
+          "parents",
+          "suggestions",
+          "you",
+          "give",
+          "some",
+          "any",
+          "like",
+          "offer"
+        ],
+        "references": [
+          "What is your advice for parents?",
+          "What suggestions do you have for parents?",
+          "Can you give some advice to parents?",
+          "Do you have any suggestions to parents?",
+          "Can you give parents some advice?",
+          "What advice would you like to give parents?",
+          "What advice would you give to parents?",
+          "What advice can you offer to parents?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "First, parents don't have to worry if their children refuse to eat certain foods. They should stop forcing children to eat foods at meals because children will connect the table with unpleasant experiences. Second, parents can try introducing children to new foods at different times and help them become willing to try new things.",
+        "replyStartSec": 239.1,
+        "replyEndSec": 302.0
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When will Dr. Brown's book be published?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "december",
+          "published",
+          "brown",
+          "book",
+          "new",
+          "publish"
+        ],
+        "references": [
+          "In December.",
+          "It will be published in December.",
+          "Dr. Brown's book will be published in December.",
+          "His book will be published in December.",
+          "Dr. Brown's new book will be published in December.",
+          "His new book will be published in December.",
+          "He will publish a book in December.",
+          "He will publish a new book in December."
+        ],
+        "questionStartSec": 302.0,
+        "questionEndSec": 314.0
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Why does your little brother refuse to eat certain foods?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "refuses",
+          "eat",
+          "certain",
+          "foods",
+          "taste",
+          "colour",
+          "doesn",
+          "like",
+          "sensitive",
+          "them"
+        ],
+        "references": [
+          "He refuses to eat certain foods because of the taste or the colour.",
+          "Because he doesn't like the taste or the colour of certain foods.",
+          "Because he is sensitive to the taste or the colour of certain foods.",
+          "He refuses to eat certain foods because he is sensitive to the taste or the colour.",
+          "He is sensitive to the taste or the colour of certain foods, so he refuses to eat them.",
+          "Because he doesn't like the colour or the taste of certain foods.",
+          "He refuses to eat certain foods because of the colour or the taste.",
+          "Because he is sensitive to the colour or the taste of certain foods."
+        ],
+        "questionStartSec": 336.9,
+        "questionEndSec": 346.0
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What are picky eaters more sensitive to?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "see",
+          "feel",
+          "hear",
+          "taste",
+          "more",
+          "sensitive",
+          "picky",
+          "eaters"
+        ],
+        "references": [
+          "What they see, feel, hear and taste.",
+          "They are more sensitive to what they see, feel, hear and taste.",
+          "Picky eaters are more sensitive to what they see, feel, hear and taste.",
+          "They are more sensitive to what they see, feel, taste and hear.",
+          "They are more sensitive to what they see, hear, feel and taste.",
+          "They are more sensitive to what they see, hear, taste and feel.",
+          "They are more sensitive to what they see, taste, feel and hear.",
+          "They are more sensitive to what they feel, see, hear and taste."
+        ],
+        "questionStartSec": 369.1,
+        "questionEndSec": 377.4
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "When will picky eating behaviors go away?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "get",
+          "older",
+          "picky",
+          "eating",
+          "behaviors",
+          "away"
+        ],
+        "references": [
+          "When people get older, picky eating behaviors will go away.",
+          "Picky eating behaviors will go away when people get older.",
+          "s we get older, picky eating behaviors will go away.",
+          "When we get older, picky eating behaviors will go away.",
+          "Picky eating behaviors will go away when we get older.",
+          "s people get older, picky eating behaviors will go away.",
+          "Picky eating behaviors will go away as people get older.",
+          "Picky eating behaviors will go away as we get older."
+        ],
+        "questionStartSec": 400.4,
+        "questionEndSec": 408.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why should parents stop forcing children to eat foods at meals?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "connect",
+          "table",
+          "unpleasant",
+          "experiences",
+          "children",
+          "unhappy",
+          "kids",
+          "force",
+          "eat",
+          "foods"
+        ],
+        "references": [
+          "Because they will connect the table with unpleasant experiences.",
+          "Because children will connect the table with unpleasant experiences.",
+          "Because children will connect the table with unhappy experiences.",
+          "Because they will connect the table with unhappy experiences.",
+          "Because kids will connect the table with unpleasant experiences.",
+          "Because kids will connect the table with unhappy experiences.",
+          "Because if they force children to eat foods at meals, children will connect the table with unpleasant experiences.",
+          "Because if parents force children to eat foods at meals, they will connect the table with unpleasant experiences."
+        ],
+        "questionStartSec": 431.3,
+        "questionEndSec": 442.1
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 想为家人赢得一个免费假期，历经曲折终于如愿以偿。",
+    "keywords": [
+      {
+        "en": "competition",
+        "zh": "比赛"
+      },
+      {
+        "en": "free holiday",
+        "zh": "免费假期"
+      },
+      {
+        "en": "disappointed",
+        "zh": "失望"
+      },
+      {
+        "en": "website",
+        "zh": "网站"
+      },
+      {
+        "en": "happy",
+        "zh": "高兴"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 85.4,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 85.4,
+    "storyTranscript": "Tom's mother was very sick. He had to spend all his free time taking care of his mother. Tom had never taken a holiday with his family because they had neither time nor money. One day, Tom learned about a writing competition from a newspaper. The prize was a holiday in France. He learned that the weather in France was good for his mother's health. Tom wanted to win this holiday for his family, so he took part in the competition. To his joy, he won. He thought he could give his family a free holiday. When he went to receive the prize, Tom learned that only the flights were free but he had to pay for the hotel accommodation. It was not possible for his family to afford the hotel. Tom was disappointed. He told the story to his best friends, who encouraged him to put his story on a website. Very soon, his story was widely read. He received many encouraging emails from all over the world. And he was even offered a free holiday for his family by a social organization. Tom was very happy that he finally won a free holiday.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom's mother was very sick. He had to spend all his free time taking care of his mother.",
+      "Tom had never taken a holiday with his family because they had neither time nor money. One day, Tom learned about a writing competition from a newspaper.",
+      "The prize was a holiday in France. He learned that the weather in France was good for his mother's health.",
+      "Tom wanted to win this holiday for his family, so he took part in the competition. To his joy, he won.",
+      "He thought he could give his family a free holiday. When he went to receive the prize, Tom learned that only the flights were free but he had to pay for the hotel accommodation.",
+      "It was not possible for his family to afford the hotel. Tom was disappointed.",
+      "He told the story to his best friends, who encouraged him to put his story on a website. Very soon, his story was widely read.",
+      "He received many encouraging emails from all over the world. And he was even offered a free holiday for his family by a social organization.",
+      "Tom was very happy that he finally won a free holiday."
+    ],
+    "sampleAnswer": "Tom's mother was very sick. He had to spend all his free time taking care of his mother. Tom had never taken a holiday with his family because they had neither time nor money. One day, Tom learned about a writing competition from a newspaper. The prize was a holiday in France. He learned that the weather in France was good for his mother's health. Tom wanted to win this holiday for his family, so he took part in the competition. To his joy, he won. He thought he could give his family a free holiday. When he went to receive the prize, Tom learned that only the flights were free but he had to pay for the hotel accommodation. It was not possible for his family to afford the hotel. Tom was disappointed. He told the story to his best friends, who encouraged him to put his story on a website. Very soon, his story was widely read. He received many encouraging emails from all over the world. And he was even offered a free holiday for his family by a social organization. Tom was very happy that he finally won a free holiday."
+  }
+}

@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "id": "2024-B",
+  "title": "2024年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2024年 B卷 · 话题：年轻人租住养老院）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2024/2024-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409296,
+    "biliPage": 7,
+    "burnedInSubtitles": true,
+    "listenStartSec": 3.8,
+    "listenEndSec": 62.8,
+    "recStartSec": 204.0,
+    "recEndSec": 263.0,
+    "videoTimeline": {
+      "listenStartSec": 3.8,
+      "listenEndSec": 62.8,
+      "recStartSec": 204.0,
+      "recEndSec": 263.0
+    },
+    "text": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water. Animals that spend a lot of time underwater have some incredible ways of exploiting the fact that bubbles reduce the density of water. These are emperor penguins. They store air in their feathers, which they release as clouds of bubbles. This makes the water around the penguin less dense and much easier to move through. It means the penguins can travel up to 50% faster than if there were no bubbles.",
+    "highlightSentence": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water.",
+    "speakerHint": "原真题视频 · 97 词",
+    "prepareSec": 60,
+    "recordSec": 59,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 7,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=7",
+    "sourceCid": 28223409296,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 7,
+      "cacheKey": "bili_BV1MS4y1673R_28223409296",
+      "window": {
+        "listenStartMs": 3800,
+        "listenEndMs": 62800,
+        "recordStartMs": 204000,
+        "recordEndMs": 263000
+      },
+      "cid": 28223409296,
+      "durationMs": 263600,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2024/2024-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Tom。\n任务：（1）与同学Mary谈论年轻人租住养老院的话题；\n（2）根据谈话内容回答另一同学的提问。\n参考词汇：care home 养老院",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2024-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2024-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 52.6,
+    "dialogueTranscript": "M: Hi, Mary! Long time no see. How are you doing?\nW: I'm busy preparing lessons these days.\nM: Really? For whom?\nW: The elderly in the care home where I live.\nM: Living in a care home? You are too young for that.\nW: Well, I just rent an apartment there, and I share it with a good friend.\nM: Why do you choose to live in a care home?\nW: It's near my workplace, and I only need to pay 300 yuan each month, much lower than what I paid for my previous apartment.",
+    "threeQuestions": [
+      {
+        "promptZh": "为什么房租这么低？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "rent",
+          "low"
+        ],
+        "references": [
+          "Why is the rent so low?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, the care home uses low rent to attract young people to live there.In return for the low rent, the young people should do 20 hours of volunteer work each month. To live there, you need to be single and have a job. Oh, one more requirement. Only those who don't own a house can rent a room there.",
+        "replyStartSec": 86.9,
+        "replyEndSec": 135.8
+      },
+      {
+        "promptZh": "你住在那里开心吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "happy",
+          "living"
+        ],
+        "references": [
+          "re you happy living there?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes, it provides all the facilities I need, and I get along well with the elderly there. We young people are happy to help the elderly. Take me for example, I teach them simple English conversations during weekends. They love my teaching, and I find that I can not only give them help, but also learn a lot from them.",
+        "replyStartSec": 170.1,
+        "replyEndSec": 222.4
+      },
+      {
+        "promptZh": "你从老年人那儿学到了什么呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "learn",
+          "elderly"
+        ],
+        "references": [
+          "What did you learn from the elderly?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Many things, from specific skills to life attitudes. For example, there is a Grandma Wang in my English class. She is very good at paper-cutting. I've been practicing paper-cutting with her for the last two months. To me, Grandma Wang is still young.She hopes to have an exhibition of her paper-cutting works next year. Her passion for life really inspires me.",
+        "replyStartSec": 256.1,
+        "replyEndSec": 324.5
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Whom does Mary share the apartment with?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "good",
+          "friend"
+        ],
+        "references": [
+          "A good friend."
+        ],
+        "questionStartSec": 324.5,
+        "questionEndSec": 336.5
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How much does Mary pay for the apartment each month?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "300",
+          "yuan"
+        ],
+        "references": [
+          "300 yuan."
+        ],
+        "questionStartSec": 359.7,
+        "questionEndSec": 368.6
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What should the young people do in return for the low rent?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "hours",
+          "volunteer",
+          "work",
+          "each",
+          "month"
+        ],
+        "references": [
+          "20 hours of volunteer work each month."
+        ],
+        "questionStartSec": 391.8,
+        "questionEndSec": 400.6
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What does Mary teach the elderly during weekends?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "simple",
+          "english",
+          "conversations"
+        ],
+        "references": [
+          "Simple English conversations."
+        ],
+        "questionStartSec": 423.9,
+        "questionEndSec": 432.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does Grandma Wang hope to do next year?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "hopes",
+          "exhibition",
+          "paper-cutting",
+          "works"
+        ],
+        "references": [
+          "She hopes to have an exhibition of her paper-cutting works."
+        ],
+        "questionStartSec": 455.6,
+        "questionEndSec": 463.4
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom想成为歌剧演员，在歌剧院做清洁工，勤学苦练，终获导演赏识。",
+    "keywords": [
+      {
+        "en": "opera singer",
+        "zh": "歌剧演员"
+      },
+      {
+        "en": "cleaner",
+        "zh": "清洁工"
+      },
+      {
+        "en": "practiced",
+        "zh": "练习"
+      },
+      {
+        "en": "stage",
+        "zh": "舞台"
+      },
+      {
+        "en": "director",
+        "zh": "导演"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2024-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2024-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 85.3,
+    "secondPlayStartSec": 91.8,
+    "secondPlayEndSec": 184.6,
+    "storyTranscript": "Tom was born with a beautiful voice and loved singing very much. He dreamed of becoming an opera singer one day, but he couldn't afford any formal training. Not giving up his dream, he managed to get a job as a cleaner in a big opera house. In this way, he had a lot of opportunities to watch the performances of famous singers. He also practiced a lot in his spare time. As time went by, he was able to sing very well. Some of his co-workers even said that he was singing like a professional. One night after an opera performance, Tom did the cleaning on the stage as usual. Seeing that the hall was empty, Tom couldn't help walking to the center of the stage and started to sing. He was singing wholeheartedly like a real opera singer. The moment Tom finished his singing, a woman walked towards him clapping her hands. She was the director of the opera. She was very impressed and offered Tom a role in the opera. Tom was overjoyed. His first performance in the opera was a great success. From then on, Tom started his career as an opera singer.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was born with a beautiful voice and loved singing very much.",
+      "He dreamed of becoming an opera singer one day, but he couldn't afford any formal training. Not giving up his dream, he managed to get a job as a cleaner in a big opera house.",
+      "In this way, he had a lot of opportunities to watch the performances of famous singers. He also practiced a lot in his spare time.",
+      "As time went by, he was able to sing very well. Some of his co-workers even said that he was singing like a professional.",
+      "One night after an opera performance, Tom did the cleaning on the stage as usual.",
+      "Seeing that the hall was empty, Tom couldn't help walking to the center of the stage and started to sing. He was singing wholeheartedly like a real opera singer.",
+      "The moment Tom finished his singing, a woman walked towards him clapping her hands. She was the director of the opera.",
+      "She was very impressed and offered Tom a role in the opera. Tom was overjoyed.",
+      "His first performance in the opera was a great success. From then on, Tom started his career as an opera singer."
+    ],
+    "sampleAnswer": "Tom was born with a beautiful voice and loved singing very much. He dreamed of becoming an opera singer one day, but he couldn't afford any formal training. Not giving up his dream, he managed to get a job as a cleaner in a big opera house. In this way, he had a lot of opportunities to watch the performances of famous singers. He also practiced a lot in his spare time. As time went by, he was able to sing very well. Some of his co-workers even said that he was singing like a professional. One night after an opera performance, Tom did the cleaning on the stage as usual. Seeing that the hall was empty, Tom couldn't help walking to the center of the stage and started to sing. He was singing wholeheartedly like a real opera singer. The moment Tom finished his singing, a woman walked towards him clapping her hands. She was the director of the opera. She was very impressed and offered Tom a role in the opera. Tom was overjoyed. His first performance in the opera was a great success. From then on, Tom started his career as an opera singer."
+  }
+}

@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "2022-B",
+  "title": "2022年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2022年 B卷 · 话题：乌镇戏剧节）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409099,
+    "biliPage": 13,
+    "burnedInSubtitles": true,
+    "listenStartSec": 4.4,
+    "listenEndSec": 63.4,
+    "recStartSec": 207.0,
+    "recEndSec": 266.0,
+    "videoTimeline": {
+      "listenStartSec": 4.4,
+      "listenEndSec": 63.4,
+      "recStartSec": 207.0,
+      "recEndSec": 266.0
+    },
+    "text": "A week has passed. The elephants are still searching for water. They've survived so far by draining the last drops from dried-up water holes. The oldest member of the herd must lead them to water soon. With a mental map formed over decades, she's brought the family to an ancient seep. It's a hidden lifeline in times of drought. The elephants can smell the water through the earth, and they know that to get to it, they must dig. For the adults, it's easy. But for calves, it's more of a challenge. They won't have tusks to dig with until they're two years old.",
+    "highlightSentence": "The elephants can smell the water through the earth, and they know that to get to it, they must dig.",
+    "speakerHint": "原真题视频 · 111 词",
+    "prepareSec": 60,
+    "recordSec": 59,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 13,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=13",
+    "sourceCid": 28223409099,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 13,
+      "cacheKey": "bili_BV1MS4y1673R_28223409099",
+      "window": {
+        "listenStartMs": 4400,
+        "listenEndMs": 63400,
+        "recordStartMs": 207000,
+        "recordEndMs": 266000
+      },
+      "cid": 28223409099,
+      "durationMs": 266300,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论乌镇戏剧节的话题；\n(2)根据谈话内容回答另一同学的提问。\n生词: Theatre Festival戏剧节；\nindoors室内；\noutdoors户外\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "Theatre Festival戏剧节"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 55.9,
+    "dialogueTranscript": "M: Hello, Mary. How is it going with your presentation?\nW: I've just finished the final draft this morning.\nM: Good for you. What are you going to talk about?\nW: I am going to share my experience in the Wuzhen Theatre Festival. I took more than one hundred photos there. I would use some of them in my presentation.\nM: That sounds lovely. You must have bad a wonderful experience. Was the town full of visitors during the Theatre Festival?\nW: Yes, you can't imagine how busy every street was in Wuzhen. Every day, there were different kinds of perfomances.",
+    "threeQuestions": [
+      {
+        "promptZh": "戏剧节里有多少个演出？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "many",
+          "performances",
+          "theatre",
+          "festival"
+        ],
+        "references": [
+          "How many performances were there at the Theatre Festival?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "I am not sure. Someone told me that there were sixty-four perfomances indoors and outdoors at the festival. It was impossible for me to see them all as I could only stay in Wuzhen for the weekend. I chose to watch two traditional operas and one contemporary drama. The two days were filled with unforgettable experiences and fun memories.",
+        "replyStartSec": 90.0,
+        "replyEndSec": 148.6
+      },
+      {
+        "promptZh": "你最难忘的经历是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "your",
+          "most",
+          "unforgettable",
+          "experience"
+        ],
+        "references": [
+          "What was your most unforgettable experience?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, I would say the street acting. It happened when I was wandering about in the lively town to kill time for the next show. As I walked past a tea house, a young lady invited me to act out a role in their street play. I hesitated at first, but quickly agreed to give it a try. This street play involved some interations with viewers. When the performing ended, everyone laughed.",
+        "replyStartSec": 182.4,
+        "replyEndSec": 247.1
+      },
+      {
+        "promptZh": "你觉得你的表演怎么样？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "think",
+          "your",
+          "performance"
+        ],
+        "references": [
+          "What do you think of your performance?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "I think I did a good job. Both the viewers and other performers in the play thought highly of my performing. This acting experience made me reconsider my career choice. In the past, I wanted to be a doctor. But now, I am wondering if I am suitable for a theatre job, like a performer or a director.",
+        "replyStartSec": 280.9,
+        "replyEndSec": 348.1
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Mary finish the final draft of the presentation?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "morning"
+        ],
+        "references": [
+          "This morning."
+        ],
+        "questionStartSec": 348.1,
+        "questionEndSec": 359.1
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many photos did Mary take?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "more",
+          "one",
+          "hundred"
+        ],
+        "references": [
+          "More than one hundred."
+        ],
+        "questionStartSec": 382.9,
+        "questionEndSec": 390.9
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Mary choose to watch?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "two",
+          "traditional",
+          "operas",
+          "one",
+          "contemporary",
+          "drama"
+        ],
+        "references": [
+          "Two traditional operas and one contemporary drama."
+        ],
+        "questionStartSec": 414.8,
+        "questionEndSec": 422.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What did the young lady invite Mary to do?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "act",
+          "role",
+          "street",
+          "play"
+        ],
+        "references": [
+          "To act out a role in their street play."
+        ],
+        "questionStartSec": 446.1,
+        "questionEndSec": 455.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What made Mary reconsider her career choice?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "acting",
+          "experience",
+          "wuzhen"
+        ],
+        "references": [
+          "Her acting experience in Wuzhen."
+        ],
+        "questionStartSec": 479.0,
+        "questionEndSec": 488.7
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary不想从事家族生意，想当作家，父亲不同意，但获爷爷支持。",
+    "keywords": [
+      {
+        "en": "sweets makers",
+        "zh": "糖果师"
+      },
+      {
+        "en": "writer",
+        "zh": "作家"
+      },
+      {
+        "en": "upset",
+        "zh": "沮丧的"
+      },
+      {
+        "en": "talk",
+        "zh": "谈话"
+      },
+      {
+        "en": "mistake",
+        "zh": "错误"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 101.3,
+    "secondPlayStartSec": 107.5,
+    "secondPlayEndSec": 219.7,
+    "storyTranscript": "Mary was born in a traditional family who have been sweets makers for generations. She was expected to carry on the family business. However, Mary hated making sweets, but dreamed of becoming a writer. Recently, she won a national writing award. She thought it a chance to tell the family her dream. When she told the good news of her award, her grandpa looked happy, but her father impatiently interrupted her, saying that she should have spent more time making sweets rather than on writing. Mary was totally upset, thinking her parents would never support her to be a writer. The next day, there was a grand family meal. All her aunts, uncles and cousins came and they kept talking about sweets business. Mary felt like an outsider in this happy crowd. When grandpa joked about Mary sweets making skills, she cried out, \"I hate making sweets. I want to be a writer.\" The crowd immediately went silent. Mary's father jumped in anger. Grandpa stopped him. Then he had a long talk with Mary in private. After the talk, grandpa told the whole family it's a mistake to give up a genius writer for an average sweets maker.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary was born in a traditional family who have been sweets makers for generations.",
+      "She was expected to carry on the family business. However, Mary hated making sweets, but dreamed of becoming a writer.",
+      "Recently, she won a national writing award. She thought it a chance to tell the family her dream.",
+      "When she told the good news of her award, her grandpa looked happy, but her father impatiently interrupted her, saying that she should have spent more time making sweets rather than on writing. Mary was totally upset, thinking her parents would never support her to be a writer.",
+      "The next day, there was a grand family meal. All her aunts, uncles and cousins came and they kept talking about sweets business.",
+      "Mary felt like an outsider in this happy crowd. When grandpa joked about Mary sweets making skills, she cried out, \"I hate making sweets.",
+      "I want to be a writer.\" The crowd immediately went silent.",
+      "Mary's father jumped in anger. Grandpa stopped him.",
+      "Then he had a long talk with Mary in private. After the talk, grandpa told the whole family it's a mistake to give up a genius writer for an average sweets maker."
+    ],
+    "sampleAnswer": "Mary was born in a traditional family who have been sweets makers for generations. She was expected to carry on the family business. However, Mary hated making sweets, but dreamed of becoming a writer. Recently, she won a national writing award. She thought it a chance to tell the family her dream. When she told the good news of her award, her grandpa looked happy, but her father impatiently interrupted her, saying that she should have spent more time making sweets rather than on writing. Mary was totally upset, thinking her parents would never support her to be a writer. The next day, there was a grand family meal. All her aunts, uncles and cousins came and they kept talking about sweets business. Mary felt like an outsider in this happy crowd. When grandpa joked about Mary sweets making skills, she cried out, \"I hate making sweets. I want to be a writer.\" The crowd immediately went silent. Mary's father jumped in anger. Grandpa stopped him. Then he had a long talk with Mary in private. After the talk, grandpa told the whole family it's a mistake to give up a genius writer for an average sweets maker."
+  }
+}

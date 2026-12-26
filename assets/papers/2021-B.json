@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 2,
+  "id": "2021-B",
+  "title": "2021年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2021年 B卷 · 话题：关于网球）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 516934725,
+    "biliPage": 17,
+    "burnedInSubtitles": true,
+    "listenStartSec": 12.7,
+    "listenEndSec": 72.1,
+    "recStartSec": 212.4,
+    "recEndSec": 271.8,
+    "videoTimeline": {
+      "listenStartSec": 12.7,
+      "listenEndSec": 72.1,
+      "recStartSec": 212.4,
+      "recEndSec": 271.8
+    },
+    "text": "London has always been the centre of the British theatre world. It's home to the West End, a small area of Central London with some of the most famous theatres in the world. Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world. Many of today's famous actors started their careers at this school. Before RADA and the West End, Shakespeare had made London his home. After he became a famous playwright , the shrewd Shakespeare opened his own theatre, the Globe. Today a recreated version of the Globe Theatre attracts thousands of visitors a year.",
+    "highlightSentence": "Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world.",
+    "speakerHint": "原真题视频 · 107 词",
+    "prepareSec": 60,
+    "recordSec": 59,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 17,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=17",
+    "sourceCid": 516934725,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 17,
+      "cacheKey": "bili_BV1MS4y1673R_516934725",
+      "window": {
+        "listenStartMs": 12700,
+        "listenEndMs": 72100,
+        "recordStartMs": 212400,
+        "recordEndMs": 271800
+      },
+      "cid": 516934725,
+      "durationMs": 271800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与同学Mary 谈论关于网球的话题；\n(2) 根据谈话内容回答另一同学的提问。\n生词：fashion 时尚\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "fashion 时尚"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 47.4,
+    "dialogueTranscript": "M: Hi, Mary. What a surprise to see you here at the sports club!\nW: Hi, Tom.\nM: Are you alright? You look very tired.\nW: Thank you, I'm fine. I've just had my first tennis lesson.\nM: Tennis lesson? I never know you are the sport type.\nW: Me neither. I've made a wrong decision. Luckily, I only paid $5 for the first lesson. If I quit now, I don't lose much.",
+    "threeQuestions": [
+      {
+        "promptZh": "：你为什么想学网球呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "you",
+          "want",
+          "learn",
+          "play",
+          "tennis"
+        ],
+        "references": [
+          "Why do you want to learn to play tennis?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It's all because I watched a film on tennis last week. It made tennis a very attractive sport. The film first traced the origin of tennis to Britain in the 19th century. At that time the gentlemen were in suit and the ladies in dress when playing tennis. They looked elegant and fashionable. You know my passion for fashion. So I lost my mind when the film continued to talk about clothing industry.",
+        "replyStartSec": 80.6,
+        "replyEndSec": 145.6
+      },
+      {
+        "promptZh": "：网球和服装业有什么关系？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "relationship",
+          "between",
+          "tennis",
+          "clothing",
+          "industry"
+        ],
+        "references": [
+          "What is the relationship between tennis and clothing industry?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "According to the film, tennis supplied many original ideas for the designers in the clothing industry. Formerly the color of tennis wear had been restricted to white only. In the 1970s, more colors and styles were added to tennis wear. I fancied that I must look good in tennis wear. So I registered for the tennis training course.",
+        "replyStartSec": 178.7,
+        "replyEndSec": 233.3
+      },
+      {
+        "promptZh": "：你为什么要放弃呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "want",
+          "give"
+        ],
+        "references": [
+          "What do you want to give up?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Because there is a world of difference between playing tennis on the court and watching tennis in the film. In the film, tennis seemed an easy sport when the tennis stars played it. They looked handsome and smart in their tennis wear. But for me, playing tennis just means running here and there out of breath and missing the ball all the time. I don't look good at all on the tennis court. I must quit.",
+        "replyStartSec": 266.7,
+        "replyEndSec": 342.3
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Why did Mary look so tired?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "just",
+          "first",
+          "tennis",
+          "lesson"
+        ],
+        "references": [
+          "Because she just had her first tennis lesson."
+        ],
+        "questionStartSec": 342.3,
+        "questionEndSec": 349.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How much did Mary pay for her first tennis lesson?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "five",
+          "dollars"
+        ],
+        "references": [
+          "$5.(Five dollars.)"
+        ],
+        "questionStartSec": 373.3,
+        "questionEndSec": 384.0
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did people wear in the 19th century when playing tennis?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "gentlemen",
+          "suit",
+          "ladies",
+          "dress",
+          "playing",
+          "tennis"
+        ],
+        "references": [
+          "The gentlemen were in suit and the ladies in dress (when playing tennis)."
+        ],
+        "questionStartSec": 407.5,
+        "questionEndSec": 419.8
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What were added to tennis wear in the 1970s?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "more",
+          "colors",
+          "styles"
+        ],
+        "references": [
+          "More colors and styles."
+        ],
+        "questionStartSec": 443.3,
+        "questionEndSec": 453.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does playing tennis mean to Mary?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "running",
+          "here",
+          "breath",
+          "missing",
+          "ball",
+          "all",
+          "time"
+        ],
+        "references": [
+          "Running here and there out of breath and missing the ball all the time."
+        ],
+        "questionStartSec": 477.4,
+        "questionEndSec": 485.8
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom偶拾手表，担心被误认偷窃，老师巧妙解决问题。",
+    "keywords": [
+      {
+        "en": "found",
+        "zh": "发现"
+      },
+      {
+        "en": "watch",
+        "zh": "手表"
+      },
+      {
+        "en": "teacher",
+        "zh": "老师"
+      },
+      {
+        "en": "worried",
+        "zh": "担心的"
+      },
+      {
+        "en": "grateful",
+        "zh": "感激的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 90.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 90.7,
+    "storyTranscript": "Tom was a primary school student. One day, he found a fancy watch at a corner of the school playground. He had seen his classmate Peter wear a watch like this. Tom thought Peter might had lost it when he was playing soccer. Then he headed for the classroom and wanted to give the watch back to Peter. The moment he entered the classroom, he saw Peter crying to the teacher that someone had stolen his watch. The teacher asked the class if anyone had seen Peter's watch. Tom didn't answer because he didn't know what to say. He felt worried that others might think he was the thief. Then the teacher told all the students to write a note of comfort to Peter and put it into the box under the teacher's desk. Anyone who happened to find the watch should put it together with the note into the box. Every student did what the teacher said. The teacher checked the box and found the watch in it. Years later, the teacher received a letter. It was from Tom. In the letter, Tom said he was very grateful because the teacher got him out of an embarrassing situation.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a primary school student.",
+      "One day, he found a fancy watch at a corner of the school playground. He had seen his classmate Peter wear a watch like this.",
+      "Tom thought Peter might had lost it when he was playing soccer. Then he headed for the classroom and wanted to give the watch back to Peter.",
+      "The moment he entered the classroom, he saw Peter crying to the teacher that someone had stolen his watch. The teacher asked the class if anyone had seen Peter's watch.",
+      "Tom didn't answer because he didn't know what to say.",
+      "He felt worried that others might think he was the thief. Then the teacher told all the students to write a note of comfort to Peter and put it into the box under the teacher's desk.",
+      "Anyone who happened to find the watch should put it together with the note into the box. Every student did what the teacher said.",
+      "The teacher checked the box and found the watch in it. Years later, the teacher received a letter.",
+      "It was from Tom. In the letter, Tom said he was very grateful because the teacher got him out of an embarrassing situation."
+    ],
+    "sampleAnswer": "Tom was a primary school student. One day, he found a fancy watch at a corner of the school playground. He had seen his classmate Peter wear a watch like this. Tom thought Peter might had lost it when he was playing soccer. Then he headed for the classroom and wanted to give the watch back to Peter. The moment he entered the classroom, he saw Peter crying to the teacher that someone had stolen his watch. The teacher asked the class if anyone had seen Peter's watch. Tom didn't answer because he didn't know what to say. He felt worried that others might think he was the thief. Then the teacher told all the students to write a note of comfort to Peter and put it into the box under the teacher's desk. Anyone who happened to find the watch should put it together with the note into the box. Every student did what the teacher said. The teacher checked the box and found the watch in it. Years later, the teacher received a letter. It was from Tom. In the letter, Tom said he was very grateful because the teacher got him out of an embarrassing situation."
+  }
+}

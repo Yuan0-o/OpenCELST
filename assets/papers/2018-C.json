@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "id": "2018-C",
+  "title": "2018年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2018年 C卷 · 话题：工作着装）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969832,
+    "biliPage": 31,
+    "burnedInSubtitles": true,
+    "listenStartSec": 16.1,
+    "listenEndSec": 75.9,
+    "recStartSec": 217.0,
+    "recEndSec": 276.8,
+    "videoTimeline": {
+      "listenStartSec": 16.1,
+      "listenEndSec": 75.9,
+      "recStartSec": 217.0,
+      "recEndSec": 276.8
+    },
+    "text": "For thousands of years, human beings have been fascinated by whales. It is uncertain when, how or why the ancestors of the whale gradually moved into a purely aquatic environment. Freed from the gravity of the land, the whales evolved to become the true ocean beings of the planet. For most of our shared history, our relationship with the whales has been a distant one. If a memory remains behind the eyes of these gentle creatures, it is rarely if ever shown. Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
+    "highlightSentence": "Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
+    "speakerHint": "原真题视频 · 104 词",
+    "prepareSec": 60,
+    "recordSec": 60,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 31,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=31",
+    "sourceCid": 518969832,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 31,
+      "cacheKey": "bili_BV1MS4y1673R_518969832",
+      "window": {
+        "listenStartMs": 16100,
+        "listenEndMs": 75900,
+        "recordStartMs": 217000,
+        "recordEndMs": 276800
+      },
+      "cid": 518969832,
+      "durationMs": 276800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「工作着装」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 54.9,
+    "dialogueTranscript": "W: Hi, Dr. Brown. I know you just got back from a business trip.\nM: Yes, I just came back last Friday.\nW: How was the trip?\nM: It was good. I did a training program for a trade company.\nW: Hum, what was the program about?\nM: It was about how to dress properly at work places.\nW: Really? I am going to start my first job, but I am a bit worried about what to wear for work.\nM: Don't worry. Most employers are flexible with dress code. They allow their employees to wear casual clothes at work.",
+    "threeQuestions": [
+      {
+        "promptZh": "他们为什么这样做？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why"
+        ],
+        "references": [
+          "Why do they do so?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Some studies showed that people are more productive when they are wearing casual clothes. Employees also like the casual wear, because they don't need to buy many clothes especially for work. Actually, people started to wear casual clothes on Fridays in the 1990s. Today, employees in many companies can wear casual clothes on most weekdays.",
+        "replyStartSec": 88.4,
+        "replyEndSec": 140.9
+      },
+      {
+        "promptZh": "那意味着我可以穿任何衣服吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "mean",
+          "wear",
+          "any",
+          "clothes"
+        ],
+        "references": [
+          "Does that mean we can wear any clothes?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Not exactly. For example, if you need to do a business presentation or attend a formal meeting, you need to dress formally. Generally speaking, some types of clothes are not considered suitable at work places. Sandals, sports wear, vests and shorts are clothes that are usually too casual for the office.",
+        "replyStartSec": 174.4,
+        "replyEndSec": 224.6
+      },
+      {
+        "promptZh": "我怎么知道在我的公司该穿什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "know",
+          "wear",
+          "company"
+        ],
+        "references": [
+          "How can I know what to wear in my company?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Usually, many companies have rules and regulations about dress code. You may check your company handbook for detailed information. You can ask some senior employees in your company for some tips. That would be most helpful.",
+        "replyStartSec": 258.1,
+        "replyEndSec": 302.2
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Dr. Brown come back?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "came",
+          "back",
+          "last",
+          "friday"
+        ],
+        "references": [
+          "He came back last Friday."
+        ],
+        "questionStartSec": 302.2,
+        "questionEndSec": 314.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What company was Dr. Brown's training program for?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "trade",
+          "company"
+        ],
+        "references": [
+          "It was for a trade company."
+        ],
+        "questionStartSec": 337.6,
+        "questionEndSec": 348.0
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What are the benefits of wearing casual clothes at work?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "more",
+          "productive",
+          "don",
+          "buy",
+          "many",
+          "clothes",
+          "especially",
+          "work"
+        ],
+        "references": [
+          "People are more productive and they don't have to buy many clothes especially for work."
+        ],
+        "questionStartSec": 371.5,
+        "questionEndSec": 382.6
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "When do people need to dress formally?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "doing",
+          "business",
+          "presentation",
+          "attending",
+          "formal",
+          "meeting"
+        ],
+        "references": [
+          "When doing a business presentation or attending a formal meeting."
+        ],
+        "questionStartSec": 406.2,
+        "questionEndSec": 414.0
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Who can you ask for tips about dress code in your company?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "senior",
+          "employees"
+        ],
+        "references": [
+          "Senior employees."
+        ],
+        "questionStartSec": 437.7,
+        "questionEndSec": 448.6
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary获赠照相机，某日偶然拍下盗贼照片，帮助警察破了案。",
+    "keywords": [
+      {
+        "en": "camera",
+        "zh": "照相机"
+      },
+      {
+        "en": "taking photos",
+        "zh": "照相"
+      },
+      {
+        "en": "thief",
+        "zh": "盗贼"
+      },
+      {
+        "en": "evidence",
+        "zh": "证据"
+      },
+      {
+        "en": "arrest",
+        "zh": "逮捕"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 93.3,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 93.3,
+    "storyTranscript": "Mary received a present from her father at her birthday party. It was a new camera. Her father showed her how to take clear and good photos. Mary loved the present very much. Since then, she often took the camera with her and enjoy taking photos wherever she went. One afternoon, when she was taking photos by the window of her room on the second floor, she noticed something strange through the camera. She saw two strangers breaking into a house in a neighborhood, whose owners were on holiday overseas. Soon, she realized they were thieves. Mary immediately shouted and asked her father to call the police. At the same time, she used her camera to take a lot of photos of the thieves. When the police arrived, the thieves had already run away. Mary showed the police the photos she had taken. Some of them caught the thieves' faces very clearly. The police thanked her and made a copy of all the photos of the thieves. These became important evidences. One month later, the thieves were arrested and Mary received a certificate from the police to honor her assistance in the case. Mary felt very happy and proud.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary received a present from her father at her birthday party.",
+      "It was a new camera. Her father showed her how to take clear and good photos.",
+      "Mary loved the present very much. Since then, she often took the camera with her and enjoy taking photos wherever she went.",
+      "One afternoon, when she was taking photos by the window of her room on the second floor, she noticed something strange through the camera. She saw two strangers breaking into a house in a neighborhood, whose owners were on holiday overseas.",
+      "Soon, she realized they were thieves. Mary immediately shouted and asked her father to call the police.",
+      "At the same time, she used her camera to take a lot of photos of the thieves. When the police arrived, the thieves had already run away.",
+      "Mary showed the police the photos she had taken. Some of them caught the thieves' faces very clearly.",
+      "The police thanked her and made a copy of all the photos of the thieves. These became important evidences.",
+      "One month later, the thieves were arrested and Mary received a certificate from the police to honor her assistance in the case. Mary felt very happy and proud."
+    ],
+    "sampleAnswer": "Mary received a present from her father at her birthday party. It was a new camera. Her father showed her how to take clear and good photos. Mary loved the present very much. Since then, she often took the camera with her and enjoy taking photos wherever she went. One afternoon, when she was taking photos by the window of her room on the second floor, she noticed something strange through the camera. She saw two strangers breaking into a house in a neighborhood, whose owners were on holiday overseas. Soon, she realized they were thieves. Mary immediately shouted and asked her father to call the police. At the same time, she used her camera to take a lot of photos of the thieves. When the police arrived, the thieves had already run away. Mary showed the police the photos she had taken. Some of them caught the thieves' faces very clearly. The police thanked her and made a copy of all the photos of the thieves. These became important evidences. One month later, the thieves were arrested and Mary received a certificate from the police to honor her assistance in the case. Mary felt very happy and proud."
+  }
+}

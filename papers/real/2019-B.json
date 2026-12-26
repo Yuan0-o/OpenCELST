@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "id": "2019-B",
+  "title": "2019年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2019年 B卷 · 话题：校园马拉松比赛）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969109,
+    "biliPage": 26,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.6,
+    "listenEndSec": 77.6,
+    "recStartSec": 221.1,
+    "recEndSec": 283.1,
+    "videoTimeline": {
+      "listenStartSec": 15.6,
+      "listenEndSec": 77.6,
+      "recStartSec": 221.1,
+      "recEndSec": 283.1
+    },
+    "text": "We all worry about the weather. But now there is a new kind of weather to worry about, solar storms. This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat. But, when sun spots erupt on its surface, it could shut us down. Why is it that some sun spots just pass calmly across the sun's surface, while others erupt? This is the secret to understanding this violent weather from space. The force that makes sun spots erupt is something few of us even think about. So what is this force?",
+    "highlightSentence": "This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat.",
+    "speakerHint": "原真题视频 · 99 词",
+    "prepareSec": 60,
+    "recordSec": 62,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 26,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=26",
+    "sourceCid": 518969109,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 26,
+      "cacheKey": "bili_BV1MS4y1673R_518969109",
+      "window": {
+        "listenStartMs": 15600,
+        "listenEndMs": 77600,
+        "recordStartMs": 221100,
+        "recordEndMs": 283100
+      },
+      "cid": 518969109,
+      "durationMs": 283100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：（1）与同学Tom谈论校园马拉松比赛的话题；\n（2）根据谈话内容回答另一同学的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 57.6,
+    "dialogueTranscript": "W: Hi, Tom. Are you going out? It's raining outside\nM: I know. But I am a bit behind in my training. And I need to catch up.\nW: What is it for?\nM: Oh. it's for the school marathon this coming Saturday.\nW: That's interesting. Can you tell me more about the race?\nM: It is a ten-kilometer race. And more than 500 students and teachers will participate in the race.\nBesides, there will be student volunteers working in the area, guiding runners, managing water\nsupply, etc.",
+    "threeQuestions": [
+      {
+        "promptZh": "这个比赛的目的是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "purpose",
+          "race"
+        ],
+        "references": [
+          "What is the purpose of this race?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It was planned to raise money for the students from poor families in our school. For me, running the race is a chance to prove that I am a person with a strong will. You know, I like running. But I usually can't do long-distance running. It's a big challenge, so I have to do a lot of training.",
+        "replyStartSec": 91.2,
+        "replyEndSec": 144.4
+      },
+      {
+        "promptZh": "你为比赛准备了多长时间？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "long",
+          "you",
+          "preparing",
+          "race"
+        ],
+        "references": [
+          "How long have you been preparing for the race?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I have been practicing running for six months. I can run five kilometers more easily now than six months ago. However, when I want to run another five kilometers, it is not that easy. So I am sort of nervous. You know, I failed to reach the finish line in the race last year.",
+        "replyStartSec": 177.9,
+        "replyEndSec": 232.0
+      },
+      {
+        "promptZh": "长跑对你有哪些益处？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "benefits",
+          "long-distance",
+          "running",
+          "you"
+        ],
+        "references": [
+          "What are the benefits of long-distance running for you?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, long-distance running keeps me healthy and makes me feel energetic. It also helps me make friends. I am a member of a running club where we share our training and running experience.",
+        "replyStartSec": 265.5,
+        "replyEndSec": 307.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When will the school marathon be held?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "coming",
+          "saturday"
+        ],
+        "references": [
+          "This coming Saturday."
+        ],
+        "questionStartSec": 307.4,
+        "questionEndSec": 319.4
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many students and teachers will participate in the race?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "500",
+          "students",
+          "teachers"
+        ],
+        "references": [
+          "More than 500 students and teachers.",
+          "Over 500 students and teachers will participate in the race."
+        ],
+        "questionStartSec": 343.0,
+        "questionEndSec": 353.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What does Tom want to prove by running the race?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "wants",
+          "prove",
+          "person",
+          "strong"
+        ],
+        "references": [
+          "He wants to prove that he is a person with a strong will."
+        ],
+        "questionStartSec": 377.2,
+        "questionEndSec": 387.9
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What happened to Tom in the race last year?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "reach",
+          "finish",
+          "line"
+        ],
+        "references": [
+          "He did not reach the finish line."
+        ],
+        "questionStartSec": 411.4,
+        "questionEndSec": 420.5
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What do the running club members share?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "share",
+          "training",
+          "running",
+          "experience"
+        ],
+        "references": [
+          "They share their training and running experience."
+        ],
+        "questionStartSec": 444.0,
+        "questionEndSec": 452.8
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom在城里找工作，见一房屋着火，无惧危险救人灭火，获工作机会。",
+    "keywords": [
+      {
+        "en": "job",
+        "zh": "工作"
+      },
+      {
+        "en": "on fire",
+        "zh": "着火"
+      },
+      {
+        "en": "dash into",
+        "zh": "冲进"
+      },
+      {
+        "en": "praise",
+        "zh": "表扬"
+      },
+      {
+        "en": "hire",
+        "zh": "招聘"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 92.1,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 92.1,
+    "storyTranscript": "Tom was a young man from the south. He just moved to the city and was looking for a job. One day, when Tom was walking on the street, he saw a house on fire. Strong smokes coming out of its window. Crowds of people gathered there trying to help. But the firemen had not yet arrived. Suddenly, Tom heard a baby crying from inside the house. Without hesitation, Tom dashed into the house in search of the baby. Minutes later, he came out, carrying the baby in his arms. Tom thought that there might be other people inside the burning house. He went back and searched from door to door. In one room, he saw an old lady lying unconscious on the floor. Tom immediately carried her on his back and hurried out. At this moment, the fire engines came. Together with the firemen, Tom helped put out the fire. The head of the fireman was very impressed by Tom's courage and good deeds. He praised Tom for his bravery. He told Tom that they were hiring new members for their team and asked if he would like to join them. Tom was happy to take this job.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a young man from the south. He just moved to the city and was looking for a job.",
+      "One day, when Tom was walking on the street, he saw a house on fire. Strong smokes coming out of its window.",
+      "Crowds of people gathered there trying to help. But the firemen had not yet arrived.",
+      "Suddenly, Tom heard a baby crying from inside the house. Without hesitation, Tom dashed into the house in search of the baby.",
+      "Minutes later, he came out, carrying the baby in his arms. Tom thought that there might be other people inside the burning house.",
+      "He went back and searched from door to door. In one room, he saw an old lady lying unconscious on the floor.",
+      "Tom immediately carried her on his back and hurried out. At this moment, the fire engines came.",
+      "Together with the firemen, Tom helped put out the fire. The head of the fireman was very impressed by Tom's courage and good deeds.",
+      "He praised Tom for his bravery. He told Tom that they were hiring new members for their team and asked if he would like to join them. Tom was happy to take this job."
+    ],
+    "sampleAnswer": "Tom was a young man from the south. He just moved to the city and was looking for a job. One day, when Tom was walking on the street, he saw a house on fire. Strong smokes coming out of its window. Crowds of people gathered there trying to help. But the firemen had not yet arrived. Suddenly, Tom heard a baby crying from inside the house. Without hesitation, Tom dashed into the house in search of the baby. Minutes later, he came out, carrying the baby in his arms. Tom thought that there might be other people inside the burning house. He went back and searched from door to door. In one room, he saw an old lady lying unconscious on the floor. Tom immediately carried her on his back and hurried out. At this moment, the fire engines came. Together with the firemen, Tom helped put out the fire. The head of the fireman was very impressed by Tom's courage and good deeds. He praised Tom for his bravery. He told Tom that they were hiring new members for their team and asked if he would like to join them. Tom was happy to take this job."
+  }
+}

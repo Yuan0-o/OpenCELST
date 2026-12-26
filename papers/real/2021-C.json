@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 2,
+  "id": "2021-C",
+  "title": "2021年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2021年 C卷 · 话题：在英国人家里做客）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 516934757,
+    "biliPage": 18,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.6,
+    "listenEndSec": 78.6,
+    "recStartSec": 224.0,
+    "recEndSec": 285.0,
+    "videoTimeline": {
+      "listenStartSec": 17.6,
+      "listenEndSec": 78.6,
+      "recStartSec": 224.0,
+      "recEndSec": 285.0
+    },
+    "text": "Macronutrients are in meats, nuts , grains, fish, eggs,and other things. They give us energy and keep us healthy. So, be sure to eat the right amount of macronutrients each day. The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else. Junk foods may be too high in fat and not have enough protein, for example. It's OK to have junk food once in a while. But you should try to eat a healthy diet every day. Make sure you get plenty of micro- and macronutrients for your health and wellbeing.",
+    "highlightSentence": "The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else.",
+    "speakerHint": "原真题视频 · 106 词",
+    "prepareSec": 60,
+    "recordSec": 61,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 18,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=18",
+    "sourceCid": 516934757,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 18,
+      "cacheKey": "bili_BV1MS4y1673R_516934757",
+      "window": {
+        "listenStartMs": 17600,
+        "listenEndMs": 78600,
+        "recordStartMs": 224000,
+        "recordEndMs": 285000
+      },
+      "cid": 516934757,
+      "durationMs": 285100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论在英国人家里做客的话题；\n(2)根据谈话内容回答另一同学的提问。\n生词：assignment 作业\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "assignment 作业"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 56.0,
+    "dialogueTranscript": "M: Hello, Mary. Where are you heading?\nW: I'm on my way to the library.\nM: What are you busy with?\nW: I've been writing a story.\nM: Is it your assignment?\nW: No, actually, our school magazine is calling for stories about international exchange. I'm working on it.\nM: Interesting. Maybe I can write one too.\nW: Then you have to hurry up. I'm going to submit my story the day after tomorrow.\nM: All right, by the way, what story are you going to share with us?\nW: I'm writing about my visit to a British family.",
+    "threeQuestions": [
+      {
+        "promptZh": "：你是怎么认识这家人的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "meet",
+          "family"
+        ],
+        "references": [
+          "How did you meet this family?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Through an organization called Host UK. It arranges for international students studying in the UK to meet British people in their homes. Students need to pay the application fee. Luckily my UK university paid it for me. So I just paid 100 pounds for the transport. My host family picked me up at the train station and drove me back to their farm house.",
+        "replyStartSec": 89.8,
+        "replyEndSec": 151.1
+      },
+      {
+        "promptZh": "：你和这家人一起做了什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "family"
+        ],
+        "references": [
+          "What did you do with this family?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "We had some indoor and outdoor activities. They invited friends to their house and threw a party for me. I made friends with quite a few friendly people. They also showed me around their farm and introduced the animals to me. I tried milking a cow and feeding chickens. I'm proud that I've learned how to ride a horse. How exciting!",
+        "replyStartSec": 184.5,
+        "replyEndSec": 242.3
+      },
+      {
+        "promptZh": "：你和这个英国家庭还保持联系吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "still",
+          "keep",
+          "touch",
+          "british",
+          "family"
+        ],
+        "references": [
+          "Do you still keep in touch with this British family?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Yes. Since I came back to China, we have kept writing emails to each other. Months ago, they told me that they would name a newborn horse after me. Now there's a young horse called Mary. I'm thinking about visiting them next year because I really want to meet my Mary.",
+        "replyStartSec": 275.4,
+        "replyEndSec": 329.3
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What is the school magazine calling for?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "school",
+          "magazine",
+          "calling",
+          "stories",
+          "international",
+          "exchange"
+        ],
+        "references": [
+          "The school magazine is calling for stories about international exchange."
+        ],
+        "questionStartSec": 329.3,
+        "questionEndSec": 341.3
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When is Mary going to submit her story?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "day",
+          "after",
+          "tomorrow"
+        ],
+        "references": [
+          "The day after tomorrow."
+        ],
+        "questionStartSec": 365.1,
+        "questionEndSec": 374.9
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Who paid Mary's application fee?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "university"
+        ],
+        "references": [
+          "Her UK university."
+        ],
+        "questionStartSec": 398.3,
+        "questionEndSec": 406.7
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What is Mary proud of?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "learned",
+          "how",
+          "ride",
+          "horse"
+        ],
+        "references": [
+          "She's learned how to ride a horse."
+        ],
+        "questionStartSec": 430.4,
+        "questionEndSec": 437.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why does Mary want to visit the family next year??",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "really",
+          "want",
+          "meet",
+          "horse",
+          "mary"
+        ],
+        "references": [
+          "Because she really want to meet the horse Mary."
+        ],
+        "questionStartSec": 461.1,
+        "questionEndSec": 470.7
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom多次在山洞中寻找岩画未果，五岁女儿无意中帮他找到。",
+    "keywords": [
+      {
+        "en": "caves",
+        "zh": "山洞"
+      },
+      {
+        "en": "rock paintings",
+        "zh": "岩画"
+      },
+      {
+        "en": "daughter",
+        "zh": "女儿"
+      },
+      {
+        "en": "horses",
+        "zh": "马"
+      },
+      {
+        "en": "discovery",
+        "zh": "发现"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 103.9,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 103.9,
+    "storyTranscript": "Tom was an artist living in the village. There were many old caves near his village. He had always known that there might be some mysterious rock paintings in the caves, so Tom often went to look for them. But he never found any painting in the case. One day, Tom wanted to explore one of the caves again. His five-year-old daughter Mary wanted to go too. So Tom took her with him. While Tom was looking for the paintings, Mary went for a walk by herself in the cave. Suddenly, Mary shouted that she saw some horses. Tom went up to her, keeping his head down, because the top of that part was very low. Tom looked around but saw nothing. He asked Mary where the horses were. \"There!\" Mary pointed to the top. Tom sat down on the ground and looked up. Now he saw some paintings of red horses. He had never tried to examine the cave this way before. Later, Tom invited some experts to study the paintings in the cave. Seeing those paintings, the experts were very excited because they had a very long history. They told Tom his daughter had made a great discovery.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was an artist living in the village. There were many old caves near his village.",
+      "He had always known that there might be some mysterious rock paintings in the caves, so Tom often went to look for them. But he never found any painting in the case.",
+      "One day, Tom wanted to explore one of the caves again. His five-year-old daughter Mary wanted to go too.",
+      "So Tom took her with him. While Tom was looking for the paintings, Mary went for a walk by herself in the cave.",
+      "Suddenly, Mary shouted that she saw some horses. Tom went up to her, keeping his head down, because the top of that part was very low.",
+      "Tom looked around but saw nothing. He asked Mary where the horses were.",
+      "Mary pointed to the top. Tom sat down on the ground and looked up.",
+      "Now he saw some paintings of red horses. He had never tried to examine the cave this way before.",
+      "Later, Tom invited some experts to study the paintings in the cave. Seeing those paintings, the experts were very excited because they had a very long history. They told Tom his daughter had made a great discovery."
+    ],
+    "sampleAnswer": "Tom was an artist living in the village. There were many old caves near his village. He had always known that there might be some mysterious rock paintings in the caves, so Tom often went to look for them. But he never found any painting in the case. One day, Tom wanted to explore one of the caves again. His five-year-old daughter Mary wanted to go too. So Tom took her with him. While Tom was looking for the paintings, Mary went for a walk by herself in the cave. Suddenly, Mary shouted that she saw some horses. Tom went up to her, keeping his head down, because the top of that part was very low. Tom looked around but saw nothing. He asked Mary where the horses were. \"There!\" Mary pointed to the top. Tom sat down on the ground and looked up. Now he saw some paintings of red horses. He had never tried to examine the cave this way before. Later, Tom invited some experts to study the paintings in the cave. Seeing those paintings, the experts were very excited because they had a very long history. They told Tom his daughter had made a great discovery."
+  }
+}

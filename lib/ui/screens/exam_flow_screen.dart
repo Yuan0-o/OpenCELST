@@ -94,6 +94,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   late final DateTime _startedAt;
   final Map<String, Uint8List> _bundledAudioCache = {};
   int _partAVideoToken = 0;
+  bool _partAVideoFallback = false;
+  Timer? _subtitleTicker;
+  int _subtitleElapsedMs = 0;
+  DateTime? _subtitleStartAt;
 
   _Stage _stage = _Stage.examIntro;
   int _bIndex = 0;
@@ -160,11 +164,50 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _subtitleTicker?.cancel();
     _completeSub?.cancel();
     _levelSub?.cancel();
     _recorder.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  void _startSubtitleTicker() {
+    _subtitleTicker?.cancel();
+    _subtitleStartAt = DateTime.now();
+    _subtitleElapsedMs = 0;
+    _subtitleTicker = Timer.periodic(const Duration(milliseconds: 100), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final start = _subtitleStartAt;
+      if (start == null) return;
+      final elapsed = DateTime.now().difference(start).inMilliseconds;
+      if ((elapsed - _subtitleElapsedMs).abs() >= 80) {
+        setState(() => _subtitleElapsedMs = elapsed);
+      }
+    });
+  }
+
+  void _stopSubtitleTicker() {
+    _subtitleTicker?.cancel();
+    _subtitleTicker = null;
+    _subtitleStartAt = null;
+    _subtitleElapsedMs = 0;
+  }
+
+  void _activatePartAFallback() {
+    if (!mounted || _partAVideoFallback) return;
+    setState(() => _partAVideoFallback = true);
+    if (_stage == _Stage.aListen) {
+      if (paper.hasPartASubtitleTimeline) {
+        _startSubtitleTicker();
+      }
+      unawaited(_playPaperAudio(paper.partA.modelAudio, fallbackSec: 60));
+    } else if (_stage == _Stage.aRecord && paper.hasPartASubtitleTimeline) {
+      _startSubtitleTicker();
+    }
   }
 
   Future<void> _playBundledAudio(
@@ -186,6 +229,45 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     } catch (_) {
       if (!mounted || _stage != expectedStage) return;
       _startCountdown(fallbackSec);
+    }
+  }
+
+  Future<void> _playRemoteAudioSegment({
+    required _Stage expectedStage,
+    required String assetKey,
+    required List<String> audioUrls,
+    double? startSec,
+    double? endSec,
+    required int fallbackSec,
+    int? minSec,
+  }) async {
+    final bytes = paper.audioAssets[assetKey];
+    if (bytes != null && bytes.isNotEmpty) {
+      await _playPaperAudio(assetKey, fallbackSec: fallbackSec, minSec: minSec);
+      return;
+    }
+    if (audioUrls.isEmpty) {
+      _startCountdown(fallbackSec);
+      return;
+    }
+    final expectedSec = (endSec != null && startSec != null && endSec > startSec)
+        ? (endSec - startSec).ceil()
+        : fallbackSec;
+    try {
+      await _player.setVolume(_volume);
+      final dur = await _player.playUrlSegment(
+        audioUrls,
+        startSec: startSec ?? 0,
+        endSec: endSec,
+      );
+      if (!mounted || _stage != expectedStage) return;
+      final sec = (endSec != null && startSec != null && endSec > startSec)
+          ? expectedSec
+          : (dur?.inSeconds ?? expectedSec);
+      _startCountdown(sec.clamp(minSec ?? 3, 240));
+    } catch (_) {
+      if (!mounted || _stage != expectedStage) return;
+      _startCountdown(expectedSec.clamp(minSec ?? 3, 240));
     }
   }
 
@@ -248,6 +330,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Future<void> _enterStage(_Stage next) async {
     _tickTimer?.cancel();
+    _stopSubtitleTicker();
     await _player.stop();
     if (!mounted) return;
     setState(() => _stage = next);
@@ -256,38 +339,79 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.examIntro:
         await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 59);
       case _Stage.aIntro:
+        _partAVideoFallback = false;
         await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
-        if (paper.hasPartAVideo) {
+        final tl = paper.partA.videoTimeline;
+        final segSec = (tl != null && tl.listenEndSec > tl.listenStartSec)
+            ? (tl.listenEndSec - tl.listenStartSec).ceil()
+            : paper.partA.recordSec.clamp(20, 90);
+        if (paper.hasPartAVideo && !_partAVideoFallback) {
           _partAVideoToken += 1;
-          _startCountdown(paper.partA.recordSec.clamp(20, 90));
+          _startCountdown(segSec);
         } else {
-          await _playPaperAudio(paper.partA.modelAudio, fallbackSec: 12);
+          if (paper.hasPartASubtitleTimeline) {
+            _startSubtitleTicker();
+          }
+          await _playPaperAudio(paper.partA.modelAudio, fallbackSec: segSec);
         }
       case _Stage.aPrep:
+        if (paper.partB.audioUrls.isNotEmpty) {
+          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+        }
         _startCountdown(paper.partA.prepareSec);
       case _Stage.aRecord:
-        if (paper.hasPartAVideo) {
+        final tl = paper.partA.videoTimeline;
+        final recSec = (tl != null && tl.recEndSec > tl.recStartSec)
+            ? (tl.recEndSec - tl.recStartSec).ceil()
+            : paper.partA.recordSec;
+        if (paper.hasPartAVideo && !_partAVideoFallback) {
           _partAVideoToken += 1;
         }
-        await _playBeepAndRecord(paper.partA.recordSec);
+        await _playBeepAndRecord(recSec);
+        if (mounted &&
+            _stage == _Stage.aRecord &&
+            (!paper.hasPartAVideo || _partAVideoFallback) &&
+            paper.hasPartASubtitleTimeline) {
+          _startSubtitleTicker();
+        }
       case _Stage.bIntro:
+        if (paper.partB.audioUrls.isNotEmpty) {
+          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+        }
         await _playBundledAudio('assets/audio/partB_intro.mp3', _Stage.bIntro, fallbackSec: 16);
       case _Stage.bDialogue1:
       case _Stage.bDialogue2:
-        await _playPaperAudio(paper.partB.dialogueAudio, fallbackSec: 10);
+        await _playRemoteAudioSegment(
+          expectedStage: next,
+          assetKey: paper.partB.dialogueAudio,
+          audioUrls: paper.partB.audioUrls,
+          startSec: paper.partB.dialogueStartSec,
+          endSec: paper.partB.dialogueEndSec,
+          fallbackSec: 10,
+        );
       case _Stage.bAskPrep:
         _startCountdown(paper.partB.threeQuestions[_bIndex].prepareSec);
       case _Stage.bAskRecord:
         await _playBeepAndRecord(paper.partB.threeQuestions[_bIndex].recordSec);
       case _Stage.bAskReply:
-        await _playPaperAudio(
-          paper.partB.threeQuestions[_bIndex].computerReplyAudio,
+        final askItem = paper.partB.threeQuestions[_bIndex];
+        await _playRemoteAudioSegment(
+          expectedStage: next,
+          assetKey: askItem.computerReplyAudio,
+          audioUrls: paper.partB.audioUrls,
+          startSec: askItem.replyStartSec,
+          endSec: askItem.replyEndSec,
           fallbackSec: 6,
         );
       case _Stage.bAnsListen:
-        await _playPaperAudio(
-          paper.partB.fiveAnswers[_bIndex].questionAudio,
+        final ansItem = paper.partB.fiveAnswers[_bIndex];
+        await _playRemoteAudioSegment(
+          expectedStage: next,
+          assetKey: ansItem.questionAudio,
+          audioUrls: paper.partB.audioUrls,
+          startSec: ansItem.questionStartSec,
+          endSec: ansItem.questionEndSec,
           fallbackSec: 5,
         );
       case _Stage.bAnsPrep:
@@ -295,10 +419,30 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAnsRecord:
         await _playBeepAndRecord(paper.partB.fiveAnswers[_bIndex].recordSec);
       case _Stage.cIntro:
+        if (paper.partC.audioUrls.isNotEmpty) {
+          unawaited(_player.prefetchUrls(paper.partC.audioUrls));
+        }
         await _playBundledAudio('assets/audio/partC_intro.mp3', _Stage.cIntro, fallbackSec: 10);
       case _Stage.cListen1:
+        await _playRemoteAudioSegment(
+          expectedStage: next,
+          assetKey: paper.partC.storyAudio,
+          audioUrls: paper.partC.audioUrls,
+          startSec: paper.partC.firstPlayStartSec,
+          endSec: paper.partC.firstPlayEndSec,
+          fallbackSec: 60,
+          minSec: 60,
+        );
       case _Stage.cListen2:
-        await _playPaperAudio(paper.partC.storyAudio, fallbackSec: 60, minSec: 60);
+        await _playRemoteAudioSegment(
+          expectedStage: next,
+          assetKey: paper.partC.storyAudio,
+          audioUrls: paper.partC.audioUrls,
+          startSec: paper.partC.secondPlayStartSec,
+          endSec: paper.partC.secondPlayEndSec,
+          fallbackSec: 60,
+          minSec: 60,
+        );
       case _Stage.cPrep:
         _startCountdown(paper.partC.prepareSec);
       case _Stage.cRecord:
@@ -328,7 +472,18 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bIntro:
           await _enterStage(_Stage.bDialogue1);
         case _Stage.bDialogue1:
-          await _enterStage(_Stage.bDialogue2);
+          if (paper.partB.dialoguePlayCount <= 1) {
+            _bIndex = 0;
+            if (paper.partB.threeQuestions.isNotEmpty) {
+              await _enterStage(_Stage.bAskPrep);
+            } else if (paper.partB.fiveAnswers.isNotEmpty) {
+              await _enterStage(_Stage.bAnsListen);
+            } else {
+              await _enterStage(_Stage.cIntro);
+            }
+          } else {
+            await _enterStage(_Stage.bDialogue2);
+          }
         case _Stage.bDialogue2:
           _bIndex = 0;
           if (paper.partB.threeQuestions.isNotEmpty) {
@@ -582,7 +737,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.aPrep => (ExamFooterState.prep, '准备', 'Part A · 准备'),
       _Stage.aRecord => (ExamFooterState.record, '录音中', 'Part A · 朗读'),
       _Stage.bIntro => (ExamFooterState.listen, '题型说明', 'Part B · 题型说明'),
-      _Stage.bDialogue1 => (ExamFooterState.listen, '听对话', 'Part B · 第 1 / 2 遍'),
+      _Stage.bDialogue1 => (
+          ExamFooterState.listen,
+          '听对话',
+          paper.partB.dialoguePlayCount <= 1 ? 'Part B · 听对话' : 'Part B · 第 1 / 2 遍',
+        ),
       _Stage.bDialogue2 => (ExamFooterState.listen, '听对话', 'Part B · 第 2 / 2 遍'),
       _Stage.bAskPrep => (ExamFooterState.prep, '准备', '三问 ${_bIndex + 1}/$askTotal · 准备'),
       _Stage.bAskRecord => (ExamFooterState.record, '录音中', '三问 ${_bIndex + 1}/$askTotal · 提问'),
@@ -855,8 +1014,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildPartAView(bool desktop) {
-    final showVideo = paper.hasPartAVideo &&
-        (_stage == _Stage.aListen || _stage == _Stage.aRecord);
+    final inListenOrRec = _stage == _Stage.aListen || _stage == _Stage.aRecord;
+    final showVideo = paper.hasPartAVideo && !_partAVideoFallback && inListenOrRec;
+    final showSubtitleStage =
+        !showVideo && paper.hasPartASubtitleTimeline && inListenOrRec;
+    final tl = paper.partA.videoTimeline;
+    final segStart = _stage == _Stage.aRecord ? tl?.recStartSec : tl?.listenStartSec;
+    final segEnd = _stage == _Stage.aRecord ? tl?.recEndSec : tl?.listenEndSec;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -883,11 +1047,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             child: PartAVideoPlayer(
               videoBytes: paper.partAVideoBytes,
               videoUrl: paper.partA.videoUrl,
+              videoSource: paper.effectivePartAVideoSource,
+              externalAudioBytes: paper.audioAssets[paper.partA.modelAudio],
               subtitles: paper.partA.subtitles,
               volume: _volume,
               muted: _stage == _Stage.aRecord,
               playing: true,
               showSubtitleOverlay: !paper.partA.burnedInSubtitles,
+              startSec: segStart,
+              endSec: segEnd,
+              sourceBvid: paper.partA.sourceBvid,
+              sourcePage: paper.partA.sourcePage,
               playToken: _partAVideoToken,
               compact: !desktop,
               onDurationSeconds: (sec) {
@@ -898,7 +1068,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 if (!mounted || _stage != _Stage.aListen) return;
                 _advanceStage();
               },
+              onVideoFailed: _activatePartAFallback,
             ),
+          )
+        else if (showSubtitleStage)
+          _buildSubtitleTimelineStage(
+            desktop,
+            muted: _stage == _Stage.aRecord,
           )
         else
           Container(
@@ -929,6 +1105,132 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  /// 16:9 subtitle-synced stage used when remote Part A video is offline/blocked or unavailable.
+  Widget _buildSubtitleTimelineStage(bool desktop, {required bool muted}) {
+    final cues = paper.partA.subtitles;
+    final activeCue = SubtitleCue.activeTextAt(cues, _subtitleElapsedMs);
+    final totalMs = cues.isNotEmpty
+        ? cues.last.endMs
+        : (_totalSec * 1000).clamp(1000, 300000);
+    final progress = totalMs > 0 ? (_subtitleElapsedMs / totalMs).clamp(0.0, 1.0) : 0.0;
+    final bvid = paper.partA.sourceBvid;
+    final page = paper.partA.sourcePage;
+
+    return Container(
+      padding: EdgeInsets.all(desktop ? 14 : 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: muted ? CelstColors.redBorder : CelstColors.cardBorder,
+          width: muted ? 1.5 : 1,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0F2942), Color(0xFF1A4369), Color(0xFF12304A)],
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (bvid != null && bvid.isNotEmpty)
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'B站参考 $bvid${page != null ? ' P$page' : ''}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: muted
+                          ? CelstColors.red.withValues(alpha: 0.85)
+                          : Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          muted ? Icons.volume_off_rounded : Icons.subtitles_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          muted ? '消音跟读' : '字幕同步播放',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: desktop ? 36 : 16),
+                    child: Text(
+                      activeCue ?? (muted ? '请跟随字幕自然朗读...' : '准备朗读中...'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: activeCue != null ? Colors.white : Colors.white60,
+                        fontSize: desktop ? 21 : 14.5,
+                        fontWeight: activeCue != null ? FontWeight.w700 : FontWeight.w500,
+                        height: 1.45,
+                        fontFamily: 'NotoSansSC',
+                        fontFamilyFallback: CelstColors.fontFallback,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    backgroundColor: Colors.white24,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      muted ? CelstColors.red : const Color(0xFF60A5FA),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1034,7 +1336,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 const Icon(Icons.headphones_rounded, size: 52, color: CelstColors.bluePrimary),
                 const SizedBox(height: 14),
                 Text(
-                  _stage == _Stage.bDialogue1 ? '对话第 1 / 2 遍' : '对话第 2 / 2 遍',
+                  paper.partB.dialoguePlayCount <= 1
+                      ? '请认真听对话'
+                      : (_stage == _Stage.bDialogue1 ? '对话第 1 / 2 遍' : '对话第 2 / 2 遍'),
                   style: TextStyle(
                     fontSize: desktop ? 21 : 17.5,
                     fontWeight: FontWeight.w700,

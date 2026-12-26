@@ -1,0 +1,344 @@
+{
+  "schemaVersion": 2,
+  "id": "2017-B",
+  "title": "2017年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2017年 B卷 · 话题：机器人）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518970816,
+    "biliPage": 35,
+    "burnedInSubtitles": true,
+    "listenStartSec": 16.4,
+    "listenEndSec": 85.7,
+    "recStartSec": 236.7,
+    "recEndSec": 306.0,
+    "videoTimeline": {
+      "listenStartSec": 16.4,
+      "listenEndSec": 85.7,
+      "recStartSec": 236.7,
+      "recEndSec": 306.0
+    },
+    "text": "Aging is happening to us all of the time. Our own family is often our best guide to what it will mean. When we imagine our older age, a lot of us look at our parents. We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future. And that's something we're likely to have mixed feelings about. Because we inherit our parents' genes, we might also be vulnerable to some of the same illnesses. Our skin cells simply can't replace themselves as well as they did. Even if you have spectacular genes, eventually we'll start to look older.",
+    "highlightSentence": "We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future.",
+    "speakerHint": "原真题视频 · 117 词",
+    "prepareSec": 60,
+    "recordSec": 69,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 35,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=35",
+    "sourceCid": 518970816,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 35,
+      "cacheKey": "bili_BV1MS4y1673R_518970816",
+      "window": {
+        "listenStartMs": 16400,
+        "listenEndMs": 85700,
+        "recordStartMs": 236700,
+        "recordEndMs": 306000
+      },
+      "cid": 518970816,
+      "durationMs": 306000,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是 Mary。\n任务：（1）与同学 Tom 谈论机器人的话题；\n（2）根据谈话容回答另一同学的提问。\n生词：teammate 队友",
+    "vocabHints": [
+      "teammate 队友"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 51.6,
+    "dialogueTranscript": "W: Hi, Tom. What's your plan for the summer holiday?\nX: I'm learning to drive this summer. And I hope I can pass the driver test soon. Would you like to join me?\nN: No. I hate driving. I wish I could have a self-driving car.\nX: Hey, I heard that some self-driving cars are being tested. We might not need human drivers very soon. Actually, experts predict robots will take over 30% of our jobs within ten years.",
+    "threeQuestions": [
+      {
+        "promptZh": "你认为机器人有一天会取代人类吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "think",
+          "robots",
+          "replace",
+          "humans",
+          "one",
+          "day",
+          "take",
+          "over",
+          "place"
+        ],
+        "references": [
+          "Do you think that robots will replace humans one day?",
+          "Do you think that robots will take over from humans one day?",
+          "Do you think that robots will take the place of human beings one day?",
+          "Do you think that humans will be replaced by robots one day?",
+          "Do you think that humans will be taken place of by robots one day?",
+          "Do you think that one day robots will take the place of humans being?",
+          "Do you think that one day robots will replace humans?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Do you think that some day robots will take over from humans? Do you think that one day humans will be replaced by robots? Do you think robots will replace humans some day? Do you think human beings will be replaced some day? Probably yes. Actually, robots can do a lot nowadays. They can even do many difficult jobs like analyzing data and translating documents. So I think robots have some advantages over humans. They make fewer mistakes and they don't get bored.",
+        "replyStartSec": 85.0,
+        "replyEndSec": 125.8
+      },
+      {
+        "promptZh": "机器人可以做哪些危险的工作？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "kinds",
+          "dangerous",
+          "jobs",
+          "robots",
+          "any",
+          "work"
+        ],
+        "references": [
+          "What kinds of dangerous jobs can robots do?",
+          "Are there any dangerous jobs that robots can do?",
+          "Are there any dangerous work that robots can do?",
+          "What kinds of dangerous work can robots do?",
+          "What kinds of dangerous jobs could robots do?",
+          "What kinds of dangerous work could robots do?",
+          "Are there any dangerous jobs that robots could do?",
+          "Are there any dangerous work that robots could do?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "There're a lot. Robots can work in areas that cannot be reached by humans. They help save people from natural disasters. For example, in Japan, robots have already been used in rescue work. Robots could even go outside the space station to help do scientific work.",
+        "replyStartSec": 158.5,
+        "replyEndSec": 204.7
+      },
+      {
+        "promptZh": "如果我们被机器人取代了该怎么办？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "robots",
+          "take",
+          "place",
+          "should",
+          "replaced",
+          "supposed",
+          "taken",
+          "going",
+          "placed"
+        ],
+        "references": [
+          "What can we do if robots take place of us?",
+          "What should we do if we are replaced by robots?",
+          "What are we supposed to do if we are taken place of by robots?",
+          "What can we do if we are taken place of by robots?",
+          "What are we going to do if we are taken placed of by robots?",
+          "If we are replaced by robots, what should we do?",
+          "If we are taken place of by robots, what are we supposed to do?",
+          "If we are taken placed of by robots, what are we going to do?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Some people are now worried about job lost. But I don't think it's going to be a very big problem. I believe that some jobs will never be completely replaced by robots, such as teaching and acting. What's more, new jobs will appear anyway. I think we should take the opportunity to do some more interesting work and view robots as teammates.",
+        "replyStartSec": 237.7,
+        "replyEndSec": 302.2
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What is Tom's plan for his summer holiday?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "learning",
+          "drive",
+          "summer",
+          "holiday",
+          "tom",
+          "plan",
+          "learn",
+          "going"
+        ],
+        "references": [
+          "Learning to drive.",
+          "He is learning to drive this summer holiday.",
+          "Tom's plan for his summer holiday is to learn to drive.",
+          "His plan for his summer holiday is to learn to drive.",
+          "Tom is learning to drive.",
+          "Tom is learning to drive this summer holiday.",
+          "He's learning to drive on his summer holiday.",
+          "He is going to learn to drive."
+        ],
+        "questionStartSec": 302.2,
+        "questionEndSec": 314.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How soon will robots take over 30% of our jobs?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "within",
+          "ten",
+          "years",
+          "take",
+          "over",
+          "thirty",
+          "percent",
+          "our",
+          "jobs",
+          "robots"
+        ],
+        "references": [
+          "Within ten years.",
+          "They will take over {30%}<thirty percent> of our jobs within ten years.",
+          "Robots will take over {30%}<thirty percent> of our jobs within ten years.",
+          "They'll take over {30%}<thirty percent> of our jobs within ten years."
+        ],
+        "questionStartSec": 337.3,
+        "questionEndSec": 348.8
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What advantages do robots have over humans?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "make",
+          "fewer",
+          "mistakes",
+          "don",
+          "get",
+          "bored",
+          "robots",
+          "advantages",
+          "over",
+          "humans"
+        ],
+        "references": [
+          "They make fewer mistakes and they don't get bored.",
+          "Robots make fewer mistakes and they don't get bored.",
+          "Robots' advantages over humans are that they make fewer mistakes and they don't get bored.",
+          "Making fewer mistakes and not getting bored.",
+          "Making fewer mistakes and never being bored.",
+          "Robots' advantages are making fewer mistakes and never being bored.",
+          "They make fewer mistakes and they don't feel bored.",
+          "Robots make fewer mistakes and they don't feel bored."
+        ],
+        "questionStartSec": 371.7,
+        "questionEndSec": 382.9
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What can robots help to do in space?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "scientific",
+          "work",
+          "help",
+          "robots",
+          "space"
+        ],
+        "references": [
+          "Do scientific work.",
+          "They can help to do scientific work.",
+          "Robots can help to do scientific work in space.",
+          "They can help to do scientific work in space.",
+          "Robots can help to do scientific work."
+        ],
+        "questionStartSec": 405.9,
+        "questionEndSec": 414.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What jobs will not be completely replaced by robots?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "teaching",
+          "acting",
+          "completely",
+          "replaced",
+          "robots",
+          "jobs",
+          "cting",
+          "replace"
+        ],
+        "references": [
+          "Teaching and acting.",
+          "Teaching and acting will not be completely replaced by robots.",
+          "The jobs that will not be completely replaced by robots are teaching and acting.",
+          "They are teaching and acting.",
+          "They're teaching and acting.",
+          "cting and teaching.",
+          "cting and teaching will not be completely replace by robots.",
+          "The jobs that will not be completely replace by robots are acting and teaching."
+        ],
+        "questionStartSec": 437.3,
+        "questionEndSec": 447.8
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：出租车司机 Tom 深夜接载了一位老人，满足了她的心愿。",
+    "keywords": [
+      {
+        "en": "taxi",
+        "zh": "出租车"
+      },
+      {
+        "en": "old lady",
+        "zh": "老妇人"
+      },
+      {
+        "en": "downtown",
+        "zh": "市区"
+      },
+      {
+        "en": "move abroad",
+        "zh": "移居国外"
+      },
+      {
+        "en": "joy",
+        "zh": "快乐"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 92.5,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 92.5,
+    "storyTranscript": "Tom was a taxi driver. One day he picked up a passenger at midnight who was an old lady in her eighties. Taking her suitcase, Tom assisted her to walk slowly towards the taxi. When they got in the taxi, the lady asked Tom to take her to the airport and requested him to drive through downtown. Tom immediately told her that it was not the shortest way. But the lady said she was not in a hurry because the fly was in the morning. She told Tom that she has been living her entire life in this city but she was moving abroad to live with her children and not coming back. Hearing her words, Tom started the car without saying anything. For the next several hours, they drove through the city. She showed Tom the places which meant a lot to her, like the church where she got married and the factory where she used to work. At dawn, she finally said, \"Let's go now.\" Then they drove in silence to the airport. When they arrived there, Tom gave her a hug. The lady held on to him tightly and said, \"Thank you! You gave an old lady a little moment of joy.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a taxi driver. One day he picked up a passenger at midnight who was an old lady in her eighties.",
+      "Taking her suitcase, Tom assisted her to walk slowly towards the taxi. When they got in the taxi, the lady asked Tom to take her to the airport and requested him to drive through downtown.",
+      "Tom immediately told her that it was not the shortest way. But the lady said she was not in a hurry because the fly was in the morning.",
+      "She told Tom that she has been living her entire life in this city but she was moving abroad to live with her children and not coming back. Hearing her words, Tom started the car without saying anything.",
+      "For the next several hours, they drove through the city. She showed Tom the places which meant a lot to her, like the church where she got married and the factory where she used to work.",
+      "At dawn, she finally said, \"Let's go now.\" Then they drove in silence to the airport. When they arrived there, Tom gave her a hug.",
+      "The lady held on to him tightly and said, \"Thank you! You gave an old lady a little moment of joy."
+    ],
+    "sampleAnswer": "Tom was a taxi driver. One day he picked up a passenger at midnight who was an old lady in her eighties. Taking her suitcase, Tom assisted her to walk slowly towards the taxi. When they got in the taxi, the lady asked Tom to take her to the airport and requested him to drive through downtown. Tom immediately told her that it was not the shortest way. But the lady said she was not in a hurry because the fly was in the morning. She told Tom that she has been living her entire life in this city but she was moving abroad to live with her children and not coming back. Hearing her words, Tom started the car without saying anything. For the next several hours, they drove through the city. She showed Tom the places which meant a lot to her, like the church where she got married and the factory where she used to work. At dawn, she finally said, \"Let's go now.\" Then they drove in silence to the airport. When they arrived there, Tom gave her a hug. The lady held on to him tightly and said, \"Thank you! You gave an old lady a little moment of joy."
+  }
+}

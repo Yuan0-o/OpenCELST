@@ -27,7 +27,7 @@ from typing import Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
@@ -44,8 +44,9 @@ sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
 from server import part_a_video  # noqa: E402
+from server import video_resolver  # noqa: E402
 
-app = FastAPI(title="OpenCELST AI Paper Generator API", version="1.0.0")
+app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -76,10 +77,10 @@ DIFFICULTY_GUIDANCE = {
 
 
 RANDOM_TOPICS = [
-    "校园生活", "环境保护", "科技学习", "传统文化", "志愿服务", "健康饮食",
-    "体育锻炼", "城市交通", "野生动物保护", "阅读与图书馆", "太空探索", "海洋保护",
-    "绿色出行", "社区活动", "手工艺传承", "音乐与艺术", "智慧农业", "节约能源",
-    "心理健康", "校园园艺", "人工智能助学", "垃圾分类", "乡村旅游", "历史博物馆",
+    "舞狮传承", "维修咖啡馆", "古扇展览", "老年时装模特", "生态办公楼", "校园马拉松",
+    "夜间学习夜校", "乡村墙画", "年轻人租住养老院", "学校图书馆改造", "拍摄自然摄影", "行走丝绸之路",
+    "中国茶文化讲座", "乌镇戏剧节", "慢旅行", "打工度假", "电子作业系统", "植树造林",
+    "野生动物保护", "校园园艺", "垃圾分类志愿活动", "智能机器人", "手工陶瓷作坊", "科学实验室开放日",
 ]
 
 
@@ -133,14 +134,16 @@ def _build_user_prompt(topic: str, paper_id: str, difficulty: str, prefetched: O
             "\n\n【Part A 随机抓取的真实视频素材描述】\n"
             f"{_format_clip_descriptions(prefetched)}\n"
             "硬性要求：partA.text 必须紧紧围绕以上视频素材画面编写旁白字幕，"
-            "总词数严格控制在 95~115 词（建议 102~108 词，共 5~7 句），严禁超出范围！"
+            "总词数严格控制在 95~110 词（建议 98~106 词，共 6~8 句），严禁超出范围！"
         )
     return (
         f"Part B/C 随机主题：{topic}\n"
         f"难度要求（{label}）：{guidance}\n"
         f"试卷ID：{paper_id}\n"
         f"标题格式要求：title 请直接写 \"AI 模拟卷 · {topic}\"，不要加 \"广东高考英语听说模拟卷\" 前缀。\n"
-        f"Part C 要求：storyTranscript 约 145~165 词（约 1 分钟），recordSec 设为 120。"
+        f"真题量化要求（对标 2016–2025 共 40 套真题）：Part B 初始对话 85~115 词（6~8 轮），"
+        f"三问电脑回答 45~70 词，五答按信息顺序（第 1~2 题考对话，第 3~5 题依次考三问回答）；"
+        f"Part C storyTranscript 严格 185~210 词（约 90~100 秒），recordSec 设为 120。"
         f"{clip_block}\n"
         "请命制完整模拟卷，只输出 JSON。"
     )
@@ -305,19 +308,54 @@ def health():
         "part_a_voice": part_a_video.active_voice_engine(),
         "part_a_voice_presets": part_a_video.PARTA_VOICES,
         "stock_video_source": part_a_video.active_video_source(),
+        "vps_video_storage": False,
+        "video_resolvers": ["bilibili", "youtube", "coverr", "pixabay", "wikimedia"],
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
     }
 
 
+@app.get("/api/video/resolve")
+async def resolve_video(
+    provider: str = Query(..., description="bilibili | youtube | coverr"),
+    bvid: Optional[str] = Query(default=None),
+    cid: Optional[int] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    qn: int = Query(default=64),
+    video_id: Optional[str] = Query(default=None),
+    query: Optional[str] = Query(default=None),
+    count: int = Query(default=5, ge=1, le=10),
+    origin: Optional[str] = Query(default=None),
+):
+    """无状态视频直链 / 元数据解析接口（零视频下载、零视频字节经过 VPS）。"""
+    kind = (provider or "").strip().lower()
+    try:
+        if kind == "bilibili":
+            if not bvid:
+                raise HTTPException(status_code=400, detail="bilibili 模式缺少 bvid 参数")
+            return await video_resolver.resolve_bilibili(bvid=bvid, cid=cid, page=page, qn=qn)
+        if kind == "youtube":
+            if not video_id:
+                raise HTTPException(status_code=400, detail="youtube 模式缺少 video_id 参数")
+            return await video_resolver.resolve_youtube(video_id=video_id, origin=origin)
+        if kind in ("coverr", "stock", "pixabay", "wikimedia"):
+            return await video_resolver.resolve_stock_clips(query=query or "nature park", count=count)
+        raise HTTPException(status_code=400, detail=f"不支持的视频平台: {provider}")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"视频解析失败: {e}")
+
+
 @app.get("/videos/{filename}")
 def get_video_file(filename: str):
-    if "/" in filename or ".." in filename or not filename.endswith(".mp4"):
-        raise HTTPException(status_code=400, detail="非法视频文件名")
-    target = GENERATED_DIR / filename
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="视频不存在")
-    return FileResponse(target, media_type="video/mp4", filename=filename)
+    del filename
+    raise HTTPException(
+        status_code=410,
+        detail="本服务不存储或分发视频文件，请通过 /api/video/resolve 或客户端直连平台拉流。",
+    )
 
 
 @app.get("/papers/index.json")
@@ -355,8 +393,7 @@ async def generate_paper(
     async with GEN_SEMAPHORE:
         tmpdir = tempfile.mkdtemp(prefix="celst-srv-")
         try:
-            prefetch_dir = Path(tmpdir) / "prefetch"
-            prefetched = await part_a_video.prefetch_random_part_a_clips(prefetch_dir, clip_count=5)
+            prefetched = await part_a_video.prefetch_random_part_a_clips(clip_count=5)
 
             raw, provider = await _generate_raw_with_failover(topic, paper_id, difficulty, prefetched=prefetched)
             try:
@@ -429,18 +466,15 @@ async def generate_paper(
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
 
-            # Assemble Part A video directly from the prefetched random clips
+            # Synthesize Part A audio narration & attach remote stock clip playlist (zero .mp4 stored on VPS)
             video_meta = None
             try:
-                vid_out_dir = Path(tmpdir) / "partA_vid"
-                video_meta = await part_a_video.build_part_a_video_from_clips(
+                vid_out_dir = Path(tmpdir) / "partA_audio"
+                video_meta = await part_a_video.build_part_a_audio_and_playlist(
                     part_a_text=manifest["partA"]["text"],
                     out_dir=vid_out_dir,
                     prefetched=prefetched,
                 )
-                video_name = f"{paper_id}_partA.mp4"
-                stream_video_path = GENERATED_DIR / video_name
-                shutil.copy2(video_meta["video_path"], stream_video_path)
 
                 repack_path = Path(tmpdir) / f"{paper_id}.repack.zip"
                 with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
@@ -451,8 +485,9 @@ async def generate_paper(
                             continue
                         zout.writestr(item, zin.read(item.filename))
                     updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
-                    updated_manifest["partA"]["videoAsset"] = "video/partA.mp4"
-                    updated_manifest["partA"]["videoUrl"] = f"/videos/{video_name}"
+                    updated_manifest["partA"].pop("videoAsset", None)
+                    updated_manifest["partA"].pop("videoUrl", None)
+                    updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
                     updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
                     updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
                     updated_manifest["partC"]["recordSec"] = 120
@@ -461,13 +496,12 @@ async def generate_paper(
                         json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
                     )
                     zout.write(video_meta["audio_path"], arcname="audio/partA.mp3")
-                    zout.write(video_meta["video_path"], arcname="video/partA.mp4")
 
                 repack_errors = validate_pack.validate(str(repack_path))
                 if not repack_errors:
                     shutil.move(str(repack_path), str(zip_path))
             except Exception as exc:
-                print(f"[OpenCELST] Part A video generation skipped: {exc}", flush=True)
+                print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
 
             data = zip_path.read_bytes()
             resp_headers = {
@@ -479,7 +513,7 @@ async def generate_paper(
             }
             if video_meta:
                 resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
-                resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source", ""))
+                resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source_name", ""))
             return Response(
                 content=data,
                 media_type="application/zip",

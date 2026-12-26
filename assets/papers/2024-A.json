@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 2,
+  "id": "2024-A",
+  "title": "2024年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2024年 A卷 · 话题：乡村墙画）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2024/2024-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409402,
+    "biliPage": 6,
+    "burnedInSubtitles": true,
+    "listenStartSec": 4.5,
+    "listenEndSec": 64.5,
+    "recStartSec": 209.0,
+    "recEndSec": 269.0,
+    "videoTimeline": {
+      "listenStartSec": 4.5,
+      "listenEndSec": 64.5,
+      "recStartSec": 209.0,
+      "recEndSec": 269.0
+    },
+    "text": "China has introduced a new, eco-friendly train called the Intelligent Rail Transit or IRT. Unlike traditional trains, the IRT doesn't run on tracks. Instead, it moves on roads using electricity, making it pollution-free. It can speed up to 60 miles per hour and carry 100 passengers in each section, much more than a regular bus. The IRT communicates with traffic lights intelligently and uses sensors to follow road markers. This enables the vehicle to autonomously make its way through urban roads. Bringing IRT to cities in China helps reduce traffic and introduces a new way to travel in the future.",
+    "highlightSentence": "It can speed up to 60 miles per hour and carry 100 passengers in each section, much more than a regular bus.",
+    "speakerHint": "原真题视频 · 101 词",
+    "prepareSec": 60,
+    "recordSec": 60,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 6,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=6",
+    "sourceCid": 28223409402,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 6,
+      "cacheKey": "bili_BV1MS4y1673R_28223409402",
+      "window": {
+        "listenStartMs": 4500,
+        "listenEndMs": 64500,
+        "recordStartMs": 209000,
+        "recordEndMs": 269000
+      },
+      "cid": 28223409402,
+      "durationMs": 270300,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2024/2024-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：（1）与同学Tom谈论乡村墙画的话题；\n（2）根据谈话内容回答另一同学的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2024-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2024-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 54.7,
+    "dialogueTranscript": "W: Hi, Tom. Where are you going to spend the summer holiday?\nM: In a village in southeastern China. I'm going there to finish a project.\nW: What's the project about?\nM: Painting pictures on the walls in the village.\nW: Sounds like a big project. You do it all by yourself?\nM: No, it's group work. I work with some other art students from a university. ②The project started last year.\nW: Oh. I see. How is it going?\nM: Quite well. We have already painted over 100 walls in the village.",
+    "threeQuestions": [
+      {
+        "promptZh": "你们通常画些什么呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "usually",
+          "paint"
+        ],
+        "references": [
+          "What do you usually paint?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "At first, we only painted pictures of villagers' daily life, like working in the fields or chatting in their yards. Later, we tried anything that came to our mind. ③The paintings of cartoon characters and famous buildings are the most popular. The wall paintings have not only made the village more beautiful, but also brought changes to people's life there.",
+        "replyStartSec": 89.2,
+        "replyEndSec": 145.0
+      },
+      {
+        "promptZh": "村民们喜欢这些变化吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "villagers",
+          "like",
+          "these",
+          "changes"
+        ],
+        "references": [
+          "Do the villagers like these changes?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes, they do. The wall paintings have attracted many people to the village. The villagers provide bicycles for the visitors to tour around. They also sell fresh eggs and farm chickens to the visitors. As a result, the villagers have increased their income. What's more, our paintings have made the children in the village interested in art.",
+        "replyStartSec": 180.3,
+        "replyEndSec": 235.9
+      },
+      {
+        "promptZh": "孩子们跟你们学画画了吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "children",
+          "learn",
+          "painting",
+          "you"
+        ],
+        "references": [
+          "Do the children learn painting from you?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Sure, whenever we painted something new on the wall, the children always gathered around and watched us painting. One boy followed us all the time. He even showed us his own drawings and asked for advice. He told us that he dreamed of becoming a painter and making more villages beautiful. I'm sure his dream will come true.",
+        "replyStartSec": 270.1,
+        "replyEndSec": 330.5
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where is the village?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "southeastern",
+          "china"
+        ],
+        "references": [
+          "In southeastern China."
+        ],
+        "questionStartSec": 330.5,
+        "questionEndSec": 342.5
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When did the project start?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "started",
+          "last",
+          "year"
+        ],
+        "references": [
+          "It started last year."
+        ],
+        "questionStartSec": 366.6,
+        "questionEndSec": 373.3
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What paintings are the most popular?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "paintings",
+          "cartoon",
+          "characters",
+          "famous",
+          "buildings"
+        ],
+        "references": [
+          "The paintings of cartoon characters and famous buildings."
+        ],
+        "questionStartSec": 397.0,
+        "questionEndSec": 404.5
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What do the villagers sell to the visitors?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "fresh",
+          "eggs",
+          "farm",
+          "chickens"
+        ],
+        "references": [
+          "Fresh eggs and farm chickens."
+        ],
+        "questionStartSec": 428.0,
+        "questionEndSec": 435.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does the boy dream of?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "becoming",
+          "painter",
+          "making",
+          "more",
+          "villages",
+          "beautiful"
+        ],
+        "references": [
+          "Becoming a painter and making more villages beautiful."
+        ],
+        "questionStartSec": 459.3,
+        "questionEndSec": 465.6
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary想给哥哥Tom的比赛团队遭拒，后帮助团队攻克难题，获邀入队。",
+    "keywords": [
+      {
+        "en": "competition",
+        "zh": "比赛"
+      },
+      {
+        "en": "team",
+        "zh": "团队"
+      },
+      {
+        "en": "doubted",
+        "zh": "怀疑"
+      },
+      {
+        "en": "solution",
+        "zh": "解决方法"
+      },
+      {
+        "en": "invited",
+        "zh": "邀请"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2024-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2024-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 92.8,
+    "secondPlayStartSec": 99.5,
+    "secondPlayEndSec": 202.5,
+    "storyTranscript": "Mary went to a new school and she didn't have many friends there. Recently, the school was holding a science competition. Mary had always been interested in robot design and had won some prizes before. So Mary wanted to take part in the competition. She happened to find out that her classmate Tom had formed a team with two other boys on a robot project for the competition. Mary wanted to join them, but the boys didn't know her well and doubted her ability. So they turned her down politely. One day on the school bus, Mary heard Tom and his teammates discussing a problem with their robot design. It seemed that they had no idea how to deal with it. Back at home, Mary did some research and worked out a good way to solve the problem. The next day, Mary told the boys about her solution. At first, they were not sure about it, but they decided to give it a try. It turned out that Mary's solution really worked. They were glad that Mary was so helpful and invited her to join their team. Together, they improved their robot design and won the competition.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary went to a new school and she didn't have many friends there.",
+      "Recently, the school was holding a science competition. Mary had always been interested in robot design and had won some prizes before.",
+      "So Mary wanted to take part in the competition. She happened to find out that her classmate Tom had formed a team with two other boys on a robot project for the competition.",
+      "Mary wanted to join them, but the boys didn't know her well and doubted her ability.",
+      "So they turned her down politely. One day on the school bus, Mary heard Tom and his teammates discussing a problem with their robot design.",
+      "It seemed that they had no idea how to deal with it. Back at home, Mary did some research and worked out a good way to solve the problem.",
+      "The next day, Mary told the boys about her solution.",
+      "At first, they were not sure about it, but they decided to give it a try. It turned out that Mary's solution really worked.",
+      "They were glad that Mary was so helpful and invited her to join their team. Together, they improved their robot design and won the competition."
+    ],
+    "sampleAnswer": "Mary went to a new school and she didn't have many friends there. Recently, the school was holding a science competition. Mary had always been interested in robot design and had won some prizes before. So Mary wanted to take part in the competition. She happened to find out that her classmate Tom had formed a team with two other boys on a robot project for the competition. Mary wanted to join them, but the boys didn't know her well and doubted her ability. So they turned her down politely. One day on the school bus, Mary heard Tom and his teammates discussing a problem with their robot design. It seemed that they had no idea how to deal with it. Back at home, Mary did some research and worked out a good way to solve the problem. The next day, Mary told the boys about her solution. At first, they were not sure about it, but they decided to give it a try. It turned out that Mary's solution really worked. They were glad that Mary was so helpful and invited her to join their team. Together, they improved their robot design and won the competition."
+  }
+}

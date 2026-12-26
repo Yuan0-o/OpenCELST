@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/celst_paper.dart';
@@ -203,6 +204,34 @@ class PaperRepository {
       _requireAsset(assets, existingVideoAsset, 'Part A 视频');
     }
 
+    final rawVideoSource = partA['videoSource'];
+    if (rawVideoSource != null) {
+      if (rawVideoSource is! Map<String, dynamic>) {
+        throw const FormatException('partA.videoSource 必须为对象');
+      }
+      final provider = (rawVideoSource['provider'] as String?)?.trim() ?? '';
+      final mode = (rawVideoSource['mode'] as String?)?.trim() ?? '';
+      if (provider.isEmpty || mode.isEmpty) {
+        throw const FormatException('partA.videoSource 缺少 provider 或 mode');
+      }
+      final clips = rawVideoSource['clips'];
+      if (clips != null) {
+        if (clips is! List) {
+          throw const FormatException('partA.videoSource.clips 必须为数组');
+        }
+        for (var i = 0; i < clips.length; i++) {
+          final c = clips[i];
+          if (c is! Map<String, dynamic>) {
+            throw FormatException('partA.videoSource.clips[${i + 1}] 必须为对象');
+          }
+          final u = (c['url'] as String?)?.trim() ?? '';
+          if (u.isEmpty || (!u.startsWith('http://') && !u.startsWith('https://'))) {
+            throw FormatException('partA.videoSource.clips[${i + 1}] url 非法');
+          }
+        }
+      }
+    }
+
     final existingSubs = partA['subtitles'];
     if ((existingSubs == null || (existingSubs is List && existingSubs.isEmpty)) &&
         srtContent != null &&
@@ -309,28 +338,59 @@ class PaperRepository {
     return CelstPaper.fromJson(normalizedManifest, audioAssets: assets);
   }
 
-  /// Fetches optional online catalog at `papers/index.json` (silently returns empty if absent).
+  List<OnlinePaperEntry> _parseCatalogJson(String jsonStr) {
+    final decoded = jsonDecode(jsonStr);
+    final list = decoded is List<dynamic>
+        ? decoded
+        : (decoded as Map<String, dynamic>)['papers'] as List<dynamic>? ??
+            const [];
+    return list
+        .map((e) => OnlinePaperEntry.fromJson(e as Map<String, dynamic>))
+        .where((e) => e.url.isNotEmpty)
+        .toList();
+  }
+
+  /// Fetches catalog from `papers/index.json`, falling back seamlessly to the
+  /// bundled `assets/papers/index.json` (40 real Guangdong CELST past papers).
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async {
     try {
       final resp = await http
           .get(resolvePaperUri('papers/index.json'))
-          .timeout(const Duration(seconds: 6));
-      if (resp.statusCode != 200) return const [];
-      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
-      final list = decoded is List<dynamic>
-          ? decoded
-          : (decoded as Map<String, dynamic>)['papers'] as List<dynamic>? ??
-              const [];
-      return list
-          .map((e) => OnlinePaperEntry.fromJson(e as Map<String, dynamic>))
-          .where((e) => e.url.isNotEmpty)
-          .toList();
+          .timeout(const Duration(seconds: 3));
+      if (resp.statusCode == 200) {
+        final items = _parseCatalogJson(utf8.decode(resp.bodyBytes));
+        if (items.isNotEmpty) return items;
+      }
+    } catch (_) {}
+    try {
+      final raw = await rootBundle.loadString('assets/papers/index.json');
+      return _parseCatalogJson(raw);
     } catch (_) {
       return const [];
     }
   }
 
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
+    final isJsonPaper = entry.url.toLowerCase().endsWith('.json') ||
+        (entry.assetPath?.trim().isNotEmpty ?? false);
+    if (isJsonPaper) {
+      final assetKey = entry.assetPath?.trim() ?? '';
+      if (assetKey.isNotEmpty) {
+        try {
+          final raw = await rootBundle.loadString(assetKey);
+          return CelstPaper.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        } catch (_) {}
+      }
+      final resp = await http
+          .get(resolvePaperUri(entry.url))
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode != 200) {
+        throw StateError('加载试卷失败 (${resp.statusCode})');
+      }
+      return CelstPaper.fromJson(
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>,
+      );
+    }
     final resp = await http
         .get(resolvePaperUri(entry.url))
         .timeout(const Duration(seconds: 60));

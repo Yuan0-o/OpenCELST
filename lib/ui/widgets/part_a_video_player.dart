@@ -6,38 +6,66 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/video_source_helper.dart';
 import '../../core/models/celst_paper.dart';
+import '../../core/video/video_source_resolver.dart';
 import '../theme/celst_theme.dart';
+import 'youtube_embed_view.dart';
 
-/// Cross-platform native Part A documentary video player (Web HTML5, Android libmpv, Windows libmpv)
-/// with reference-style semi-transparent black bottom subtitle overlay synced to milliseconds.
+/// Unified cross-platform Part A video player supporting:
+/// 1) `singleStream`: Bilibili html5 direct MP4 (with HTTP headers + backup mirrors + local cache),
+///    legacy direct URL, or bundled `videoBytes`.
+/// 2) `clipPlaylist`: Coverr / Pixabay / Wikimedia muted stock loop + Ken Burns images
+///    synchronized to `externalAudioBytes` (listen) or a high-precision `Stopwatch` (muted shadowing).
+/// 3) `youtubeEmbed`: YouTube nocookie IFrame Player API bridge (`postMessage` control).
+///
+/// Preserves millisecond-synced subtitle overlay, segment clamping (`startSec`..`endSec`),
+/// muted shadowing badge, B站 corner badge, and 6-second remote watchdog.
 class PartAVideoPlayer extends StatefulWidget {
   final Uint8List? videoBytes;
   final String? videoUrl;
+  final PartAVideoSource? videoSource;
+  final Uint8List? externalAudioBytes;
+  final String? apiBaseUrl;
+  final VideoSourceResolver? resolver;
   final List<SubtitleCue> subtitles;
   final double volume; // 0.0..1.0
   final bool muted;
   final bool playing;
   final bool showSubtitleOverlay;
-  final int playToken; // Increment to restart playback from 00:00
+  final double? startSec;
+  final double? endSec;
+  final String? sourceBvid;
+  final int? sourcePage;
+  final int playToken; // Increment to restart playback from startSec (or 00:00)
   final bool compact;
   final ValueChanged<int>? onDurationSeconds;
   final VoidCallback? onCompleted;
+  final VoidCallback? onVideoFailed;
 
   const PartAVideoPlayer({
     super.key,
     this.videoBytes,
     this.videoUrl,
+    this.videoSource,
+    this.externalAudioBytes,
+    this.apiBaseUrl,
+    this.resolver,
     this.subtitles = const [],
     this.volume = 1.0,
     this.muted = false,
     this.playing = true,
     this.showSubtitleOverlay = true,
+    this.startSec,
+    this.endSec,
+    this.sourceBvid,
+    this.sourcePage,
     this.playToken = 0,
     this.compact = false,
     this.onDurationSeconds,
     this.onCompleted,
+    this.onVideoFailed,
   });
 
   @override
@@ -48,19 +76,70 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   Player? _player;
   VideoController? _controller;
   PreparedVideoSource? _source;
+  VideoSourceResolver? _ownedResolver;
+  ResolvedVideoStream? _resolved;
+  BoostedAudioPlayer? _extAudio;
+
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration>? _durSub;
   StreamSubscription<bool>? _doneSub;
+  StreamSubscription<String>? _errSub;
+  StreamSubscription<void>? _extAudioDoneSub;
+  Timer? _watchdogTimer;
+  Timer? _playlistClockTimer;
+  final Stopwatch _playlistWatch = Stopwatch();
 
   int _positionMs = 0;
+  int _activeBackupIdx = -1;
+  int _activeClipIdx = -1;
   bool _durationReported = false;
   bool _completedReported = false;
+  bool _hasProgressed = false;
+  bool _failedReported = false;
   bool _initFailed = false;
+  bool _loading = true;
+  bool _kenBurnsZoomed = false;
+
+  int get _startMs => ((widget.startSec ?? 0) * 1000).round().clamp(0, 3600000);
+  int? get _endMs =>
+      widget.endSec != null ? (widget.endSec! * 1000).round() : null;
+
+  VideoSourceResolver get _effectiveResolver {
+    if (widget.resolver != null) return widget.resolver!;
+    return _ownedResolver ??= VideoSourceResolver(backendBaseUrl: widget.apiBaseUrl);
+  }
+
+  PartAVideoSource? get _effectiveSource {
+    if (widget.videoSource != null) return widget.videoSource;
+    final bvid = widget.sourceBvid?.trim() ?? '';
+    if (bvid.isNotEmpty) {
+      final fallback = widget.videoUrl?.trim();
+      return PartAVideoSource(
+        provider: VideoProvider.bilibili,
+        mode: VideoPlaybackMode.singleStream,
+        hasAudioTrack: true,
+        bvid: bvid,
+        page: widget.sourcePage ?? 1,
+        url: (fallback != null && fallback.isNotEmpty) ? fallback : null,
+      );
+    }
+    final url = widget.videoUrl?.trim() ?? '';
+    if (url.isNotEmpty) {
+      return PartAVideoSource.directUrl(url: url);
+    }
+    return null;
+  }
+
+  bool get _isClipPlaylist =>
+      _resolved?.mode == VideoPlaybackMode.clipPlaylist;
+
+  bool get _isYouTubeEmbed =>
+      _resolved?.mode == VideoPlaybackMode.youtubeEmbed;
 
   @override
   void initState() {
     super.initState();
-    _initPlayer();
+    _initPipeline();
   }
 
   double _targetVolume() => widget.muted
@@ -69,57 +148,341 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           ? (widget.volume * 100.0).clamp(0.0, 100.0)
           : (widget.volume * 160.0).clamp(0.0, 160.0));
 
-  Future<void> _initPlayer() async {
-    try {
-      final prepared = await prepareVideoSource(
-        bytes: widget.videoBytes,
-        url: widget.videoUrl,
-      );
-      if (!mounted) {
-        await prepared?.dispose();
-        return;
-      }
-      if (prepared == null) {
-        setState(() => _initFailed = true);
-        return;
-      }
-      _source = prepared;
-      final player = Player();
-      final controller = VideoController(player);
-      _player = player;
-      _controller = controller;
+  void _reportFailure() {
+    if (_failedReported) return;
+    _failedReported = true;
+    _watchdogTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _initFailed = true;
+      });
+    }
+    widget.onVideoFailed?.call();
+  }
 
-      _posSub = player.stream.position.listen((d) {
-        if (!mounted) return;
-        final ms = d.inMilliseconds;
-        if ((ms - _positionMs).abs() >= 80) {
-          setState(() => _positionMs = ms);
+  void _armWatchdog({required bool isRemote}) {
+    _watchdogTimer?.cancel();
+    if (!isRemote) return;
+    _watchdogTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted || _hasProgressed || _completedReported) return;
+      if (_activeBackupIdx + 1 < (_resolved?.backupUris.length ?? 0)) {
+        _tryNextBackupUri();
+        return;
+      }
+      _reportFailure();
+    });
+  }
+
+  Future<void> _initPipeline() async {
+    try {
+      // 1) Bundled local MP4 bytes always take priority for backward compatibility.
+      if (widget.videoBytes != null && widget.videoBytes!.isNotEmpty) {
+        final prepared = await prepareVideoSource(bytes: widget.videoBytes);
+        if (!mounted) {
+          await prepared?.dispose();
+          return;
         }
-      });
-      _durSub = player.stream.duration.listen((d) {
-        if (!mounted || _durationReported || d.inSeconds < 5) return;
-        _durationReported = true;
-        widget.onDurationSeconds?.call((d.inMilliseconds / 1000.0).ceil());
-      });
-      _doneSub = player.stream.completed.listen((done) {
-        if (!mounted || !done || _completedReported) return;
+        if (prepared == null) {
+          _reportFailure();
+          return;
+        }
+        _source = prepared;
+        _resolved = ResolvedVideoStream(
+          provider: VideoProvider.directUrl,
+          mode: VideoPlaybackMode.singleStream,
+          uri: prepared.uri,
+          isLocalCache: true,
+        );
+        await _openSingleStream(prepared.uri, const {}, isRemote: false);
+        return;
+      }
+
+      // 2) Unified resolution path (Bilibili / Coverr playlist / YouTube / Direct URL).
+      final src = _effectiveSource;
+      if (src == null) {
+        _reportFailure();
+        return;
+      }
+      final resolved = await _effectiveResolver.resolve(src);
+      if (!mounted) return;
+      _resolved = resolved;
+
+      switch (resolved.mode) {
+        case VideoPlaybackMode.youtubeEmbed:
+          if ((resolved.embedUrl ?? '').isEmpty) {
+            _reportFailure();
+            return;
+          }
+          setState(() {
+            _loading = false;
+            _hasProgressed = true;
+          });
+        case VideoPlaybackMode.clipPlaylist:
+          await _initClipPlaylist(resolved);
+        case VideoPlaybackMode.singleStream:
+          final uri = (resolved.uri ?? '').trim();
+          if (uri.isEmpty) {
+            _reportFailure();
+            return;
+          }
+          await _openSingleStream(
+            uri,
+            resolved.httpHeaders,
+            isRemote: !resolved.isLocalCache && uri.startsWith('http'),
+          );
+      }
+    } catch (_) {
+      _reportFailure();
+    }
+  }
+
+  void _ensureMediaKit() {
+    if (_player != null) return;
+    final player = Player();
+    _player = player;
+    _controller = VideoController(player);
+  }
+
+  Future<void> _openSingleStream(
+    String uri,
+    Map<String, String> headers, {
+    required bool isRemote,
+  }) async {
+    _ensureMediaKit();
+    final player = _player!;
+    _armWatchdog(isRemote: isRemote);
+
+    await _errSub?.cancel();
+    await _posSub?.cancel();
+    await _durSub?.cancel();
+    await _doneSub?.cancel();
+
+    _errSub = player.stream.error.listen((msg) {
+      if (!mounted || msg.trim().isEmpty) return;
+      if (_activeBackupIdx + 1 < (_resolved?.backupUris.length ?? 0)) {
+        _tryNextBackupUri();
+        return;
+      }
+      _reportFailure();
+    });
+
+    _posSub = player.stream.position.listen((d) {
+      if (!mounted) return;
+      final ms = d.inMilliseconds;
+      if (ms > 0 && !_hasProgressed) {
+        _hasProgressed = true;
+        _watchdogTimer?.cancel();
+        if (_loading) setState(() => _loading = false);
+      }
+      final endMs = _endMs;
+      if (endMs != null && endMs > _startMs && ms >= endMs && !_completedReported) {
         _completedReported = true;
+        player.pause();
+        widget.onCompleted?.call();
+        return;
+      }
+      if ((ms - _positionMs).abs() >= 80) {
+        setState(() => _positionMs = ms);
+      }
+    });
+
+    _durSub = player.stream.duration.listen((d) {
+      if (!mounted || _durationReported || d.inSeconds < 5) return;
+      _durationReported = true;
+      final start = widget.startSec ?? 0;
+      final end = widget.endSec;
+      if (end != null && end > start) {
+        widget.onDurationSeconds?.call((end - start).ceil());
+      } else {
+        widget.onDurationSeconds?.call((d.inMilliseconds / 1000.0).ceil());
+      }
+    });
+
+    _doneSub = player.stream.completed.listen((done) {
+      if (!mounted || !done || _completedReported) return;
+      _completedReported = true;
+      widget.onCompleted?.call();
+    });
+
+    final targetVol = _targetVolume();
+    await player.setVolume(targetVol);
+    await player.open(
+      Media(uri, httpHeaders: headers),
+      play: _startMs == 0 ? widget.playing : false,
+    );
+    await player.setVolume(targetVol);
+    if (_startMs > 0) {
+      await player.seek(Duration(milliseconds: _startMs));
+      if (mounted) setState(() => _positionMs = _startMs);
+      if (widget.playing) {
+        await player.play();
+      }
+    }
+    if (mounted) {
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _tryNextBackupUri() async {
+    final backups = _resolved?.backupUris ?? const [];
+    final nextIdx = _activeBackupIdx + 1;
+    if (nextIdx >= backups.length) {
+      _reportFailure();
+      return;
+    }
+    _activeBackupIdx = nextIdx;
+    _hasProgressed = false;
+    final uri = backups[nextIdx];
+    await _openSingleStream(
+      uri,
+      _resolved?.httpHeaders ?? const {},
+      isRemote: uri.startsWith('http'),
+    );
+  }
+
+  Future<void> _initClipPlaylist(ResolvedVideoStream resolved) async {
+    _ensureMediaKit();
+    await _player!.setVolume(0.0);
+    await _player!.setPlaylistMode(PlaylistMode.single);
+
+    final durMs = resolved.durationMs ??
+        (resolved.clips.isNotEmpty ? resolved.clips.last.endMs : 0);
+    if (durMs >= 5000 && !_durationReported) {
+      _durationReported = true;
+      widget.onDurationSeconds?.call((durMs / 1000.0).ceil());
+    }
+
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _hasProgressed = true;
+      });
+    }
+    await _restartClipPlaylistClock();
+  }
+
+  Future<void> _restartClipPlaylistClock() async {
+    _playlistClockTimer?.cancel();
+    _completedReported = false;
+    _activeClipIdx = -1;
+    _positionMs = 0;
+
+    final audioBytes = widget.externalAudioBytes;
+    await _extAudio?.stop();
+
+    if (!widget.muted && audioBytes != null && audioBytes.isNotEmpty && widget.playing) {
+      final audio = _extAudio ??= BoostedAudioPlayer();
+      await _extAudioDoneSub?.cancel();
+      _extAudioDoneSub = audio.onPlayerComplete.listen((_) {
+        if (!mounted || _completedReported || !_isClipPlaylist) return;
+        _completedReported = true;
+        _playlistWatch.stop();
         widget.onCompleted?.call();
       });
-
-      final targetVol = _targetVolume();
-      await player.setVolume(targetVol);
-      await player.open(Media(prepared.uri), play: widget.playing);
-      await player.setVolume(targetVol);
-      if (mounted) setState(() {});
-    } catch (_) {
-      if (mounted) setState(() => _initFailed = true);
+      await audio.setVolume(widget.volume);
+      unawaited(audio.playBytes(audioBytes, mimeType: 'audio/mpeg'));
     }
+
+    _playlistWatch
+      ..reset()
+      ..start();
+    if (!widget.playing) {
+      _playlistWatch.stop();
+    }
+
+    _switchClipForTime(0);
+    _playlistClockTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!mounted || !_isClipPlaylist || !widget.playing) return;
+      final elapsed = _playlistWatch.elapsedMilliseconds;
+      _switchClipForTime(elapsed);
+
+      final endMs = _endMs ?? _resolved?.durationMs;
+      if (endMs != null && endMs > 0 && elapsed >= endMs && !_completedReported) {
+        _completedReported = true;
+        _playlistWatch.stop();
+        _player?.pause();
+        _extAudio?.stop();
+        widget.onCompleted?.call();
+        return;
+      }
+      if ((elapsed - _positionMs).abs() >= 80) {
+        setState(() => _positionMs = elapsed);
+      }
+    });
+  }
+
+  void _switchClipForTime(int positionMs) {
+    final clips = _resolved?.clips ?? const [];
+    if (clips.isEmpty) return;
+
+    var idx = clips.length - 1;
+    for (var i = 0; i < clips.length; i++) {
+      if (positionMs >= clips[i].startMs && positionMs < clips[i].endMs) {
+        idx = i;
+        break;
+      }
+    }
+    if (positionMs < clips.first.startMs) idx = 0;
+    if (idx == _activeClipIdx) return;
+
+    _activeClipIdx = idx;
+    final clip = clips[idx];
+    if (clip.isImage) {
+      _player?.pause();
+      if (mounted) {
+        setState(() => _kenBurnsZoomed = false);
+        Future.microtask(() {
+          if (mounted) setState(() => _kenBurnsZoomed = true);
+        });
+      }
+      return;
+    }
+
+    final player = _player;
+    if (player == null) return;
+    player.setVolume(0.0);
+    player
+        .open(Media(clip.uri), play: widget.playing)
+        .catchError((Object _) {
+      final fb = clip.fallbackUri;
+      if (fb != null && fb.isNotEmpty) {
+        player.open(Media(fb), play: widget.playing);
+      }
+    });
+    if (mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(covariant PartAVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (_isYouTubeEmbed) {
+      return;
+    }
+
+    if (_isClipPlaylist) {
+      if (oldWidget.playToken != widget.playToken ||
+          oldWidget.muted != widget.muted) {
+        _restartClipPlaylistClock();
+        return;
+      }
+      if (oldWidget.volume != widget.volume && !widget.muted) {
+        _extAudio?.setVolume(widget.volume);
+      }
+      if (oldWidget.playing != widget.playing) {
+        if (widget.playing) {
+          _playlistWatch.start();
+          _player?.play();
+        } else {
+          _playlistWatch.stop();
+          _player?.pause();
+          _extAudio?.stop();
+        }
+      }
+      return;
+    }
+
     final player = _player;
     if (player == null) return;
 
@@ -127,10 +490,13 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       player.setVolume(_targetVolume());
     }
 
-    if (oldWidget.playToken != widget.playToken) {
+    if (oldWidget.playToken != widget.playToken ||
+        oldWidget.startSec != widget.startSec ||
+        oldWidget.endSec != widget.endSec) {
       _completedReported = false;
-      setState(() => _positionMs = 0);
-      player.seek(Duration.zero).then((_) {
+      final seekTarget = Duration(milliseconds: _startMs);
+      setState(() => _positionMs = _startMs);
+      player.seek(seekTarget).then((_) {
         if (widget.playing && mounted) player.play();
       });
       return;
@@ -147,19 +513,119 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
   @override
   void dispose() {
+    _watchdogTimer?.cancel();
+    _playlistClockTimer?.cancel();
+    _playlistWatch.stop();
+    _errSub?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
     _doneSub?.cancel();
+    _extAudioDoneSub?.cancel();
+    _extAudio?.dispose();
     _player?.dispose();
     _source?.dispose();
+    _ownedResolver?.dispose();
     super.dispose();
+  }
+
+  Widget _buildVideoSurface() {
+    if (_initFailed) {
+      return const Center(
+        child: Icon(
+          Icons.ondemand_video_rounded,
+          size: 48,
+          color: Colors.white54,
+        ),
+      );
+    }
+
+    if (_isYouTubeEmbed && _resolved?.embedUrl != null) {
+      return YouTubeEmbedView(
+        embedUrl: _resolved!.embedUrl!,
+        startMs: _startMs,
+        endMs: _endMs,
+        playing: widget.playing,
+        muted: widget.muted,
+        volume: widget.volume,
+        playToken: widget.playToken,
+        onPositionMs: (ms) {
+          if (!mounted) return;
+          if ((ms - _positionMs).abs() >= 80) {
+            setState(() => _positionMs = ms);
+          }
+        },
+        onDurationMs: (ms) {
+          if (!mounted || _durationReported || ms < 5000) return;
+          _durationReported = true;
+          widget.onDurationSeconds?.call((ms / 1000.0).ceil());
+        },
+        onCompleted: () {
+          if (!mounted || _completedReported) return;
+          _completedReported = true;
+          widget.onCompleted?.call();
+        },
+      );
+    }
+
+    if (_isClipPlaylist) {
+      final clips = _resolved?.clips ?? const [];
+      if (clips.isNotEmpty && _activeClipIdx >= 0 && _activeClipIdx < clips.length) {
+        final clip = clips[_activeClipIdx];
+        if (clip.isImage) {
+          return AnimatedScale(
+            scale: _kenBurnsZoomed ? 1.08 : 1.0,
+            duration: Duration(
+              milliseconds: (clip.endMs - clip.startMs).clamp(3000, 15000),
+            ),
+            curve: Curves.easeOut,
+            child: Image.network(
+              clip.uri,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const Center(
+                child: Icon(Icons.landscape_rounded, size: 48, color: Colors.white38),
+              ),
+            ),
+          );
+        }
+      } else if (clips.isEmpty) {
+        return Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF133C72), Color(0xFF1F639E)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        );
+      }
+    }
+
+    if (_controller != null) {
+      return Video(
+        controller: _controller!,
+        controls: NoVideoControls,
+        fill: Colors.black,
+      );
+    }
+
+    return const Center(
+      child: CircularProgressIndicator(
+        strokeWidth: 2.2,
+        color: Colors.white70,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final relativeMs = _isClipPlaylist
+        ? _positionMs
+        : (_positionMs - _startMs).clamp(0, _positionMs);
     final activeCue = widget.showSubtitleOverlay
-        ? SubtitleCue.activeTextAt(widget.subtitles, _positionMs)
+        ? SubtitleCue.activeTextAt(widget.subtitles, relativeMs)
         : null;
+    final bvid = widget.sourceBvid ?? widget.videoSource?.bvid;
+    final page = widget.sourcePage ?? widget.videoSource?.page;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
@@ -170,18 +636,32 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_controller != null && !_initFailed)
-                Video(
-                  controller: _controller!,
-                  controls: NoVideoControls,
-                  fill: Colors.black,
-                )
-              else
+              _buildVideoSurface(),
+              if (_loading && !_initFailed)
                 const Center(
-                  child: Icon(
-                    Icons.ondemand_video_rounded,
-                    size: 48,
-                    color: Colors.white54,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white70,
+                  ),
+                ),
+              if (bvid != null && bvid.isNotEmpty)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'B站参考 $bvid${page != null ? ' P$page' : ''}',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white70,
+                      ),
+                    ),
                   ),
                 ),
               if (widget.muted)

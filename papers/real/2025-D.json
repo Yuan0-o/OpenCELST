@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 2,
+  "id": "2025-D",
+  "title": "2025年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2025年 D卷 · 话题：老年时装模特）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 32035898378,
+    "biliPage": 4,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.6,
+    "listenEndSec": 81.4,
+    "recStartSec": 229.0,
+    "recEndSec": 292.8,
+    "videoTimeline": {
+      "listenStartSec": 17.6,
+      "listenEndSec": 81.4,
+      "recStartSec": 229.0,
+      "recEndSec": 292.8
+    },
+    "text": "The Earth is bathed in a flood of energy from the sun. A tiny part of that energy is the sunlight we see. All light, and therefore all color, carries energy. This is a star that's glowing red. This color tells us its temperature is about 3,000 degrees Celsius. From this, we know we're looking at an aging star coming to the end of its life. And this is a star that's glowing blue. This color indicates a temperature of nearly 10,000 degrees. So we know it's a younger and hotter star. So color isn't just energy. It's also information.",
+    "highlightSentence": "From this, we know we're looking at an aging star coming to the end of its life.",
+    "speakerHint": "原真题视频 · 108 词",
+    "prepareSec": 60,
+    "recordSec": 64,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 4,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=4",
+    "sourceCid": 32035898378,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 4,
+      "cacheKey": "bili_BV1MS4y1673R_32035898378",
+      "window": {
+        "listenStartMs": 17600,
+        "listenEndMs": 81400,
+        "recordStartMs": 229000,
+        "recordEndMs": 292800
+      },
+      "cid": 32035898378,
+      "durationMs": 292800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与朋友Mary谈论老年时装模特的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n参考词汇：fashion show 时装表演\n下面请用英语提出三个问题。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 56.8,
+    "dialogueTranscript": "M: Hi, Mary. What's your plan for the weekend?\nW: I'm going to my grandma's fashion show.\nM: Oh, I had no idea that your grandma is a fashion designer.\nW: No, she's not a designer, but a model. She's going to perform in the show. It's a big event. There are altogether 22 models in the show.\nM: That's amazing. May I ask how old she is?\nW: She's 72 years old. For her, age is just a number.\nM: I see. Has she always been a fashion model?\nW: No, my grandma used to teach dancing at an art school.",
+    "threeQuestions": [
+      {
+        "promptZh": "她是怎么成为一名时装模特的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "become",
+          "fashion",
+          "model"
+        ],
+        "references": [
+          "How did she become a fashion model?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It all started when she helped one of her former students with his online clothing business. He invited my grandma to be his model. It was quite a success. The student then encouraged my grandma to get some professional training in modeling. She took the advice, but the only training program she could find was for young people. She had no choice but to train with them.",
+        "replyStartSec": 91.1,
+        "replyEndSec": 152.6
+      },
+      {
+        "promptZh": "跟年轻人一起训练她感觉如何？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "feel",
+          "training",
+          "young",
+          "people"
+        ],
+        "references": [
+          "How does she feel training with young people?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "She was quite comfortable with that. She believed she was just as capable. She kept her silver hair the way it was, and that turned out to be a shining point. In fact, her silver hair caught the attention of a famous fashion designer. He invited my grandma to model for many fashion shows. So, she got more experience in walking the stage. Now, she's even giving modeling lessons.",
+        "replyStartSec": 186.2,
+        "replyEndSec": 253.9
+      },
+      {
+        "promptZh": "她的学员也是老年人吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "students",
+          "elderly",
+          "people",
+          "individuals",
+          "too"
+        ],
+        "references": [
+          "Are her students also elderly people?",
+          "Are her students elderly individuals too?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Yes, those elderly people love to learn modeling because they think modeling is good exercise. My grandma has been giving them regular training. She even formed a model team with them. Last year, the team was invited to perform in a community event to celebrate Mother's Day. The team did a good job and became very popular.",
+        "replyStartSec": 287.4,
+        "replyEndSec": 361.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How many models are there in the show?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "models",
+          "show"
+        ],
+        "references": [
+          "There are 22 models in the show."
+        ],
+        "questionStartSec": 361.4,
+        "questionEndSec": 363.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What did Mary's grandma teach at the art school?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mary's",
+          "grandma",
+          "taught",
+          "dancing",
+          "art",
+          "school"
+        ],
+        "references": [
+          "Mary's grandma taught dancing at the art school.",
+          "Dancing."
+        ],
+        "questionStartSec": 387.8,
+        "questionEndSec": 397.8
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did the student encourage Mary's grandma to do?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "student",
+          "encouraged",
+          "mary's",
+          "grandma",
+          "get",
+          "some",
+          "professional",
+          "training",
+          "modeling"
+        ],
+        "references": [
+          "The student encouraged Mary's grandma to get some professional training in modeling."
+        ],
+        "questionStartSec": 421.8,
+        "questionEndSec": 431.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What caught the attention of the famous fashion designer?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mary's",
+          "grandma's",
+          "silver",
+          "hair",
+          "grandma"
+        ],
+        "references": [
+          "Mary's grandma's silver hair.",
+          "The silver hair of Mary's grandma."
+        ],
+        "questionStartSec": 454.9,
+        "questionEndSec": 465.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why do those elderly people love to learn modeling?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "think",
+          "modeling",
+          "good",
+          "exercise"
+        ],
+        "references": [
+          "Because they think modeling is good exercise."
+        ],
+        "questionStartSec": 488.9,
+        "questionEndSec": 498.1
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom救治小鹿，小鹿伤愈重返森林，数月后，他们惊喜重逢。",
+    "keywords": [
+      {
+        "en": "wound",
+        "zh": "伤口"
+      },
+      {
+        "en": "treatment",
+        "zh": "治疗"
+      },
+      {
+        "en": "mark",
+        "zh": "疤痕"
+      },
+      {
+        "en": "return",
+        "zh": "返回"
+      },
+      {
+        "en": "recognized",
+        "zh": "认出"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 91.9,
+    "secondPlayStartSec": 98.2,
+    "secondPlayEndSec": 198.3,
+    "storyTranscript": "Tom was a wildlife expert. One day, when he was doing research in a forest, Tom noticed some blood on the ground. He looked around and found a baby deer lying beside a big tree. There was a wound in its leg. When the deer saw Tom, it tried to run away, but couldn't even get up. Thinking that it would be difficult for the deer to recover on its own, Tom gave the deer some quick treatment and took it home. Tom took good care of the deer. He checked its wound every day and noticed the wound was gradually growing into a mark in the shape of a heart. When the deer was able to run around, Tom knew it was time for the deer to return to the forest. So he sent it back. A few months later, when Tom went back to the forest for his research, he met a group of deer. To his surprise, one of the deer ran towards him. When the deer got closer, Tom recognized the heart-shaped mark on its leg. It was the deer that he had saved. Tom was happy to see his dear friend safe and sound.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a wildlife expert.",
+      "One day, when he was doing research in a forest, Tom noticed some blood on the ground. He looked around and found a baby deer lying beside a big tree.",
+      "There was a wound in its leg. When the deer saw Tom, it tried to run away, but couldn't even get up.",
+      "Thinking that it would be difficult for the deer to recover on its own, Tom gave the deer some quick treatment and took it home.",
+      "Tom took good care of the deer. He checked its wound every day and noticed the wound was gradually growing into a mark in the shape of a heart.",
+      "When the deer was able to run around, Tom knew it was time for the deer to return to the forest. So he sent it back.",
+      "A few months later, when Tom went back to the forest for his research, he met a group of deer.",
+      "To his surprise, one of the deer ran towards him. When the deer got closer, Tom recognized the heart-shaped mark on its leg.",
+      "It was the deer that he had saved. Tom was happy to see his dear friend safe and sound."
+    ],
+    "sampleAnswer": "Tom was a wildlife expert. One day in a forest, he saw blood on the ground. He found a baby deer near a tree with a hurt leg. The deer tried to escape but couldn't move. Tom knew it needed help, so he treated its leg and brought it home. He cared for the deer daily. The wound slowly became a heart-shaped mark. When the deer could run again, Tom returned it to the forest. Months later, while working in the forest, Tom saw deer. One deer ran to him. He saw the heart mark on its leg - it was the deer he saved. Tom felt happy to see his old friend healthy."
+  }
+}

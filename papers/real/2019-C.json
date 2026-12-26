@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 2,
+  "id": "2019-C",
+  "title": "2019年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2019年 C卷 · 话题：竞选学生会主席）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969214,
+    "biliPage": 27,
+    "burnedInSubtitles": true,
+    "listenStartSec": 18.2,
+    "listenEndSec": 75.2,
+    "recStartSec": 213.8,
+    "recEndSec": 270.8,
+    "videoTimeline": {
+      "listenStartSec": 18.2,
+      "listenEndSec": 75.2,
+      "recStartSec": 213.8,
+      "recEndSec": 270.8
+    },
+    "text": "Exercise. I know I should. But I don't particularly enjoy it, and I never seem to make much progress. So I wanted to find out what I should be doing, how much and why. I have been meeting scientists who are changing our view of exercise. They discovered that we all respond to exercise in very different ways. And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week. And research is also showing us how, without breaking a sweat, we can all live healthier and longer lives.",
+    "highlightSentence": "And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week.",
+    "speakerHint": "原真题视频 · 106 词",
+    "prepareSec": 60,
+    "recordSec": 57,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 27,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=27",
+    "sourceCid": 518969214,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 27,
+      "cacheKey": "bili_BV1MS4y1673R_518969214",
+      "window": {
+        "listenStartMs": 18200,
+        "listenEndMs": 75200,
+        "recordStartMs": 213800,
+        "recordEndMs": 270800
+      },
+      "cid": 518969214,
+      "durationMs": 270800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务： （1）与同学Tom谈论竞选学生会主席的话题；\n（2）根据谈话内容回答另一同学的提问。\n生词：candidate 候选人；opportunity 机会",
+    "vocabHints": [
+      "candidate 候选人",
+      "opportunity 机会"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 51.2,
+    "dialogueTranscript": "W: Congratulations, Tom. I heard that you were elected as the president of the student union.\nM: Thanks. I hope that I could do something for the students.\nW: I am sure you can. I know you started preparing for the election at the beginning of last term.\nM: Yes, it was a nice experience. And I have learned much from it.\nW: Did you have a team to help you run for the position.\nM: Yes, I had a team of three members. They were really helpful.",
+    "threeQuestions": [
+      {
+        "promptZh": "对你来说竞选中最困难的部分是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "most",
+          "difficult",
+          "part",
+          "election",
+          "you"
+        ],
+        "references": [
+          "What was the most difficult part in election for you?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It was a challenging process. For me, the most difficult part was the speech that every candidate had to make to the whole school. You know, I am not good at speaking in public. I spent a whole week preparing for it. It turned out to be a great success.",
+        "replyStartSec": 84.8,
+        "replyEndSec": 131.9
+      },
+      {
+        "promptZh": "为什么你想当学生会主席？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "you",
+          "want",
+          "president",
+          "student",
+          "union"
+        ],
+        "references": [
+          "Why do you want to be the president of the student union?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I think it's a great opportunity for me to learn to be a leader. You know, if one wants to succeed in his future work, leadership is very important. What's more, I want to make the student union and organization providing more support for the students.",
+        "replyStartSec": 165.7,
+        "replyEndSec": 209.9
+      },
+      {
+        "promptZh": "你打算如何改进学生会的工作？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "plan",
+          "improve",
+          "work",
+          "student",
+          "union"
+        ],
+        "references": [
+          "How do you plan to improve the work of student union?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "I am going to reorganize the departments of the student union because there is no clear division of work among the departments. Also, the student union should carry out more interesting activities.",
+        "replyStartSec": 243.4,
+        "replyEndSec": 289.2
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Tom start preparing for the selection?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "beginning",
+          "last",
+          "term"
+        ],
+        "references": [
+          "t the beginning of last term."
+        ],
+        "questionStartSec": 289.2,
+        "questionEndSec": 301.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many members were there in Tom's team?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "three",
+          "members"
+        ],
+        "references": [
+          "There were three members."
+        ],
+        "questionStartSec": 324.7,
+        "questionEndSec": 333.9
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What was the result of Tom's speech in the election?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "turned",
+          "great",
+          "success"
+        ],
+        "references": [
+          "It turned out to be a great success."
+        ],
+        "questionStartSec": 357.4,
+        "questionEndSec": 367.5
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What is important for one's future success?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "leadership"
+        ],
+        "references": [
+          "Leadership."
+        ],
+        "questionStartSec": 391.1,
+        "questionEndSec": 400.8
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why will Tom reorganize the departments of the student union?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "clear",
+          "division",
+          "work",
+          "among",
+          "departments"
+        ],
+        "references": [
+          "Because there is no clear division of work among the departments."
+        ],
+        "questionStartSec": 424.4,
+        "questionEndSec": 436.8
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：地震后，Tom从音乐学校辍学。修鞋为生，闲时拉琴，引来更多顾客。",
+    "keywords": [
+      {
+        "en": "music school",
+        "zh": "音乐学校"
+      },
+      {
+        "en": "destroy",
+        "zh": "摧毁"
+      },
+      {
+        "en": "skill",
+        "zh": "技术"
+      },
+      {
+        "en": "give",
+        "zh": "送给"
+      },
+      {
+        "en": "attract",
+        "zh": "吸引"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 99.5,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 99.5,
+    "storyTranscript": "Tom was the son of a shoe repairer and was taught to repair shoes by his father. But Tom showed great interest in music and dreamed about becoming a violinist. So he was sent to a music school to learn to play the violin. Unfortunately, an earthquake destroyed everything Tom had. So he could not continue his study at the music school. To make a living, Tom had to repair shoes on the street. Many people liked him because he could repair shoes nicely and quickly. One day, an old lady brought a pair of old boots to Tom. He managed to repair the boots perfectly. They looked as shiny as new ones. The old lady was amazed at Tom's skills and asked him how he could be so good at repairing old shoes. Tom said that repairing shoes with needles and threads was just like playing the violin. The old lady learned that Tom loved playing the violin, so she gave her violin to him. Although it was not a very good one, Tom liked it very much. When he was not busy, Tom would play the violin. His music attracted more and more customers.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was the son of a shoe repairer and was taught to repair shoes by his father.",
+      "But Tom showed great interest in music and dreamed about becoming a violinist. So he was sent to a music school to learn to play the violin.",
+      "Unfortunately, an earthquake destroyed everything Tom had. So he could not continue his study at the music school.",
+      "To make a living, Tom had to repair shoes on the street. Many people liked him because he could repair shoes nicely and quickly.",
+      "One day, an old lady brought a pair of old boots to Tom.",
+      "He managed to repair the boots perfectly. They looked as shiny as new ones.",
+      "The old lady was amazed at Tom's skills and asked him how he could be so good at repairing old shoes. Tom said that repairing shoes with needles and threads was just like playing the violin.",
+      "The old lady learned that Tom loved playing the violin, so she gave her violin to him. Although it was not a very good one, Tom liked it very much.",
+      "When he was not busy, Tom would play the violin. His music attracted more and more customers."
+    ],
+    "sampleAnswer": "Tom was the son of a shoe repairer and was taught to repair shoes by his father. But Tom showed great interest in music and dreamed about becoming a violinist. So he was sent to a music school to learn to play the violin. Unfortunately, an earthquake destroyed everything Tom had. So he could not continue his study at the music school. To make a living, Tom had to repair shoes on the street. Many people liked him because he could repair shoes nicely and quickly. One day, an old lady brought a pair of old boots to Tom. He managed to repair the boots perfectly. They looked as shiny as new ones. The old lady was amazed at Tom's skills and asked him how he could be so good at repairing old shoes. Tom said that repairing shoes with needles and threads was just like playing the violin. The old lady learned that Tom loved playing the violin, so she gave her violin to him. Although it was not a very good one, Tom liked it very much. When he was not busy, Tom would play the violin. His music attracted more and more customers."
+  }
+}

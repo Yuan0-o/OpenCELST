@@ -56,8 +56,11 @@ jobs:
           rm -f test/widget_test.dart
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
           python3 tools/apply_brand_icons.py --root . --platforms web --verify
+          grep -q 'name="referrer"' web/index.html || sed -i 's|<head>|<head>\n  <meta name="referrer" content="no-referrer">|g' web/index.html
       - run: flutter pub get
       - name: Build Web for GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/OpenCELST/" \
@@ -77,6 +80,10 @@ jobs:
             cp assets/brand/logo.png build/web/intro/logo.png
             cp assets/brand/og-card.png build/web/intro/og-card.png
           fi
+          mkdir -p build/web/papers/real
+          if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
@@ -86,6 +93,7 @@ jobs:
         if: ${{ env.HAS_CF == 'true' }}
         env:
           HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
@@ -104,6 +112,10 @@ jobs:
             cp -r docs/intro/. build/web/intro/
             cp assets/brand/logo.png build/web/intro/logo.png
             cp assets/brand/og-card.png build/web/intro/og-card.png
+          fi
+          mkdir -p build/web/papers/real
+          if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.celst.zip" -D build/web/papers/real --clobber
           fi
       - name: Push to Cloudflare Pages
         if: ${{ env.HAS_CF == 'true' }}

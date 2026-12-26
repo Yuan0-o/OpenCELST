@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "id": "2018-D",
+  "title": "2018年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2018年 D卷 · 话题：生态设计）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969943,
+    "biliPage": 32,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.9,
+    "listenEndSec": 79.8,
+    "recStartSec": 225.5,
+    "recEndSec": 289.4,
+    "videoTimeline": {
+      "listenStartSec": 15.9,
+      "listenEndSec": 79.8,
+      "recStartSec": 225.5,
+      "recEndSec": 289.4
+    },
+    "text": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans. It's an interaction that can have major long term consequences. But it can also bring short term disaster. The sea acts as a main store of the sun's heat. There's more energy in the top 3 meters of the ocean than the whole of the atmosphere. By pumping this energy into the air, the ocean is constantly influencing the wind. A principle that is demonstrated each year: the hotter the ocean, the faster the air above rises.",
+    "highlightSentence": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans.",
+    "speakerHint": "原真题视频 · 102 词",
+    "prepareSec": 60,
+    "recordSec": 64,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 32,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=32",
+    "sourceCid": 518969943,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 32,
+      "cacheKey": "bili_BV1MS4y1673R_518969943",
+      "window": {
+        "listenStartMs": 15900,
+        "listenEndMs": 79800,
+        "recordStartMs": 225500,
+        "recordEndMs": 289400
+      },
+      "cid": 518969943,
+      "durationMs": 289400,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「生态设计」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 46.8,
+    "dialogueTranscript": "W: Hi, Tom. How was your summer vacation?\nM: Good, I went to Beijing in August.\nW: Oh, how did you like it?\nM: Well, I've been there several times. This time I had a three-day tour and I noticed something different. I like it better now.\nW: Really? What is the difference?\nM: I've seen a lot of fantastic office buildings and some of them are of eco-design.",
+    "threeQuestions": [
+      {
+        "promptZh": "那是什么意思？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "mean"
+        ],
+        "references": [
+          "What does that mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It means that the designs combines environmentally friendly ideas. I visited one building with eco-designs. They helped cut energy cost greatly. Last year, that building saved up to 20% energy cost, compared to other ordinary buildings. Thanks to the various wonderful design.",
+        "replyStartSec": 80.5,
+        "replyEndSec": 127.7
+      },
+      {
+        "promptZh": "让你印象最深刻的设计是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "design",
+          "impressed",
+          "you",
+          "most"
+        ],
+        "references": [
+          "What design impressed you most?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, I think what impresses me most is the high-tech curtain wall. For one thing, it is used to adjust temperature automatically in the building. The indoor temperature will not be affected by conditions outside. For another, it enables 90% of the office area to enjoy natural sunlight, which makes people feel like closer to nature.",
+        "replyStartSec": 161.1,
+        "replyEndSec": 216.5
+      },
+      {
+        "promptZh": "这栋大楼里还有其他新设计吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "any",
+          "other",
+          "new",
+          "designs",
+          "building"
+        ],
+        "references": [
+          "re there any other new designs in this building?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Yes, of course. For example, there is only one elevator in the building. Many staff have to walk to their offices. At first some of them complained, but gradually they realized walking is pretty good exercise to keep them fit. Another example is that the parking spaces are reserved mostly for small cars, so the use of small cars is encouraged.",
+        "replyStartSec": 250.2,
+        "replyEndSec": 279.9
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Tom visit Beijing?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "visited",
+          "beijing",
+          "august"
+        ],
+        "references": [
+          "He visited Beijing in August."
+        ],
+        "questionStartSec": 314.7,
+        "questionEndSec": 326.7
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long was Tom's trip?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "three",
+          "days"
+        ],
+        "references": [
+          "Three days."
+        ],
+        "questionStartSec": 350.2,
+        "questionEndSec": 356.1
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What is used to adjust temperature in the building?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "high-tech",
+          "curtain",
+          "wall"
+        ],
+        "references": [
+          "The high-tech curtain wall."
+        ],
+        "questionStartSec": 380.0,
+        "questionEndSec": 390.1
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How much of the office area can enjoy natural sunlight?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "90%",
+          "office",
+          "area"
+        ],
+        "references": [
+          "90% of the office area.",
+          "90%."
+        ],
+        "questionStartSec": 413.6,
+        "questionEndSec": 424.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "How is the use of small cars encouraged?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "parking",
+          "spaces",
+          "reserved",
+          "mostly",
+          "small",
+          "cars"
+        ],
+        "references": [
+          "The parking spaces are reserved mostly for small cars."
+        ],
+        "questionStartSec": 448.3,
+        "questionEndSec": 458.9
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom丢失珍贵手表，众人久寻未果，后来一个小孙子独自设法找到。",
+    "keywords": [
+      {
+        "en": "missing",
+        "zh": "丢失"
+      },
+      {
+        "en": "search",
+        "zh": "寻找"
+      },
+      {
+        "en": "in vain",
+        "zh": "徒劳"
+      },
+      {
+        "en": "silence",
+        "zh": "安静"
+      },
+      {
+        "en": "tick",
+        "zh": "钟表的“滴答”声"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 99.1,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 99.1,
+    "storyTranscript": "Tom was an old man. He lived alone in a small village. His grandchildren visited him during their holidays. It was vacation time again and Tom was happy receiving his grandchildren at home. The next day, he found his favorite watch missing. The watch was a gift given by his wife when they got married. Tom treasured the watch very much. Now he was very upset. His grandchildren promised to find the watch for him. Tom told them that he last saw the watch when he was arranging things in the basement. The grandchildren decided to search there for the watch. But they searched for two hours in vain. Tom felt desperate. Then one grandson volunteered to search the basement again and requested others not to follow him and to remain silent. Although the others were a little surprised, they agreed. The little boy went to the basement and sat in silence. Ten minutes later, he rushed to his grandfather with the watch. Tom was surprised with joy and asked how he found it. The little boy replied, \"When it was quiet in the basement, I heard the 'tick, tick' sound and found the watch.\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was an old man. He lived alone in a small village.",
+      "His grandchildren visited him during their holidays. It was vacation time again and Tom was happy receiving his grandchildren at home.",
+      "The next day, he found his favorite watch missing. The watch was a gift given by his wife when they got married.",
+      "Tom treasured the watch very much. Now he was very upset.",
+      "His grandchildren promised to find the watch for him. Tom told them that he last saw the watch when he was arranging things in the basement.",
+      "The grandchildren decided to search there for the watch. But they searched for two hours in vain.",
+      "Tom felt desperate. Then one grandson volunteered to search the basement again and requested others not to follow him and to remain silent.",
+      "Although the others were a little surprised, they agreed. The little boy went to the basement and sat in silence.",
+      "Ten minutes later, he rushed to his grandfather with the watch. Tom was surprised with joy and asked how he found it. The little boy replied, \"When it was quiet in the basement, I heard the 'tick, tick' sound and found the watch.\""
+    ],
+    "sampleAnswer": "Tom was an old man. He lived alone in a small village. His grandchildren visited him during their holidays. It was vacation time again and Tom was happy receiving his grandchildren at home. The next day, he found his favorite watch missing. The watch was a gift given by his wife when they got married. Tom treasured the watch very much. Now he was very upset. His grandchildren promised to find the watch for him. Tom told them that he last saw the watch when he was arranging things in the basement. The grandchildren decided to search there for the watch. But they searched for two hours in vain. Tom felt desperate. Then one grandson volunteered to search the basement again and requested others not to follow him and to remain silent. Although the others were a little surprised, they agreed. The little boy went to the basement and sat in silence. Ten minutes later, he rushed to his grandfather with the watch. Tom was surprised with joy and asked how he found it. The little boy replied, \"When it was quiet in the basement, I heard the 'tick, tick' sound and found the watch.\""
+  }
+}

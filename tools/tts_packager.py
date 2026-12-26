@@ -78,17 +78,17 @@ def to_mono_64k(src, dst):
     run(["ffmpeg", "-y", "-i", src, "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
-def normalize_part_c_audio(src, dst, target_sec=60.0):
-    """Paces Part C story audio to ~1 minute (58~62s) and applies loud speech mastering."""
+def normalize_part_c_audio(src, dst, min_sec=55.0, max_sec=105.0):
+    """Keeps Part C story audio at natural Gaokao pace (55~105s for ~185-210 words) with loud mastering."""
     dur = probe_duration(src)
-    if dur > 62.0:
-        speed = min(1.25, dur / target_sec)
+    if dur > max_sec:
+        speed = min(1.22, dur / max_sec)
         af = f"atempo={speed:.4f},{LOUDNORM_FILTER}"
         run(["ffmpeg", "-y", "-i", src, "-af", af, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
-    elif dur < 58.0:
-        pad = target_sec - dur
+    elif dur < min_sec:
+        pad = min_sec - dur
         af = f"{LOUDNORM_FILTER},apad=pad_dur={pad:.3f}"
-        run(["ffmpeg", "-y", "-i", src, "-af", af, "-t", f"{target_sec:.3f}",
+        run(["ffmpeg", "-y", "-i", src, "-af", af, "-t", f"{min_sec:.3f}",
              "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
     else:
         to_mono_64k(src, dst)

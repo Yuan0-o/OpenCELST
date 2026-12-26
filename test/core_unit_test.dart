@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -482,6 +483,129 @@ Welcome to the park.
       rec.recordVolume = 1.0;
       expect(rec.gain, greaterThan(3.5));
       await rec.dispose();
+    });
+
+    test('PartAVideoTimeline, Bilibili metadata, and OnlinePaperEntry parse cleanly', () {
+      const tl = PartAVideoTimeline(
+        listenStartSec: 18.0,
+        listenEndSec: 78.8,
+        recStartSec: 225.0,
+        recEndSec: 285.8,
+      );
+      final tlJson = tl.toJson();
+      final tl2 = PartAVideoTimeline.fromJson(tlJson);
+      expect(tl2.listenStartSec, 18.0);
+      expect(tl2.listenEndSec, 78.8);
+      expect(tl2.recStartSec, 225.0);
+      expect(tl2.recEndSec, 285.8);
+
+      final paperJson = CelstPaper.demoPaper().toJson();
+      final pa = paperJson['partA'] as Map<String, dynamic>;
+      pa['sourceBvid'] = 'BV1MS4y1673R';
+      pa['sourcePage'] = 1;
+      pa['sourceUrl'] = 'https://www.bilibili.com/video/BV1MS4y1673R?p=1';
+      pa['videoTimeline'] = tlJson;
+      pa['subtitles'] = [
+        {'startMs': 0, 'endMs': 2500, 'text': 'Line one.'},
+      ];
+      final parsed = CelstPaper.fromJson(paperJson);
+      expect(parsed.partA.sourceBvid, 'BV1MS4y1673R');
+      expect(parsed.partA.sourcePage, 1);
+      expect(parsed.partA.sourceUrl, contains('BV1MS4y1673R'));
+      expect(parsed.partA.videoTimeline?.recEndSec, 285.8);
+      expect(parsed.hasPartASubtitleTimeline, isTrue);
+
+      final roundTrip = parsed.toJson()['partA'] as Map<String, dynamic>;
+      expect(roundTrip['sourceBvid'], 'BV1MS4y1673R');
+      expect(roundTrip['videoTimeline'], tlJson);
+
+      final entry = OnlinePaperEntry.fromJson({
+        'id': 'gaokao-2025-A',
+        'title': '2025年广东高考真题 A卷 · 拍摄鱼尾照片',
+        'url': 'papers/real/gaokao-2025-A.celst.zip',
+        'topic': '拍摄鱼尾照片',
+        'category': 'real',
+        'year': 2025,
+        'hasPartAVideo': true,
+      });
+      expect(entry.category, 'real');
+      expect(entry.year, 2025);
+      expect(entry.hasPartAVideo, isTrue);
+
+      final idxFile = File('papers/index.json');
+      expect(idxFile.existsSync(), isTrue);
+      final idxList = jsonDecode(idxFile.readAsStringSync()) as List<dynamic>;
+      final entries = idxList
+          .map((e) => OnlinePaperEntry.fromJson(e as Map<String, dynamic>))
+          .toList();
+      final realCount = entries.where((e) => e.category == 'real').length;
+      final aiCount = entries.where((e) => e.category == 'ai').length;
+      expect(realCount, 40);
+      expect(aiCount, 0);
+      expect(entries.every((e) => e.id.isNotEmpty && e.title.isNotEmpty && e.url.isNotEmpty), isTrue);
+      expect(entries.every((e) => e.isRealExam && e.assetPath != null && e.year != null), isTrue);
+    });
+
+    test('XfKeyPool handles multiline base64, single object JSON, and snake_case keys', () {
+      final raw = jsonEncode({
+        'name': 'Single',
+        'app_id': 'app123',
+        'api_key': 'key123',
+        'api_secret': 'sec123',
+      });
+      final b64 = base64.encode(utf8.encode(raw));
+      final multiline = '${b64.substring(0, 12)}\n  ${b64.substring(12)}\n';
+      final pool = XfKeyPool(overrideEnvB64: multiline, randomizeStart: false);
+      expect(pool.keyCount, 1);
+      expect(pool.allKeys.first.appId, 'app123');
+      expect(pool.allKeys.first.apiKey, 'key123');
+      expect(pool.allKeys.first.apiSecret, 'sec123');
+    });
+
+    test('parseIseXmlResult reads nested rec_paper scored node from real iFlytek XML', () {
+      const nestedXml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<xml_result>
+  <read_chapter lan="en" type="study" version="7,0,0,1024">
+    <rec_paper>
+      <read_chapter accuracy_score="88" fluency_score="84" integrity_score="96"
+                    total_score="89" is_rejected="false" except_info="0">
+        <sentence content="hello world">
+          <word content="hello" total_score="90" dp_message="0" beg_pos="5" end_pos="40"/>
+          <word content="world" total_score="82" dp_message="0" beg_pos="42" end_pos="80"/>
+        </sentence>
+      </read_chapter>
+    </rec_paper>
+  </read_chapter>
+</xml_result>
+''';
+      final res = parseIseXmlResult(nestedXml, fullScore: 20);
+      expect(res.isRejected, isFalse);
+      expect(res.accuracy, 88);
+      expect(res.fluency, 84);
+      expect(res.integrity, 96);
+      expect(res.score20, greaterThan(16));
+      expect(res.words.length, 2);
+    });
+
+    test('CelstPaper parses real-exam remote Part B/C segment metadata', () {
+      final file = File('papers/real/2025-A.json');
+      expect(file.existsSync(), isTrue);
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final paper = CelstPaper.fromJson(json);
+      expect(paper.id, '2025-A');
+      expect(paper.hasPartAVideo, isTrue);
+      expect(paper.effectivePartAVideoSource?.provider, VideoProvider.bilibili);
+      expect(paper.partB.audioUrls.length, 2);
+      expect(paper.partB.dialoguePlayCount, 1);
+      expect(paper.partB.threeQuestions.length, 3);
+      expect(paper.partB.threeQuestions.first.replyEndSec, greaterThan(90));
+      expect(paper.partB.fiveAnswers.length, 5);
+      expect(paper.partB.fiveAnswers.first.questionEndSec, greaterThan(350));
+      expect(paper.partC.audioUrls.length, 2);
+      expect(paper.partC.keywords.length, 5);
+      expect(paper.partC.firstPlayEndSec, greaterThan(90));
+      expect(paper.partC.secondPlayStartSec, greaterThan(95));
     });
   });
 }

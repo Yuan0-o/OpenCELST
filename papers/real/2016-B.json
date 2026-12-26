@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 2,
+  "id": "2016-B",
+  "title": "2016年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2016年 B卷 · 话题：过去与未来的学生生活）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518972919,
+    "biliPage": 41,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.1,
+    "listenEndSec": 82.4,
+    "recStartSec": 231.3,
+    "recEndSec": 298.6,
+    "videoTimeline": {
+      "listenStartSec": 15.1,
+      "listenEndSec": 82.4,
+      "recStartSec": 231.3,
+      "recEndSec": 298.6
+    },
+    "text": "Almost eleven kilometers deep, the Pacific is the deepest body of water on the planet. But sometimes, the seabed shoots to the surface.The creation of a new island. This is Kavachi,one of the most active undersea volcanoes in the world. Powerful waves keep sweeping its efforts away.Today,only 1%of this vast ocean is land,and much of it owes its existence to the powers of volcanoes like Kavachi. The never-ending rise and fall of land in the Pacific will continue to produce strange and wonderful worlds.The natural force that created land here in the first place, the ocean volcano.",
+    "highlightSentence": "The never-ending rise and fall of land in the Pacific will continue to produce strange and wonderful worlds.The natural force that created land here in the first place, the ocean volcano.",
+    "speakerHint": "原真题视频 · 104 词",
+    "prepareSec": 60,
+    "recordSec": 67,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 41,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=41",
+    "sourceCid": 518972919,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 41,
+      "cacheKey": "bili_BV1MS4y1673R_518972919",
+      "window": {
+        "listenStartMs": 15100,
+        "listenEndMs": 82400,
+        "recordStartMs": 231300,
+        "recordEndMs": 298600
+      },
+      "cid": 518972919,
+      "durationMs": 298600,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「过去与未来的学生生活」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 51.2,
+    "dialogueTranscript": "W: Hi, Tom! I heard you've just had a new-born son.\nM: Yes. I'm very excited. I had never thought that having a baby would make me think a lot about the future.\nW: Oh? What are you thinking about?\nM: I'm wondering what is life will be in ten years.\nW: So you are predicting the future?\nM: Not really. Being a teacher, I'm not sure if his education will be a lot different from what was for us when we were ten or twelve.",
+    "threeQuestions": [
+      {
+        "promptZh": "你十二岁的时候学校是什么样的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "school",
+          "you",
+          "twelve",
+          "like"
+        ],
+        "references": [
+          "How was the school when you were twelve?",
+          "What was the school like when you were twelve?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "I remember I had a classroom with about twenty students in it. Teachers used the white board rather than the computer screen in the classroom. There was not so much homework to do after class. So we had a lot of time to do sports outside.",
+        "replyStartSec": 85.0,
+        "replyEndSec": 122.2
+      },
+      {
+        "promptZh": "你觉得体育运动会保持不变吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "think",
+          "sports",
+          "same",
+          "your",
+          "opinion"
+        ],
+        "references": [
+          "Do you think that sports will be the same?",
+          "Will sports be the same in your opinion?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "It's hard to say. I just wonder if he will play games with his friends in the park. Actually, it worries me that kids don't play sports freely as we did. I remember when I was twelve we would always play basketball games or baseball games. I don't know if kids do that so much anymore. They may do something really different. You know, things change quickly these days.",
+        "replyStartSec": 156.4,
+        "replyEndSec": 217.9
+      },
+      {
+        "promptZh": "最大的变化将会是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "biggest",
+          "change",
+          "going",
+          "greatest"
+        ],
+        "references": [
+          "What will the biggest change be?",
+          "What is the biggest change going to be?",
+          "What can the biggest change be?",
+          "What will the greatest change be?",
+          "What is the greatest change going to be?",
+          "What can the greatest change be?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "I guess the greatest change might be the way of learning. Technology could change learning in ways that we cannot imagine. Maybe in the future, each student will have a robot to help with his reading and writing. This would make learning much more interesting and easier.",
+        "replyStartSec": 252.2,
+        "replyEndSec": 305.2
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Why was Tom so excited?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "just",
+          "new-born",
+          "son"
+        ],
+        "references": [
+          "Because he just had a new-born son."
+        ],
+        "questionStartSec": 305.2,
+        "questionEndSec": 317.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What does Tom do for a living?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "teacher"
+        ],
+        "references": [
+          "He is a teacher."
+        ],
+        "questionStartSec": 341.6,
+        "questionEndSec": 348.2
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom's teacher use in the classroom?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "white",
+          "board",
+          "teacher",
+          "used",
+          "classroom"
+        ],
+        "references": [
+          "The white board.",
+          "His teacher used the white board in the classroom."
+        ],
+        "questionStartSec": 372.6,
+        "questionEndSec": 381.9
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What games did Tom play when he was twelve?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "basketball",
+          "games",
+          "baseball",
+          "played",
+          "twelve"
+        ],
+        "references": [
+          "Basketball games or baseball games.",
+          "He played basketball games or baseball games when he was twelve."
+        ],
+        "questionStartSec": 406.0,
+        "questionEndSec": 415.4
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why could the future learning be more interesting and easier?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "maybe",
+          "future",
+          "each",
+          "student",
+          "robot",
+          "help",
+          "reading",
+          "writing"
+        ],
+        "references": [
+          "Maybe in the future, each student will have a robot to help with reading and writing."
+        ],
+        "questionStartSec": 439.8,
+        "questionEndSec": 451.0
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 第一次去纽约参加面试，因交通拥堵迟到一小时。获得第二次机会后，他在寒冬大雪中提前两小时到达，主管因其守时直接录用了他。",
+    "keywords": [
+      {
+        "en": "interview",
+        "zh": "面试"
+      },
+      {
+        "en": "traffic",
+        "zh": "交通"
+      },
+      {
+        "en": "late",
+        "zh": "迟到"
+      },
+      {
+        "en": "early",
+        "zh": "提前"
+      },
+      {
+        "en": "trusted",
+        "zh": "信任"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 102.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 102.7,
+    "storyTranscript": "Tom was invited by a university in New York City for a job interview which was set at 10:00 a.m. Tom had never been to the city and he wasn't aware of the heavy morning traffic. When he was nearing the downtown, his bus was only able to move forward at a very slow pace with so many cars on the road. So he reached the university an hour late and missed the interview. Fortunately, he was offered another interview which was again at 10:00 a.m. two days later. Tom was very embarrassed about being late and decided that it would never happen again. So he started out very early on the day of the second interview. It was a freezing winter morning and Tom made his way in the falling snow. He reached the university two hours earlier and waited at the gate of the building. When the director came to work, he was surprised to see Tom so early. Tom explained that he did not want to be late again. The director called him in and gave him an offer right away, saying that a man who cared so much about time should be trusted.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was invited by a university in New York City for a job interview which was set at 10:00 a.m.",
+      "Tom had never been to the city and he wasn't aware of the heavy morning traffic.",
+      "When he was nearing the downtown, his bus was only able to move forward at a very slow pace with so many cars on the road. So he reached the university an hour late and missed the interview.",
+      "Fortunately, he was offered another interview which was again at 10:00 a.m. two days later.",
+      "Tom was very embarrassed about being late and decided that it would never happen again.",
+      "So he started out very early on the day of the second interview. It was a freezing winter morning and Tom made his way in the falling snow.",
+      "He reached the university two hours earlier and waited at the gate of the building.",
+      "When the director came to work, he was surprised to see Tom so early.",
+      "Tom explained that he did not want to be late again. The director called him in and gave him an offer right away, saying that a man who cared so much about time should be trusted."
+    ],
+    "sampleAnswer": "Tom was invited to a job interview in a university in New York City. The interview started at 10 o'clock a.m. Tom didn't know much about the morning traffic there. When he was near the downtown, the bus was moving very slowly. When he got to the university, the interview had finished. Luckily, he got another offer which was again at 10 o'clock a.m. This time, Tom decided he would never be late again. He started out very early that day. It was very cold and Tom made his way in the falling snow. He got to the university two hours earlier and waited at the gate of the building. When the director came, he was very surprised to see Tom so early. Tom explained that he didn't want to be late again. And the director gave Tom a job right away. He said a man who cared much about time should be trusted."
+  }
+}

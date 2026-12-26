@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "id": "2022-C",
+  "title": "2022年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2022年 C卷 · 话题：简单生活方式）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409241,
+    "biliPage": 14,
+    "burnedInSubtitles": true,
+    "listenStartSec": 4.4,
+    "listenEndSec": 65.4,
+    "recStartSec": 210.0,
+    "recEndSec": 271.0,
+    "videoTimeline": {
+      "listenStartSec": 4.4,
+      "listenEndSec": 65.4,
+      "recStartSec": 210.0,
+      "recEndSec": 271.0
+    },
+    "text": "Dickens was born into a comfortable middle class family and as a child he loved books and reading. But in 1823, his father got into debt. The family were locked up in Marshalsea prison, and 12-year-old Charles was sent out to work. He found himself in a blacking factory by the river Thames, putting labels on bottles of shoe polish. Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society. He wrote about what he saw: the huge houses of the rich and the terrible conditions that the poor lived in.",
+    "highlightSentence": "Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society.",
+    "speakerHint": "原真题视频 · 99 词",
+    "prepareSec": 60,
+    "recordSec": 61,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 14,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=14",
+    "sourceCid": 28223409241,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 14,
+      "cacheKey": "bili_BV1MS4y1673R_28223409241",
+      "window": {
+        "listenStartMs": 4400,
+        "listenEndMs": 65400,
+        "recordStartMs": 210000,
+        "recordEndMs": 271000
+      },
+      "cid": 28223409241,
+      "durationMs": 272100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与朋友Mary谈论简单生活方式的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n生词：wardrobe 衣橱；\nyoga瑜伽\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "wardrobe 衣橱"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 46.1,
+    "dialogueTranscript": "M: Hey, Mary, do you know the spring sale is now on?\nW: Oh, yes, my mom told me about it last night.\nM: Most items in the nearby department store are up to 75% off. Were you like to shop around there?\nW: I am afraid not.\nM: But you used to do a lot of shopping at this time of the year.\nW: Things changed. Now I don't want to buy anything that I don't actually need. I've been practising a simple lifestyle for almost eight months.",
+    "threeQuestions": [
+      {
+        "promptZh": "这种简单生活方式是什么意思？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "simple",
+          "lifestyle",
+          "mean"
+        ],
+        "references": [
+          "What does this simple lifestyle mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It means reducing life to its basic needs. The idea is not foreign to us. In fact, more than 2,000 years ago, a Chinese philosopher spread the idea among his followers. I think he could be regarded as the first person to practise this lifestyle. However, keeping such a single lifestyle isn't always that easy. And some people even struggle to get started.",
+        "replyStartSec": 80.1,
+        "replyEndSec": 140.7
+      },
+      {
+        "promptZh": "你是怎样开始的呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "get",
+          "started"
+        ],
+        "references": [
+          "How did you get started?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I started with my clothes. That was really a painful process as I used to be such a big fan of fashion. I carefully sorted out my clothes, kept necessary ones, and put the rest in five big boxes. But I really loved some clothes in the boxes. I even put some of them back to the wardrobe /'wɔ:drəʊb/ again and again. Several weeks later, I've finally made a firm decision to donate the five boxes of clothes.",
+        "replyStartSec": 174.4,
+        "replyEndSec": 244.1
+      },
+      {
+        "promptZh": "你后悔过这个决定吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "ever",
+          "regretted",
+          "decision"
+        ],
+        "references": [
+          "Have you ever regretted this decision?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "A few times, yes. But I know I've made the right decision. Now my life has been totally changed. I have only a few clothes to choose from. So I spend less time deciding on what to wear before I leave home every day. As I removed all those unnecessary items, my apartment seems to have more space. Now I have set up a sports corner for yoga. I'm living a much happier and healthier life.",
+        "replyStartSec": 277.9,
+        "replyEndSec": 356.9
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Who told Mary about the spring sale last night?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mother"
+        ],
+        "references": [
+          "Her mother."
+        ],
+        "questionStartSec": 356.9,
+        "questionEndSec": 367.0
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long has Mary been practising a simple lifestyle?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "almost",
+          "eight",
+          "months"
+        ],
+        "references": [
+          "For almost eight months."
+        ],
+        "questionStartSec": 390.7,
+        "questionEndSec": 401.6
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Who could be regarded as the first person to practise this lifestyle?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "chinese",
+          "philosopher"
+        ],
+        "references": [
+          "A Chinese philosopher."
+        ],
+        "questionStartSec": 425.5,
+        "questionEndSec": 437.7
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What did Mary finally do with the five boxes of clothes?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "donated",
+          "five",
+          "boxes",
+          "clothes"
+        ],
+        "references": [
+          "She donated the five boxes of clothes."
+        ],
+        "questionStartSec": 461.5,
+        "questionEndSec": 473.7
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why does Mary's apartment seem to have more space?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "removed",
+          "all",
+          "those",
+          "unnecessary",
+          "items"
+        ],
+        "references": [
+          "She removed all those unnecessary items."
+        ],
+        "questionStartSec": 497.5,
+        "questionEndSec": 507.9
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom过生日想要玩具飞船，爸爸用纸盒做了一个，父子“探索太空”。",
+    "keywords": [
+      {
+        "en": "spaceship",
+        "zh": "宇宙飞船"
+      },
+      {
+        "en": "birthday",
+        "zh": "生日"
+      },
+      {
+        "en": "promised",
+        "zh": "承诺"
+      },
+      {
+        "en": "box",
+        "zh": "盒子"
+      },
+      {
+        "en": "explored",
+        "zh": "探索"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 98.2,
+    "secondPlayStartSec": 104.0,
+    "secondPlayEndSec": 211.8,
+    "storyTranscript": "Tom loved space and everything about it. One day, Tom saw a spaceship in the window of a toy store and loved it very much. So when his parents asked him what he wanted for his birthday, he said he wanted the spaceship. Tom's father knew how expensive that spaceship was. He wanted to tell Tom that their family couldn't afford it. But seeing Tom's excitement, he promised that Tom would have his spaceship on his birthday. Tom jumped with joy. On the day of his birthday, Tom got up early and ran to the living room to see his gift. But he didn't see the spaceship. His heart was down. Dad must have forgotten his birthday gift. Just then a voice came, \"Astronaut Tom, are you ready to take off?\" Curiously, Tom turned around and saw dad riding on a spaceship. The spaceship was made out of big box and it had wings and big room to ride on. It's not what he wanted, but it's better. Tom jumped into spaceship excitedly and started a space exploration with his father. On that day, father and son happily explored the space of their living room, kitchen and backyard.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom loved space and everything about it.",
+      "One day, Tom saw a spaceship in the window of a toy store and loved it very much. So when his parents asked him what he wanted for his birthday, he said he wanted the spaceship.",
+      "Tom's father knew how expensive that spaceship was. He wanted to tell Tom that their family couldn't afford it.",
+      "But seeing Tom's excitement, he promised that Tom would have his spaceship on his birthday. Tom jumped with joy.",
+      "On the day of his birthday, Tom got up early and ran to the living room to see his gift. But he didn't see the spaceship.",
+      "His heart was down. Dad must have forgotten his birthday gift.",
+      "Just then a voice came, \"Astronaut Tom, are you ready to take off?\" Curiously, Tom turned around and saw dad riding on a spaceship.",
+      "The spaceship was made out of big box and it had wings and big room to ride on. It's not what he wanted, but it's better.",
+      "Tom jumped into spaceship excitedly and started a space exploration with his father. On that day, father and son happily explored the space of their living room, kitchen and backyard."
+    ],
+    "sampleAnswer": "Tom loved space and everything about it. One day, Tom saw a spaceship in the window of a toy store and loved it very much. So when his parents asked him what he wanted for his birthday, he said he wanted the spaceship. Tom's father knew how expensive that spaceship was. He wanted to tell Tom that their family couldn't afford it. But seeing Tom's excitement, he promised that Tom would have his spaceship on his birthday. Tom jumped with joy. On the day of his birthday, Tom got up early and ran to the living room to see his gift. But he didn't see the spaceship. His heart was down. Dad must have forgotten his birthday gift. Just then a voice came, \"Astronaut Tom, are you ready to take off?\" Curiously, Tom turned around and saw dad riding on a spaceship. The spaceship was made out of big box and it had wings and big room to ride on. It's not what he wanted, but it's better. Tom jumped into spaceship excitedly and started a space exploration with his father. On that day, father and son happily explored the space of their living room, kitchen and backyard."
+  }
+}

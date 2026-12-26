@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 2,
+  "id": "2019-A",
+  "title": "2019年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2019年 A卷 · 话题：中国茶文化讲座）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969011,
+    "biliPage": 25,
+    "burnedInSubtitles": true,
+    "listenStartSec": 14.9,
+    "listenEndSec": 86.1,
+    "recStartSec": 240.0,
+    "recEndSec": 311.2,
+    "videoTimeline": {
+      "listenStartSec": 14.9,
+      "listenEndSec": 86.1,
+      "recStartSec": 240.0,
+      "recEndSec": 311.2
+    },
+    "text": "At the heart of being human is our culture, and something that goes hand in hand with human culture is our ability to co-operate. But co-operation in the chimp world is a fragile thing. Chimps will co-operate, but only for selfish ends. Human children did something that no other ape will do. In that small act of sharing, they reveal something that really does lie at the heart of what it is to be human. It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
+    "highlightSentence": "It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
+    "speakerHint": "原真题视频 · 106 词",
+    "prepareSec": 60,
+    "recordSec": 71,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 25,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=25",
+    "sourceCid": 518969011,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 25,
+      "cacheKey": "bili_BV1MS4y1673R_518969011",
+      "window": {
+        "listenStartMs": 14900,
+        "listenEndMs": 86100,
+        "recordStartMs": 240000,
+        "recordEndMs": 311200
+      },
+      "cid": 518969011,
+      "durationMs": 311200,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：（1）与同学Tom谈论中国茶文化讲座的话题；（2）根据谈话内容回答另一同学的提问。\n生词：fragrance 香味",
+    "vocabHints": [
+      "fragrance 香味"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 66.9,
+    "dialogueTranscript": "",
+    "threeQuestions": [
+      {
+        "promptZh": "谁经常参加茶文化的讲座呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "who",
+          "often",
+          "took",
+          "part",
+          "lectures",
+          "chinese",
+          "tea",
+          "culture"
+        ],
+        "references": [
+          "Who often took part in the lectures on Chinese tea culture?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "All the customers who bought tea from our tea house were invited. Usually around percent of our customers would attend the lectures.This is a very impressive number.",
+        "replyStartSec": 100.5,
+        "replyEndSec": 131.2
+      },
+      {
+        "promptZh": "你们也邀请其他人吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "invite",
+          "other",
+          "people",
+          "too"
+        ],
+        "references": [
+          "Did you invite other people, too?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes, of course. We also invited tea shop owners in the neighborhood and anyone interested in Chinese tea culture to attend the lectures. The main topics included the history of Chinese tea, different types of tea, the correct ways of making tea, etc.The tea shop has been offering these lectures since it was founded in 2011.",
+        "replyStartSec": 164.7,
+        "replyEndSec": 223.8
+      },
+      {
+        "promptZh": "哪个讲座给你留下的印象最深？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "which",
+          "lecture",
+          "impressed",
+          "you",
+          "most"
+        ],
+        "references": [
+          "Which lecture impressed you most?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "The lecture on the history of tea impressed me most. The lecturer was a university professor of Chinese history. He told us when Chinese began to drink tea, and how Chinese tea became famous all over the world. He pointed out that tea was an important exported product in ancient China, because it was in great demand among foreign consumers.",
+        "replyStartSec": 257.3,
+        "replyEndSec": 329.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where did Tom work when he was in Hangzhou?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "worked",
+          "chinese",
+          "tea",
+          "house"
+        ],
+        "references": [
+          "He worked in a Chinese tea house."
+        ],
+        "questionStartSec": 329.4,
+        "questionEndSec": 341.4
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "On what days did Tom work in the tea house?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mondays",
+          "fridays",
+          "sundays"
+        ],
+        "references": [
+          "On Mondays, Fridays and Sundays."
+        ],
+        "questionStartSec": 364.9,
+        "questionEndSec": 374.2
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What was the percentage of customers attending the lectures?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "percent"
+        ],
+        "references": [
+          "60 percent."
+        ],
+        "questionStartSec": 397.7,
+        "questionEndSec": 408.4
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What were the main topics of the lectures?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "main",
+          "topics",
+          "included",
+          "history",
+          "chinese",
+          "tea",
+          "different",
+          "types",
+          "correct",
+          "ways"
+        ],
+        "references": [
+          "The main topics included the history of Chinese tea, different types of tea, the correct ways of making tea, etc."
+        ],
+        "questionStartSec": 431.8,
+        "questionEndSec": 440.1
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why was tea an important exported product in ancient China?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "great",
+          "demand",
+          "among",
+          "foreign",
+          "consumers"
+        ],
+        "references": [
+          "Because it was in great demand among foreign consumers."
+        ],
+        "questionStartSec": 463.7,
+        "questionEndSec": 477.0
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：母亲节，Tom欲购鲜花邮递给母亲，一小女孩的行为使他改变了主意。",
+    "keywords": [
+      {
+        "en": "flower",
+        "zh": "鲜花"
+      },
+      {
+        "en": "deliver",
+        "zh": "邮递"
+      },
+      {
+        "en": "girl",
+        "zh": "女孩"
+      },
+      {
+        "en": "cancel",
+        "zh": "取消"
+      },
+      {
+        "en": "in person",
+        "zh": "亲自"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 88.2,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 88.2,
+    "storyTranscript": "It was Mother's Day. Tom stopped his car outside a flower shop. He wanted to order some beautiful flowers and ask the shop to deliver them to his mother. When he was about to enter the shop, he saw a little girl crying on the roadside. Tom walked to her and asked what happened. The girl told him that she wanted to buy a rose for her mother, but she had no money. Hearing this, Tom took the girl's hand, and entered the flower shop. He ordered the flowers for his mother, and bought a beautiful rose for the girl. Then he offered to drive the girl home. But the girl said that she was not going home. She was going to the bus station. Her mother worked in another town. She must go to her todaywith the rose. Tom was touched. He changed his mind. After driving the girl to the bus station, he returned to the shop, canceled the delivery service and bought a larger bunch of flowers and a box of chocolates. After Tom left the shop, he drove all the way to his mother's place. He would give the flowers to his mother in person.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "It was Mother's Day. Tom stopped his car outside a flower shop.",
+      "He wanted to order some beautiful flowers and ask the shop to deliver them to his mother. When he was about to enter the shop, he saw a little girl crying on the roadside.",
+      "Tom walked to her and asked what happened. The girl told him that she wanted to buy a rose for her mother, but she had no money.",
+      "Hearing this, Tom took the girl's hand, and entered the flower shop. He ordered the flowers for his mother, and bought a beautiful rose for the girl.",
+      "Then he offered to drive the girl home. But the girl said that she was not going home.",
+      "She was going to the bus station. Her mother worked in another town.",
+      "She must go to her todaywith the rose. Tom was touched.",
+      "He changed his mind. After driving the girl to the bus station, he returned to the shop, canceled the delivery service and bought a larger bunch of flowers and a box of chocolates.",
+      "After Tom left the shop, he drove all the way to his mother's place. He would give the flowers to his mother in person."
+    ],
+    "sampleAnswer": "It was Mother's Day. Tom stopped his car outside a flower shop. He wanted to order some beautiful flowers and ask the shop to deliver them to his mother. When he was about to enter the shop, he saw a little girl crying on the roadside. Tom walked to her and asked what happened. The girl told him that she wanted to buy a rose for her mother, but she had no money. Hearing this, Tom took the girl's hand, and entered the flower shop. He ordered the flowers for his mother, and bought a beautiful rose for the girl. Then he offered to drive the girl home. But the girl said that she was not going home. She was going to the bus station. Her mother worked in another town. She must go to her todaywith the rose. Tom was touched. He changed his mind. After driving the girl to the bus station, he returned to the shop, canceled the delivery service and bought a larger bunch of flowers and a box of chocolates. After Tom left the shop, he drove all the way to his mother's place. He would give the flowers to his mother in person."
+  }
+}

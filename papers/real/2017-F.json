@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 2,
+  "id": "2017-F",
+  "title": "2017年广东高考英语听说考试 F卷",
+  "description": "广东高考英语听说真题（2017年 F卷 · 话题：运动与智力）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-F_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518971915,
+    "biliPage": 39,
+    "burnedInSubtitles": true,
+    "listenStartSec": 14.7,
+    "listenEndSec": 77.5,
+    "recStartSec": 221.1,
+    "recEndSec": 283.9,
+    "videoTimeline": {
+      "listenStartSec": 14.7,
+      "listenEndSec": 77.5,
+      "recStartSec": 221.1,
+      "recEndSec": 283.9
+    },
+    "text": "In this part, you are required to watch a video clip and read after the speaker in the video. A night that lasts for months. Without the sun's light, nothing can grow. How can anything survive here? For the first explorers who came here from Europe 400 years ago, the Svalbard winter felt like an eternity . They must have wondered whether the sun would ever return. For many, it never did. But there is light here. When the moon rises, it can stay up for a week. And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
+    "highlightSentence": "And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
+    "speakerHint": "原真题视频 · 120 词",
+    "prepareSec": 60,
+    "recordSec": 63,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 39,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=39",
+    "sourceCid": 518971915,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 39,
+      "cacheKey": "bili_BV1MS4y1673R_518971915",
+      "window": {
+        "listenStartMs": 14700,
+        "listenEndMs": 77500,
+        "recordStartMs": 221100,
+        "recordEndMs": 283900
+      },
+      "cid": 518971915,
+      "durationMs": 283900,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-F_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions.\n情景介绍(30”)\n角 色：你是Mary.\n任务：（1）与同学Tom谈论运动与智力的话题;\n（2）根据谈话内容回答另一同学的提问。\n生词：reasoning 推理\nNow please ask the speaker three questions. You have twenty seconds to prepare the question. When you hear a beep, begin to ask the question.\nQ1: 你怎么知道的呢？\n___________________________________(10”)\nA1: Listen to answer 1.\nQ2: 为什么运动能使我们更聪明？\n___________________________________(10”)\nA2: Listen to answer 2.\nQ3: 运动如何帮助提升我们的课堂表现？\n___________________________________(10”)\nA3: Listen to answer 3.\nNow please get ready to answer five questions. You are allowed ten seconds to prepare the answer. When you hear a beep, begin to answer the question.\nQ1: Listen to question 1.\nA1: ___________________________________(10”)\nQ2: Listen to question 2.\nA2: ___________________________________(10”)\nQ3: Listen to question 3.\nA3: ___________________________________(10”)\nQ4: Listen to question 4.\nA4: ___________________________________(10”)\nQ5: Listen to question 5.\nA5: ___________________________________(10”)",
+    "vocabHints": [
+      "reasoning 推理"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-F/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-F/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 52.4,
+    "dialogueTranscript": "W: Hi, Tom. You look great in your sports shoes. Are you going to do sports?\nM: Yeah, I am going jogging.\nW: Do you go jogging every day?\nM: No, I just do that three times a week. And I also play basketball twice a week. On the weekends, I go cycling if the weather is good.\nW: Wow! You spend much time on sports. I like sports, too. I used to play badminton every day, but my parents think I should spend most of my time on study.\nM: Come on. Sports make you smarter.",
+    "threeQuestions": [
+      {
+        "promptZh": "你怎么知道的呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "know"
+        ],
+        "references": [
+          "How did you know that?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Evidence shows that students who love sports generally do well in their study. In a report published last month in the US, researchers have learned how sports affect children' s brains. They found that the more sports you do, the smarter you might become. But I think too much exercise can be harmful as well. We need to find a balance.",
+        "replyStartSec": 84.4,
+        "replyEndSec": 139.7
+      },
+      {
+        "promptZh": "为什么运动能使我们更聪明？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "sports",
+          "make",
+          "smarter"
+        ],
+        "references": [
+          "Why can sports make us smarter?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, it's hard to explain. Basically, doing sports makes our brain cells more active, which leads to better brain function, such as memory, attention and reasoning. So doing sports doesn't just build muscles, it improves brain function as well. Sports lovers usually feel less anxious and stressful in class than those who don't love sports.",
+        "replyStartSec": 173.0,
+        "replyEndSec": 235.5
+      },
+      {
+        "promptZh": "运动如何帮助提升我们的课堂表现？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "sports",
+          "help",
+          "improve",
+          "class",
+          "performance"
+        ],
+        "references": [
+          "How do sports help us improve class performance?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, the skills learned from doing sports can be applied to the classroom, too. For example, playing soccer requires quick movement and sharp concentration on the ball. In class, those skills can help us more easily grasp concepts and work through difficult problems.",
+        "replyStartSec": 268.6,
+        "replyEndSec": 319.8
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What was Tom going to do?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "going",
+          "jogging"
+        ],
+        "references": [
+          "He was going jogging."
+        ],
+        "questionStartSec": 319.8,
+        "questionEndSec": 331.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How often does Tom play basketball?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "plays",
+          "basketball",
+          "twice",
+          "week"
+        ],
+        "references": [
+          "He plays basketball twice a week.",
+          "Twice a week."
+        ],
+        "questionStartSec": 354.8,
+        "questionEndSec": 362.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What does the report published last month tell us?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "report",
+          "tells",
+          "how",
+          "sports",
+          "affect",
+          "children",
+          "brains"
+        ],
+        "references": [
+          "The report tells us how sports affect children' s brains."
+        ],
+        "questionStartSec": 385.7,
+        "questionEndSec": 396.2
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How do sports lovers feel differently from non-sports lovers in class?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "sports",
+          "lovers",
+          "usually",
+          "feel",
+          "less",
+          "anxious",
+          "stressful",
+          "class",
+          "those",
+          "who"
+        ],
+        "references": [
+          "Sports lovers usually feel less anxious and stressful in class than those who don't love sports."
+        ],
+        "questionStartSec": 419.1,
+        "questionEndSec": 431.9
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What skills can be learned from playing soccer?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "uick",
+          "movement",
+          "sharp",
+          "concentration",
+          "ball"
+        ],
+        "references": [
+          "uick movement and sharp concentration on the ball."
+        ],
+        "questionStartSec": 453.7,
+        "questionEndSec": 462.5
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 开车时碰了另一部车，留下了联系方式，随后收到车主的电话。",
+    "keywords": [
+      {
+        "en": "in a hurry",
+        "zh": "匆忙"
+      },
+      {
+        "en": "hit",
+        "zh": "碰"
+      },
+      {
+        "en": "note",
+        "zh": "便条"
+      },
+      {
+        "en": "call",
+        "zh": "电话"
+      },
+      {
+        "en": "responsible",
+        "zh": "负责任的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-F/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-F/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 82.9,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 82.9,
+    "storyTranscript": "Tom was a young man who recently got his driver's license. Being excited, he bought a new car, and he drove to work every day. One morning, Tom got up early to attend an important meeting. In a hurry, he was not careful enough when driving out of the parking lot. His car hit the door of the car parked next to his. Feeling sorry, Tom immediately got off to check and found slight damage on that car. He tried to find a way to contact the car owner, but there was no one out around so early in the morning. As he was short of time, Tom left a note of apology on the window of that car. He also put down his mobile phone number on the note so that the car owner could contact him. Two days later, Tom received a phone call from a gentleman. He said he was the car owner and he thanked Tom for leaving the note. He said that Tom didn't need to compensate him for the damage. The car owner also spoke highly of Tom for being an honest and responsible person. He said that he would do the same if he were Tom.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a young man who recently got his driver's license. Being excited, he bought a new car, and he drove to work every day.",
+      "One morning, Tom got up early to attend an important meeting. In a hurry, he was not careful enough when driving out of the parking lot.",
+      "His car hit the door of the car parked next to his. Feeling sorry, Tom immediately got off to check and found slight damage on that car.",
+      "He tried to find a way to contact the car owner, but there was no one out around so early in the morning. As he was short of time, Tom left a note of apology on the window of that car.",
+      "He also put down his mobile phone number on the note so that the car owner could contact him. Two days later, Tom received a phone call from a gentleman.",
+      "He said he was the car owner and he thanked Tom for leaving the note. He said that Tom didn't need to compensate him for the damage.",
+      "The car owner also spoke highly of Tom for being an honest and responsible person. He said that he would do the same if he were Tom."
+    ],
+    "sampleAnswer": "Tom was a young man who recently got his driver's license. Being excited, he bought a new car, and he drove to work every day. One morning, Tom got up early to attend an important meeting. In a hurry, he was not careful enough when driving out of the parking lot. His car hit the door of the car parked next to his. Feeling sorry, Tom immediately got off to check and found slight damage on that car. He tried to find a way to contact the car owner, but there was no one out around so early in the morning. As he was short of time, Tom left a note of apology on the window of that car. He also put down his mobile phone number on the note so that the car owner could contact him. Two days later, Tom received a phone call from a gentleman. He said he was the car owner and he thanked Tom for leaving the note. He said that Tom didn't need to compensate him for the damage. The car owner also spoke highly of Tom for being an honest and responsible person. He said that he would do the same if he were Tom."
+  }
+}

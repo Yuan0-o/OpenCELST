@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 2,
+  "id": "2021-D",
+  "title": "2021年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2021年 D卷 · 话题：学校图书馆变化）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 516934709,
+    "biliPage": 19,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.2,
+    "listenEndSec": 74.2,
+    "recStartSec": 217.0,
+    "recEndSec": 276.0,
+    "videoTimeline": {
+      "listenStartSec": 15.2,
+      "listenEndSec": 74.2,
+      "recStartSec": 217.0,
+      "recEndSec": 276.0
+    },
+    "text": "The living room and bedroom of Eon Felton's new home are large and comfortable. The building has a new kind of green construction that is becoming popular in Europe. It is made of recycled shipping containers. The shipping containers bring goods back and forth between Asia and Europe. But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers. In the past, the empty containers became junk and a problem for the ports. Now the containers are used as a quick and cheap way to build homes, schools and offices.",
+    "highlightSentence": "But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers.",
+    "speakerHint": "原真题视频 · 100 词",
+    "prepareSec": 60,
+    "recordSec": 59,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 19,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=19",
+    "sourceCid": 516934709,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 19,
+      "cacheKey": "bili_BV1MS4y1673R_516934709",
+      "window": {
+        "listenStartMs": 15200,
+        "listenEndMs": 74200,
+        "recordStartMs": 217000,
+        "recordEndMs": 276000
+      },
+      "cid": 516934709,
+      "durationMs": 276600,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论学校图书馆变化的话题；\n(2)根据谈话内容回答另一同学的提问。\n生词：stack 书架\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "stack 书架"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 58.5,
+    "dialogueTranscript": "M: Hello, Mary. Would you like to play table tennis this afternoon?\nW: I'm afraid not. I'm going to the library to work on our group project.\nM: My goodness. I almost forget this one.\nW: It's due next Monday. My part is very difficult. I don't know what to do.\nM: Me neither. What about having a group meeting to discuss it?\nW: That's a good idea. Shall I say Friday afternoon?\nM: I'm fine with it.\nW: By the way. Do you know there are some lovely changes in our school library? We can have our group meeting in our school library now.",
+    "threeQuestions": [
+      {
+        "promptZh": "：我们可以在图书馆哪个地方开小组会议？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "where",
+          "group",
+          "meeting",
+          "library"
+        ],
+        "references": [
+          "Where can we have a group meeting in the library?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "In the group learning spaces. The lecture hall on the 3rd floor has been turned into group learning spaces for students to study in groups. Each learning space is actually a small booth. It is provided with a desk, some chairs, a computer, and a whiteboard. These learning spaces are very popular now, so booking is required.",
+        "replyStartSec": 93.0,
+        "replyEndSec": 150.9
+      },
+      {
+        "promptZh": "：怎么预定小组学习空间？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "book",
+          "group",
+          "learning",
+          "space"
+        ],
+        "references": [
+          "How can we book a group learning space?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Students need to first check the availability on the library website and then file an online application. When you receive an email from the library, they need to reply and confirm the booking. There's another interesting change in the library. The books are put on stacks of different colours by subject. Now there are different colour zones for books, red, yellow, green, and so on.",
+        "replyStartSec": 185.2,
+        "replyEndSec": 248.5
+      },
+      {
+        "promptZh": "：中国文学的书在哪个颜色区域？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "which",
+          "colour",
+          "zone",
+          "books",
+          "chinese",
+          "literature"
+        ],
+        "references": [
+          "Which colour zone are the books on Chinese literature in?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Red zone. I happened to borrow several books on Chinese literature yesterday. It's much easier to find books now. Students just need to follow the colour and get to the right stacks quickly. By the way, there's a new cafe on the ground floor, next to the entrance. We won't need to worry about being hungry while studying in the library.",
+        "replyStartSec": 283.1,
+        "replyEndSec": 358.7
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where is Mary going this afternoon?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "going",
+          "library"
+        ],
+        "references": [
+          "She is going to the library."
+        ],
+        "questionStartSec": 358.7,
+        "questionEndSec": 361.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When is the group project due?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "due",
+          "next",
+          "monday"
+        ],
+        "references": [
+          "It's due next Monday."
+        ],
+        "questionStartSec": 385.5,
+        "questionEndSec": 393.5
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What is a group learning space provided with?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "provided",
+          "desk",
+          "some",
+          "chairs",
+          "computer",
+          "whiteboard"
+        ],
+        "references": [
+          "It is provided with a desk, some chairs, a computer, and a whiteboard."
+        ],
+        "questionStartSec": 417.6,
+        "questionEndSec": 427.0
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What do students need to do when they receive the email from the library?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "need",
+          "reply",
+          "confirm",
+          "booking"
+        ],
+        "references": [
+          "They need to reply and confirm the booking."
+        ],
+        "questionStartSec": 451.3,
+        "questionEndSec": 464.1
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "On which floor is the new cafe?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "ground",
+          "floor"
+        ],
+        "references": [
+          "On the ground floor."
+        ],
+        "questionStartSec": 488.0,
+        "questionEndSec": 495.7
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom违反店规将整袋销售的蔬菜分开售卖，意外成为当日销售明星。",
+    "keywords": [
+      {
+        "en": "package",
+        "zh": "包，袋"
+      },
+      {
+        "en": "store policy",
+        "zh": "店规"
+      },
+      {
+        "en": "manager",
+        "zh": "经理"
+      },
+      {
+        "en": "popular",
+        "zh": "受欢迎的"
+      },
+      {
+        "en": "sales star",
+        "zh": "销售明星"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2021-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2021-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 91.3,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 91.3,
+    "storyTranscript": "Tom had a new job in a local grocery store. On his first day, an old woman walked up to Tom and asked whether she could buy a half package of carrots. Tom hesitated because it was against store policy. But the old woman explained that she lived alone, and one full package was too much for her. Tom decided to help her. He opened the package and sold half to her. The manager saw this and came to Tom. He told Tom that he must follow the policy. He warned that he would fire Tom if he caught Tom doing that again. Just at that time, another customer came and asked Tom whether she could buy the other half. She said a half package of carrots was exactly what she wanted. The manager heard this and then thought about it. He told Tom it might be a good idea to put the carrots and other vegetables into smaller packages. Tom did as the manager instructed. The smaller packages were popular among customers. The manager was very pleased to see many more vegetables sold than before. And Tom became the sales star of the day.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom had a new job in a local grocery store.",
+      "On his first day, an old woman walked up to Tom and asked whether she could buy a half package of carrots. Tom hesitated because it was against store policy.",
+      "But the old woman explained that she lived alone, and one full package was too much for her. Tom decided to help her.",
+      "He opened the package and sold half to her. The manager saw this and came to Tom.",
+      "He told Tom that he must follow the policy. He warned that he would fire Tom if he caught Tom doing that again.",
+      "Just at that time, another customer came and asked Tom whether she could buy the other half. She said a half package of carrots was exactly what she wanted.",
+      "The manager heard this and then thought about it. He told Tom it might be a good idea to put the carrots and other vegetables into smaller packages.",
+      "Tom did as the manager instructed. The smaller packages were popular among customers.",
+      "The manager was very pleased to see many more vegetables sold than before. And Tom became the sales star of the day."
+    ],
+    "sampleAnswer": "Tom had a new job in a local grocery store. On his first day, an old woman walked up to Tom and asked whether she could buy a half package of carrots. Tom hesitated because it was against store policy. But the old woman explained that she lived alone, and one full package was too much for her. Tom decided to help her. He opened the package and sold half to her. The manager saw this and came to Tom. He told Tom that he must follow the policy. He warned that he would fire Tom if he caught Tom doing that again. Just at that time, another customer came and asked Tom whether she could buy the other half. She said a half package of carrots was exactly what she wanted. The manager heard this and then thought about it. He told Tom it might be a good idea to put the carrots and other vegetables into smaller packages. Tom did as the manager instructed. The smaller packages were popular among customers. The manager was very pleased to see many more vegetables sold than before. And Tom became the sales star of the day."
+  }
+}

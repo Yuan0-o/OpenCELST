@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 2,
+  "id": "2020-E",
+  "title": "2020年广东高考英语听说考试 E卷",
+  "description": "广东高考英语听说真题（2020年 E卷 · 话题：讲座周做志愿者）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2020/2020-E_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518834388,
+    "biliPage": 24,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.4,
+    "listenEndSec": 77.2,
+    "recStartSec": 220.7,
+    "recEndSec": 280.5,
+    "videoTimeline": {
+      "listenStartSec": 17.4,
+      "listenEndSec": 77.2,
+      "recStartSec": 220.7,
+      "recEndSec": 280.5
+    },
+    "text": "In the last years of the nineteenth century, thousands of people came to London to see these works of art of an African society. The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization. In fact, created from the 16th century onwards in the ancient West African kingdom, these works record Benin's great kings, her wealth, power and the history that Africans were supposed to lack. They are now regarded as one of Africa's greatest treasures.",
+    "highlightSentence": "The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization.",
+    "speakerHint": "原真题视频 · 102 词",
+    "prepareSec": 60,
+    "recordSec": 60,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 24,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=24",
+    "sourceCid": 518834388,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 24,
+      "cacheKey": "bili_BV1MS4y1673R_518834388",
+      "window": {
+        "listenStartMs": 17400,
+        "listenEndMs": 77200,
+        "recordStartMs": 220700,
+        "recordEndMs": 280500
+      },
+      "cid": 518834388,
+      "durationMs": 280600,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2020/2020-E_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与朋友Mary谈论讲座周做志愿者的话题；\n(2)根据谈话内容回答另一同学的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2020-E/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2020-E/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 58.1,
+    "dialogueTranscript": "M: Hi, Mary. How are things going?\nW: I cannot feel any better after an all fully busy week. Last week, I worked as a volunteer for a big event in our school library.\nM: What's the big event?\nW: Well, it was the lecture week for students, which started last Monday. There were fourteen lectures in total, two for each day.\nM: What were the lectures about?\nW: The lectures cover different topics, including music, movies, foreign cultures and Chinese history. They were hosted by our school library and the local university.",
+    "threeQuestions": [
+      {
+        "promptZh": "：谁给学生们做了讲座？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "who",
+          "gave",
+          "lectures",
+          "students"
+        ],
+        "references": [
+          "Who gave lectures to the students?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Some of our school teachers delivered the lectures. My music teacher lectured on modern country music. Besides, some university professors and researchers were also invited. They gave lectures on foreign cultures and Chinese history. The audience were deeply impressed and engaged in earnest communications with the lecturers.",
+        "replyStartSec": 69.9,
+        "replyEndSec": 135.0
+      },
+      {
+        "promptZh": "：在讲座周你作为志愿者做了什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "volunteer",
+          "lecture",
+          "week"
+        ],
+        "references": [
+          "What did you do as a volunteer in the lecture week?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "My job was to prepare the devices, including the computer, the printer and the speakers. In the first lecture, unfortunately, something went wrong with the computer in the lecture room. I tried my best to make it work, but failed. So I had to call the school IT center for help.",
+        "replyStartSec": 146.8,
+        "replyEndSec": 199.0
+      },
+      {
+        "promptZh": "：问题最后解决了吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "problem",
+          "solved",
+          "end"
+        ],
+        "references": [
+          "Was the problem solved in the end?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Yes, but the help came a bit late, so the lecture had to be postponed for thirty minutes. The audience were a bit disappointed, but they waited patiently. We felt very grateful to them. We offered them some books related to the lecture topic while they were waiting. Luckily the lecture began very soon.",
+        "replyStartSec": 210.8,
+        "replyEndSec": 277.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How many lectures were there in the lecture week?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "fourteen"
+        ],
+        "references": [
+          "Fourteen."
+        ],
+        "questionStartSec": 277.4,
+        "questionEndSec": 289.4
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Who hosted the lectures?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "school",
+          "library",
+          "local",
+          "university"
+        ],
+        "references": [
+          "The school library and the local university."
+        ],
+        "questionStartSec": 313.2,
+        "questionEndSec": 320.4
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Mary's music teacher lecture on?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "modern",
+          "country",
+          "music"
+        ],
+        "references": [
+          "Modern country music."
+        ],
+        "questionStartSec": 344.2,
+        "questionEndSec": 353.1
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What devices did Mary prepare before the lectures?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "computer",
+          "printer",
+          "speakers"
+        ],
+        "references": [
+          "The computer, the printer and the speakers."
+        ],
+        "questionStartSec": 376.8,
+        "questionEndSec": 387.6
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Mary's team offer the audience while they were waiting?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "some",
+          "books",
+          "related",
+          "lecture",
+          "topic"
+        ],
+        "references": [
+          "Some books related to the lecture topic."
+        ],
+        "questionStartSec": 411.3,
+        "questionEndSec": 423.2
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom看到一只狗走路很慢，进一步了解情况后把它买了下来。",
+    "keywords": [
+      {
+        "en": "attention",
+        "zh": "注意"
+      },
+      {
+        "en": "slow",
+        "zh": "走路慢的"
+      },
+      {
+        "en": "pet shop",
+        "zh": "宠物店"
+      },
+      {
+        "en": "buy",
+        "zh": "购买"
+      },
+      {
+        "en": "companion",
+        "zh": "同伴"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2020-E/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2020-E/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 100.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 100.7,
+    "storyTranscript": "One day when Tom was walking down the street, he saw a lady with several little dogs following her. All the dogs looked lovely. Tom counted and found there were eight dogs in total. One dog caught Tom's attention. It seemed much smaller and slower than the other dogs. Tom felt curious. Just when he was going to ask the lady about the slow dog, she went into a pet shop. Tom saw a sign on the door of the shop that read, \"DOGS FOR SALE\". Tom went into the shop and found that the lady was the owner of the shop. He asked her what was wrong with the slow dog. The lady explained that the poor dog was born like that. It could not walk as fast as the other dogs. Tom asked to have a look at the dog again and then said he wanted to buy it. The lady thought Tom was very kind-hearted, so she said that he could have the dog for free. Yet Tom insisted on paying for it. His old grandpa couldn't walk fast, so Tom believed that the slow dog would be the right companion for his grandpa.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "One day when Tom was walking down the street, he saw a lady with several little dogs following her.",
+      "All the dogs looked lovely. Tom counted and found there were eight dogs in total.",
+      "One dog caught Tom's attention. It seemed much smaller and slower than the other dogs.",
+      "Tom felt curious. Just when he was going to ask the lady about the slow dog, she went into a pet shop.",
+      "Tom saw a sign on the door of the shop that read, \"DOGS FOR SALE\".",
+      "Tom went into the shop and found that the lady was the owner of the shop. He asked her what was wrong with the slow dog.",
+      "The lady explained that the poor dog was born like that. It could not walk as fast as the other dogs.",
+      "Tom asked to have a look at the dog again and then said he wanted to buy it. The lady thought Tom was very kind-hearted, so she said that he could have the dog for free.",
+      "Yet Tom insisted on paying for it. His old grandpa couldn't walk fast, so Tom believed that the slow dog would be the right companion for his grandpa."
+    ],
+    "sampleAnswer": "One day when Tom was walking down the street, he saw a lady with several little dogs following her. All the dogs looked lovely. Tom counted and found there were eight dogs in total. One dog caught Tom's attention. It seemed much smaller and slower than the other dogs. Tom felt curious. Just when he was going to ask the lady about the slow dog, she went into a pet shop. Tom saw a sign on the door of the shop that read, \"DOGS FOR SALE\". Tom went into the shop and found that the lady was the owner of the shop. He asked her what was wrong with the slow dog. The lady explained that the poor dog was born like that. It could not walk as fast as the other dogs. Tom asked to have a look at the dog again and then said he wanted to buy it. The lady thought Tom was very kind-hearted, so she said that he could have the dog for free. Yet Tom insisted on paying for it. His old grandpa couldn't walk fast, so Tom believed that the slow dog would be the right companion for his grandpa."
+  }
+}

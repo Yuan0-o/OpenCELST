@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 2,
+  "id": "2022-A",
+  "title": "2022年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2022年 A卷 · 话题：在中国生活）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409220,
+    "biliPage": 12,
+    "burnedInSubtitles": true,
+    "listenStartSec": 5.0,
+    "listenEndSec": 62.0,
+    "recStartSec": 204.0,
+    "recEndSec": 261.0,
+    "videoTimeline": {
+      "listenStartSec": 5.0,
+      "listenEndSec": 62.0,
+      "recStartSec": 204.0,
+      "recEndSec": 261.0
+    },
+    "text": "Everyone has their own routine and personal habits. Although it is difficult to change them, sometimes it's a good idea to try something different, like Rodman and Gina. They're adopting a greener family lifestyle for a TV show called Urban Conversion. Rodman doesn't care much about the environment. But his wife, Gina, is in favour of a life that is environmentally responsible and closer to to nature. Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed. So what is stopping us from trying new things?",
+    "highlightSentence": "Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed.",
+    "speakerHint": "原真题视频 · 103 词",
+    "prepareSec": 60,
+    "recordSec": 57,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 12,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=12",
+    "sourceCid": 28223409220,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 12,
+      "cacheKey": "bili_BV1MS4y1673R_28223409220",
+      "window": {
+        "listenStartMs": 5000,
+        "listenEndMs": 62000,
+        "recordStartMs": 204000,
+        "recordEndMs": 261000
+      },
+      "cid": 28223409220,
+      "durationMs": 262500,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1)与朋友Tom谈论在中国生活的话题；\n(2)根据谈话内容回答另一朋友的提问。\n生词：dialect方言\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "dialect方言"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 50.8,
+    "dialogueTranscript": "W: Hi,Tom.\nM: Hi, Mary. I am sorry I am late.\nW: Never mind. I've just arrived too. Thanks for your time.\nM: No worries. I am usually free on Thursday.\nW: That's nice. As I told you on the phone, I need to write a story about international students' life in Beijing for a newspaper. You are really an important source of my writing.\nM: Haha, I am happy to be on the headline.\nW: OK. Let's start. Do you enjoy your life here in Beijing?\nM: Sure. I've already been here for over three years.",
+    "threeQuestions": [
+      {
+        "promptZh": "你对北京的第一印象是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "your",
+          "first",
+          "impression",
+          "beijing"
+        ],
+        "references": [
+          "What was your first impression of Beijing?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "This may sound a little bit strange, but I did immediately feel at home. I felt save to walk on the streets. I found Chinese people friendly and supportive. With the help of my Chinese friends, I settled myself into life in Beijing very soon. Now, I have no problem speaking Chinese, but it was a huge challenge to me when I first arrived.",
+        "replyStartSec": 84.9,
+        "replyEndSec": 140.8
+      },
+      {
+        "promptZh": "你来这里之前学过中文吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "learned",
+          "chinese",
+          "before",
+          "came",
+          "here"
+        ],
+        "references": [
+          "Had you learned Chinese before you came here?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Haha, it was really a funny story. Back in my country, my neighbour from China had taught me Chinese for years before I came here. I thought I could speak good Chinese. However, when I arrived in Beijing, the local people didn't understand me at all. It turned out that what I learned was not putonghua, but a dialect. I then had to learn putonghua from the very beginning.",
+        "replyStartSec": 174.6,
+        "replyEndSec": 235.7
+      },
+      {
+        "promptZh": "你能跟我多说点你在北京的生活吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "tell",
+          "more",
+          "your",
+          "life",
+          "beijing"
+        ],
+        "references": [
+          "Can you tell me more about your life in Beijing?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "OK. As you know, I've made videos and posted them on social media. And now, I have five million followers. They are interested in my happy life in China. I think my experiences could help more people, east or west, to have better understanding of this great nation. I've planned to continue my study here and get a master's degree in Chinese history.",
+        "replyStartSec": 269.6,
+        "replyEndSec": 343.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When is Tom usually free?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "thursday"
+        ],
+        "references": [
+          "On Thursday."
+        ],
+        "questionStartSec": 343.4,
+        "questionEndSec": 350.4
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long has Tom been in Beijing?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "over",
+          "three",
+          "years"
+        ],
+        "references": [
+          "For over three years."
+        ],
+        "questionStartSec": 374.2,
+        "questionEndSec": 382.3
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom think of Chinese people?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "friendly",
+          "supportive"
+        ],
+        "references": [
+          "Friendly and supportive."
+        ],
+        "questionStartSec": 406.2,
+        "questionEndSec": 414.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Who taught Tom Chinese in his country?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "neighbour",
+          "china"
+        ],
+        "references": [
+          "His neighbour from China."
+        ],
+        "questionStartSec": 438.0,
+        "questionEndSec": 446.6
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What has Tom planned to do?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "planned",
+          "continue",
+          "study",
+          "beijing",
+          "get",
+          "master",
+          "degree",
+          "chinese",
+          "history"
+        ],
+        "references": [
+          "He has planned to continue his study in Beijing and get a master's degree in Chinese history."
+        ],
+        "questionStartSec": 470.4,
+        "questionEndSec": 477.5
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom不想去奶奶家乡，撒谎后认识到错误，去之后收获了乐趣。",
+    "keywords": [
+      {
+        "en": "voted",
+        "zh": "投票"
+      },
+      {
+        "en": "Grandma's choice",
+        "zh": "奶奶的选择"
+      },
+      {
+        "en": "complained",
+        "zh": "抱怨"
+      },
+      {
+        "en": "lied",
+        "zh": "撒谎"
+      },
+      {
+        "en": "fun",
+        "zh": "乐趣"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 100.6,
+    "secondPlayStartSec": 106.7,
+    "secondPlayEndSec": 216.8,
+    "storyTranscript": "Tom's family went on a tour every year. They voted on the family tour's destination. This year, Tom hoped to go to a theme park in a big southern city. He thought he would get all the votes like last year. However, this time, most votes went to Grandma's choice - her hometown, a small village. Tom didn't want to go and complained that his idea was not valued. Father said, \"We must respect the result of the vote.\" Feeling that it was impossible to persuade the family to change the destination, he thought maybe he could make Grandma give up the tour herself. The day before the tour, when Grandma was busy packing, Tom lied to Grandma that he was not feeling very well. Grandma stopped the packing, hesitated a moment and told Tom that she would stay to look after him. Seeing Grandma's worries about him, Tom felt ashamed of his trick and said sorry to Grandma. The next day, the whole family left for Grandma's hometown. Much to his surprise, Tom had great fun there - maybe no less fun than in the theme park. More importantly, seeing Grandma's excitement and happiness, Tom was glad that Grandma was back to her own theme park.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom's family went on a tour every year.",
+      "They voted on the family tour's destination. This year, Tom hoped to go to a theme park in a big southern city.",
+      "He thought he would get all the votes like last year.",
+      "However, this time, most votes went to Grandma's choice - her hometown, a small village. Tom didn't want to go and complained that his idea was not valued.",
+      "Father said, \"We must respect the result of the vote.\"",
+      "Feeling that it was impossible to persuade the family to change the destination, he thought maybe he could make Grandma give up the tour herself. The day before the tour, when Grandma was busy packing, Tom lied to Grandma that he was not feeling very well.",
+      "Grandma stopped the packing, hesitated a moment and told Tom that she would stay to look after him.",
+      "Seeing Grandma's worries about him, Tom felt ashamed of his trick and said sorry to Grandma. The next day, the whole family left for Grandma's hometown.",
+      "Much to his surprise, Tom had great fun there - maybe no less fun than in the theme park. More importantly, seeing Grandma's excitement and happiness, Tom was glad that Grandma was back to her own theme park."
+    ],
+    "sampleAnswer": "Tom's family went on a tour every year. They voted on the family tour's destination. This year, Tom hoped to go to a theme park in a big southern city. He thought he would get all the votes like last year. However, this time, most votes went to Grandma's choice - her hometown, a small village. Tom didn't want to go and complained that his idea was not valued. Father said, \"We must respect the result of the vote.\" Feeling that it was impossible to persuade the family to change the destination, he thought maybe he could make Grandma give up the tour herself. The day before the tour, when Grandma was busy packing, Tom lied to Grandma that he was not feeling very well. Grandma stopped the packing, hesitated a moment and told Tom that she would stay to look after him. Seeing Grandma's worries about him, Tom felt ashamed of his trick and said sorry to Grandma. The next day, the whole family left for Grandma's hometown. Much to his surprise, Tom had great fun there - maybe no less fun than in the theme park. More importantly, seeing Grandma's excitement and happiness, Tom was glad that Grandma was back to her own theme park."
+  }
+}

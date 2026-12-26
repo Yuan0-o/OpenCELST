@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 
 import 'pcm_wav_utils.dart';
 
@@ -36,12 +40,28 @@ Future<void> configureGlobalAudioContext() async {
   } catch (_) {}
 }
 
-/// Native audio player wrapper with global speakerphone routing and 2.0x WAV boost.
+/// Native audio player wrapper with global speakerphone routing, 2.0x WAV boost,
+/// and cached remote URL segment playback (for real exam Part B / Part C M4A files).
 class BoostedAudioPlayer {
   final AudioPlayer _player = AudioPlayer();
+  final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
+  StreamSubscription<void>? _nativeCompleteSub;
+  final Map<String, Future<File?>> _inFlightDownloads = {};
+  Timer? _segmentTimer;
+  int _playGen = 0;
   double _volume = 1.0;
 
-  Stream<void> get onPlayerComplete => _player.onPlayerComplete;
+  BoostedAudioPlayer() {
+    _nativeCompleteSub = _player.onPlayerComplete.listen((_) {
+      _segmentTimer?.cancel();
+      _segmentTimer = null;
+      if (!_completeCtrl.isClosed) {
+        _completeCtrl.add(null);
+      }
+    });
+  }
+
+  Stream<void> get onPlayerComplete => _completeCtrl.stream;
 
   Future<void> setVolume(double v) async {
     _volume = v.clamp(0.0, 1.0);
@@ -50,10 +70,104 @@ class BoostedAudioPlayer {
     } catch (_) {}
   }
 
+  Future<File?> _ensureCachedFile(List<String> urls) async {
+    final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (validUrls.isEmpty) return null;
+    final key = sha256.convert(utf8.encode(validUrls.first)).toString().substring(0, 16);
+    final ext = validUrls.first.toLowerCase().contains('.mp3') ? 'mp3' : 'm4a';
+    final target = File('${Directory.systemTemp.path}/opencelst_audio_$key.$ext');
+
+    try {
+      if (await target.exists() && (await target.length()) > 10 * 1024) {
+        return target;
+      }
+    } catch (_) {}
+
+    final pending = _inFlightDownloads[key];
+    if (pending != null) return pending;
+
+    final task = () async {
+      for (final raw in validUrls) {
+        final uri = Uri.tryParse(raw);
+        if (uri == null || !uri.hasScheme) continue;
+        try {
+          final resp = await http.get(uri).timeout(const Duration(seconds: 30));
+          if (resp.statusCode == 200 && resp.bodyBytes.length > 10 * 1024) {
+            final part = File('${target.path}.part');
+            await part.writeAsBytes(resp.bodyBytes, flush: true);
+            await part.rename(target.path);
+            return target;
+          }
+        } catch (_) {}
+      }
+      return null;
+    }();
+
+    _inFlightDownloads[key] = task;
+    try {
+      return await task;
+    } finally {
+      _inFlightDownloads.remove(key);
+    }
+  }
+
+  /// Downloads and caches the first reachable remote audio URL in system temp.
+  Future<void> prefetchUrls(List<String> urls) async {
+    if (urls.isEmpty) return;
+    await _ensureCachedFile(urls);
+  }
+
+  /// Plays an exact `[startSec, endSec]` segment from the first reachable URL in [urls].
+  Future<Duration?> playUrlSegment(
+    List<String> urls, {
+    double startSec = 0,
+    double? endSec,
+  }) async {
+    if (!_globalConfigured) {
+      await configureGlobalAudioContext();
+    }
+    await stop();
+    final gen = _playGen;
+    final safeStart = startSec < 0 ? 0.0 : startSec;
+
+    final file = await _ensureCachedFile(urls);
+    if (gen != _playGen) return null;
+
+    await _player.setVolume(_volume.clamp(0.0, 1.0));
+    if (file != null) {
+      await _player.play(DeviceFileSource(file.path));
+    } else {
+      final firstUrl = urls.map((e) => e.trim()).firstWhere((e) => e.isNotEmpty, orElse: () => '');
+      if (firstUrl.isEmpty) return null;
+      await _player.play(UrlSource(firstUrl));
+    }
+
+    if (gen != _playGen) return null;
+    if (safeStart > 0) {
+      try {
+        await _player.seek(Duration(milliseconds: (safeStart * 1000).round()));
+      } catch (_) {}
+    }
+
+    if (endSec != null && endSec > safeStart) {
+      final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
+      _segmentTimer = Timer(dur, () {
+        if (gen != _playGen) return;
+        _player.stop();
+        if (!_completeCtrl.isClosed) {
+          _completeCtrl.add(null);
+        }
+      });
+      return dur;
+    }
+    return await _player.getDuration();
+  }
+
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
     if (!_globalConfigured) {
       await configureGlobalAudioContext();
     }
+    await stop();
     Uint8List playData = bytes;
     if (mimeType == 'audio/wav' && bytes.length > 44) {
       final pcm = stripWavHeader(bytes);
@@ -62,7 +176,6 @@ class BoostedAudioPlayer {
       }
     }
     await _player.setVolume(_volume.clamp(0.0, 1.0));
-    await _player.stop();
     await _player.play(BytesSource(playData, mimeType: mimeType));
     return await _player.getDuration();
   }
@@ -70,12 +183,18 @@ class BoostedAudioPlayer {
   Future<Duration?> getDuration() => _player.getDuration();
 
   Future<void> stop() async {
+    _playGen += 1;
+    _segmentTimer?.cancel();
+    _segmentTimer = null;
     try {
       await _player.stop();
     } catch (_) {}
   }
 
   Future<void> dispose() async {
+    await stop();
+    await _nativeCompleteSub?.cancel();
+    await _completeCtrl.close();
     try {
       await _player.dispose();
     } catch (_) {}

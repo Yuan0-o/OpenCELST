@@ -49,7 +49,12 @@ String formatEnglishIseText(String category, String rawText) {
   var cleaned = rawText
       .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
       .replaceAll(RegExp(r'[\(\)\[\]]'), ' ')
+      .replaceAll('‘', "'")
       .replaceAll('’', "'")
+      .replaceAll('“', '"')
+      .replaceAll('”', '"')
+      .replaceAll('—', ' - ')
+      .replaceAll('–', ' - ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
@@ -115,11 +120,28 @@ PartAResult parseIseXmlResult(
   Uint8List? recordingWav,
 }) {
   final doc = XmlDocument.parse(xmlString);
-  final recNode = doc.findAllElements('read_chapter').firstOrNull ??
+  bool hasScoreAttrs(XmlElement el) =>
+      el.getAttribute('accuracy_score') != null ||
+      el.getAttribute('total_score') != null ||
+      el.getAttribute('is_rejected') != null;
+
+  XmlElement? pickScoredNode(Iterable<XmlElement> roots) {
+    const tags = ['read_chapter', 'read_sentence', 'read_word'];
+    for (final root in roots) {
+      for (final tag in tags) {
+        for (final el in root.findAllElements(tag)) {
+          if (hasScoreAttrs(el)) return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  final evalTarget = pickScoredNode(doc.findAllElements('rec_paper')) ??
+      pickScoredNode([doc.rootElement]) ??
+      doc.findAllElements('read_chapter').firstOrNull ??
       doc.findAllElements('read_sentence').firstOrNull ??
       doc.findAllElements('read_word').firstOrNull;
-
-  final evalTarget = recNode;
   final isRejected =
       (evalTarget?.getAttribute('is_rejected') ?? '').toLowerCase() == 'true';
   final exceptInfo =
@@ -280,11 +302,11 @@ class XfIseClient {
         final status = isLast ? 2 : 1;
         channel.sink.add(buildIseAudioFrame(aus, status, frames[i]));
         if (!isLast) {
-          await Future.delayed(const Duration(milliseconds: 25));
+          await Future.delayed(const Duration(milliseconds: 15));
         }
       }
 
-      final xml = await completer.future.timeout(const Duration(seconds: 25));
+      final xml = await completer.future.timeout(const Duration(seconds: 35));
       return parseIseXmlResult(
         xml,
         fullScore: fullScore,

@@ -19,14 +19,25 @@ class XfCredential {
   });
 
   factory XfCredential.fromJson(Map<String, dynamic> j,
-          {bool isLocal = false}) =>
-      XfCredential(
-        name: (j['name'] as String? ?? 'Key').trim(),
-        appId: (j['appId'] as String? ?? '').trim(),
-        apiKey: (j['apiKey'] as String? ?? '').trim(),
-        apiSecret: (j['apiSecret'] as String? ?? '').trim(),
-        isLocal: isLocal,
-      );
+          {bool isLocal = false}) {
+    String pick(List<String> keys) {
+      for (final k in keys) {
+        final v = j[k];
+        if (v != null && v.toString().trim().isNotEmpty) {
+          return v.toString().trim();
+        }
+      }
+      return '';
+    }
+
+    return XfCredential(
+      name: (j['name'] as String? ?? 'Key').trim(),
+      appId: pick(const ['appId', 'appid', 'app_id']),
+      apiKey: pick(const ['apiKey', 'apikey', 'api_key']),
+      apiSecret: pick(const ['apiSecret', 'apisecret', 'api_secret']),
+      isLocal: isLocal,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'name': name,
@@ -64,14 +75,17 @@ class XfKeyPool {
     List<XfCredential> extraKeys = const [],
     bool randomizeStart = true,
   }) {
-    final rawB64 = (overrideEnvB64 ?? _envB64).trim();
+    final rawB64 = (overrideEnvB64 ?? _envB64).replaceAll(RegExp(r'\s+'), '');
     if (rawB64.isNotEmpty) {
       try {
         final decoded = utf8.decode(base64.decode(rawB64));
-        final list = jsonDecode(decoded) as List<dynamic>;
+        final dynamic parsed = jsonDecode(decoded);
+        final List<dynamic> list = parsed is List<dynamic>
+            ? parsed
+            : (parsed is Map<String, dynamic> ? [parsed] : const []);
         for (final item in list) {
-          final cred =
-              XfCredential.fromJson(item as Map<String, dynamic>, isLocal: false);
+          if (item is! Map<String, dynamic>) continue;
+          final cred = XfCredential.fromJson(item, isLocal: false);
           if (cred.isValid) _keys.add(cred);
         }
       } catch (_) {

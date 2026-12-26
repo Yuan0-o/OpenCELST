@@ -1,0 +1,271 @@
+{
+  "schemaVersion": 2,
+  "id": "2019-D",
+  "title": "2019年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2019年 D卷 · 话题：慢旅行）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969310,
+    "biliPage": 28,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.8,
+    "listenEndSec": 75.9,
+    "recStartSec": 216.1,
+    "recEndSec": 276.2,
+    "videoTimeline": {
+      "listenStartSec": 15.8,
+      "listenEndSec": 75.9,
+      "recStartSec": 216.1,
+      "recEndSec": 276.2
+    },
+    "text": "In the 19th century, Switzerland was a popular summer destination for English tourists. The Englishmen returned for Christmas and became so hooked on snow pursuits that they stayed for three months. Soon, others followed and winter holidays were born. But these days the outlook is darkening. Skiers in rich countries are gradually leaving the sport and younger people are less inclined to take it up. Many head to cheaper, hotter destinations for winter sun. In the last ten years, the number of skiers in the world's major ski destinations has fallen. Locals here are worried. Winter sports are essential to people's livelihoods.",
+    "highlightSentence": "The Englishmen returned for Christmas and became so hooked on snow pursuits that they stayed for three months.",
+    "speakerHint": "原真题视频 · 105 词",
+    "prepareSec": 60,
+    "recordSec": 60,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 28,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=28",
+    "sourceCid": 518969310,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 28,
+      "cacheKey": "bili_BV1MS4y1673R_518969310",
+      "window": {
+        "listenStartMs": 15800,
+        "listenEndMs": 75900,
+        "recordStartMs": 216100,
+        "recordEndMs": 276200
+      },
+      "cid": 518969310,
+      "durationMs": 276200,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：（1）与同学Tom谈论慢旅行的话题；\n（2）根据谈话内容回答另一同学的提问。\n生词：slow travel 慢旅行",
+    "vocabHints": [
+      "slow travel 慢旅行"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 52.9,
+    "dialogueTranscript": "",
+    "threeQuestions": [
+      {
+        "promptZh": "“慢旅行”是什么意思？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "slow",
+          "travel",
+          "mean"
+        ],
+        "references": [
+          "What does \"slow travel\" mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Slow travel is a special way of traveling. Slow travelers stay for a long time at a place where they can shop and cook. That makes them feel at home. For example, I would rent a house or a holiday apartment in a place for one to six months and enjoy living there.",
+        "replyStartSec": 86.5,
+        "replyEndSec": 132.2
+      },
+      {
+        "promptZh": "度假公寓容易找到吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "easy",
+          "find",
+          "holiday",
+          "apartments"
+        ],
+        "references": [
+          "Is it easy to find holiday apartments?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes, it is pretty easy to find holiday apartments in some popular travel destinations. Those apartments are so well-equipped that travelers could just move in to start living. What's more, the apartments provide sheets, towels, washing machines, cookers, or even food.",
+        "replyStartSec": 165.7,
+        "replyEndSec": 210.7
+      },
+      {
+        "promptZh": "关于慢旅行你最喜欢什么呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "like",
+          "most",
+          "slow",
+          "travel"
+        ],
+        "references": [
+          "What do you like most about slow travel?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "What I like most is that I could become part of the local life by going to the local cafe, talking to the local people or participating in some local activities. I really develop a connection with the places that I travel to and even make some long-time friends.",
+        "replyStartSec": 244.2,
+        "replyEndSec": 267.9
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Tom come back from Europe?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "last",
+          "friday"
+        ],
+        "references": [
+          "Last Friday."
+        ],
+        "questionStartSec": 297.6,
+        "questionEndSec": 309.6
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long did Tom stay in Europe?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "six",
+          "months"
+        ],
+        "references": [
+          "For six months."
+        ],
+        "questionStartSec": 333.2,
+        "questionEndSec": 341.9
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What makes slow travelers feel at home?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "stay",
+          "long",
+          "time",
+          "place",
+          "where",
+          "shop",
+          "cook"
+        ],
+        "references": [
+          "They can stay for a long time at a place where they can shop and cook."
+        ],
+        "questionStartSec": 365.4,
+        "questionEndSec": 375.9
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What do holiday apartments provide?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "provide",
+          "sheets",
+          "towels",
+          "washing",
+          "machines",
+          "cookers",
+          "even",
+          "food"
+        ],
+        "references": [
+          "They provide sheets, towels, washing machines, cookers, or even food."
+        ],
+        "questionStartSec": 399.5,
+        "questionEndSec": 408.8
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "How does Tom develop a connection with the places that he travels to?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "going",
+          "local",
+          "cafe",
+          "talking",
+          "people",
+          "participating",
+          "some",
+          "activities"
+        ],
+        "references": [
+          "By going to the local cafe, talking to the local people or participating in some local activities."
+        ],
+        "questionStartSec": 432.4,
+        "questionEndSec": 444.9
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom找到打理花园的活，挣钱为妈妈买了礼物，妈妈知情后很感动。",
+    "keywords": [
+      {
+        "en": "earn",
+        "zh": "挣钱"
+      },
+      {
+        "en": "garden",
+        "zh": "花园"
+      },
+      {
+        "en": "satisfied",
+        "zh": "满意的"
+      },
+      {
+        "en": "more work",
+        "zh": "更多的活"
+      },
+      {
+        "en": "hug",
+        "zh": "拥抱"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2019-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2019-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 91.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 91.7,
+    "storyTranscript": "Tom, a little boy, planned to buy his mother a bunch of flowers as a birthday gift. He decided to earn the money for the gift by himself. So Tom went to asked his neighbors if he could do anything for them in exchange for some money. But the neighbors told him that they could not offer any work to him. Tom was disappointed. His mother's birthday was coming soon and he thought that his plan might failed. When Tom was about to give up the plan, an old lady came to him and asked whether he would water her garden every other day. Tom accepted the job happily and went to the old lady's house early the next morning. He took good care of the garden. The old lady was very satisfied and introduced him to her friends for more work. In a few weeks, he got enough money to buy the flowers. When Tom gave the gift to his mother on her birthday, she was very surprised. Tom told his mother how he earned the money for the gift. His mother gave him a big hug and said that it was the most valuable gift she had ever received.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom, a little boy, planned to buy his mother a bunch of flowers as a birthday gift.",
+      "He decided to earn the money for the gift by himself. So Tom went to asked his neighbors if he could do anything for them in exchange for some money.",
+      "But the neighbors told him that they could not offer any work to him.",
+      "Tom was disappointed. His mother's birthday was coming soon and he thought that his plan might failed.",
+      "When Tom was about to give up the plan, an old lady came to him and asked whether he would water her garden every other day.",
+      "Tom accepted the job happily and went to the old lady's house early the next morning. He took good care of the garden.",
+      "The old lady was very satisfied and introduced him to her friends for more work.",
+      "In a few weeks, he got enough money to buy the flowers. When Tom gave the gift to his mother on her birthday, she was very surprised.",
+      "Tom told his mother how he earned the money for the gift. His mother gave him a big hug and said that it was the most valuable gift she had ever received."
+    ],
+    "sampleAnswer": "Tom, a little boy, planned to buy his mother a bunch of flowers as a birthday gift. He decided to earn the money for the gift by himself. So Tom went to asked his neighbors if he could do anything for them in exchange for some money. But the neighbors told him that they could not offer any work to him. Tom was disappointed. His mother's birthday was coming soon and he thought that his plan might failed. When Tom was about to give up the plan, an old lady came to him and asked whether he would water her garden every other day. Tom accepted the job happily and went to the old lady's house early the next morning. He took good care of the garden. The old lady was very satisfied and introduced him to her friends for more work. In a few weeks, he got enough money to buy the flowers. When Tom gave the gift to his mother on her birthday, she was very surprised. Tom told his mother how he earned the money for the gift. His mother gave him a big hug and said that it was the most valuable gift she had ever received."
+  }
+}

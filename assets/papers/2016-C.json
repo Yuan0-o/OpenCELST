@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 2,
+  "id": "2016-C",
+  "title": "2016年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2016年 C卷 · 话题：电子作业系统）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518973308,
+    "biliPage": 42,
+    "burnedInSubtitles": true,
+    "listenStartSec": 14.5,
+    "listenEndSec": 72.6,
+    "recStartSec": 212.0,
+    "recEndSec": 270.1,
+    "videoTimeline": {
+      "listenStartSec": 14.5,
+      "listenEndSec": 72.6,
+      "recStartSec": 212.0,
+      "recEndSec": 270.1
+    },
+    "text": "I bet you can'tguess what this is.It looks strange. It could be a piece of art or, perhaps, a dead tree that's fallen over,but this used to be underground. It might be hard to imagine, but this used to be a rabbits'home,a warren.And these are tunnels and rooms which we call chambers.We poured concrete into an old warren. Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
+    "highlightSentence": "Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
+    "speakerHint": "原真题视频 · 102 词",
+    "prepareSec": 60,
+    "recordSec": 58,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 42,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=42",
+    "sourceCid": 518973308,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 42,
+      "cacheKey": "bili_BV1MS4y1673R_518973308",
+      "window": {
+        "listenStartMs": 14500,
+        "listenEndMs": 72600,
+        "recordStartMs": 212000,
+        "recordEndMs": 270100
+      },
+      "cid": 518973308,
+      "durationMs": 270100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「电子作业系统」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 55.9,
+    "dialogueTranscript": "W: Hi, Tom. How was your summer holiday in the states?\nM: Oh, it was great! Actually, I spent most of my time teaching in a summer school.\nW: Sounds interesting! You must have made some pocket money.\nM: No. I was a volunteer teacher in the school. The school provided me with accommodation and meals but didn't pay me anything.\nW: Did you like teaching?\nM: Yes. I enjoyed it very much. You know, I taught writing in the school and we used an electronic assignment system.",
+    "threeQuestions": [
+      {
+        "promptZh": "那是什么意思？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "mean",
+          "you"
+        ],
+        "references": [
+          "What does that mean?",
+          "What do you mean?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, it is an Internet system that allows students to submit their assignments and teachers to grade and make comments. Usually, the students read the descriptions and requirements of assignments on the system. And then they submit the assignments before the deadline.",
+        "replyStartSec": 89.7,
+        "replyEndSec": 133.2
+      },
+      {
+        "promptZh": "作为老师，你是怎么使用这个系统的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "use",
+          "system",
+          "teacher",
+          "being",
+          "working"
+        ],
+        "references": [
+          "How did you use the system as a teacher?",
+          "As a teacher, how did you use the system?",
+          "How did you use the system being a teacher?",
+          "Being a teacher, how did you use the system?",
+          "How did you use the system working as a teacher?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "It was a bit difficult at the beginning, because it took a lot to get used to reading everything on the screen. But once you got in a habit of doing it with the computer, grading papers became much easier and quicker. If you want to make a comment, you can just type directly in the text and the students know, \"Oh, we'll hear the teacher's comment.\"",
+        "replyStartSec": 167.5,
+        "replyEndSec": 219.9
+      },
+      {
+        "promptZh": "学生们喜欢这种提交作业的方式吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "students",
+          "like",
+          "way",
+          "submit",
+          "assignments",
+          "submitting",
+          "hand",
+          "homework",
+          "handing"
+        ],
+        "references": [
+          "Did the students like the way to submit assignments?",
+          "Did the students like the way of submitting assignments?",
+          "Did the students like the way to hand in homework?",
+          "Did the students like the way of handing in homework?",
+          "Did the students like the way to hand in assignments?",
+          "Did the students like the way of handing in assignments?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, most of the students liked it, but for those students who were late to hand in their papers, they didn't like it. They wouldn't be able to submit their assignments because the system was closed.",
+        "replyStartSec": 254.2,
+        "replyEndSec": 295.7
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where did Tom teach during the holiday in the states?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "summer",
+          "school",
+          "taught"
+        ],
+        "references": [
+          "In a summer school.",
+          "He taught in a summer school."
+        ],
+        "questionStartSec": 295.7,
+        "questionEndSec": 307.7
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What did Tom teach?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "writing",
+          "taught"
+        ],
+        "references": [
+          "Writing.",
+          "He taught writing."
+        ],
+        "questionStartSec": 332.0,
+        "questionEndSec": 337.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What would the students find out about their assignments on the system?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "descriptions",
+          "requirements",
+          "assignments"
+        ],
+        "references": [
+          "The descriptions and requirements of assignments."
+        ],
+        "questionStartSec": 362.0,
+        "questionEndSec": 373.7
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How do teachers make a comment on the system?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "type",
+          "directly",
+          "text"
+        ],
+        "references": [
+          "Type directly in the text.",
+          "They type directly in the text."
+        ],
+        "questionStartSec": 397.9,
+        "questionEndSec": 406.5
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why couldn't the students submit assignments late?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "system",
+          "closed"
+        ],
+        "references": [
+          "Because the system was closed."
+        ],
+        "questionStartSec": 430.9,
+        "questionEndSec": 440.4
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary 很想买娃娃但家境贫困屡遭拒绝。生日夜她偷偷拿了妈妈钱包里的钱，次日发现妈妈亲手为她做了娃娃，她羞愧流泪并认错归还。",
+    "keywords": [
+      {
+        "en": "doll",
+        "zh": "娃娃"
+      },
+      {
+        "en": "birthday",
+        "zh": "生日"
+      },
+      {
+        "en": "purse",
+        "zh": "钱包"
+      },
+      {
+        "en": "ashamed",
+        "zh": "羞愧的"
+      },
+      {
+        "en": "truth",
+        "zh": "真相"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 107.3,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 107.3,
+    "storyTranscript": "Mary loved dolls but never had one. Every time she asked her mom to buy her a doll, she was rejected, because her mom had to raise three kids and was nearly able to make a living. The day before her birthday, Mary tried to persuade her mom again, and said, \"All my friends have their own dolls.\" She really wanted to have one, but her mom didn't say a word, which made Mary very upset. At midnight, Mary slept into her mom's bedroom. She quickly put her hand into her mom's purse, took out some money, put it in a secret place and went back to sleep again. The next morning, Mary woke up in excitement, because she was going to buy herself a doll. But at breakfast, she saw on the table a nice doll dressed in beautiful clothes. \"Happy birthday, Mary. This is a doll I made for you,\" her mother said to her happily. Knowing her mom had been working on it for two weeks, Mary felt ashamed that she shouldn't have taken the money. In tears, she told her mom the truth and promised she would not do such a thing again.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary loved dolls but never had one.",
+      "Every time she asked her mom to buy her a doll, she was rejected, because her mom had to raise three kids and was nearly able to make a living.",
+      "The day before her birthday, Mary tried to persuade her mom again, and said, \"All my friends have their own dolls.\" She really wanted to have one, but her mom didn't say a word, which made Mary very upset.",
+      "At midnight, Mary slept into her mom's bedroom.",
+      "She quickly put her hand into her mom's purse, took out some money, put it in a secret place and went back to sleep again.",
+      "The next morning, Mary woke up in excitement, because she was going to buy herself a doll. But at breakfast, she saw on the table a nice doll dressed in beautiful clothes.",
+      "\"Happy birthday, Mary.",
+      "This is a doll I made for you,\" her mother said to her happily.",
+      "Knowing her mom had been working on it for two weeks, Mary felt ashamed that she shouldn't have taken the money. In tears, she told her mom the truth and promised she would not do such a thing again."
+    ],
+    "sampleAnswer": "Mary loved dolls very much, but she didn't have one. She asked her mom to buy her one many times, but she was refused, because her mom had to support the family. Before Mary's birthday, Mary tried to talk to her mom again that her friends all have their own dolls. Her mom said nothing, which made Mary very upset. At night, Mary put her hand into her mom's purse, took out some money and hided them. The next morning, Mary was excited, because she would buy herself a doll. But at breakfast, she saw a beautiful doll on the table. Her mom said to her happy birthday and told her she made the doll for her. After knowing what her mom did for her, Mary felt very ashamed. She told her mom the truth and promised she would not do that again."
+  }
+}

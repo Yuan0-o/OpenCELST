@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 2,
+  "id": "2025-E",
+  "title": "2025年广东高考英语听说考试 E卷",
+  "description": "广东高考英语听说真题（2025年 E卷 · 话题：夜校）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-E_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 32035898504,
+    "biliPage": 5,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.1,
+    "listenEndSec": 82.1,
+    "recStartSec": 231.0,
+    "recEndSec": 296.0,
+    "videoTimeline": {
+      "listenStartSec": 17.1,
+      "listenEndSec": 82.1,
+      "recStartSec": 231.0,
+      "recEndSec": 296.0
+    },
+    "text": "Heroes come in all shapes and sizes. A red squirrel. He's collecting pine cone seeds to help feed him through the long winter ahead. He's been hard at work for two months. With all those savings in the bank, you might think he could rest easy. But life's not that simple. Morning brings a scene of carnage. All appears lost. But here's why this squirrel's a hero. Up in a treetop, he's been gathering a secret supply that the big guys didn't find. He didn't put all his eggs in one basket. Smart thinking. Just what you need to make it.",
+    "highlightSentence": "Up in a treetop, he's been gathering a secret supply that the big guys didn't find.",
+    "speakerHint": "原真题视频 · 109 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 5,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=5",
+    "sourceCid": 32035898504,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 5,
+      "cacheKey": "bili_BV1MS4y1673R_32035898504",
+      "window": {
+        "listenStartMs": 17100,
+        "listenEndMs": 82100,
+        "recordStartMs": 231000,
+        "recordEndMs": 296000
+      },
+      "cid": 32035898504,
+      "durationMs": 296500,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-E_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与朋友Mary谈论夜校的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n下面请用英语提出三个问题。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-E/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-E/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 59.3,
+    "dialogueTranscript": "M: Hi, Mary. How about playing badminton this evening?\nW: I'd love to, but I'm going to night school.\nM: Night school? You still go to school?\nW: Well, but night school is not a regular school. It's a place for people to spend the night in a meaningful way.\nM: Sounds great! Is night school popular now?\nW: I think so. Many people go to night school these days. There are about 400 people in my night school.\nM: What are you learning there?\nW: I'm learning to make cakes and cookies in a baking course. It's not my first course there, though. Last October, I took a coffee-making course there.",
+    "threeQuestions": [
+      {
+        "promptZh": "夜校还提供其他什么课程？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "other",
+          "courses",
+          "night",
+          "school",
+          "offer",
+          "classes",
+          "provide",
+          "any"
+        ],
+        "references": [
+          "What other courses does the night school offer?",
+          "What other classes does the night school provide?",
+          "Are there any other courses in the night school?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Quite a lot, such as modern dance, singing, and photography. Night schools now are very different from those in the past. Back in the 1950s, people learned how to read and write at night school. In the 1980s, people went to night school because they could get a college degree there. Today, people attend night school to develop their personal interests, and they can do it at a low cost.",
+        "replyStartSec": 93.3,
+        "replyEndSec": 158.4
+      },
+      {
+        "promptZh": "在夜校学一门课程要花多少钱？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "much",
+          "money",
+          "learning",
+          "course",
+          "night",
+          "school",
+          "cost",
+          "taking",
+          "study"
+        ],
+        "references": [
+          "How much money does learning a course at night school cost?",
+          "What is the cost of taking a course in the night school?",
+          "How much does it cost to study a course at night school?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "A course usually costs about 500 yuan, a price that people can afford. Taking courses at night school offers a chance for people to have fun and learn something practical. As for me, I've always wanted to make cakes and cookies for my family and friends. When I finish the baking course, I'm going to make a special birthday cake for my grandma. I'm working hard for that.",
+        "replyStartSec": 192.6,
+        "replyEndSec": 255.1
+      },
+      {
+        "promptZh": "你晚上去上课累吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "feel",
+          "tired",
+          "going",
+          "classes",
+          "night",
+          "evening"
+        ],
+        "references": [
+          "Do you feel tired going to classes at night?",
+          "Are you tired when you go to classes in the evening?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Not at all. You never get tired doing something you really love. What's more, it feels great to meet people who share the same interests. Actually, I've made quite a few friends at the night school. We often meet for a cup of coffee or some other fun activities. We plan to take more courses at the night school next year.",
+        "replyStartSec": 288.9,
+        "replyEndSec": 362.4
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How many people are there in Mary's night school?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "400",
+          "people",
+          "mary's",
+          "night",
+          "school"
+        ],
+        "references": [
+          "There are about 400 people in Mary's night school.",
+          "About 400 people."
+        ],
+        "questionStartSec": 362.4,
+        "questionEndSec": 365.5
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When did Mary take the coffee-making course?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "last",
+          "october"
+        ],
+        "references": [
+          "Last October."
+        ],
+        "questionStartSec": 389.5,
+        "questionEndSec": 398.6
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Why did people go to night school in the 1980s?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "get",
+          "college",
+          "degree"
+        ],
+        "references": [
+          "Because they could get a college degree there."
+        ],
+        "questionStartSec": 422.8,
+        "questionEndSec": 433.5
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What is Mary going to do for her grandma?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mary's",
+          "going",
+          "make",
+          "special",
+          "birthday",
+          "cake",
+          "grandma"
+        ],
+        "references": [
+          "Mary's going to make a special birthday cake for her grandma."
+        ],
+        "questionStartSec": 456.9,
+        "questionEndSec": 465.5
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What do Mary and her friends plan to do next year?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "plan",
+          "take",
+          "more",
+          "courses",
+          "night",
+          "school",
+          "next",
+          "year"
+        ],
+        "references": [
+          "They plan to take more courses at the night school next year."
+        ],
+        "questionStartSec": 489.5,
+        "questionEndSec": 499.7
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary作画缺乏创意，收养流浪小猫，绘画记录其成长，大获成功。",
+    "keywords": [
+      {
+        "en": "dull",
+        "zh": "无趣的"
+      },
+      {
+        "en": "baby cat",
+        "zh": "小猫"
+      },
+      {
+        "en": "home",
+        "zh": "家"
+      },
+      {
+        "en": "record",
+        "zh": "记录"
+      },
+      {
+        "en": "sold out",
+        "zh": "售罄"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-E/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-E/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 95.5,
+    "secondPlayStartSec": 101.4,
+    "secondPlayEndSec": 203.0,
+    "storyTranscript": "Mary was a painter. She sold her paintings at a local art shop. But the paintings didn't sell well. The shop owner told her that people thought her paintings were dull and not creative. Mary was upset. One day, when Mary was taking a walk in a park, a baby cat came up, smelling her shoes. Mary was amused by the lovely cat. She stopped and played with it. When Mary was about to leave, the cat followed her. It was obvious that the baby cat was homeless. Mary thought for a while and decided to take the cat home. She fed it and built a cute cat house for it. The baby cat settled down in its new home. Mary spent much time with her cat every day. Once, when she was playing a toy with the cat, it occurred to her that she could record the growth of the cat in her paintings. So she got started. As time went by, Mary's cat paintings increased in number. She sent them to the art shop. To her surprise, the cat paintings were well received and sold out within days. Mary and her cat became famous.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary was a painter. She sold her paintings at a local art shop.",
+      "But the paintings didn't sell well. The shop owner told her that people thought her paintings were dull and not creative.",
+      "Mary was upset. One day, when Mary was taking a walk in a park, a baby cat came up, smelling her shoes.",
+      "Mary was amused by the lovely cat. She stopped and played with it.",
+      "When Mary was about to leave, the cat followed her. It was obvious that the baby cat was homeless. Mary thought for a while and decided to take the cat home.",
+      "She fed it and built a cute cat house for it. The baby cat settled down in its new home.",
+      "Mary spent much time with her cat every day. Once, when she was playing a toy with the cat, it occurred to her that she could record the growth of the cat in her paintings.",
+      "So she got started. As time went by, Mary's cat paintings increased in number.",
+      "She sent them to the art shop. To her surprise, the cat paintings were well received and sold out within days. Mary and her cat became famous."
+    ],
+    "sampleAnswer": "Mary was an artist who sold her paintings in a local shop, but they rarely sold. The shop owner said people found her art boring and unoriginal. One day, while walking in a park, a tiny cat sniffed her shoes. Mary laughed and played with it. When she tried to leave, the cat followed her. Seeing it had no home, Mary took it in. She fed it and made it a little house. The cat stayed happily. Mary often played with it. One day, while playing, she realized she could paint the cat's life as it grew. She began painting cats. Over time, she made many cat paintings and sent them to the shop. Surprisingly, they sold out fast. Mary and her cat became famous."
+  }
+}

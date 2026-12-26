@@ -1,0 +1,359 @@
+{
+  "schemaVersion": 2,
+  "id": "2017-D",
+  "title": "2017年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2017年 D卷 · 话题：网络医生）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518971129,
+    "biliPage": 37,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.6,
+    "listenEndSec": 80.5,
+    "recStartSec": 226.9,
+    "recEndSec": 291.8,
+    "videoTimeline": {
+      "listenStartSec": 15.6,
+      "listenEndSec": 80.5,
+      "recStartSec": 226.9,
+      "recEndSec": 291.8
+    },
+    "text": "When do we first become aware of ourselves? To address that very question, watch a well-established experiment known as the mirror test. First up is 16-month-old Owen. If Owen knows who he is, he should notice the mark and know it is on his cheek. Next it's the turn of Bethan. Her mum puts the mark on her face as instructed. Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware. It is this that distinguishes us from other animals and gives us a unique relationship with the world.",
+    "highlightSentence": "Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware.",
+    "speakerHint": "原真题视频 · 105 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 37,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=37",
+    "sourceCid": 518971129,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 37,
+      "cacheKey": "bili_BV1MS4y1673R_518971129",
+      "window": {
+        "listenStartMs": 15600,
+        "listenEndMs": 80500,
+        "recordStartMs": 226900,
+        "recordEndMs": 291800
+      },
+      "cid": 518971129,
+      "durationMs": 291800,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是 Mary。\n任务：（1）与 Tom 谈论网络医生的话题；\n（2）根据谈话容回答另一同学的提问。\n生词： sick leave 病假； e-doctor 网络医生",
+    "vocabHints": [
+      "sick leave 病假",
+      "e-doctor 网络医生"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 64.2,
+    "dialogueTranscript": "Z: Hi, Tom! Haven't seen you for ages. How have you been?\nP: I was on the sick list actually.\nZ: Oh! What happened?\nY: I hurt my legs when climbing the mountain alone.\nY: My goddess! What did you do with that?\nO: I was so lucky. I had an e-doctor help me at that very moment.\nY: E-doctor? What do you mean?\nO: My family registered with an e-doctor three months ago. E-doctors are the ones that can give you medical advice through mobile phones or computers. It's a good choice when you can't visit the doctor in person. When I fell off a rock, I couldn't move. So I called him immediately.",
+    "threeQuestions": [
+      {
+        "promptZh": "那个医生是如何帮助你的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "doctor",
+          "help",
+          "you",
+          "e-doctor",
+          "nowadays",
+          "many",
+          "people",
+          "use",
+          "method"
+        ],
+        "references": [
+          "How did the doctor help you?",
+          "How did that doctor help you?",
+          "What did the doctor do to help you?",
+          "What did that doctor do to help you?",
+          "How did the e-doctor help you?",
+          "How did that e-doctor help you?",
+          "rs nowadays?",
+          "Do many people use this method to see their doctors these days?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Through the camera on my mobile phone, he guided me through a self-exam on my leg. When he was sure that there was nothing serious, he advised me to walk slowly and to find a walking stick. He also sent me the information of the nearest hospital, so I went there for help. 关键字How doctor help you|What doctor do help you|How e-doctor help you|What e-doctor do help you",
+        "replyStartSec": 97.6,
+        "replyEndSec": 140.4
+      },
+      {
+        "promptZh": "现在有很多人以这种形式看病吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "many",
+          "people",
+          "see",
+          "doctors",
+          "way",
+          "nowadays",
+          "visit",
+          "such",
+          "use",
+          "method"
+        ],
+        "references": [
+          "Do many people see their doctors in this way nowadays?",
+          "Do many people visit their doctors in such a way nowadays?",
+          "Nowadays, do many people use this method to see their doctors?",
+          "Do many people see their doctors in this way these days?",
+          "Do many people see their doctors in such a way nowadays?",
+          "Do many people see their doctors in such a way these days?",
+          "Do many people see their doctors by this means nowadays?",
+          "Do many people see their doctors by this means these days?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes. It's very convenient. You don't need to wait long before you see a doctor. Besides, you don't have to take a day off to see a doctor.",
+        "replyStartSec": 173.5,
+        "replyEndSec": 197.9
+      },
+      {
+        "promptZh": "网络医生看病的弊端是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "problems",
+          "seeing",
+          "e-doctor",
+          "disadvantages",
+          "visiting",
+          "e-doctors",
+          "you",
+          "tell",
+          "any",
+          "problem"
+        ],
+        "references": [
+          "What are the problems of seeing an e-doctor?",
+          "What are the disadvantages of visiting e-doctors?",
+          "Can you tell me the problems of seeing e-doctors?",
+          "Are there any problems of seeing an e-doctor?",
+          "What are the disadvantages of seeing an e-doctor?",
+          "Can you tell me the problems of seeing an e-doctor?",
+          "Can you tell me the disadvantages of seeing an e-doctor?",
+          "What is the problem of seeing an e-doctor?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "While patients are generally satisfied, there are still some problems. For example, e-doctors may make mistakes because they can't touch or feel the patients during camera exams. Many doctors still insist patients go to their offices, and then they can have face-to-face communication.",
+        "replyStartSec": 231.5,
+        "replyEndSec": 256.5
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What happened to Tom when he climbed the mountain alone?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "hurt",
+          "legs",
+          "climbing",
+          "mountain",
+          "alone",
+          "injured",
+          "climbed",
+          "got"
+        ],
+        "references": [
+          "He hurt his legs.",
+          "He hurt his legs when climbing the mountain alone.",
+          "His legs were injured when he climbed the mountain alone.",
+          "He hurt his legs when he climbed the mountain alone.",
+          "His legs were hurt.",
+          "His legs were hurt when he climbed the mountain alone.",
+          "His legs were injured.",
+          "His legs got injured."
+        ],
+        "questionStartSec": 288.9,
+        "questionEndSec": 300.9
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When did Tom's family register with an e-doctor?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "three",
+          "months",
+          "ago",
+          "tom",
+          "family",
+          "registered",
+          "e-doctor"
+        ],
+        "references": [
+          "Three months ago.",
+          "Tom's family registered with an e-doctor three months ago.",
+          "Three months ago, his family registered with an e-doctor.",
+          "His family registered with an e-doctor three months ago.",
+          "Three months ago, Tom's family registered with an e-doctor.",
+          "It was three months ago.",
+          "关键字three months ago"
+        ],
+        "questionStartSec": 324.0,
+        "questionEndSec": 333.7
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What advice did the e-doctor give Tom?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "advised",
+          "tom",
+          "walk",
+          "slowly",
+          "find",
+          "walking",
+          "stick",
+          "suggested",
+          "should",
+          "e-doctor"
+        ],
+        "references": [
+          "He advised Tom to walk slowly and to find a walking stick.",
+          "He suggested Tom should walk slowly and find a walking stick.",
+          "The e-doctor advised Tom to walk slowly and to find a walking stick.",
+          "He asked Tom to walk slowly and to find a walking stick.",
+          "The e-doctor suggested Tom should walk slowly and find a walking stick.",
+          "He advised Tom to find a walking stick and to walk slowly.",
+          "The e-doctor advised Tom to find a walking stick and to walk slowly.",
+          "He asked Tom to find a walking stick and to walk slowly."
+        ],
+        "questionStartSec": 356.7,
+        "questionEndSec": 365.5
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why is it convenient to visit e-doctors?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "don",
+          "need",
+          "wait",
+          "long",
+          "before",
+          "see",
+          "doctor",
+          "take",
+          "day"
+        ],
+        "references": [
+          "Because people don't need to wait long before they see a doctor.",
+          "Because we don't have to take a day off to see doctors.",
+          "You don't need to wait long before you see a doctor and you don't have to take a day off.",
+          "Because people don't have to take a day off to see a doctor.",
+          "Because we don't need to wait long before we see a doctor.",
+          "Because we don't have to take a day off to see a doctor.",
+          "Because people don't need to take a day off to see a doctor.",
+          "Because people don't have to wait for a long time before they see a doctor."
+        ],
+        "questionStartSec": 388.5,
+        "questionEndSec": 397.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What do many doctors insist?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "insist",
+          "patients",
+          "offices",
+          "many",
+          "doctors",
+          "face-to-face",
+          "communication",
+          "still"
+        ],
+        "references": [
+          "They insist patients go to their offices.",
+          "Many doctors insist patients go to their offices.",
+          "They insist patients go to their offices, then they can have face-to-face communication.",
+          "Many doctors still insist patients go to their offices.",
+          "Many doctors still insist patients go to their offices, then they can have face-to-face communication.",
+          "关键字Insist patients go offices"
+        ],
+        "questionStartSec": 420.2,
+        "questionEndSec": 428.0
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary 从小学习手语，某天她用手语帮助医生施救。",
+    "keywords": [
+      {
+        "en": "sign language",
+        "zh": "手语"
+      },
+      {
+        "en": "car accident",
+        "zh": "车祸"
+      },
+      {
+        "en": "doctor",
+        "zh": "医生"
+      },
+      {
+        "en": "communicate",
+        "zh": "沟通，交流"
+      },
+      {
+        "en": "help",
+        "zh": "帮助"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2017-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2017-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 86.7,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 86.7,
+    "storyTranscript": "Mary is a eleven-year-old girl. Her mother is a sign language translator. Mary learned sign language from her mother when she was a small child. One afternoon, Mary went back home by school bus. When she got off the bus, she saw an ambulance and heard people talking about a car accident across the street. Instead of going home, Mary went over and stayed there with many other people. She was curious about what was happening. There were doctors busy saving the injured. She noticed that a doctor was trying to communicate with a woman lying on the ground. But that woman was not able to speak and she was using sign language. The doctor did not understand what she was trying to tell him. He asked the people around whether there was anyone who understood sign language. Then Mary offered to help. She quickly got what the injured woman meant and explained to the doctor that the woman's neck was badly hurt. With Mary's help, the doctor was able to provide the woman with immediate and proper care for her neck. He thanked Mary for her help. Mary felt proud of what she did.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary is a eleven-year-old girl. Her mother is a sign language translator.",
+      "Mary learned sign language from her mother when she was a small child. One afternoon, Mary went back home by school bus.",
+      "When she got off the bus, she saw an ambulance and heard people talking about a car accident across the street. Instead of going home, Mary went over and stayed there with many other people.",
+      "She was curious about what was happening. There were doctors busy saving the injured.",
+      "She noticed that a doctor was trying to communicate with a woman lying on the ground. But that woman was not able to speak and she was using sign language.",
+      "The doctor did not understand what she was trying to tell him. He asked the people around whether there was anyone who understood sign language.",
+      "Then Mary offered to help. She quickly got what the injured woman meant and explained to the doctor that the woman's neck was badly hurt.",
+      "With Mary's help, the doctor was able to provide the woman with immediate and proper care for her neck. He thanked Mary for her help.",
+      "Mary felt proud of what she did."
+    ],
+    "sampleAnswer": "Mary is a eleven-year-old girl. Her mother is a sign language translator. Mary learned sign language from her mother when she was a small child. One afternoon, Mary went back home by school bus. When she got off the bus, she saw an ambulance and heard people talking about a car accident across the street. Instead of going home, Mary went over and stayed there with many other people. She was curious about what was happening. There were doctors busy saving the injured. She noticed that a doctor was trying to communicate with a woman lying on the ground. But that woman was not able to speak and she was using sign language. The doctor did not understand what she was trying to tell him. He asked the people around whether there was anyone who understood sign language. Then Mary offered to help. She quickly got what the injured woman meant and explained to the doctor that the woman's neck was badly hurt. With Mary's help, the doctor was able to provide the woman with immediate and proper care for her neck. He thanked Mary for her help. Mary felt proud of what she did."
+  }
+}

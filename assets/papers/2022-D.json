@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 2,
+  "id": "2022-D",
+  "title": "2022年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2022年 D卷 · 话题：智能机器人）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-D_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409251,
+    "biliPage": 15,
+    "burnedInSubtitles": true,
+    "listenStartSec": 3.7,
+    "listenEndSec": 67.7,
+    "recStartSec": 215.0,
+    "recEndSec": 279.0,
+    "videoTimeline": {
+      "listenStartSec": 3.7,
+      "listenEndSec": 67.7,
+      "recStartSec": 215.0,
+      "recEndSec": 279.0
+    },
+    "text": "Do you ever wake up and think, is today going to be a good day or a bad day? Well, the ancient Maya believed they could answer that question. The Maya lived here, in parts of Mexico and Central America. They are famous for their complex calendars. In Mayan cities, they closely watched the movement of the sun, moon, stars, and planets. They built their king's tombs under rays of sunlight. And they waited for the moon to pass here above the palace before they got the crops out of the fields. Their knowledge of the sun and moon helped them make their calendar.",
+    "highlightSentence": "And they waited for the moon to pass here above the palace before they got the crops out of the fields.",
+    "speakerHint": "原真题视频 · 105 词",
+    "prepareSec": 60,
+    "recordSec": 64,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 15,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=15",
+    "sourceCid": 28223409251,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 15,
+      "cacheKey": "bili_BV1MS4y1673R_28223409251",
+      "window": {
+        "listenStartMs": 3700,
+        "listenEndMs": 67700,
+        "recordStartMs": 215000,
+        "recordEndMs": 279000
+      },
+      "cid": 28223409251,
+      "durationMs": 280100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-D_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论智能机器人的话题；\n(2)根据谈话内容回答另一同学的提问。\n生词：artificial intelligence(AI)人工智能；\nindoors室内；\ncare worker护理人员\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "artificial intelligence(AI)人工智能"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-D/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 58.3,
+    "dialogueTranscript": "M: Hi, Mary. I want to watch a movie tonight. Any recommendations?\nW: Ha? You're asking the right person. I just watched a fantastic movie called I, robot last Saturday.\nM: Sounds like science fiction.\nW: Yes. Indeed, in this movie, people have AI robots at home to do all the housework.\nM: Wow, I must watch it. You know, I want to study artificial Intelligence when I get into college\nW: Me, too. My uncle is an engineer in this field. He told me a lot about AI technology. His company is now working on a research project that will benefit a lot of people.",
+    "threeQuestions": [
+      {
+        "promptZh": "这个研究项目是关于什么的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "research",
+          "project"
+        ],
+        "references": [
+          "What is this research project about?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "The project is about developing AI robots that can provide good health care at home. People who need the most are the elderly who live alone and the injured who have to stay indoors. You know, there aren't enough care workers. My uncle's company tries to produce AI robots that can do the care worker's job.",
+        "replyStartSec": 92.3,
+        "replyEndSec": 142.9
+      },
+      {
+        "promptZh": "这些机器人具体能做什么呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "exactly",
+          "these",
+          "robots"
+        ],
+        "references": [
+          "What exactly can these robots do?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Basically, they are like stay-at-home care workers always ready to serve. They can check blood pressure, help take medicine, keep and analyse the health data of their users. What's more, they are able to learn and grow. It only takes these robots less than three days to adapt to new users, learning their living habits and understanding their needs.",
+        "replyStartSec": 176.8,
+        "replyEndSec": 233.6
+      },
+      {
+        "promptZh": "它们能和人们交流吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "communicate",
+          "people"
+        ],
+        "references": [
+          "Can they communicate with people?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Sure. A special feature of the robots is that they can speak like a relative or friend of their users with a particular voice or accent. With their company, their users can truly feel they're being taken care of by their loved ones. Besides, they can amuse people by telling jokes, singing songs and playing chess.",
+        "replyStartSec": 267.4,
+        "replyEndSec": 340.6
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Mary watch the movie?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "last",
+          "saturday"
+        ],
+        "references": [
+          "Last Saturday."
+        ],
+        "questionStartSec": 340.6,
+        "questionEndSec": 342.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What is Mary's uncle?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "uncle",
+          "engineer"
+        ],
+        "references": [
+          "Her uncle is an engineer."
+        ],
+        "questionStartSec": 366.6,
+        "questionEndSec": 373.0
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Who need the robots most?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "elderly",
+          "who",
+          "live",
+          "alone",
+          "injured",
+          "stay",
+          "indoors"
+        ],
+        "references": [
+          "The elderly who live alone and the injured who have to stay indoors."
+        ],
+        "questionStartSec": 397.0,
+        "questionEndSec": 404.0
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How long does it take for the robots to adapt to new users?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "less",
+          "three",
+          "days"
+        ],
+        "references": [
+          "Less than three days."
+        ],
+        "questionStartSec": 427.8,
+        "questionEndSec": 440.0
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "How can the robots amuse their users?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "telling",
+          "jokes",
+          "singing",
+          "songs",
+          "playing",
+          "chess"
+        ],
+        "references": [
+          "By telling jokes, singing songs and playing chess."
+        ],
+        "questionStartSec": 463.7,
+        "questionEndSec": 472.0
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：生日当天，Mary经历了一系列不愉快的事，但最终收获生日惊喜。",
+    "keywords": [
+      {
+        "en": "attention",
+        "zh": "关注"
+      },
+      {
+        "en": "birthday",
+        "zh": "生日"
+      },
+      {
+        "en": "forgotten",
+        "zh": "忘记了"
+      },
+      {
+        "en": "disappointed",
+        "zh": "失望的"
+      },
+      {
+        "en": "surprise",
+        "zh": "惊喜"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2022-D/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2022-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 99.1,
+    "secondPlayStartSec": 105.0,
+    "secondPlayEndSec": 217.6,
+    "storyTranscript": "Mary was upset recently. It started when her baby brother Tom was born and it took away all her parents' attention. Today was Mary's twelfth birthday. But for most of the day, Mary thought it the worst birthday. Her bad day began at breakfast. When her parents found Tom having a fever, they became very worried and spent the whole morning taking care of him. Till Mary left for school, neither of her parents mentioned anything about her birthday. What's worse, at lunchtime, Mary did not find her lunchbox in her bag. \"Mom must have forgotten my lunchbox,\" She said to herself. In the evening, when Mary was back home, she opened the front door, only to find the house quiet. She thought her parents must have been staying in the hospital with Tom and forgotten her birthday. Mary felt so disappointed that she almost cried. Just then there was a burst of voices. \"Surprise!\" Her parents jumped out, taking out a big birthday cake and singing the birthday song. Even Tom was wearing a tiny party hat. Now Mary knew that her parents had never forgotten her birthday. It was this moment that Mary felt it was a happy birthday.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary was upset recently.",
+      "It started when her baby brother Tom was born and it took away all her parents' attention. Today was Mary's twelfth birthday.",
+      "But for most of the day, Mary thought it the worst birthday. Her bad day began at breakfast.",
+      "When her parents found Tom having a fever, they became very worried and spent the whole morning taking care of him. Till Mary left for school, neither of her parents mentioned anything about her birthday.",
+      "What's worse, at lunchtime, Mary did not find her lunchbox in her bag. \"Mom must have forgotten my lunchbox,\" She said to herself.",
+      "In the evening, when Mary was back home, she opened the front door, only to find the house quiet. She thought her parents must have been staying in the hospital with Tom and forgotten her birthday.",
+      "Mary felt so disappointed that she almost cried. Just then there was a burst of voices.",
+      "Her parents jumped out, taking out a big birthday cake and singing the birthday song. Even Tom was wearing a tiny party hat.",
+      "Now Mary knew that her parents had never forgotten her birthday. It was this moment that Mary felt it was a happy birthday."
+    ],
+    "sampleAnswer": "Mary was upset recently. It started when her baby brother Tom was born and it took away all her parents' attention. Today was Mary's twelfth birthday. But for most of the day, Mary thought it the worst birthday. Her bad day began at breakfast. When her parents found Tom having a fever, they became very worried and spent the whole morning taking care of him. Till Mary left for school, neither of her parents mentioned anything about her birthday. What's worse, at lunchtime, Mary did not find her lunchbox in her bag. \"Mom must have forgotten my lunchbox,\" She said to herself. In the evening, when Mary was back home, she opened the front door, only to find the house quiet. She thought her parents must have been staying in the hospital with Tom and forgotten her birthday. Mary felt so disappointed that she almost cried. Just then there was a burst of voices. \"Surprise!\" Her parents jumped out, taking out a big birthday cake and singing the birthday song. Even Tom was wearing a tiny party hat. Now Mary knew that her parents had never forgotten her birthday. It was this moment that Mary felt it was a happy birthday."
+  }
+}

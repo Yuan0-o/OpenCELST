@@ -45,8 +45,7 @@ nano server/.env
 - 或 `SPARK_API_PASSWORD=...`（讯飞星火 Lite 免费）
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，下载后自动回传 `stats/downloads`）
-- （可选）`PEXELS_API_KEY=...`（备选空镜库）
-- （可选）`PIXABAY_API_KEY=...`（备选空镜库；三者都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）
+- （可选）`PIXABAY_API_KEY=...`（备选空镜库；都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）
 - （可选）`PARTA_BGM_ENABLED=1`（默认开启轻柔钢琴背景音乐，设 `0` 可关闭）
 - （可选）`ACCESS_TOKEN=你自己设一个口令`（防外人白刷你的出卷接口）
 
@@ -58,9 +57,9 @@ nano server/.env
   - 默认男声：`PARTA_VOICE=male` → `en-US-AndrewNeural`（温暖沉稳，最接近参考视频）。
   - 备选女声：`PARTA_VOICE=female` → `en-US-AriaNeural`。
   - 也可直接填微软 Neural 音色全名（如 `en-GB-RyanNeural`）。
-- **免费无版权横屏空镜（优先级：Coverr > Pexels > Pixabay > Wikimedia 兜底）**：
+- **免费无版权横屏空镜（优先级：Coverr > Pixabay > Wikimedia 兜底）**：
   - `COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，自动带 `Authorization: Bearer` 请求 `GET /videos?urls=true`，下载完成后自动 `PATCH /videos/<id>/stats/downloads`）
-  - 可选备选：`PEXELS_API_KEY=...` / `PIXABAY_API_KEY=...`
+  - 可选备选：`PIXABAY_API_KEY=...`
   - **全部留空也能直接跑**：自动走免 Key 的 Wikimedia Commons 横屏高清实景图 + 平滑 Ken Burns 运镜，绝不报错。
 - **轻柔钢琴 BGM**：默认开启（`PARTA_BGM_ENABLED=1`），使用自带无版权钢琴和弦轨 `server/assets/partA_bgm_default.mp3` 以柔和音量垫底。
 

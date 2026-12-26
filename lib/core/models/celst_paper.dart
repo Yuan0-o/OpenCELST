@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'video_source.dart';
+
+export 'video_source.dart';
+
 class CelstPaper {
   final int schemaVersion;
   final String id;
@@ -33,8 +37,48 @@ class CelstPaper {
     return (fallback != null && fallback.isNotEmpty) ? fallback : null;
   }
 
+  /// Unified Part A video source descriptor (supports explicit `videoSource`,
+  /// legacy Bilibili `sourceBvid` + `videoTimeline`, or direct `videoUrl`).
+  PartAVideoSource? get effectivePartAVideoSource {
+    if (partA.videoSource != null) return partA.videoSource;
+    final bvid = partA.sourceBvid?.trim() ?? '';
+    if (bvid.isNotEmpty) {
+      final tl = partA.videoTimeline;
+      final window = tl != null
+          ? VideoSegmentWindow(
+              listenStartMs: (tl.listenStartSec * 1000).round(),
+              listenEndMs: (tl.listenEndSec * 1000).round(),
+              recordStartMs: (tl.recStartSec * 1000).round(),
+              recordEndMs: (tl.recEndSec * 1000).round(),
+            )
+          : null;
+      final fallbackUrl = partA.videoUrl?.trim();
+      return PartAVideoSource(
+        provider: VideoProvider.bilibili,
+        mode: VideoPlaybackMode.singleStream,
+        hasAudioTrack: true,
+        bvid: bvid,
+        cid: partA.sourceCid,
+        page: partA.sourcePage ?? 1,
+        url: (fallbackUrl != null && fallbackUrl.isNotEmpty) ? fallbackUrl : null,
+        cacheKey: 'bili_${bvid}_${partA.sourceCid ?? partA.sourcePage ?? 1}',
+        window: window,
+      );
+    }
+    final legacyUrl = partA.videoUrl?.trim() ?? '';
+    if (legacyUrl.isNotEmpty) {
+      return PartAVideoSource.directUrl(url: legacyUrl);
+    }
+    return null;
+  }
+
   bool get hasPartAVideo =>
-      partAVideoBytes != null || (partA.videoUrl?.trim().isNotEmpty ?? false);
+      partAVideoBytes != null ||
+      partA.videoSource != null ||
+      (partA.sourceBvid?.trim().isNotEmpty ?? false) ||
+      (partA.videoUrl?.trim().isNotEmpty ?? false);
+
+  bool get hasPartASubtitleTimeline => partA.subtitles.isNotEmpty;
 
   factory CelstPaper.fromJson(
     Map<String, dynamic> json, {
@@ -229,12 +273,47 @@ class SubtitleCue {
   }
 }
 
+class PartAVideoTimeline {
+  final double listenStartSec;
+  final double listenEndSec;
+  final double recStartSec;
+  final double recEndSec;
+
+  const PartAVideoTimeline({
+    required this.listenStartSec,
+    required this.listenEndSec,
+    required this.recStartSec,
+    required this.recEndSec,
+  });
+
+  factory PartAVideoTimeline.fromJson(Map<String, dynamic> j) =>
+      PartAVideoTimeline(
+        listenStartSec: (j['listenStartSec'] as num?)?.toDouble() ?? 0,
+        listenEndSec: (j['listenEndSec'] as num?)?.toDouble() ?? 0,
+        recStartSec: (j['recStartSec'] as num?)?.toDouble() ?? 0,
+        recEndSec: (j['recEndSec'] as num?)?.toDouble() ?? 0,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'listenStartSec': listenStartSec,
+        'listenEndSec': listenEndSec,
+        'recStartSec': recStartSec,
+        'recEndSec': recEndSec,
+      };
+}
+
 class PartAData {
   final String title;
   final double fullScore;
   final String modelAudio;
   final String? videoAsset;
   final String? videoUrl;
+  final String? sourceBvid;
+  final int? sourceCid;
+  final int? sourcePage;
+  final String? sourceUrl;
+  final PartAVideoTimeline? videoTimeline;
+  final PartAVideoSource? videoSource;
   final bool burnedInSubtitles;
   final List<SubtitleCue> subtitles;
   final String text;
@@ -249,6 +328,12 @@ class PartAData {
     required this.modelAudio,
     this.videoAsset,
     this.videoUrl,
+    this.sourceBvid,
+    this.sourceCid,
+    this.sourcePage,
+    this.sourceUrl,
+    this.videoTimeline,
+    this.videoSource,
     this.burnedInSubtitles = false,
     this.subtitles = const [],
     required this.text,
@@ -264,6 +349,20 @@ class PartAData {
         modelAudio: j['modelAudio'] as String? ?? 'audio/partA.mp3',
         videoAsset: j['videoAsset'] as String?,
         videoUrl: j['videoUrl'] as String?,
+        sourceBvid: j['sourceBvid'] as String?,
+        sourceCid: (j['sourceCid'] as num?)?.toInt(),
+        sourcePage: (j['sourcePage'] as num?)?.toInt(),
+        sourceUrl: j['sourceUrl'] as String?,
+        videoTimeline: j['videoTimeline'] is Map<String, dynamic>
+            ? PartAVideoTimeline.fromJson(
+                j['videoTimeline'] as Map<String, dynamic>,
+              )
+            : null,
+        videoSource: j['videoSource'] is Map<String, dynamic>
+            ? PartAVideoSource.fromJson(
+                j['videoSource'] as Map<String, dynamic>,
+              )
+            : null,
         burnedInSubtitles: j['burnedInSubtitles'] as bool? ?? false,
         subtitles: (j['subtitles'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
@@ -282,6 +381,12 @@ class PartAData {
         'modelAudio': modelAudio,
         if (videoAsset != null) 'videoAsset': videoAsset,
         if (videoUrl != null) 'videoUrl': videoUrl,
+        if (sourceBvid != null) 'sourceBvid': sourceBvid,
+        if (sourceCid != null) 'sourceCid': sourceCid,
+        if (sourcePage != null) 'sourcePage': sourcePage,
+        if (sourceUrl != null) 'sourceUrl': sourceUrl,
+        if (videoTimeline != null) 'videoTimeline': videoTimeline!.toJson(),
+        if (videoSource != null) 'videoSource': videoSource!.toJson(),
         if (burnedInSubtitles) 'burnedInSubtitles': true,
         if (subtitles.isNotEmpty)
           'subtitles': subtitles.map((e) => e.toJson()).toList(),
@@ -299,6 +404,10 @@ class PartBData {
   final String scenarioZh;
   final List<String> vocabHints;
   final String dialogueAudio;
+  final List<String> audioUrls;
+  final int dialoguePlayCount;
+  final double? dialogueStartSec;
+  final double? dialogueEndSec;
   final String? dialogueTranscript;
   final List<RolePlayAskItem> threeQuestions;
   final List<RolePlayAnswerItem> fiveAnswers;
@@ -309,6 +418,10 @@ class PartBData {
     required this.scenarioZh,
     this.vocabHints = const [],
     required this.dialogueAudio,
+    this.audioUrls = const [],
+    this.dialoguePlayCount = 2,
+    this.dialogueStartSec,
+    this.dialogueEndSec,
     this.dialogueTranscript,
     required this.threeQuestions,
     required this.fiveAnswers,
@@ -323,6 +436,14 @@ class PartBData {
                 .toList() ??
             const [],
         dialogueAudio: j['dialogueAudio'] as String? ?? 'audio/partB_dialogue.mp3',
+        audioUrls: (j['audioUrls'] as List<dynamic>?)
+                ?.map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList() ??
+            const [],
+        dialoguePlayCount: (j['dialoguePlayCount'] as num?)?.toInt() ?? 2,
+        dialogueStartSec: (j['dialogueStartSec'] as num?)?.toDouble(),
+        dialogueEndSec: (j['dialogueEndSec'] as num?)?.toDouble(),
         dialogueTranscript: j['dialogueTranscript'] as String?,
         threeQuestions: (j['threeQuestions'] as List<dynamic>? ?? [])
             .map((e) => RolePlayAskItem.fromJson(e as Map<String, dynamic>))
@@ -338,6 +459,10 @@ class PartBData {
         'scenarioZh': scenarioZh,
         'vocabHints': vocabHints,
         'dialogueAudio': dialogueAudio,
+        if (audioUrls.isNotEmpty) 'audioUrls': audioUrls,
+        'dialoguePlayCount': dialoguePlayCount,
+        if (dialogueStartSec != null) 'dialogueStartSec': dialogueStartSec,
+        if (dialogueEndSec != null) 'dialogueEndSec': dialogueEndSec,
         if (dialogueTranscript != null) 'dialogueTranscript': dialogueTranscript,
         'threeQuestions': threeQuestions.map((e) => e.toJson()).toList(),
         'fiveAnswers': fiveAnswers.map((e) => e.toJson()).toList(),
@@ -352,6 +477,8 @@ class RolePlayAskItem {
   final List<String> references;
   final String computerReplyAudio;
   final String computerReplyTranscript;
+  final double? replyStartSec;
+  final double? replyEndSec;
 
   const RolePlayAskItem({
     required this.promptZh,
@@ -361,6 +488,8 @@ class RolePlayAskItem {
     this.references = const [],
     required this.computerReplyAudio,
     required this.computerReplyTranscript,
+    this.replyStartSec,
+    this.replyEndSec,
   });
 
   factory RolePlayAskItem.fromJson(Map<String, dynamic> j) => RolePlayAskItem(
@@ -377,6 +506,8 @@ class RolePlayAskItem {
             const [],
         computerReplyAudio: j['computerReplyAudio'] as String? ?? '',
         computerReplyTranscript: j['computerReplyTranscript'] as String? ?? '',
+        replyStartSec: (j['replyStartSec'] as num?)?.toDouble(),
+        replyEndSec: (j['replyEndSec'] as num?)?.toDouble(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -387,6 +518,8 @@ class RolePlayAskItem {
         'references': references,
         'computerReplyAudio': computerReplyAudio,
         'computerReplyTranscript': computerReplyTranscript,
+        if (replyStartSec != null) 'replyStartSec': replyStartSec,
+        if (replyEndSec != null) 'replyEndSec': replyEndSec,
       };
 }
 
@@ -397,6 +530,8 @@ class RolePlayAnswerItem {
   final int recordSec;
   final List<String> keyPoints;
   final List<String> references;
+  final double? questionStartSec;
+  final double? questionEndSec;
 
   const RolePlayAnswerItem({
     required this.questionAudio,
@@ -405,6 +540,8 @@ class RolePlayAnswerItem {
     this.recordSec = 10,
     this.keyPoints = const [],
     this.references = const [],
+    this.questionStartSec,
+    this.questionEndSec,
   });
 
   factory RolePlayAnswerItem.fromJson(Map<String, dynamic> j) =>
@@ -421,6 +558,8 @@ class RolePlayAnswerItem {
                 ?.map((e) => e.toString())
                 .toList() ??
             const [],
+        questionStartSec: (j['questionStartSec'] as num?)?.toDouble(),
+        questionEndSec: (j['questionEndSec'] as num?)?.toDouble(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -430,6 +569,8 @@ class RolePlayAnswerItem {
         'recordSec': recordSec,
         'keyPoints': keyPoints,
         'references': references,
+        if (questionStartSec != null) 'questionStartSec': questionStartSec,
+        if (questionEndSec != null) 'questionEndSec': questionEndSec,
       };
 }
 
@@ -463,6 +604,11 @@ class PartCData {
   final String storyHintZh;
   final List<KeywordHint> keywords;
   final String storyAudio;
+  final List<String> audioUrls;
+  final double? firstPlayStartSec;
+  final double? firstPlayEndSec;
+  final double? secondPlayStartSec;
+  final double? secondPlayEndSec;
   final String? storyTranscript;
   final int playCount;
   final int prepareSec;
@@ -476,6 +622,11 @@ class PartCData {
     required this.storyHintZh,
     required this.keywords,
     required this.storyAudio,
+    this.audioUrls = const [],
+    this.firstPlayStartSec,
+    this.firstPlayEndSec,
+    this.secondPlayStartSec,
+    this.secondPlayEndSec,
     this.storyTranscript,
     this.playCount = 2,
     this.prepareSec = 60,
@@ -492,6 +643,15 @@ class PartCData {
             .map(KeywordHint.fromDynamic)
             .toList(),
         storyAudio: j['storyAudio'] as String? ?? 'audio/partC_story.mp3',
+        audioUrls: (j['audioUrls'] as List<dynamic>?)
+                ?.map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList() ??
+            const [],
+        firstPlayStartSec: (j['firstPlayStartSec'] as num?)?.toDouble(),
+        firstPlayEndSec: (j['firstPlayEndSec'] as num?)?.toDouble(),
+        secondPlayStartSec: (j['secondPlayStartSec'] as num?)?.toDouble(),
+        secondPlayEndSec: (j['secondPlayEndSec'] as num?)?.toDouble(),
         storyTranscript: j['storyTranscript'] as String?,
         playCount: (j['playCount'] as num?)?.toInt() ?? 2,
         prepareSec: (j['prepareSec'] as num?)?.toInt() ?? 60,
@@ -508,6 +668,12 @@ class PartCData {
         'storyHintZh': storyHintZh,
         'keywords': keywords.map((e) => e.toJson()).toList(),
         'storyAudio': storyAudio,
+        if (audioUrls.isNotEmpty) 'audioUrls': audioUrls,
+        if (firstPlayStartSec != null) 'firstPlayStartSec': firstPlayStartSec,
+        if (firstPlayEndSec != null) 'firstPlayEndSec': firstPlayEndSec,
+        if (secondPlayStartSec != null)
+          'secondPlayStartSec': secondPlayStartSec,
+        if (secondPlayEndSec != null) 'secondPlayEndSec': secondPlayEndSec,
         if (storyTranscript != null) 'storyTranscript': storyTranscript,
         'playCount': playCount,
         'prepareSec': prepareSec,
@@ -521,14 +687,26 @@ class OnlinePaperEntry {
   final String id;
   final String title;
   final String url;
+  final String? assetPath;
   final String? topic;
+  final String? category;
+  final int? year;
+  final String? set;
+  final bool hasPartAVideo;
+  final bool isRealExam;
   final String? createdAt;
 
   const OnlinePaperEntry({
     required this.id,
     required this.title,
     required this.url,
+    this.assetPath,
     this.topic,
+    this.category,
+    this.year,
+    this.set,
+    this.hasPartAVideo = false,
+    this.isRealExam = false,
     this.createdAt,
   });
 
@@ -537,7 +715,13 @@ class OnlinePaperEntry {
         id: j['id'] as String? ?? '',
         title: j['title'] as String? ?? '',
         url: j['url'] as String? ?? '',
+        assetPath: j['assetPath'] as String?,
         topic: j['topic'] as String?,
+        category: j['category'] as String?,
+        year: (j['year'] as num?)?.toInt(),
+        set: j['set'] as String?,
+        hasPartAVideo: j['hasPartAVideo'] as bool? ?? false,
+        isRealExam: j['isRealExam'] as bool? ?? false,
         createdAt: j['createdAt'] as String?,
       );
 }

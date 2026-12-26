@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 2,
+  "id": "2025-C",
+  "title": "2025年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2025年 C卷 · 话题：行走丝绸之路）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-C_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 32035898287,
+    "biliPage": 3,
+    "burnedInSubtitles": true,
+    "listenStartSec": 17.7,
+    "listenEndSec": 76.7,
+    "recStartSec": 220.0,
+    "recEndSec": 279.0,
+    "videoTimeline": {
+      "listenStartSec": 17.7,
+      "listenEndSec": 76.7,
+      "recStartSec": 220.0,
+      "recEndSec": 279.0
+    },
+    "text": "Our oceans give us life and food. They can feed one billion people every day forever. But plastic waste is hurting our oceans. Every minute, a truckload of plastic goes into the sea. Plastic floats on top, mixes with water, and sits at the bottom of the ocean. It never disappears. Instead, it breaks into tiny pieces called microplastics. This plastic is killing sea animals. Turtles, whales, and small sea creatures eat it. Even humans eat and drink plastic without knowing it. We can help by using less plastic and choosing plastic-free products. Together, we can save our oceans.",
+    "highlightSentence": "Plastic floats on top, mixes with water, and sits at the bottom of the ocean.",
+    "speakerHint": "原真题视频 · 99 词",
+    "prepareSec": 60,
+    "recordSec": 59,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 3,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=3",
+    "sourceCid": 32035898287,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 3,
+      "cacheKey": "bili_BV1MS4y1673R_32035898287",
+      "window": {
+        "listenStartMs": 17700,
+        "listenEndMs": 76700,
+        "recordStartMs": 220000,
+        "recordEndMs": 279000
+      },
+      "cid": 32035898287,
+      "durationMs": 279100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-C_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1) 与朋友Tom谈论行走丝绸之路的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n下面请用英语提出三个问题。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-C/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 59.0,
+    "dialogueTranscript": "W: Hi, Tom. What a pleasure to meet you again in China!\nM: It's nice to meet you too. It's been almost three years since we last met.\nW: Indeed, how time flies! Are you here for traveling?\nM: Yes, but I'm at the end of my journey. I will fly back home this evening.\nW: I see. What places have you visited this time?\nM: Quite a few cities. Actually, I walked along the ancient Silk Road all the way from Europe to China.\nW: You walked? You mean you traveled on foot?\nM: Yes, I walked through eight countries, covering more than 10,000 kilometers.",
+    "threeQuestions": [
+      {
+        "promptZh": "你为什么选择步行？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "why",
+          "you",
+          "choose",
+          "walk"
+        ],
+        "references": [
+          "Why did you choose to walk?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Because I wanted to challenge myself. You know, I've always been interested in the Silk Road and I'd like to explore it with my own feet. I believed I was fit enough for the challenge since I had years of experience in long distance running. Still, I made a lot of preparations for such a long journey.",
+        "replyStartSec": 92.9,
+        "replyEndSec": 142.1
+      },
+      {
+        "promptZh": "你是如何准备这次旅行的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "prepare",
+          "trip",
+          "get",
+          "ready",
+          "journey"
+        ],
+        "references": [
+          "How did you prepare for this trip?",
+          "What did you do to get ready for this journey?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "At first, I spent several months preparing the necessary travel documents. And then I bought walking boots and sleeping bags for the journey. Besides, I read a lot about the cultures of the countries along the Silk Road. I even tried to learn some of their languages, but they are too difficult for me.",
+        "replyStartSec": 175.7,
+        "replyEndSec": 224.2
+      },
+      {
+        "promptZh": "你怎样与不同国家的人沟通？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "communicate",
+          "people",
+          "different",
+          "countries"
+        ],
+        "references": [
+          "How do you communicate with people from different countries?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Mostly through a translation device. I also used body language and even drawings. Luckily, most people I met were very kind and helpful. One cold night, I got lost in a village in northwest China. A local family offered me a hot meal and a place to stay for the night. It was a simple act of kindness, but it meant the world to me at that time.",
+        "replyStartSec": 258.2,
+        "replyEndSec": 288.9
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When will Tom fly back home?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "tom",
+          "fly",
+          "back",
+          "home",
+          "evening"
+        ],
+        "references": [
+          "Tom will fly back home this evening.",
+          "This evening."
+        ],
+        "questionStartSec": 324.7,
+        "questionEndSec": 336.7
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many countries did Tom walk through?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "tom",
+          "walked",
+          "through",
+          "eight",
+          "countries"
+        ],
+        "references": [
+          "Tom walked through eight countries.",
+          "Eight."
+        ],
+        "questionStartSec": 360.3,
+        "questionEndSec": 369.0
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "Why did Tom believe he was fit enough for the challenge?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "years",
+          "experience",
+          "long",
+          "distance",
+          "running"
+        ],
+        "references": [
+          "Because he had years of experience in long distance running."
+        ],
+        "questionStartSec": 393.0,
+        "questionEndSec": 404.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What did Tom buy for the journey?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "walking",
+          "boots",
+          "sleeping",
+          "bags"
+        ],
+        "references": [
+          "Walking boots and sleeping bags."
+        ],
+        "questionStartSec": 428.1,
+        "questionEndSec": 436.2
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did the local family in the village offer Tom?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "local",
+          "family",
+          "offered",
+          "tom",
+          "hot",
+          "meal",
+          "place",
+          "stay",
+          "night"
+        ],
+        "references": [
+          "The local family offered Tom a hot meal and a place to stay for the night.",
+          "A hot meal and a place to stay for the night."
+        ],
+        "questionStartSec": 459.7,
+        "questionEndSec": 470.3
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary照顾小孙子，以为他误食了一颗安眠药，结果虚惊一场。",
+    "keywords": [
+      {
+        "en": "look after",
+        "zh": "照顾"
+      },
+      {
+        "en": "alone",
+        "zh": "独自"
+      },
+      {
+        "en": "sleeping pills",
+        "zh": "安眠药"
+      },
+      {
+        "en": "terrified",
+        "zh": "惊恐的"
+      },
+      {
+        "en": "fell off",
+        "zh": "掉落"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2025-C/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2025-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 96.0,
+    "secondPlayStartSec": 102.7,
+    "secondPlayEndSec": 203.3,
+    "storyTranscript": "Mary had always enjoyed her quiet life after retirement. Her life was changed when she had to look after her two-year-old grandson Tom for the summer all by herself. One morning, Mary was reading a book when Tom was playing with his toy soldier by her side. Suddenly, the doorbell rang. Thinking it was all right to leave Tom alone for a short while, Mary stood up and went to answer the door. It was her new neighbor who came to give her some homemade cakes. They chatted for a few minutes. Then Mary went back to Tom with the cakes. What she saw shocked her. Her medicine bottle was lying open on the floor and her blue sleeping pills were everywhere. Worrying that Tom might have taken her pills, Mary immediately rushed to him. She checked his mouth and found nothing there. Then Mary collected the pills and counted them quickly. One pill was missing. Mary was terrified and decided to take Tom to the hospital right away. When Mary picked up Tom from the floor, a blue pill fell off from the toy soldier in Tom's hand. It was the missing pill.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary had always enjoyed her quiet life after retirement.",
+      "Her life was changed when she had to look after her two-year-old grandson Tom for the summer all by herself. One morning, Mary was reading a book when Tom was playing with his toy soldier by her side.",
+      "Suddenly, the doorbell rang. Thinking it was all right to leave Tom alone for a short while, Mary stood up and went to answer the door.",
+      "It was her new neighbor who came to give her some homemade cakes. They chatted for a few minutes.",
+      "Then Mary went back to Tom with the cakes. What she saw shocked her.",
+      "Her medicine bottle was lying open on the floor and her blue sleeping pills were everywhere. Worrying that Tom might have taken her pills, Mary immediately rushed to him.",
+      "She checked his mouth and found nothing there. Then Mary collected the pills and counted them quickly.",
+      "One pill was missing. Mary was terrified and decided to take Tom to the hospital right away.",
+      "When Mary picked up Tom from the floor, a blue pill fell off from the toy soldier in Tom's hand. It was the missing pill."
+    ],
+    "sampleAnswer": "Mary liked her peaceful life after retiring. But everything changed when she had to care for her two-year-old grandson Tom alone all summer. One morning, while Mary read a book, Tom played with his toy soldier nearby. Suddenly, the doorbell rang. Thinking Tom would be safe for a minute, Mary went to answer it. Her new neighbor brought homemade cakes, and they talked briefly. When Mary returned with the cakes, she froze. Her medicine bottle was open on the floor, and blue sleeping pills were scattered everywhere. Afraid Tom had swallowed one, Mary checked his mouth but found nothing. She counted the pills fast - one was missing. She grabbed Tom to go to the hospital. But as she lifted him, a blue pill fell from the toy soldier in his hand. It was the missing one."
+  }
+}

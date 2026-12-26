@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "id": "2023-B",
+  "title": "2023年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2023年 B卷 · 话题：维修咖啡馆）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2023/2023-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 28223409269,
+    "biliPage": 10,
+    "burnedInSubtitles": true,
+    "listenStartSec": 4.4,
+    "listenEndSec": 64.4,
+    "recStartSec": 208.0,
+    "recEndSec": 268.0,
+    "videoTimeline": {
+      "listenStartSec": 4.4,
+      "listenEndSec": 64.4,
+      "recStartSec": 208.0,
+      "recEndSec": 268.0
+    },
+    "text": "Music. It's the universal language we all know, we all feel. It holds the remarkable power to bring us together in moments both big and small. A single lyric can sweep you up and pull you back to a treasured moment lost in time. It sees no lines of race or nationality. It's universal, generational, multicultural. It gives us hope, joy, harmony, harmony within ourselves and with one another. The great power of music binds us all together, especially when we need it most, when the world seems to need it most. Music is harmonious . And the world can be, too.",
+    "highlightSentence": "The great power of music binds us all together, especially when we need it most, when the world seems to need it most.",
+    "speakerHint": "原真题视频 · 103 词",
+    "prepareSec": 60,
+    "recordSec": 60,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 10,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=10",
+    "sourceCid": 28223409269,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 10,
+      "cacheKey": "bili_BV1MS4y1673R_28223409269",
+      "window": {
+        "listenStartMs": 4400,
+        "listenEndMs": 64400,
+        "recordStartMs": 208000,
+        "recordEndMs": 268000
+      },
+      "cid": 28223409269,
+      "durationMs": 269100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2023/2023-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1) 与朋友Tom谈论维修咖啡馆的话题；\n(2) 根据谈话内容回答另一朋友的提问。\n生词：repair café 维修咖啡馆\n下面请用英语提出三个问题。",
+    "vocabHints": [
+      "repair café 维修咖啡馆"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2023-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2023-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 57.8,
+    "dialogueTranscript": "W: Hi, Tom.\nM: Hi, Mary. You look anxious. What happened?\nW: My computer doesn't work. But I need to finish a report tonight.\nM: You can use mine if you like. It's new. I bought it last week.\nW: That's very kind of you. But all the documents I need are in my computer.\nM: I see. Do you mind if I take a look at your computer? Maybe I can fix it.\nW: Thanks. But I never knew that you could fix a computer.\nM: You know, I went to Germany as an exchange student last year. I learned the skill at a repair café there.",
+    "threeQuestions": [
+      {
+        "promptZh": "什么是维修咖啡馆？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "repair",
+          "caf"
+        ],
+        "references": [
+          "What is a repair café?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It is a special kind of café. Besides serving coffee and cake, it provides a place where skilled volunteers repair broken items for free and for fun. You can bring almost anything along for repair, including digital devices, bikes, toys and even TV sets. Once I took my watch and camera to a local repair café and got them fixed there.",
+        "replyStartSec": 91.7,
+        "replyEndSec": 152.7
+      },
+      {
+        "promptZh": "这类咖啡馆很流行吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "kind",
+          "caf",
+          "popular"
+        ],
+        "references": [
+          "Is this kind of café very popular?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes. It is very popular. There are now more than 2, 000 repair cafés all over the world. As far as I know, they are mostly located in the city center. It's quite convenient for people to get their broken items repaired. Today, repair cafés are not just about repairing things. They actually offer something more. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
+        "replyStartSec": 186.2,
+        "replyEndSec": 241.0
+      },
+      {
+        "promptZh": "那它们还提供什么呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "else",
+          "offer"
+        ],
+        "references": [
+          "What else do they offer then?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "They give people a chance to build up social relationships. I made friends with several skilled volunteers there and learned a lot from them. After I returned home, I've been catching up with them online from time to time, exchanging new ideas and improving skills. Repair cafés are such nice places. I hope to open a repair café in my city after graduation. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
+        "replyStartSec": 274.4,
+        "replyEndSec": 343.8
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did Tom buy his new computer?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "last",
+          "week"
+        ],
+        "references": [
+          "Last week."
+        ],
+        "questionStartSec": 343.8,
+        "questionEndSec": 355.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Which country did Tom go to last year?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "germany"
+        ],
+        "references": [
+          "Germany."
+        ],
+        "questionStartSec": 379.1,
+        "questionEndSec": 387.3
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom take to a local repair café to get fixed?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "watch",
+          "camera"
+        ],
+        "references": [
+          "His watch and camera."
+        ],
+        "questionStartSec": 410.8,
+        "questionEndSec": 421.1
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Where are repair cafés mostly located?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "mostly",
+          "located",
+          "city",
+          "center"
+        ],
+        "references": [
+          "They are mostly located in the city center."
+        ],
+        "questionStartSec": 444.5,
+        "questionEndSec": 453.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What does Tom hope to do after graduation?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "hopes",
+          "open",
+          "repair",
+          "caf",
+          "city",
+          "after",
+          "graduation"
+        ],
+        "references": [
+          "He hopes to open a repair café in his city after graduation."
+        ],
+        "questionStartSec": 476.7,
+        "questionEndSec": 485.2
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary用自己的画作去Tom的店里换颜料，后将获奖的画作送给Tom。",
+    "keywords": [
+      {
+        "en": "painting",
+        "zh": "画画"
+      },
+      {
+        "en": "paints",
+        "zh": "颜料"
+      },
+      {
+        "en": "dream",
+        "zh": "梦想"
+      },
+      {
+        "en": "get",
+        "zh": "获取"
+      },
+      {
+        "en": "won",
+        "zh": "赢得"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2023-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2023-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 98.3,
+    "secondPlayStartSec": 103.9,
+    "secondPlayEndSec": 205.3,
+    "storyTranscript": "Mary was a school girl fond of painting. One day, she went into the shop in the neighborhood. She picked up box of paints and hesitated for a long time. The shop owner Tom noticed this and asked if he could help. Mary said she wanted some paints but she didn't have enough money. Tom had heard about Mary's dream of becoming an artist and knew that her parents didn't have the money to support her dream. Tom wanted to help her. To avoid hurting a child's pride, Tom said Mary could use her paintings to get the paints she needed. Mary gladly agreed and immediately went home to fetch her best works. Tom said he liked the paintings and then handed her the box of paints. From then on, whenever Mary used up her paints, she would go to the shop with her paintings. With Tom's help, Mary was able to keep on painting and her skills improved a lot. Two years later, one of her paintings won her the first prize in a competition. An art gallery offered to buy the painting but Mary refused. She rushed to the shop and gave it to Tom as a thank-you gift.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary was a school girl fond of painting.",
+      "One day, she went into the shop in the neighborhood. She picked up box of paints and hesitated for a long time.",
+      "The shop owner Tom noticed this and asked if he could help. Mary said she wanted some paints but she didn't have enough money.",
+      "Tom had heard about Mary's dream of becoming an artist and knew that her parents didn't have the money to support her dream.",
+      "Tom wanted to help her. To avoid hurting a child's pride, Tom said Mary could use her paintings to get the paints she needed.",
+      "Mary gladly agreed and immediately went home to fetch her best works. Tom said he liked the paintings and then handed her the box of paints.",
+      "From then on, whenever Mary used up her paints, she would go to the shop with her paintings.",
+      "With Tom's help, Mary was able to keep on painting and her skills improved a lot. Two years later, one of her paintings won her the first prize in a competition.",
+      "An art gallery offered to buy the painting but Mary refused. She rushed to the shop and gave it to Tom as a thank-you gift."
+    ],
+    "sampleAnswer": "Mary was a young student who had a great passion for painting. One day, she entered a nearby shop and picked up a box of paints, but she was hesitant to buy them because she didn't have enough money. The shop owner, Tom, noticed her hesitation and asked if he could help. Mary explained that she wanted the paints but didn't have enough money. Tom knew about Mary's dream of becoming an artist and realized that her parents couldn't support her financially. So, he came up with an idea to help her. To preserve her pride, he suggested that Mary use her paintings to exchange for the paints she needed. Mary was overjoyed and agreed. She quickly went home and fetched her best works to show to Tom. Tom appreciated Mary's artwork and gave her the box of paints. After that day, Mary would bring her paintings to the shop whenever she needed more paints. Thanks to Tom's help, she could continue painting, and her skills improved significantly. Two years later, one of Mary's paintings won first prize in an art competition. A gallery offered to buy the painting, but Mary refused. Instead, she went to Tom's shop and presented it to him as a token of gratitude for his unwavering support."
+  }
+}

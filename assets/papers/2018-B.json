@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 2,
+  "id": "2018-B",
+  "title": "2018年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2018年 B卷 · 话题：如何学会思考）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-B_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518969712,
+    "biliPage": 30,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.6,
+    "listenEndSec": 83.3,
+    "recStartSec": 232.4,
+    "recEndSec": 300.1,
+    "videoTimeline": {
+      "listenStartSec": 15.6,
+      "listenEndSec": 83.3,
+      "recStartSec": 232.4,
+      "recEndSec": 300.1
+    },
+    "text": "Even though the polar bears can cope with the cold they just hate falling through the ice. They pick their way very carefully indeed. He spreads his legs to distribute his weight and progresses carefully. But it's not enough. For a hunting bear, it doesn't get much worse than this. The disappearing ice is also troubling the family. The ice is now so thin. It only supports the weight of the lighter cubs, leaving the mother struggling. On the way, she taught her cub the survival skills for what could be an ice-free future. More than anything, the cub learnt that curiosity is the key to survival.",
+    "highlightSentence": "Even though the polar bears can cope with the cold they just hate falling through the ice.",
+    "speakerHint": "原真题视频 · 109 词",
+    "prepareSec": 60,
+    "recordSec": 68,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 30,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=30",
+    "sourceCid": 518969712,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 30,
+      "cacheKey": "bili_BV1MS4y1673R_518969712",
+      "window": {
+        "listenStartMs": 15600,
+        "listenEndMs": 83300,
+        "recordStartMs": 232400,
+        "recordEndMs": 300100
+      },
+      "cid": 518969712,
+      "durationMs": 300100,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-B_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「如何学会思考」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-B/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 43.9,
+    "dialogueTranscript": "W: Hi, Tom. What's new?\nM: Hi, Mary. I joined the school thinkers' club.\nW: Thinkers' club? I've never heard about that.\nM: Yeah, it's new. It got started this semester.\nW: So what do you guys do there? Just sit together and think quietly?\nM: Huh…not really. It's more about learning to think. We talk a lot and have lots of fun activities.",
+    "threeQuestions": [
+      {
+        "promptZh": "你们有哪些活动？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "activities",
+          "you"
+        ],
+        "references": [
+          "What activities do you have?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, we have many activities such as learning to ask questions, reading books, writing reports, debating and so on. The most impressive part is asking questions. I still remember the first time when I was there. I didn't even know what to ask.",
+        "replyStartSec": 77.4,
+        "replyEndSec": 119.1
+      },
+      {
+        "promptZh": "提问真的很难吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "really",
+          "difficult",
+          "ask",
+          "questions",
+          "hard"
+        ],
+        "references": [
+          "Is it really difficult to ask questions?",
+          "Is it really difficult to ask?",
+          "Is it really hard to ask questions?",
+          "Is it really hard to ask?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Yes, I find it hard usually because I don't know much about a topic. That's why we are encouraged to read more. Last week, for example, we were recommended a book on technology and human life. This week, we came together with our book reports, asking questions and exchanging ideas. Next week, we are going to have a debate on the question: Will humans be replaced by robots? I really learned a lot through these activities.",
+        "replyStartSec": 152.6,
+        "replyEndSec": 221.2
+      },
+      {
+        "promptZh": "我怎么加入这个社团？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "join",
+          "club"
+        ],
+        "references": [
+          "How do I join the club?",
+          "How can I join the club?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, at the beginning of each semester, the club recruits new members. You can go there and fill in an application form. Usually you will be interviewed on the same day. Then the club will give you reply in three days. And you will know whether you are admitted or not.",
+        "replyStartSec": 254.7,
+        "replyEndSec": 303.9
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What club did Tom join?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "school",
+          "thinkers",
+          "club",
+          "joined",
+          "tom"
+        ],
+        "references": [
+          "The school thinkers' club.",
+          "He joined the school thinkers' club.",
+          "Tom joined the school thinkers' club"
+        ],
+        "questionStartSec": 303.9,
+        "questionEndSec": 315.9
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When did the club start?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "semester",
+          "term",
+          "started",
+          "club"
+        ],
+        "references": [
+          "This semester.",
+          "This term.",
+          "It started this semester.",
+          "It started this term.",
+          "The club started this semester.",
+          "The club started this term."
+        ],
+        "questionStartSec": 339.5,
+        "questionEndSec": 345.6
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What is the most impressive part of the club activities for Tom?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "asking",
+          "questions",
+          "most",
+          "impressive",
+          "part",
+          "club",
+          "activities",
+          "tom"
+        ],
+        "references": [
+          "Asking questions.",
+          "The most impressive part is asking questions.",
+          "The most impressive part of the club activities for Tom is asking questions."
+        ],
+        "questionStartSec": 369.2,
+        "questionEndSec": 381.2
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What will the club members do next week?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "debate",
+          "next",
+          "week",
+          "club",
+          "members",
+          "question",
+          "humans",
+          "replaced",
+          "robots"
+        ],
+        "references": [
+          "Have a debate.",
+          "They will have a debate next week.",
+          "The club members will have a debate next week.",
+          "Have a debate on the question: Will humans be replaced by robots?",
+          "They will have a debate on the question: Will humans be replaced by robots?"
+        ],
+        "questionStartSec": 404.7,
+        "questionEndSec": 412.6
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "When will the applicants be interviewed?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "same",
+          "day",
+          "fill",
+          "application",
+          "form",
+          "after"
+        ],
+        "references": [
+          "On the same day as they fill in an application form.",
+          "After they fill in an application form.",
+          "On the same day when they fill in an application form."
+        ],
+        "questionStartSec": 436.1,
+        "questionEndSec": 443.7
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom 和朋友在偏僻山顶发现一个古老山洞，里面有珍贵壁画。Tom 拍下照片后，地震摧毁了山洞，照片成了唯一证明。",
+    "keywords": [
+      {
+        "en": "explore",
+        "zh": "探索"
+      },
+      {
+        "en": "cave",
+        "zh": "山洞"
+      },
+      {
+        "en": "drawings",
+        "zh": "壁画"
+      },
+      {
+        "en": "camera",
+        "zh": "相机"
+      },
+      {
+        "en": "earthquake",
+        "zh": "地震"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2018-B/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2018-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 90.1,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 90.1,
+    "storyTranscript": "Tom loved to explore. He went walk long miles in the mountains, looking for new things. One day, Tom and his best friend wanted to go to the top of a mountain. That mountain was almost unknown to other climbers. They would have to make their own path to the top. There, they found a cave. It was very dark inside. They took their flashlights and turned them on, so they could see where they were going. As they walked deeper into the cave, they found themselves in a big room. To their surprise, on the walls of the room there were drawings of deer, trees and people. Someone had been there long before and had made those drawings. They looked very old and fantastic. Tom took out his camera and took pictures of the drawings on the walls. When it was getting late, Tom and his friend had to leave the cave and go back. They decided to come again. Two weeks later, an earthquake destroyed the cave. So Tom and his friend never had the chance to see those drawings a second time. The pictures taken by Tom were the only proof of the existence of the cave.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom loved to explore. He went walk long miles in the mountains, looking for new things.",
+      "One day, Tom and his best friend wanted to go to the top of a mountain. That mountain was almost unknown to other climbers.",
+      "They would have to make their own path to the top. There, they found a cave.",
+      "It was very dark inside. They took their flashlights and turned them on, so they could see where they were going.",
+      "As they walked deeper into the cave, they found themselves in a big room. To their surprise, on the walls of the room there were drawings of deer, trees and people.",
+      "Someone had been there long before and had made those drawings. They looked very old and fantastic.",
+      "Tom took out his camera and took pictures of the drawings on the walls. When it was getting late, Tom and his friend had to leave the cave and go back.",
+      "They decided to come again. Two weeks later, an earthquake destroyed the cave.",
+      "So Tom and his friend never had the chance to see those drawings a second time. The pictures taken by Tom were the only proof of the existence of the cave."
+    ],
+    "sampleAnswer": "Tom loved to explore. He often walked in the mountains to look for new things. Tom and his friend wanted to climb a mountain that no one else knew much about, so they were on their own way to the top of the mountain. They found a cave and turned on their flashlights. As they walked deeper into the cave, they entered a big room. The walls of the room were filled with drawings of deer, trees and people, done long ago. The drawings were clearly very old, but they were amazing. Tom took many photographs of all the drawings, and then he left with his friend, promising to come back. But two weeks later, the cave was destroyed by an earthquake. Tom's pictures were the only proof that the cave ever existed."
+  }
+}

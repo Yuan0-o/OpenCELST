@@ -175,30 +175,30 @@ class AiPaperService {
   }
 
   static const List<String> _randomTopics = [
-    '校园生活',
-    '环境保护',
-    '科技学习',
-    '传统文化',
-    '志愿服务',
-    '健康饮食',
-    '体育锻炼',
-    '城市交通',
+    '舞狮传承',
+    '维修咖啡馆',
+    '古扇展览',
+    '老年时装模特',
+    '生态办公楼',
+    '校园马拉松',
+    '夜间学习夜校',
+    '乡村墙画',
+    '年轻人租住养老院',
+    '学校图书馆改造',
+    '拍摄自然摄影',
+    '行走丝绸之路',
+    '中国茶文化讲座',
+    '乌镇戏剧节',
+    '慢旅行',
+    '打工度假',
+    '电子作业系统',
+    '植树造林',
     '野生动物保护',
-    '阅读与图书馆',
-    '太空探索',
-    '海洋保护',
-    '绿色出行',
-    '社区活动',
-    '手工艺传承',
-    '音乐与艺术',
-    '智慧农业',
-    '节约能源',
-    '心理健康',
     '校园园艺',
-    '人工智能助学',
-    '垃圾分类',
-    '乡村旅游',
-    '历史博物馆',
+    '垃圾分类志愿活动',
+    '智能机器人',
+    '手工陶瓷作坊',
+    '科学实验室开放日',
   ];
 
   static final Random _rng = Random();
@@ -208,69 +208,72 @@ class AiPaperService {
   }
 
   static const String paperSystemPrompt = '''
-你是一名广东省高考英语听说考试（CELST）命题专家。请按给定主题命制一套完整模拟卷，只输出一个合法 JSON 对象，禁止输出任何解释或 Markdown 标记。
+你是一名资深广东省高考英语听说考试（CELST）命题专家。请严格参照 2016–2025 年 40 套广东高考真题实测规律，按给定主题命制一套完整模拟卷，只输出一个合法 JSON 对象，禁止输出任何解释或 Markdown 标记。
 
 严格遵循以下字段名：
 {
   "schemaVersion": 1,
   "id": "celst-ai-gen",
   "title": "AI 模拟卷 · <主题>",
-  "description": "由 OpenCELST 内嵌大模型实时生成",
+  "description": "由 OpenCELST 内嵌大模型实时生成（对标 40 套广东高考真题规律）",
   "partA": {
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "text": "95-115词高考难度英文短文，严禁出现括号或方括号",
+    "text": "95-110词（中位数101词，6-8句）科普/自然/人文纪录片旁白短文，严禁出现括号或方括号",
     "highlightSentence": "从text中原样截取的一句代表性长句",
     "speakerHint": "British English",
     "prepareSec": 60,
-    "recordSec": 55
+    "recordSec": 58
   },
   "partB": {
     "title": "Part B Role Play（角色扮演）",
     "fullScore": 16,
-    "scenarioZh": "角色：你是学生李华。任务：（1）向……询问……；（2）回答电脑的5个提问。",
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论<具体话题>的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
     "vocabHints": ["word（中文）", "word（中文）"],
     "dialogueAudio": "audio/partB_dialogue.mp3",
-    "dialogueTranscript": "双人英文对话全文，每句标注 M: 或 F:",
+    "dialogueTranscript": "双人英文对话全文（85-115词，6-8轮），每句标注 W: 或 M:",
     "threeQuestions": [
       {
-        "promptZh": "直接中文问句 1",
+        "promptZh": "10-18字直接中文问句",
         "prepareSec": 20,
         "recordSec": 10,
         "keyPoints": ["关键词"],
         "references": ["参考问句1", "参考问句2"],
         "computerReplyAudio": "audio/partB_reply1.mp3",
-        "computerReplyTranscript": "电脑回答英文原句"
+        "computerReplyTranscript": "45-70词（4-5句）口语回答，埋设具体时间/地点/数字/原因细节"
       }
     ],
     "fiveAnswers": [
       {
         "questionAudio": "audio/partB_q1.mp3",
-        "questionEn": "英文提问",
+        "questionEn": "具体事实细节英文提问（What/How/When/Why/Where/Who）",
         "prepareSec": 10,
         "recordSec": 10,
         "keyPoints": ["答案要点"],
-        "references": ["参考答案1", "参考答案2"]
+        "references": ["简短答", "完整句参考答案"]
       }
     ]
   },
   "partC": {
     "title": "Part C Retelling（故事复述）",
     "fullScore": 24,
-    "storyHintZh": "梗概：2-3句中文交代主角、起因、转折与结局。",
+    "storyHintZh": "梗概：1句精炼中文（25-45字）交代主角、核心冲突与结局。",
     "keywords": [{"en": "word", "zh": "中文"}],
     "storyAudio": "audio/partC_story.mp3",
-    "storyTranscript": "145-165词英文记叙文独白（约1分钟），严禁出现括号或方括号",
+    "storyTranscript": "185-210词（中位数198词，约90-100秒）第三人称过去时记叙文独白，严禁出现括号或方括号",
     "playCount": 2,
     "prepareSec": 60,
     "recordSec": 120,
-    "keyPoints": ["8条简洁英文核心踩分点"],
-    "sampleAnswer": "110-140词第三人称转述范文"
+    "keyPoints": ["按时间顺序排列的9条简洁英文核心踩分点"],
+    "sampleAnswer": "130-165词第三人称转述范文"
   }
 }
 
-硬性要求：threeQuestions 正好3题、fiveAnswers 正好5题、partC.keywords 正好5个；partA.text 严格控制在 95-115 词；partA.text 与 storyTranscript 禁止出现圆括号和方括号；全卷人名必须前后一致。
+基于 40 套真题的硬性要求：
+1. Part A 严格 95-110 词、6-8 句，纪录片旁白体（引入→展开→升华），禁括号。
+2. Part B 固定 Mary 与 Tom，话题具体鲜活；对话严格 85-115 词（6-8 轮）；threeQuestions 正好 3 题（What/How/Why 约 70%，Do/Did/Is/Are 约 30%，第 2/3 问必须链式追问上一问回答的细节，电脑回答 45-70 词）；fiveAnswers 正好 5 题（第 1-2 题考对话，第 3-5 题依次考三问第 1/2/3 题回答，每题 2 条参考答案）。
+3. Part C 主角用 Tom/Mary，第三人称过去时，严格 185-210 词（起因→转折→行动→结局），梗概 1 句中文，keywords 正好 5 个按时间序排列，keyPoints 9 条按时间序排列，禁括号；全卷人名与事实前后一致。
 ''';
 
   /// One-click generation with random topic & automatic fallback:
@@ -287,7 +290,7 @@ class AiPaperService {
     final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}';
     final errors = <String>[];
     final promptText =
-        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。partA.text 总词数必须严格在 95-115 词之间，partC.storyTranscript 控制在 145-165 词左右。';
+        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
 
     // 1. Prefer backend VPS returning full .celst.zip with random Part A video & real MP3s
     if (_config.hasBackendServer) {

@@ -148,6 +148,23 @@ class CelstEvaluator {
           (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
         );
 
+        if (transcript.trim().isEmpty) {
+          return OpenQuestionResult(
+            label: label,
+            prompt: prompt,
+            transcript: '',
+            score: 0.0,
+            fullScore: fullScore,
+            keyPointsHit: const [],
+            keyPointsMissed: keyPoints,
+            feedback: '未检测到有效英文语音，请检查麦克风后重试',
+            referenceAnswer: referenceAnswer,
+            isDemoScore: false,
+            hasError: false,
+            recordingWav: audio.wavBytes,
+          );
+        }
+
         SparkGradeResult? grade;
         final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
         if (gemKey.isNotEmpty) {

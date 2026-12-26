@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 2,
+  "id": "2016-A",
+  "title": "2016年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2016年 A卷 · 话题：在大家庭中成长）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-A_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518972579,
+    "biliPage": 40,
+    "burnedInSubtitles": true,
+    "listenStartSec": 16.0,
+    "listenEndSec": 77.0,
+    "recStartSec": 219.5,
+    "recEndSec": 280.5,
+    "videoTimeline": {
+      "listenStartSec": 16.0,
+      "listenEndSec": 77.0,
+      "recStartSec": 219.5,
+      "recEndSec": 280.5
+    },
+    "text": "The modern city is a new kind of nature,man-made nature. It reflects back an image of ourselves through the things we have designed.But for the designer, the world is not enough. Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living. Not everything here is a design classic, but everything here has been designed to meet a need, fulfill a desire, or simply to raise a cheer at the breakfast table.",
+    "highlightSentence": "Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living.",
+    "speakerHint": "原真题视频 · 96 词",
+    "prepareSec": 60,
+    "recordSec": 61,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 40,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=40",
+    "sourceCid": 518972579,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 40,
+      "cacheKey": "bili_BV1MS4y1673R_518972579",
+      "window": {
+        "listenStartMs": 16000,
+        "listenEndMs": 77000,
+        "recordStartMs": 219500,
+        "recordEndMs": 280500
+      },
+      "cid": 518972579,
+      "durationMs": 280500,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-A_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「在大家庭中成长」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-A/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 54.0,
+    "dialogueTranscript": "W: Hi, Tom! Where have you been during the holiday?\nM: Oh, I spent fifteen days with my family back in my hometown.\nW: That must be very relaxing. You were in your comfort zone again.\nM: You are right. Staying with family and relatives is always quite comfortable, especially when you have a big family.\nW: Oh… So you've grown up in a big family? How many brothers and sisters do you have?\nM: I have three brothers and four sisters.",
+    "threeQuestions": [
+      {
+        "promptZh": "在大家庭中成长是什么感觉？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "like",
+          "growing",
+          "big",
+          "family",
+          "how",
+          "you"
+        ],
+        "references": [
+          "What was it like growing up in a big family?",
+          "How did you like growing up in a big family?",
+          "What was growing up in a big family like?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "I love having such a big family. There were many sweet memories about those years growing up with my brothers and sisters. We played games together and went to school together and it was our family tradition to give everybody a surprise on his or her birthday. But at times, it could be a little crowded as we all live together in a small house when we were young.",
+        "replyStartSec": 87.8,
+        "replyEndSec": 144.9
+      },
+      {
+        "promptZh": "最困难的部分是什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "most",
+          "difficult",
+          "part",
+          "hardest",
+          "toughest",
+          "thing"
+        ],
+        "references": [
+          "What was the most difficult part?",
+          "What was the hardest part?",
+          "What was the toughest part?",
+          "What was the most difficult thing?",
+          "What was the hardest thing?",
+          "What was the toughest thing?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I think it was that we didn't have enough money to make sure that everybody ate well and dressed well. My elder brothers and sisters had a little tougher life than we did, because they had to work a lot to help with the family income.",
+        "replyStartSec": 179.2,
+        "replyEndSec": 215.7
+      },
+      {
+        "promptZh": "弟弟妹妹比哥哥姐姐更幸运吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "younger",
+          "children",
+          "luckier",
+          "elder",
+          "more",
+          "fortunate"
+        ],
+        "references": [
+          "Are younger children luckier than the elder children?",
+          "Are younger children more fortunate than the elder children?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Yes. I think for the most part, the younger ones are luckier, because they have more people to look up to and tell them right from wrong, which is a great help. As for the elder children, they have to help support the family and look after the younger ones. So usually, they have more responsibilities.",
+        "replyStartSec": 249.9,
+        "replyEndSec": 308.8
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where did Tom spend his holiday?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "hometown",
+          "spent",
+          "holiday"
+        ],
+        "references": [
+          "In his hometown.",
+          "He spent his holiday in his hometown."
+        ],
+        "questionStartSec": 308.8,
+        "questionEndSec": 320.8
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many sisters does Tom have?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "four",
+          "sisters"
+        ],
+        "references": [
+          "Four.",
+          "Four sisters.",
+          "He has four sisters."
+        ],
+        "questionStartSec": 345.0,
+        "questionEndSec": 352.2
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What was Tom's family tradition?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "give",
+          "everybody",
+          "surprise",
+          "birthday"
+        ],
+        "references": [
+          "To give everybody a surprise on his or her birthday."
+        ],
+        "questionStartSec": 376.4,
+        "questionEndSec": 383.3
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why did Tom's elder brothers and sisters have a tougher life?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "work",
+          "lot",
+          "help",
+          "family",
+          "income"
+        ],
+        "references": [
+          "Because they had to work a lot to help with the family income."
+        ],
+        "questionStartSec": 407.6,
+        "questionEndSec": 418.5
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What is the great help for younger children in a big family?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "more",
+          "people",
+          "look",
+          "tell",
+          "them",
+          "right",
+          "wrong"
+        ],
+        "references": [
+          "They have more people to look up to and tell them right from wrong."
+        ],
+        "questionStartSec": 442.8,
+        "questionEndSec": 454.2
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：学校池塘里的两只鹅深受学生喜爱。Tom 听说厨师要杀了它们做圣诞晚餐，便想用大衣把鹅藏起来，被校长发现后说明原因，校长答应不杀鹅。",
+    "keywords": [
+      {
+        "en": "pond",
+        "zh": "池塘"
+      },
+      {
+        "en": "geese",
+        "zh": "鹅"
+      },
+      {
+        "en": "coat",
+        "zh": "外套"
+      },
+      {
+        "en": "unfair",
+        "zh": "不公平"
+      },
+      {
+        "en": "promise",
+        "zh": "承诺"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-A/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 107.3,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 107.3,
+    "storyTranscript": "Tom went to primary school in the countryside. Near his classroom, there was a small pond where two geese were raised. Students were all fond of them. One day, when Tom passed the school kitchen, he heard the cooks talking about killing the geese for the teacher's Christmas dinner. Tom got angry and said to himself, \"I won't let them be eaten.\" That night, Tom worked out a plan. He was going to hide them somewhere far away from the school. The next morning, Tom went to school in his father's big coat. During the break, he rushed to the pond. Without anyone around, he called the geese and pushed them inside the coat. However, the geese were larger than he had thought and they tried very hard to free themselves from the coat. The big noise called the notice of the head teacher and the students. And they all ran to the pond. The head teacher asked for an explanation. Looking at the teacher with fear, Tom told the story and said, \"It is unfair to them. We all love them.\" The head teacher smiled and promised not to have them killed for the Christmas dinner.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom went to primary school in the countryside.",
+      "Near his classroom, there was a small pond where two geese were raised. Students were all fond of them.",
+      "One day, when Tom passed the school kitchen, he heard the cooks talking about killing the geese for the teacher's Christmas dinner. Tom got angry and said to himself, \"I won't let them be eaten.\"",
+      "That night, Tom worked out a plan. He was going to hide them somewhere far away from the school.",
+      "The next morning, Tom went to school in his father's big coat. During the break, he rushed to the pond.",
+      "Without anyone around, he called the geese and pushed them inside the coat. However, the geese were larger than he had thought and they tried very hard to free themselves from the coat.",
+      "The big noise called the notice of the head teacher and the students. And they all ran to the pond.",
+      "The head teacher asked for an explanation. Looking at the teacher with fear, Tom told the story and said, \"It is unfair to them.",
+      "We all love them.\" The head teacher smiled and promised not to have them killed for the Christmas dinner."
+    ],
+    "sampleAnswer": "Tom was in a primary school. There were two geese kept in the pond near his classroom. The students all liked them very much. One day, Tom heard the cooks say that they would kill the geese for the teacher's Christmas dinner. Tom was very angry and said he wouldn't let them be eaten. That night, Tom had an idea that he would hide the geese somewhere. The next day, Tom went to school in his father's big coat. During the break, he rushed to the pond and tried to put the geese inside the coat. But the geese were too large and they wanted to get out of the coat. The noise called the head teacher and the students. Tom told the head teacher why he had done that. Then the teacher smiled and promised not to kill the geese for Christmas dinner."
+  }
+}

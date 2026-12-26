@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 2,
+  "id": "2016-E",
+  "title": "2016年广东高考英语听说考试 E卷",
+  "description": "广东高考英语听说真题（2016年 E卷 · 话题：性别差异）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-E_partA.mp4",
+    "bvid": "BV1MS4y1673R",
+    "cid": 518973856,
+    "biliPage": 44,
+    "burnedInSubtitles": true,
+    "listenStartSec": 15.0,
+    "listenEndSec": 69.9,
+    "recStartSec": 206.3,
+    "recEndSec": 261.2,
+    "videoTimeline": {
+      "listenStartSec": 15.0,
+      "listenEndSec": 69.9,
+      "recStartSec": 206.3,
+      "recEndSec": 261.2
+    },
+    "text": "Ever since I was a child, food is meant the world to me.Iopened my first restaurant at the age of twenty. NowI'm better known for writing cook books. For me, nothing beats cooking at home. It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of. Meals you could make in your own kitchen.Lovely home-made dishes that would impress your family and friends. Follow my lead and you'll be able to cook some exceptionally good food.",
+    "highlightSentence": "It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of.",
+    "speakerHint": "原真题视频 · 96 词",
+    "prepareSec": 60,
+    "recordSec": 55,
+    "sourceBvid": "BV1MS4y1673R",
+    "sourcePage": 44,
+    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=44",
+    "sourceCid": 518973856,
+    "videoSource": {
+      "provider": "bilibili",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "bvid": "BV1MS4y1673R",
+      "page": 44,
+      "cacheKey": "bili_BV1MS4y1673R_518973856",
+      "window": {
+        "listenStartMs": 15000,
+        "listenEndMs": 69900,
+        "recordStartMs": 206300,
+        "recordEndMs": 261200
+      },
+      "cid": 518973856,
+      "durationMs": 261200,
+      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-E_partA.mp4"
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论「性别差异」的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-E/partB.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-E/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 79.6,
+    "dialogueTranscript": "M: Hi, Mary. I know you are taking the gender differences course of Dr. Brown. How is it?\nW: It is very interesting. Dr. Brown's class is always very popular among the students.\nM: You must like it very much.\nW: Sure. I've learned so many new things in his class. It provides me with new ways to understand people and arouses my research interest.\nM: It sounds really fun. What's it about?\nW: It's about the differences between men and women in behavior, psychology and so on.\nM: Oh. How long have you been taking the course?\nW: For two months. Each week we have a 45-minute class. We finished half of our text book. I'm learning to observe people from different angles.",
+    "threeQuestions": [
+      {
+        "promptZh": "你从这门课程中学到了什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "you",
+          "learn",
+          "course",
+          "study"
+        ],
+        "references": [
+          "What do you learn from the course?",
+          "What do you study from the course?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "I've learned that men and women are different in many aspects. For example, generally, men are physically stronger than women. And women do better than men in learning languages.",
+        "replyStartSec": 113.5,
+        "replyEndSec": 145.3
+      },
+      {
+        "promptZh": "你怎么知道女性在学习语言方面做得更好？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "how",
+          "you",
+          "know",
+          "women",
+          "better",
+          "learning",
+          "languages"
+        ],
+        "references": [
+          "How do you know that women can do better in learning languages?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, research shows that baby girls usually pick up language earlier and they are better at it than baby boys. And usually there are many more girls than boys in language schools. For example, in our English department, there are 80 girls and only 28 boys.",
+        "replyStartSec": 179.5,
+        "replyEndSec": 233.1
+      },
+      {
+        "promptZh": "他们的行为有哪些不同？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "differences",
+          "behaviors",
+          "difference"
+        ],
+        "references": [
+          "What are the differences in their behaviors?",
+          "What is the difference about their behaviors?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "That's even more interesting. Usually, men tend to use more direct body language, stand more still and occupy more space. Dr. Brown tells us that on many business occasions, this body language shows power and certainty. So many businesswomen tend to use this manly body language.",
+        "replyStartSec": 267.4,
+        "replyEndSec": 332.0
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What does the course cover?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "differences",
+          "between",
+          "men",
+          "women",
+          "behavior",
+          "psychology"
+        ],
+        "references": [
+          "The differences between men and women in behavior, psychology and so on."
+        ],
+        "questionStartSec": 332.0,
+        "questionEndSec": 344.0
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long is one class?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "minutes"
+        ],
+        "references": [
+          "45 minutes."
+        ],
+        "questionStartSec": 368.3,
+        "questionEndSec": 375.5
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "In what aspect are men stronger than women?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "physically",
+          "men",
+          "stronger",
+          "women"
+        ],
+        "references": [
+          "Physically.",
+          "Men are physically stronger than women."
+        ],
+        "questionStartSec": 399.7,
+        "questionEndSec": 409.0
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "How many boys are there in the English department?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "boys"
+        ],
+        "references": [
+          "28.",
+          "There are 28 boys."
+        ],
+        "questionStartSec": 433.2,
+        "questionEndSec": 443.3
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Why do businesswomen use manly body language?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "shows",
+          "power",
+          "certainty"
+        ],
+        "references": [
+          "Because it shows power and certainty."
+        ],
+        "questionStartSec": 467.7,
+        "questionEndSec": 478.4
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary 带爱犬去山上露营时不幸摔断腿，呼救无人回应。狗跑到公路上先拦车失败，后来躺在路中间翘起脚，终于拦下司机救了 Mary。",
+    "keywords": [
+      {
+        "en": "camping",
+        "zh": "露营"
+      },
+      {
+        "en": "broke",
+        "zh": "摔断"
+      },
+      {
+        "en": "road",
+        "zh": "公路"
+      },
+      {
+        "en": "driver",
+        "zh": "司机"
+      },
+      {
+        "en": "recovered",
+        "zh": "康复"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://cdn.jsdelivr.net/gh/caijizy2/celst@main/audio/2016-E/partC.m4a",
+      "https://raw.githubusercontent.com/caijizy2/celst/main/audio/2016-E/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 96.0,
+    "secondPlayStartSec": 0.0,
+    "secondPlayEndSec": 96.0,
+    "storyTranscript": "Mary kept a dog and always considered him a good companion. Wherever Mary went, she brought the dog along, going shopping, working in the garden or having dinner with friends. Mary was an adventurous sports fan. And one day, Mary went to a big mountain with the dog for camping. Unfortunately, when she was taking some pictures of the beautiful scenery, she fell down from a rock and broke her leg. She yelled for help, but no one heard her cries. The dog knew that Mary was in trouble. He ran a long way to the main road, trying to stop passing cars, but he failed. He hurried back to the camp to see how Mary was, only to find her yelling in great pain. Again, the dog went back to the road, lay down on the road and stuck his feet in the air. Finally, a car stopped and the driver got out and followed the dog to where Mary was. The driver found Mary lying on the ground, pale and weak. He sent her to a hospital immediately. Three months later, Mary recovered and she knew she owed much to the dog.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary kept a dog and always considered him a good companion.",
+      "Wherever Mary went, she brought the dog along, going shopping, working in the garden or having dinner with friends. Mary was an adventurous sports fan.",
+      "And one day, Mary went to a big mountain with the dog for camping.",
+      "Unfortunately, when she was taking some pictures of the beautiful scenery, she fell down from a rock and broke her leg. She yelled for help, but no one heard her cries.",
+      "The dog knew that Mary was in trouble.",
+      "He ran a long way to the main road, trying to stop passing cars, but he failed. He hurried back to the camp to see how Mary was, only to find her yelling in great pain.",
+      "Again, the dog went back to the road, lay down on the road and stuck his feet in the air.",
+      "Finally, a car stopped and the driver got out and followed the dog to where Mary was. The driver found Mary lying on the ground, pale and weak.",
+      "He sent her to a hospital immediately. Three months later, Mary recovered and she knew she owed much to the dog."
+    ],
+    "sampleAnswer": "Mary kept a dog and she thought of the dog as her companion. She took the dog everywhere. She liked doing adventurous sports. One day, Mary and her dog went to a big mountain for camping. When Mary took pictures, she fell down from a rock and broke her leg. She yelled for help, but nobody was there. Her dog ran to the main road, trying to stop cars but he failed. He went back to see how Mary was, only to find that Mary was in great pain. Again, the dog went to the road and stopped a car successfully. The driver followed the dog to where Mary was. He sent Mary to a hospital. Three months later, Mary got better and she knew she owed much to the dog."
+  }
+}
