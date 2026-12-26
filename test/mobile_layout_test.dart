@@ -21,6 +21,22 @@ class _FakeCatalogPaperRepository extends PaperRepository {
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async => entries;
 }
 
+class _PreloadedPaperRepository extends PaperRepository {
+  final List<OnlinePaperEntry> entries;
+  final Map<String, CelstPaper> preloadedPapers;
+  _PreloadedPaperRepository(this.entries, this.preloadedPapers);
+
+  @override
+  Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async => entries;
+
+  @override
+  Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
+    final cached = preloadedPapers[entry.id];
+    if (cached != null) return cached;
+    return super.downloadOnlinePaper(entry);
+  }
+}
+
 void main() {
   Future<void> setViewport(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
@@ -544,6 +560,16 @@ void main() {
 
   testWidgets('HomeScreen loads 40 bundled papers and starts with 2025-A without demo paper',
       (tester) async {
+    final realRepo = PaperRepository();
+    final realCatalog = await tester.runAsync(() => realRepo.fetchOnlineCatalog());
+    expect(realCatalog, isNotNull);
+    expect(realCatalog!.length, 40);
+    final firstPaper = await tester.runAsync(
+      () => realRepo.downloadOnlinePaper(realCatalog.first),
+    );
+    expect(firstPaper, isNotNull);
+    expect(firstPaper!.id, '2025-A');
+
     ExamStartConfig? capturedConfig;
     await setViewport(tester, const Size(1280, 720));
     await tester.pumpWidget(
@@ -551,19 +577,14 @@ void main() {
         theme: CelstColors.theme(),
         home: HomeScreen(
           keyPool: XfKeyPool(),
-          paperRepository: PaperRepository(),
+          paperRepository: _PreloadedPaperRepository(
+            realCatalog,
+            {firstPaper.id: firstPaper},
+          ),
           onEnterSoundCheck: (cfg) => capturedConfig = cfg,
         ),
       ),
     );
-    // rootBundle asset loading runs real I/O outside Flutter's fake async zone.
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    });
-    await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    });
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
