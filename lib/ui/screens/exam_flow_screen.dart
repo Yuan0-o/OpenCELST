@@ -147,6 +147,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       ExamInitialStage.partCIntro => _Stage.cIntro,
       ExamInitialStage.partC => _Stage.cListen1,
     };
+    if (_stage == _Stage.cListen1) {
+      _totalSec = 60;
+      _remainSec = 60;
+    } else if (_stage == _Stage.cRecord) {
+      _totalSec = paper.partC.recordSec > 0 ? paper.partC.recordSec : 120;
+      _remainSec = _totalSec;
+    }
     _enterStage(_stage);
   }
 
