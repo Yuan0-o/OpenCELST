@@ -43,8 +43,9 @@ nano server/.env
 - `GEMINI_API_KEY=...`（强烈推荐）
 - 或 `LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（DeepSeek / 智谱 GLM-4-Flash 等）
 - 或 `SPARK_API_PASSWORD=...`（讯飞星火 Lite 免费）
-- （可选）`PEXELS_API_KEY=...`（免费申请：https://www.pexels.com/api/，每月 20,000 次免费；不填自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）
-- （可选）`PIXABAY_API_KEY=...`（免费备用空镜库）
+- （可选）`COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，下载后自动回传 `stats/downloads`）
+- （可选）`PEXELS_API_KEY=...`（备选空镜库）
+- （可选）`PIXABAY_API_KEY=...`（备选空镜库；三者都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）
 - （可选）`FISH_AUDIO_API_KEY=...`（填入后自动用仓库内置的 `server/assets/partA_voice_ref.mp3` 克隆参考视频同款旁白声线；不填自动用 `edge-tts en-US-AndrewNeural` 温暖美式男声）
 - （可选）`PARTA_BGM_ENABLED=1`（默认开启轻柔钢琴背景音乐，设 `0` 可关闭）
 - （可选）`ACCESS_TOKEN=你自己设一个口令`（防外人白刷你的出卷接口）
@@ -56,10 +57,10 @@ nano server/.env
 - **声音克隆（跨卷声音 100% 统一）**：
   - `FISH_AUDIO_API_KEY=...`（已从你上传的参考视频提取纯净男声样本到 `server/assets/partA_voice_ref.mp3`，填入 Key 即可直接复刻声线；留空则自动使用免费微软纪录片男声 `en-US-AndrewNeural`）
   - 或自定义兼容接口：`VOICE_CLONE_API_URL` / `VOICE_CLONE_API_KEY`
-- **免费无版权横屏空镜**：
-  - `PEXELS_API_KEY=...`（1 分钟免费申请：https://www.pexels.com/api/ ，每月 20,000 次免费额度）
-  - 可选兜底：`PIXABAY_API_KEY=...`
-  - **两项都留空也能直接跑**：自动走免 Key 的 Wikimedia Commons 横屏高清实景图 + 平滑 Ken Burns 运镜，绝不报错。
+- **免费无版权横屏空镜（优先级：Coverr > Pexels > Pixabay > Wikimedia 兜底）**：
+  - `COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，自动带 `Authorization: Bearer` 请求 `GET /videos?urls=true`，下载完成后自动 `PATCH /videos/<id>/stats/downloads`）
+  - 可选备选：`PEXELS_API_KEY=...` / `PIXABAY_API_KEY=...`
+  - **全部留空也能直接跑**：自动走免 Key 的 Wikimedia Commons 横屏高清实景图 + 平滑 Ken Burns 运镜，绝不报错。
 - **轻柔钢琴 BGM**：默认开启（`PARTA_BGM_ENABLED=1`），使用自带无版权钢琴和弦轨 `server/assets/partA_bgm_default.mp3` 以 `-24dB` 轻柔垫底。
 
 保存退出后重启服务：
@@ -73,7 +74,7 @@ sudo systemctl restart opencelst-api
 系统已内置参考视频提取的 19 秒男声干声样本 `server/assets/partA_voice_ref.mp3` 与免版权轻柔钢琴 BGM `server/assets/partA_bgm_default.mp3`，在 `server/.env` 中按需补充以下项即可自动合成 58~62 秒同步字幕 H.264 视频（`GET /videos/{paper_id}_partA.mp4`）：
 
 - **声音克隆（跨卷音色 100% 一致）**：填入 `FISH_AUDIO_API_KEY=...`（默认自动使用 `partA_voice_ref.mp3`）；不填时自动使用 `edge-tts` 美式温暖纪录片男声 `en-US-AndrewNeural`。
-- **高清实景空镜**：前往 [Pexels API](https://www.pexels.com/api/) 免费注册 1 分钟获取 Key，填入 `PEXELS_API_KEY=...`（每月 20,000 次免费），也可选填 `PIXABAY_API_KEY=...`；两者都不填时自动走免 Key 的 Wikimedia Commons 高清实景图平滑运镜兜底。
+- **高清实景空镜**：首选填入 `COVERR_API_KEY=...`（免费 Demo 档 50 次/小时，下载后自动上报 `stats/downloads`）；备选 `PEXELS_API_KEY` / `PIXABAY_API_KEY`；都不填时自动走免 Key 的 Wikimedia Commons 高清实景图平滑运镜兜底。
 
 ---
 

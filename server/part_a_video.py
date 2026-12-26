@@ -11,8 +11,9 @@
      - 逐句合成并探测精确时长，自动平分句间画面留白（0.8~2.6s），超时轻微加速（<=1.15x）
      - 字幕在说话时显示、句间留白时消失，与参考视频完全一致
   3. 免费无版权横屏空镜抓取：
-     - 优先：Pexels Video API（PEXELS_API_KEY）
-     - 次选：Pixabay Video API（PIXABAY_API_KEY）
+     - 首选：Coverr API（COVERR_API_KEY，Bearer 头，GET /videos?urls=true，下载后 PATCH stats/downloads）
+     - 次选：Pexels Video API（PEXELS_API_KEY）
+     - 备选：Pixabay Video API（PIXABAY_API_KEY）
      - 零 Key 兜底：Wikimedia Commons API 免费横屏高清实景图 + 平滑 Ken Burns 运镜
      - 最终离线渐变动画兜底（绝不崩溃）
   4. 统一输出 H.264 (AVC) + AAC + faststart MP4，100% 兼容 Web / Android / Windows
@@ -55,6 +56,8 @@ def active_voice_engine() -> str:
 
 def active_video_source() -> str:
     sources = []
+    if os.environ.get("COVERR_API_KEY", "").strip():
+        sources.append("coverr")
     if os.environ.get("PEXELS_API_KEY", "").strip():
         sources.append("pexels")
     if os.environ.get("PIXABAY_API_KEY", "").strip():
@@ -218,6 +221,55 @@ async def _synthesize_sentence(sentence: str, out_mp3: Path) -> str:
             pass
     await _synth_edge_tts(sentence, out_mp3)
     return DEFAULT_EDGE_VOICE
+
+
+async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
+    """Fetches landscape stock video from Coverr API (Bearer auth) and pings stats/downloads."""
+    key = os.environ.get("COVERR_API_KEY", "").strip()
+    if not key:
+        return False
+    headers = {"Authorization": f"Bearer {key}"}
+    queries = [query.strip()]
+    first_word = query.strip().split()[0] if query.strip() else ""
+    if first_word and first_word != query.strip():
+        queries.append(first_word)
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            for q in queries:
+                r = await client.get(
+                    "https://api.coverr.co/videos",
+                    params={"query": q, "urls": "true", "page_size": 8},
+                    headers=headers,
+                )
+                r.raise_for_status()
+                for hit in r.json().get("hits", []):
+                    if hit.get("is_vertical") is True:
+                        continue
+                    vid_id = str(hit.get("id", "")).strip()
+                    urls = hit.get("urls") or {}
+                    link = urls.get("mp4") or urls.get("mp4_download") or urls.get("mp4_preview") or ""
+                    dedup_key = f"coverr:{vid_id}" if vid_id else link
+                    if not link or dedup_key in used or link in used:
+                        continue
+                    used.add(dedup_key)
+                    used.add(link)
+                    vr = await client.get(link)
+                    vr.raise_for_status()
+                    out_path.write_bytes(vr.content)
+                    if out_path.stat().st_size > 10_000:
+                        if vid_id:
+                            try:
+                                await client.patch(
+                                    f"https://api.coverr.co/videos/{vid_id}/stats/downloads",
+                                    headers=headers,
+                                )
+                            except Exception:
+                                pass
+                        return True
+    except Exception:
+        return False
+    return False
 
 
 async def _fetch_pexels(query: str, used: set[str], out_path: Path) -> bool:
@@ -476,7 +528,10 @@ async def build_part_a_video(
             src_kind = "none"
             cand_mp4 = td_path / f"raw{i}.mp4"
             cand_img = td_path / f"raw{i}.jpg"
-            if await _fetch_pexels(q, used, cand_mp4):
+            if await _fetch_coverr(q, used, cand_mp4):
+                raw_clip, src_kind = cand_mp4, "video"
+                sources_used.add("coverr")
+            elif await _fetch_pexels(q, used, cand_mp4):
                 raw_clip, src_kind = cand_mp4, "video"
                 sources_used.add("pexels")
             elif await _fetch_pixabay(q, used, cand_mp4):
