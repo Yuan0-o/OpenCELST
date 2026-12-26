@@ -250,11 +250,6 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             volume: _volume,
             showExit: true,
             onSkipStep: _confirmAndContinue,
-            onVolumeChanged: (v) async {
-              setState(() => _volume = v);
-              widget.onVolumeChanged?.call(v);
-              await _player.setVolume(v);
-            },
             onExit: () async {
               _audioOpGen += 1;
               _initialDelayTimer?.cancel();
@@ -611,39 +606,18 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton.icon(
-                    onPressed: _playSample,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: CelstColors.blueDark,
-                      side: const BorderSide(color: CelstColors.infoBorder),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: const Icon(Icons.replay_rounded, size: 18),
-                    label: const Text('再听一次', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                  ),
-                ),
+          SizedBox(
+            height: 46,
+            child: OutlinedButton.icon(
+              onPressed: _playSample,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: CelstColors.blueDark,
+                side: const BorderSide(color: CelstColors.infoBorder),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton(
-                    onPressed: _confirmAndContinue,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: CelstColors.textBody,
-                      side: const BorderSide(color: CelstColors.cardBorder),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    child: const Text('跳过试音', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-              ),
-            ],
+              icon: const Icon(Icons.replay_rounded, size: 19),
+              label: const Text('再听一次', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            ),
           ),
         ];
 
@@ -680,19 +654,6 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   ),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 44,
-            child: OutlinedButton(
-              onPressed: _confirmAndContinue,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: CelstColors.textBody,
-                side: const BorderSide(color: CelstColors.cardBorder),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              child: const Text('跳过试音', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
             ),
           ),
         ];

@@ -13,7 +13,7 @@ class CelstPaper {
   final PartBData partB;
   final PartCData partC;
 
-  /// Extracted in-memory audio & video files keyed by relative path inside .celst.zip
+  /// Extracted in-memory audio & video files keyed by relative path inside .zip
   /// e.g. "audio/partA.mp3" -> Uint8List, "video/partA.mp4" -> Uint8List
   final Map<String, Uint8List> audioAssets;
 

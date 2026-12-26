@@ -33,6 +33,7 @@ class PartAVideoPlayer extends StatefulWidget {
   final double volume; // 0.0..1.0
   final bool muted;
   final bool playing;
+  final double playbackRate;
   final bool showSubtitleOverlay;
   final double? startSec;
   final double? endSec;
@@ -41,7 +42,9 @@ class PartAVideoPlayer extends StatefulWidget {
   final int playToken; // Increment to restart playback from startSec (or 00:00)
   final bool compact;
   final ValueChanged<int>? onDurationSeconds;
+  final ValueChanged<int>? onDurationMs;
   final ValueChanged<int>? onPositionMs;
+  final VoidCallback? onPlaybackReady;
   final VoidCallback? onCompleted;
   final VoidCallback? onVideoFailed;
 
@@ -57,6 +60,7 @@ class PartAVideoPlayer extends StatefulWidget {
     this.volume = 1.0,
     this.muted = false,
     this.playing = true,
+    this.playbackRate = 1.0,
     this.showSubtitleOverlay = true,
     this.startSec,
     this.endSec,
@@ -65,7 +69,9 @@ class PartAVideoPlayer extends StatefulWidget {
     this.playToken = 0,
     this.compact = false,
     this.onDurationSeconds,
+    this.onDurationMs,
     this.onPositionMs,
+    this.onPlaybackReady,
     this.onCompleted,
     this.onVideoFailed,
   });
@@ -89,12 +95,15 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   StreamSubscription<void>? _extAudioDoneSub;
   Timer? _watchdogTimer;
   Timer? _playlistClockTimer;
-  final Stopwatch _playlistWatch = Stopwatch();
+  double _playlistElapsedMs = 0;
+  DateTime? _lastPlaylistTickAt;
 
   int _positionMs = 0;
+  int _knownTotalVideoMs = 0;
   int _activeBackupIdx = -1;
   int _activeClipIdx = -1;
   bool _durationReported = false;
+  bool _readyReported = false;
   bool _completedReported = false;
   bool _hasProgressed = false;
   bool _failedReported = false;
@@ -285,7 +294,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         _watchdogTimer?.cancel();
         if (_loading) setState(() => _loading = false);
       }
-      if (endMs != null && endMs > _startMs && ms >= endMs + 400 && !_completedReported) {
+      if (!_readyReported && (ms > 0 || (ms >= _startMs && _durationReported))) {
+        _readyReported = true;
+        widget.onPlaybackReady?.call();
+      }
+      if (endMs != null && endMs > _startMs && ms >= endMs && !_completedReported) {
         _completedReported = true;
         player.pause();
         widget.onCompleted?.call();
@@ -298,15 +311,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     });
 
     _durSub = player.stream.duration.listen((d) {
-      if (!mounted || _durationReported || d.inSeconds < 5) return;
-      _durationReported = true;
-      final start = widget.startSec ?? 0;
-      final end = widget.endSec;
-      if (end != null && end > start) {
-        widget.onDurationSeconds?.call((end - start).ceil());
-      } else {
-        widget.onDurationSeconds?.call((d.inMilliseconds / 1000.0).ceil());
-      }
+      if (!mounted || d.inMilliseconds < 1000) return;
+      _knownTotalVideoMs = d.inMilliseconds;
+      if (_durationReported) return;
+      _reportWindowDuration();
     });
 
     _doneSub = player.stream.completed.listen((done) {
@@ -323,6 +331,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       play: _startMs == 0 ? widget.playing : false,
     );
     await player.setVolume(targetVol);
+    try {
+      await player.setRate(widget.playbackRate);
+    } catch (_) {}
     if (_startMs > 0) {
       await player.seek(Duration(milliseconds: _startMs));
       _seekingToStart = false;
@@ -333,6 +344,22 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
     if (mounted) {
       setState(() => _loading = false);
+    }
+  }
+
+  void _reportWindowDuration() {
+    if (_knownTotalVideoMs < 1000) return;
+    final end = _endMs;
+    final exactMs = (end != null && end > _startMs)
+        ? ((_knownTotalVideoMs > _startMs && end > _knownTotalVideoMs
+                ? _knownTotalVideoMs
+                : end) -
+            _startMs)
+        : _knownTotalVideoMs;
+    if (exactMs > 0) {
+      _durationReported = true;
+      widget.onDurationMs?.call(exactMs);
+      widget.onDurationSeconds?.call((exactMs / 1000.0).ceil());
     }
   }
 
@@ -360,8 +387,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     final durMs = resolved.durationMs ??
         (resolved.clips.isNotEmpty ? resolved.clips.last.endMs : 0);
-    if (durMs >= 5000 && !_durationReported) {
+    if (durMs >= 1000 && !_durationReported) {
       _durationReported = true;
+      widget.onDurationMs?.call(durMs);
       widget.onDurationSeconds?.call((durMs / 1000.0).ceil());
     }
 
@@ -371,6 +399,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         _hasProgressed = true;
       });
     }
+    if (!_readyReported) {
+      _readyReported = true;
+      widget.onPlaybackReady?.call();
+    }
     await _restartClipPlaylistClock();
   }
 
@@ -379,52 +411,65 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     _completedReported = false;
     _activeClipIdx = -1;
     _positionMs = 0;
+    _playlistElapsedMs = 0;
+    _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
 
     final audioBytes = widget.externalAudioBytes;
     await _extAudio?.stop();
     final hasExternalAudio =
-        !widget.muted && audioBytes != null && audioBytes.isNotEmpty && widget.playing;
+        !widget.muted && audioBytes != null && audioBytes.isNotEmpty;
 
     if (hasExternalAudio) {
       final audio = _extAudio ??= BoostedAudioPlayer();
       await _extAudioDoneSub?.cancel();
       _extAudioDoneSub = audio.onPlayerComplete.listen((_) {
-        if (!mounted || _completedReported || !_isClipPlaylist) return;
+        if (!mounted || _completedReported || !_isClipPlaylist || !widget.playing) return;
         _completedReported = true;
-        _playlistWatch.stop();
+        _lastPlaylistTickAt = null;
         widget.onCompleted?.call();
       });
       await audio.setVolume(widget.volume);
-      try {
-        final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
-        if (!mounted || !_isClipPlaylist) return;
-        if (!_durationReported && dur != null && dur.inSeconds >= 5) {
-          _durationReported = true;
-          widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
-        }
-      } catch (_) {}
+      await audio.setPlaybackRate(widget.playbackRate);
+      if (widget.playing) {
+        try {
+          final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
+          if (!mounted || !_isClipPlaylist) return;
+          if (dur != null && dur.inMilliseconds >= 1000) {
+            _durationReported = true;
+            widget.onDurationMs?.call(dur.inMilliseconds);
+            widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
+          }
+        } catch (_) {}
+      }
     }
 
     if (!mounted || !_isClipPlaylist) return;
-    _playlistWatch
-      ..reset()
-      ..start();
-    if (!widget.playing) {
-      _playlistWatch.stop();
+    if (!_readyReported) {
+      _readyReported = true;
+      widget.onPlaybackReady?.call();
     }
+    _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
 
     _switchClipForTime(0);
     _playlistClockTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      if (!mounted || !_isClipPlaylist || !widget.playing) return;
-      final elapsed = _playlistWatch.elapsedMilliseconds;
+      if (!mounted || !_isClipPlaylist) return;
+      if (!widget.playing) {
+        _lastPlaylistTickAt = null;
+        return;
+      }
+      final now = DateTime.now();
+      final prev = _lastPlaylistTickAt ?? now;
+      _lastPlaylistTickAt = now;
+      _playlistElapsedMs += now.difference(prev).inMilliseconds * widget.playbackRate;
+      final elapsed = _playlistElapsedMs.round();
       _switchClipForTime(elapsed);
 
       final endMs = _endMs ?? _resolved?.durationMs;
       if (endMs != null && endMs > 0 && !_completedReported) {
-        final cutoffMs = hasExternalAudio ? endMs + 3000 : endMs + 800;
+        final cutoffMs = hasExternalAudio ? endMs + 1500 : endMs;
         if (elapsed >= cutoffMs) {
           _completedReported = true;
-          _playlistWatch.stop();
+          _lastPlaylistTickAt = null;
           _player?.pause();
           _extAudio?.stop();
           widget.onCompleted?.call();
@@ -470,10 +515,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     player.setVolume(0.0);
     player
         .open(Media(clip.uri), play: widget.playing)
+        .then((_) => player.setRate(widget.playbackRate))
         .catchError((Object _) {
       final fb = clip.fallbackUri;
       if (fb != null && fb.isNotEmpty) {
-        player.open(Media(fb), play: widget.playing);
+        player.open(Media(fb), play: widget.playing).then((_) => player.setRate(widget.playbackRate));
       }
     });
     if (mounted) setState(() {});
@@ -490,20 +536,28 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (_isClipPlaylist) {
       if (oldWidget.playToken != widget.playToken ||
           oldWidget.muted != widget.muted) {
+        _readyReported = false;
         _restartClipPlaylistClock();
         return;
       }
       if (oldWidget.volume != widget.volume && !widget.muted) {
         _extAudio?.setVolume(widget.volume);
       }
+      if (oldWidget.playbackRate != widget.playbackRate) {
+        _player?.setRate(widget.playbackRate);
+        _extAudio?.setPlaybackRate(widget.playbackRate);
+      }
       if (oldWidget.playing != widget.playing) {
         if (widget.playing) {
-          _playlistWatch.start();
+          _lastPlaylistTickAt = DateTime.now();
           _player?.play();
+          if (!widget.muted) {
+            _extAudio?.resume();
+          }
         } else {
-          _playlistWatch.stop();
+          _lastPlaylistTickAt = null;
           _player?.pause();
-          _extAudio?.stop();
+          _extAudio?.pause();
         }
       }
       return;
@@ -515,21 +569,31 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (oldWidget.muted != widget.muted || oldWidget.volume != widget.volume) {
       player.setVolume(_targetVolume());
     }
+    if (oldWidget.playbackRate != widget.playbackRate) {
+      player.setRate(widget.playbackRate);
+    }
 
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startSec != widget.startSec ||
         oldWidget.endSec != widget.endSec) {
       _completedReported = false;
+      _readyReported = false;
+      _durationReported = false;
       _seekingToStart = _startMs > 0;
+      if (_knownTotalVideoMs >= 1000) {
+        _reportWindowDuration();
+      }
       final seekTarget = Duration(milliseconds: _startMs);
       final shouldPlay = widget.playing;
       final targetVol = _targetVolume();
+      final targetRate = widget.playbackRate;
       setState(() => _positionMs = _startMs);
       final prep = shouldPlay ? Future<void>.value() : player.pause();
       prep.then((_) => player.seek(seekTarget)).then((_) async {
         _seekingToStart = false;
         if (!mounted || _player != player) return;
         await player.setVolume(targetVol);
+        await player.setRate(targetRate);
         if (widget.playing && mounted && _player == player) {
           await player.play();
         }
@@ -539,9 +603,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     if (oldWidget.playing != widget.playing) {
       if (widget.playing) {
-        player.setVolume(_targetVolume()).then((_) {
+        player.setVolume(_targetVolume()).then((_) async {
           if (mounted && _player == player && widget.playing) {
-            player.play();
+            await player.setRate(widget.playbackRate);
+            await player.play();
           }
         });
       } else {
@@ -554,7 +619,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   void dispose() {
     _watchdogTimer?.cancel();
     _playlistClockTimer?.cancel();
-    _playlistWatch.stop();
+    _lastPlaylistTickAt = null;
     _errSub?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
@@ -593,7 +658,13 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         playing: widget.playing,
         muted: widget.muted,
         volume: widget.volume,
+        playbackRate: widget.playbackRate,
         playToken: widget.playToken,
+        onReady: () {
+          if (!mounted || _readyReported) return;
+          _readyReported = true;
+          widget.onPlaybackReady?.call();
+        },
         onPositionMs: (ms) {
           if (!mounted) return;
           if ((ms - _positionMs).abs() >= 80) {
@@ -602,8 +673,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           }
         },
         onDurationMs: (ms) {
-          if (!mounted || _durationReported || ms < 5000) return;
+          if (!mounted || _durationReported || ms < 1000) return;
           _durationReported = true;
+          widget.onDurationMs?.call(ms);
           widget.onDurationSeconds?.call((ms / 1000.0).ceil());
         },
         onCompleted: () {

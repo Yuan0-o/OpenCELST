@@ -383,7 +383,7 @@ void main() {
       archive.addFile(ArchiveFile('video/partA.mp4', fakeMp4.length, fakeMp4));
       final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
-      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'demo.celst.zip');
+      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'demo.zip');
       expect(imported.hasPartAVideo, isTrue);
       expect(imported.partAVideoBytes, fakeMp4);
       expect(imported.partA.videoUrl, '/videos/demo_partA.mp4');
@@ -540,7 +540,7 @@ Welcome to the park.
       final entry = OnlinePaperEntry.fromJson({
         'id': 'gaokao-2025-A',
         'title': '2025年广东高考真题 A卷 · 拍摄鱼尾照片',
-        'url': 'papers/real/gaokao-2025-A.celst.zip',
+        'url': 'papers/real/gaokao-2025-A.zip',
         'topic': '拍摄鱼尾照片',
         'category': 'real',
         'year': 2025,
@@ -669,7 +669,7 @@ Welcome to the park.
 
       final imported = PaperRepository.importFromZipBytes(
         zipBytes,
-        fileName: 'https://cdn.example.com/papers/demo.celst.zip?v=2&token=abc',
+        fileName: 'https://cdn.example.com/papers/demo.zip?v=2&token=abc',
       );
       expect(imported.id, 'test-fixture-paper');
 
@@ -749,7 +749,7 @@ Woman：Got it, thanks.
           .whereType<File>()
           .where((f) {
             final name = f.uri.pathSegments.last;
-            return (name.startsWith('celst-ai-') && name.endsWith('.celst.zip')) ||
+            return (name.startsWith('celst-ai-') && name.endsWith('.zip')) ||
                 name.startsWith('celst-demo-');
           })
           .toList();

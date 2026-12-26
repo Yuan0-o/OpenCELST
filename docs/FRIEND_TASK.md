@@ -8,7 +8,7 @@
 
 ### 你**独占**负责（只能新建/修改这些路径）
 - `tools/`（AI 出卷脚本、TTS 配音打包脚本、校验脚本）
-- `papers/`（生成的 `.celst.zip` 模拟卷及 `papers/index.json` 在线卷库索引）
+- `papers/`（生成的 `.zip` 模拟卷及 `papers/index.json` 在线卷库索引）
 - `.github/workflows/generate_paper.yml`（GitHub Actions 手动一键出新卷工作流）
 
 ### **严禁修改**（主程序 Track A 负责）
@@ -32,7 +32,7 @@
 
 ## 2. 唯一对接契约（必须 100% 对齐字段名）
 
-前端已经按以下结构写死了解析器，你生成的每个 `.celst.zip` 根目录必须包含 **`manifest.json`** 与 **`audio/*.mp3`**：
+前端已经按以下结构写死了解析器，你生成的每个 `.zip` 根目录必须包含 **`manifest.json`** 与 **`audio/*.mp3`**：
 
 ### 2.1 `manifest.json` 完整 Schema
 
@@ -120,14 +120,14 @@
   {
     "id": "celst-ai-001",
     "title": "广东高考英语听说模拟卷（AI卷 001：校园环保）",
-    "url": "papers/celst-ai-001.celst.zip",
+    "url": "papers/celst-ai-001.zip",
     "topic": "校园环保",
     "createdAt": "2026-12-26"
   }
 ]
 ```
 
-> 注意：`url` 使用**相对路径** `papers/<id>.celst.zip`（不要写死 `https://opencelst.cv/...`），这样无论在 GitHub Pages 还是以后切到 `opencelst.cv` 都能零改动直接加载！
+> 注意：`url` 使用**相对路径** `papers/<id>.zip`（不要写死 `https://opencelst.cv/...`），这样无论在 GitHub Pages 还是以后切到 `opencelst.cv` 都能零改动直接加载！
 
 ---
 
@@ -152,11 +152,11 @@
   - `audio/partB_reply1.mp3` ~ `reply3.mp3`
   - `audio/partB_q1.mp3` ~ `q5.mp3`
   - `audio/partC_story.mp3`
-- 打包输出 `papers/<id>.celst.zip`，并自动追加/更新 `papers/index.json`。
+- 打包输出 `papers/<id>.zip`，并自动追加/更新 `papers/index.json`。
 - 完成后清理中间临时文件（不要把零散 mp3 传进仓库）。
 
 ### 任务 3：`tools/validate_pack.py`
-- 命令行：`python tools/validate_pack.py papers/celst-ai-001.celst.zip`
+- 命令行：`python tools/validate_pack.py papers/celst-ai-001.zip`
 - 检查项：
   - zip 可正常解压且包含 `manifest.json`
   - `threeQuestions` 长度 == 3、`fiveAnswers` 长度 == 5
@@ -166,14 +166,14 @@
 
 ### 任务 4：`.github/workflows/generate_paper.yml`
 - 触发方式：`workflow_dispatch`（手动输入 `topic` 和 `paper_id` 即可在 GitHub 网页一键出新卷！）
-- 步骤：装 Python + `ffmpeg` + `edge-tts` → 调 `ai_paper_generator.py`（读取仓库 Secrets `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`）→ 调 `tts_packager.py` → 调 `validate_pack.py` → 自动把新 `.celst.zip` 与更新后的 `papers/index.json` 提交。
+- 步骤：装 Python + `ffmpeg` + `edge-tts` → 调 `ai_paper_generator.py`（读取仓库 Secrets `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`）→ 调 `tts_packager.py` → 调 `validate_pack.py` → 自动把新 `.zip` 与更新后的 `papers/index.json` 提交。
 
 ---
 
 ## 4. 首批交付验收标准（DoD）
 
 - [ ] 提交了 `tools/ai_paper_generator.py`、`tools/tts_packager.py`、`tools/validate_pack.py`、`tools/requirements.txt` 与 `.github/workflows/generate_paper.yml`。
-- [ ] 在 `papers/` 下放好了 **2~3 套** 已合成真实配音的 `.celst.zip` 模拟卷（建议主题：`校园环保`、`科技与学习`、`传统文化体验`）及对应的 `papers/index.json`。
-- [ ] 所有 `.celst.zip` 均通过 `python tools/validate_pack.py` 检查，且单卷体积控制在 **4 MB 以内**（推荐 MP3 码率 48~64 kbps 单声道，网页加载飞快！）。
+- [ ] 在 `papers/` 下放好了 **2~3 套** 已合成真实配音的 `.zip` 模拟卷（建议主题：`校园环保`、`科技与学习`、`传统文化体验`）及对应的 `papers/index.json`。
+- [ ] 所有 `.zip` 均通过 `python tools/validate_pack.py` 检查，且单卷体积控制在 **4 MB 以内**（推荐 MP3 码率 48~64 kbps 单声道，网页加载飞快！）。
 - [ ] 没有修改 `lib/`、`test/`、`pubspec.yaml`、`.github/workflows/build_release.yml` 中的任何文件。
 - [ ] 通过独立分支 `feat/ai-paper-generator` 提交 PR 到 `main`。

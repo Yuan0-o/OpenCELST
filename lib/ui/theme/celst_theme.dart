@@ -11,7 +11,7 @@ const SystemUiOverlayStyle kCelstSystemUiOverlayStyle = SystemUiOverlayStyle(
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
   systemStatusBarContrastEnforced: false,
-  systemNavigationBarColor: Colors.white,
+  systemNavigationBarColor: Colors.transparent,
   systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarDividerColor: Colors.transparent,
   systemNavigationBarContrastEnforced: false,

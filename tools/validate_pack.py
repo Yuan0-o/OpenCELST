@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 .celst.zip 题库包是否符合 docs/FRIEND_TASK.md 的对接契约。
+"""校验 .zip 题库包是否符合 docs/FRIEND_TASK.md 的对接契约。
 
 检查项：
   - zip 可正常解压且根目录包含 manifest.json
@@ -10,7 +10,7 @@
 全部通过退出码 0，否则打印明确错误并返回非 0。
 
 用法：
-  python tools/validate_pack.py papers/celst-ai-001.celst.zip [更多题包...]
+  python tools/validate_pack.py papers/celst-ai-001.zip [更多题包...]
 """
 import json
 import re
@@ -169,7 +169,7 @@ def validate(path):
 
 def main():
     if len(sys.argv) < 2:
-        print("用法：python tools/validate_pack.py <题包.celst.zip> [...]", file=sys.stderr)
+        print("用法：python tools/validate_pack.py <题包.zip> [...]", file=sys.stderr)
         return 2
     failed = False
     for path in sys.argv[1:]:

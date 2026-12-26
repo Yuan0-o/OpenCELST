@@ -5,7 +5,7 @@
   1. 开放题评分：Gemini 55% + 讯飞星火 Spark-X2.6-4B 45% 加权；Gemini 多 Key 轮换，全挂纯星火 100%
   2. AI 出卷：Gemini 单模型（多 Key 轮换），全部失败立即切讯飞星火 Spark-X2.6-4B（可选 OpenAI 兼容仅作最后兜底）
   3. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
-     和 tools/validate_pack.py 校验，输出标准 .celst.zip 二进制包
+     和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
   4. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
   5. 内置并发保护（Semaphore(2)）保护 1C1G 小内存 VPS
 
@@ -502,7 +502,7 @@ def list_papers():
 
 @app.get("/papers/{filename}")
 def get_paper_file(filename: str):
-    if "/" in filename or ".." in filename or not filename.endswith(".celst.zip"):
+    if "/" in filename or ".." in filename or not filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="非法文件名")
     target = GENERATED_DIR / filename
     if not target.exists():
@@ -694,7 +694,7 @@ async def generate_paper(
             if proc.returncode != 0:
                 raise HTTPException(status_code=500, detail=f"配音打包失败: {proc.stderr or proc.stdout}")
 
-            zip_path = GENERATED_DIR / f"{paper_id}.celst.zip"
+            zip_path = GENERATED_DIR / f"{paper_id}.zip"
             v_errors = validate_pack.validate(str(zip_path))
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
@@ -738,7 +738,7 @@ async def generate_paper(
 
             data = zip_path.read_bytes()
             resp_headers = {
-                "Content-Disposition": f'attachment; filename="{paper_id}.celst.zip"',
+                "Content-Disposition": f'attachment; filename="{paper_id}.zip"',
                 "X-Paper-Id": paper_id,
                 "X-LLM-Provider": provider,
                 "X-Paper-Difficulty": difficulty,

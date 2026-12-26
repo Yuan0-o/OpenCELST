@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""配音打包：把一套模拟卷的文字合成英文配音，打包成 .celst.zip 题库包。
+"""配音打包：把一套模拟卷的文字合成英文配音，打包成 .zip 题库包。
 
 输入目录（--in）须包含：
   manifest.json        卷子数据（docs/FRIEND_TASK.md 2.1 Schema）
   dialogue_lines.json  Part B 双人对话逐句稿 [{"speaker": "M"|"F", "text": "..."}]
 
 输出：
-  papers/<id>.celst.zip  根目录含 manifest.json 与 audio/*.mp3
+  papers/<id>.zip  根目录含 manifest.json 与 audio/*.mp3
   papers/index.json      自动追加/更新该卷的索引条目（相对路径）
 
 音色：Part A 旁白固定使用美式 Neural 音色 en-US-AndrewNeural（可通过 PARTA_VOICE=female 切换备选
@@ -152,7 +152,7 @@ def update_index(papers_dir, manifest, topic):
     entry = {
         "id": manifest["id"],
         "title": manifest["title"],
-        "url": f"papers/{manifest['id']}.celst.zip",
+        "url": f"papers/{manifest['id']}.zip",
         "topic": topic,
         "createdAt": datetime.date.today().isoformat(),
     }
@@ -164,7 +164,7 @@ def update_index(papers_dir, manifest, topic):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="合成配音并打包 .celst.zip")
+    ap = argparse.ArgumentParser(description="合成配音并打包 .zip")
     ap.add_argument("--in", required=True, dest="in_dir",
                     help="含 manifest.json 与 dialogue_lines.json 的目录")
     ap.add_argument("--topic", required=True, help='主题，例如 "校园环保"（写入 index.json）')
@@ -188,7 +188,7 @@ def main():
         print(f"正在为 {manifest['id']} 合成配音……")
         asyncio.run(build_audio(manifest, dialogue_lines, audio_dir, tmpdir))
 
-        zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.celst.zip")
+        zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.zip")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(os.path.join(args.in_dir, "manifest.json"), "manifest.json")
             for name in sorted(os.listdir(audio_dir)):

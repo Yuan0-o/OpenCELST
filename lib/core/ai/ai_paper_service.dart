@@ -98,7 +98,7 @@ class AiPaperConfig {
 }
 
 /// Unified one-click AI paper generator supporting:
-/// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .celst.zip with 11 real edge-tts MP3s
+/// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
 /// 2) Embedded Google Gemini REST API (JSON paper)
 /// 3) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
 /// 4) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
@@ -327,7 +327,7 @@ class AiPaperService {
     final promptText =
         '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
 
-    // 1. Prefer backend VPS returning full .celst.zip with random Part A video & real MP3s
+    // 1. Prefer backend VPS returning full .zip with random Part A video & real MP3s
     if (_config.hasBackendServer) {
       try {
         onStatus?.call(

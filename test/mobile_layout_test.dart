@@ -13,10 +13,13 @@ import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
+import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
 import 'package:opencelst/ui/screens/score_report_screen.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/widgets/difficulty_spectrum_bar.dart';
 import 'package:opencelst/ui/widgets/exam_chrome.dart';
+import 'package:opencelst/ui/widgets/floating_glass_nav_bar.dart';
 
 import 'test_fixtures.dart';
 
@@ -77,12 +80,18 @@ void main() {
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
-      expect(find.text('进入考试'), findsOneWidget);
-      expect(find.text('开始试音'), findsNothing);
+      expect(find.text('开始试音'), findsOneWidget);
       expect(find.text('AI 生成新卷'), findsOneWidget);
       expect(find.text('v0.0.1'), findsOneWidget);
 
-      // Zero exposed API / config UI & zero legacy demo paper
+      // Zero exposed API / config UI, zero legacy demo paper, and no top-bar volume button on home
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        ),
+        findsNothing,
+      );
       expect(find.textContaining('配 Key'), findsNothing);
       expect(find.textContaining('密钥池'), findsNothing);
       expect(find.textContaining('AI 配置'), findsNothing);
@@ -111,8 +120,28 @@ void main() {
       expect(find.text('录音音量'), findsOneWidget);
       expect(find.text('再听一次'), findsOneWidget);
       expect(find.text('开始录音'), findsOneWidget);
-      expect(find.text('跳过试音'), findsOneWidget);
+      expect(find.text('跳过试音'), findsNothing);
       expect(find.text('停止录音'), findsNothing);
+      // Top bar must NOT show volume button during sound check (keep skip button only).
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.skip_next_rounded),
+        ),
+        findsOneWidget,
+      );
+      // Stretched "再听一次" button matches the width of "开始录音".
+      final startBtnRect = tester.getRect(find.widgetWithText(ElevatedButton, '开始录音'));
+      final replayBtnRect = tester.getRect(find.widgetWithText(OutlinedButton, '再听一次'));
+      expect((replayBtnRect.width - startBtnRect.width).abs(), lessThanOrEqualTo(1.0));
+      expect((replayBtnRect.height - startBtnRect.height).abs(), lessThanOrEqualTo(1.0));
       await tester.pump(const Duration(milliseconds: 1600));
     });
 
@@ -291,9 +320,15 @@ void main() {
     await tester.pump();
     expect(find.text('选择在线试卷'), findsOneWidget);
     await tester.tap(find.text('AI 生成新卷'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(tester.takeException(), isNull);
+    expect(find.byType(DifficultySpectrumBar), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(ChoiceChip)),
+      findsNothing,
+    );
     expect(find.text('基础入门'), findsOneWidget);
     expect(find.text('标准实战'), findsOneWidget);
     expect(find.text('进阶突破'), findsOneWidget);
@@ -315,6 +350,9 @@ void main() {
     await tester.tap(find.text('极限挑战'));
     await tester.pump();
     expect(find.textContaining('高信息密度语篇'), findsOneWidget);
+    await tester.tap(find.text('基础入门'));
+    await tester.pump();
+    expect(find.textContaining('常用核心词汇'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -388,9 +426,9 @@ void main() {
     final kwTitleRect = tester.getRect(find.text('关键词'));
     expect(kwTitleRect.bottom, lessThanOrEqualTo(640));
 
-    final footerRect = tester.getRect(find.text('听故事'));
+    final footerRect = tester.getRect(find.text('看提示词'));
     expect(footerRect.bottom, lessThanOrEqualTo(640));
-    expect(find.text('01:00'), findsOneWidget);
+    expect(find.text('00:15'), findsOneWidget);
     expect(find.text('录音音量'), findsNothing);
   });
 
@@ -601,7 +639,7 @@ void main() {
     expect(find.textContaining('内置示范'), findsNothing);
     expect(find.textContaining('celst-demo'), findsNothing);
 
-    await tester.tap(find.text('进入考试'));
+    await tester.tap(find.text('开始试音'));
     await tester.pump();
     expect(capturedConfig, isNotNull);
     expect(capturedConfig!.paper.id, '2025-A');
@@ -880,7 +918,17 @@ void main() {
           .top,
       greaterThanOrEqualTo(48),
     );
-    expect(tester.getRect(find.text('进入考试')).bottom, lessThanOrEqualTo(844 - 34));
+    expect(find.byType(FloatingGlassNavBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FloatingGlassNavBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+    final homeNavRect = tester.getRect(find.byType(FloatingGlassNavBar));
+    expect(homeNavRect.bottom, lessThanOrEqualTo(844 - 34));
+    expect(tester.getRect(find.text('开始试音')).bottom, lessThanOrEqualTo(homeNavRect.top));
     final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
       find.descendant(
         of: find.byType(CelstTopBar),
@@ -928,7 +976,7 @@ void main() {
     );
     for (final spec in const [
       (ExamInitialStage.partA, 'Part A 模仿朗读', '听原音'),
-      (ExamInitialStage.partC, 'Part C 故事复述', '听故事'),
+      (ExamInitialStage.partC, 'Part C 故事复述', '看提示词'),
       (ExamInitialStage.intro, '英语听说考试', null),
     ]) {
       await tester.pumpWidget(
@@ -1028,7 +1076,7 @@ void main() {
   testWidgets('Landscape notched device keeps top/bottom chrome clear of cutouts',
       (tester) async {
     const padding = EdgeInsets.fromLTRB(48, 24, 48, 21);
-    await setViewport(tester, const Size(1024, 500));
+    await setViewport(tester, const Size(844, 390));
 
     // HomeScreen
     await tester.pumpWidget(
@@ -1054,9 +1102,13 @@ void main() {
     );
     expect(homeTitleRect.top, greaterThanOrEqualTo(24));
     expect(homeTitleRect.left, greaterThanOrEqualTo(48));
-    final startBtnRect = tester.getRect(find.text('进入考试'));
-    expect(startBtnRect.bottom, lessThanOrEqualTo(500 - 21));
-    expect(startBtnRect.right, lessThanOrEqualTo(1024 - 48));
+    final startBtnRect = tester.getRect(find.text('开始试音'));
+    expect(startBtnRect.bottom, lessThanOrEqualTo(390 - 21));
+    expect(startBtnRect.right, lessThanOrEqualTo(844 - 48));
+    final landscapeNavRect = tester.getRect(find.byType(FloatingGlassNavBar));
+    expect(landscapeNavRect.left, greaterThanOrEqualTo(48));
+    expect(landscapeNavRect.right, lessThanOrEqualTo(844 - 48));
+    expect(landscapeNavRect.bottom, lessThanOrEqualTo(390 - 21));
 
     // ExamFlowScreen (partA)
     final paper = buildTestPaper();
@@ -1096,7 +1148,341 @@ void main() {
         matching: find.text('听原音'),
       ),
     );
-    expect(footerStatusRect.bottom, lessThanOrEqualTo(500 - 21));
+    expect(footerStatusRect.bottom, lessThanOrEqualTo(390 - 21));
     expect(footerStatusRect.left, greaterThanOrEqualTo(48));
+  });
+
+  testWidgets('HomeScreen rejects invalid ZIP import and shows error dialog',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onEnterSoundCheck: (_) {},
+          pickZipFileOverride: () async => (
+            name: 'broken.zip',
+            bytes: Uint8List.fromList([1, 2, 3, 4, 5]),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('导入试卷'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('导入失败'), findsOneWidget);
+    expect(find.textContaining('不是有效的 ZIP 压缩包'), findsOneWidget);
+    await tester.tap(find.text('我知道了'));
+    await tester.pump();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('Exam top bar shows pause, speed selector (0.8/1.0/1.2/1.5x), and volume without overflow',
+      (tester) async {
+    for (final sz in const [Size(360, 640), Size(1280, 720)]) {
+      await setViewport(tester, sz);
+      final paper = buildTestPaper();
+      final cfg = ExamStartConfig(
+        candidateNo: '20260001',
+        candidateName: '考生',
+        practiceMode: false,
+        volume: 1.0,
+        recordVolume: 0.7,
+        paper: paper,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: ExamInitialStage.partA,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('1.0x'), findsOneWidget);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        ),
+        findsOneWidget,
+      );
+
+      // Pause and resume
+      await tester.tap(find.byIcon(Icons.pause_rounded));
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.text('已暂停'), findsWidgets);
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await tester.pump();
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      // Speed menu
+      await tester.tap(find.text('1.0x'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('0.8x'), findsOneWidget);
+      expect(find.text('1.2x'), findsOneWidget);
+      expect(find.text('1.5x'), findsOneWidget);
+      await tester.tap(find.text('1.5x'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('1.5x'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Part A has 4 steps including 再听一遍 and 5s gaps between stages',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('听原音'), findsWidgets);
+    expect(find.text('准备'), findsOneWidget);
+    expect(find.text('再听一遍'), findsOneWidget);
+    expect(find.text('朗读'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('01:00'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Part A · 再听一遍'), findsOneWidget);
+    expect(find.text(paper.partA.text), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Part B shows 30s scenario prep then huge centered red 3-2-1 countdown and prompt texts',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partBScenario,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('00:30'), findsOneWidget);
+    expect(find.text('请阅读情景说明并做好准备'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    final digitFinder = find.text('3');
+    expect(digitFinder, findsOneWidget);
+    final digitWidget = tester.widget<Text>(digitFinder);
+    expect(digitWidget.style?.color, CelstColors.red);
+    expect(digitWidget.style?.fontSize, greaterThanOrEqualTo(120));
+
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Part B · 听对话'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(
+      find.textContaining('Now please ask the speaker three questions.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Part C follows 15s prompt -> listen1 -> 5s -> listen2 -> 60s prep -> 5s',
+      (tester) async {
+    await setViewport(tester, const Size(1280, 720));
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          startAtPartC: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('00:15'), findsOneWidget);
+    expect(find.text('看题'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Part C · 第 1 / 2 遍'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Part C · 第 2 / 2 遍'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('01:00'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:05'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CelstExamFooter shows loading spinner instead of countdown when isLoading is true',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: const Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: CelstExamFooter(
+              state: ExamFooterState.listen,
+              statusTitle: '加载中',
+              stageText: 'Part A · 听原音',
+              progressRight: '00:00 / 01:00',
+              progressPct: 0.0,
+              remainingSec: 60,
+              isLoading: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('01:00'), findsNothing);
+  });
+
+  testWidgets('FloatingGlassNavBar switches between Home and 3 placeholder tabs cleanly',
+      (tester) async {
+    final specs = [
+      (const Size(360, 640), EdgeInsets.zero),
+      (const Size(390, 844), const EdgeInsets.only(top: 48, bottom: 34)),
+      (const Size(1280, 720), EdgeInsets.zero),
+    ];
+
+    for (final (size, padding) in specs) {
+      await setViewport(tester, size);
+      await tester.pumpWidget(
+        wrapWithSafeArea(
+          HomeScreen(
+            key: ValueKey('nav-tabs-${size.width}x${size.height}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+          padding,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final nav = find.byType(FloatingGlassNavBar);
+      expect(nav, findsOneWidget);
+      expect(
+        find.descendant(of: nav, matching: find.byType(BackdropFilter)),
+        findsOneWidget,
+      );
+      for (final label in const ['首页', '板块特训', '历史成绩', '账号']) {
+        expect(
+          find.descendant(of: nav, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+
+      // Switch to 板块特训
+      await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SectionTrainingPlaceholderView), findsOneWidget);
+      expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
+      expect(find.text('即将上线'), findsWidgets);
+
+      // Switch to 历史成绩
+      await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(HistoryScoresPlaceholderView), findsOneWidget);
+      expect(find.text('模考成绩档案'), findsOneWidget);
+
+      // Switch to 账号
+      await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AccountPlaceholderView), findsOneWidget);
+      expect(find.text('云端数据同步'), findsOneWidget);
+
+      // Switch back to 首页
+      await tester.tap(find.descendant(of: nav, matching: find.text('首页')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('开始试音'), findsOneWidget);
+    }
   });
 }

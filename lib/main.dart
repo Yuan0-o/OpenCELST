@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -20,6 +21,11 @@ import 'ui/theme/celst_theme.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   try {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     SystemChrome.setSystemUIOverlayStyle(kCelstSystemUiOverlayStyle);
   } catch (_) {}
   try {

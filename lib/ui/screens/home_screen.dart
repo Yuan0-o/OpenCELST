@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -8,7 +10,12 @@ import '../../core/auth/xf_key_pool.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/papers/paper_repository.dart';
 import '../theme/celst_theme.dart';
+import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/exam_chrome.dart';
+import '../widgets/floating_glass_nav_bar.dart';
+import 'placeholder_tab_views.dart';
+
+enum HomeTab { home, sectionTraining, history, account }
 
 class ExamStartConfig {
   final String candidateNo;
@@ -47,6 +54,7 @@ class HomeScreen extends StatefulWidget {
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
   final ValueChanged<ExamStartConfig> onEnterSoundCheck;
+  final Future<({String name, Uint8List bytes})?> Function()? pickZipFileOverride;
 
   const HomeScreen({
     super.key,
@@ -54,6 +62,7 @@ class HomeScreen extends StatefulWidget {
     required this.paperRepository,
     this.aiPaperService,
     required this.onEnterSoundCheck,
+    this.pickZipFileOverride,
   });
 
   @override
@@ -61,6 +70,30 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const List<FloatingNavItem> _navItems = [
+    FloatingNavItem(
+      label: '首页',
+      icon: Icons.home_outlined,
+      activeIcon: Icons.home_rounded,
+    ),
+    FloatingNavItem(
+      label: '板块特训',
+      icon: Icons.layers_outlined,
+      activeIcon: Icons.layers_rounded,
+    ),
+    FloatingNavItem(
+      label: '历史成绩',
+      icon: Icons.bar_chart_outlined,
+      activeIcon: Icons.bar_chart_rounded,
+    ),
+    FloatingNavItem(
+      label: '账号',
+      icon: Icons.person_outline_rounded,
+      activeIcon: Icons.person_rounded,
+    ),
+  ];
+
+  HomeTab _activeTab = HomeTab.home;
   double _volume = 1.0;
   bool _loadingPaper = false;
   bool _generatingPaper = false;
@@ -198,26 +231,107 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _showImportErrorDialog(String reason) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: const Row(
+          children: [
+            Icon(Icons.error_outline_rounded, color: CelstColors.red, size: 22),
+            SizedBox(width: 8),
+            Text(
+              '导入失败',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: CelstColors.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              reason,
+              style: const TextStyle(
+                fontSize: 14,
+                color: CelstColors.textPrimary,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE5ECF4)),
+              ),
+              child: const Text(
+                '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 audio/ 下的完整音频文件。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: CelstColors.textMuted,
+                  height: 1.45,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: CelstColors.bluePrimary,
+              foregroundColor: Colors.white,
+              elevation: 0,
+            ),
+            child: const Text('我知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _importZipPaper() async {
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['zip'],
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
+      String fileName;
+      Uint8List bytes;
+      if (widget.pickZipFileOverride != null) {
+        final picked = await widget.pickZipFileOverride!();
+        if (picked == null) return;
+        fileName = picked.name;
+        bytes = picked.bytes;
+      } else {
+        final file = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['zip'],
+        );
+        if (file == null) return;
+        fileName = file.name;
+        bytes = await file.readAsBytes();
+      }
       final paper = PaperRepository.importFromZipBytes(
         bytes,
-        fileName: file.name,
+        fileName: fileName,
       );
       if (!mounted) return;
       _addAndSelectLocalPaper(paper, status: '已导入试卷：${paper.title}');
     } on FormatException catch (e) {
       if (!mounted) return;
       setState(() => _statusMessage = '导入失败：${e.message}');
+      await _showImportErrorDialog(e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _statusMessage = '导入失败，请确认文件为符合规范的 .zip 试卷包');
+      const msg = '文件无法解析，请确认其为按 OpenCELST 格式包装的 .zip 试卷包';
+      setState(() => _statusMessage = '导入失败：$msg');
+      await _showImportErrorDialog(msg);
     }
   }
 
@@ -283,23 +397,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: ExamDifficulty.values
-                          .map((d) => ChoiceChip(
-                                label: Text(d.label, style: const TextStyle(fontSize: 12.5)),
-                                selected: selectedDifficulty == d,
-                                selectedColor: CelstColors.infoBg,
-                                onSelected: _generatingPaper
-                                    ? null
-                                    : (sel) {
-                                        if (sel && ctx.mounted) {
-                                          setDlg(() => selectedDifficulty = d);
-                                        }
-                                      },
-                              ))
-                          .toList(),
+                    DifficultySpectrumBar(
+                      value: selectedDifficulty,
+                      enabled: !_generatingPaper,
+                      onChanged: (d) {
+                        if (ctx.mounted) {
+                          setDlg(() => selectedDifficulty = d);
+                        }
+                      },
                     ),
                     const SizedBox(height: 10),
                     Container(
@@ -407,25 +512,53 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
+    final (topTitle, topBadge) = switch (_activeTab) {
+      HomeTab.home => ('OpenCELST', 'v$kAppVersion'),
+      HomeTab.sectionTraining => ('板块特训', '即将上线'),
+      HomeTab.history => ('历史成绩', '即将上线'),
+      HomeTab.account => ('账号', '即将上线'),
+    };
 
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          CelstTopBar(
-            title: 'OpenCELST',
-            badge: 'v$kAppVersion',
-            activePart: 0,
-            volume: _volume,
-            onVolumeChanged: (v) => setState(() => _volume = v),
+          Column(
+            children: [
+              CelstTopBar(
+                title: topTitle,
+                badge: topBadge,
+                activePart: 0,
+                volume: _volume,
+              ),
+              Expanded(
+                child: SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: IndexedStack(
+                    index: _activeTab.index,
+                    children: [
+                      desktop ? _buildDesktopBody() : _buildMobileBody(),
+                      const SectionTrainingPlaceholderView(),
+                      const HistoryScoresPlaceholderView(),
+                      const AccountPlaceholderView(),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              bottom: false,
-              child: desktop ? _buildDesktopBody() : _buildMobileBody(),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FloatingGlassNavBar(
+              selectedIndex: _activeTab.index,
+              items: _navItems,
+              onSelected: (index) {
+                setState(() => _activeTab = HomeTab.values[index]);
+              },
             ),
           ),
-          desktop ? _buildDesktopBottomBar() : _buildMobileBottomCta(),
         ],
       ),
     );
@@ -438,9 +571,15 @@ class _HomeScreenState extends State<HomeScreen> {
       ('Part C', '故事复述', '24分'),
     ];
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        24,
+        20,
+        24,
+        floatingNavBottomClearance(context),
+      ),
+      child: Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
           child: Row(
@@ -462,9 +601,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Container(height: 4, color: CelstColors.bluePrimary),
                         Padding(
-                          padding: const EdgeInsets.all(28),
+                          padding: const EdgeInsets.all(24),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.center,
@@ -504,7 +643,23 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 24),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 46,
+                                child: ElevatedButton.icon(
+                                  onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: CelstColors.bluePrimary,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.mic_none_rounded, size: 20),
+                                  label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
                               ...List.generate(items.length, (i) {
                                 final (code, name, score) = items[i];
                                 return Column(
@@ -555,7 +710,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ],
                                 );
                               }),
-                              const SizedBox(height: 28),
+                              const SizedBox(height: 20),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                 decoration: BoxDecoration(
@@ -597,7 +752,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   flex: 7,
                   child: Container(
-                    padding: const EdgeInsets.all(28),
+                    padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
@@ -646,7 +801,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
@@ -699,7 +854,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               );
                             }
                             return SizedBox(
-                              height: 340,
+                              height: 300,
                               child: Scrollbar(
                                 controller: _desktopListCtrl,
                                 thumbVisibility: true,
@@ -845,64 +1000,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildDesktopBottomBar() {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-              child: Row(
-                children: [
-                  const Icon(Icons.assignment_outlined, size: 18, color: CelstColors.textMuted),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: CelstColors.textBody,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  SizedBox(
-                    width: 200,
-                    height: 46,
-                    child: ElevatedButton.icon(
-                      onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: CelstColors.bluePrimary,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: const Icon(Icons.mic_none_rounded, size: 20),
-                      label: const Text('进入考试', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildMobileBody() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        14,
+        16,
+        floatingNavBottomClearance(context),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -943,10 +1048,26 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _buildStructureList(compact: true),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _buildMobilePaperCard(),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CelstColors.bluePrimary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: const Icon(Icons.mic_none_rounded, size: 20),
+              label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
+          ),
         ],
       ),
     );
@@ -1140,37 +1261,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _buildMobileBottomCta() {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-          child: SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CelstColors.bluePrimary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              icon: const Icon(Icons.mic_none_rounded, size: 20),
-              label: const Text('进入考试', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-          ),
-        ),
       ),
     );
   }

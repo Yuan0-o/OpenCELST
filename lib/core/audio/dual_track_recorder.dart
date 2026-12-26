@@ -31,10 +31,12 @@ class DualTrackRecorder {
   DateTime? _startedAt;
   DateTime? _lastStreamLevelAt;
   bool _isRecording = false;
+  bool _isPaused = false;
   bool _pollingAmp = false;
   double _recordVolume = 0.85;
 
   bool get isRecording => _isRecording;
+  bool get isPaused => _isPaused;
   double get recordVolume => _recordVolume;
   set recordVolume(double v) => _recordVolume = v.clamp(0.0, 1.0);
   double get gain => perceptualRecordGain(_recordVolume);
@@ -69,8 +71,10 @@ class DualTrackRecorder {
           ),
         );
         _isRecording = true;
+        _isPaused = false;
         _sub = stream.listen(
           (chunk) {
+            if (_isPaused) return;
             final scaled = applyPcmGain(chunk, gain);
             _buffer.add(scaled);
             _lastStreamLevelAt = DateTime.now();
@@ -95,7 +99,7 @@ class DualTrackRecorder {
   void _startAmplitudeFallback() {
     _ampTimer?.cancel();
     _ampTimer = Timer.periodic(const Duration(milliseconds: 80), (_) async {
-      if (!_isRecording || _pollingAmp || _levelCtrl.isClosed) return;
+      if (!_isRecording || _isPaused || _pollingAmp || _levelCtrl.isClosed) return;
       final last = _lastStreamLevelAt;
       if (last != null &&
           DateTime.now().difference(last).inMilliseconds < 120) {
@@ -119,8 +123,28 @@ class DualTrackRecorder {
     });
   }
 
+  Future<void> pause() async {
+    if (!_isRecording || _isPaused) return;
+    _isPaused = true;
+    if (!_levelCtrl.isClosed) {
+      _levelCtrl.add(0.0);
+    }
+    try {
+      await _recorder.pause();
+    } catch (_) {}
+  }
+
+  Future<void> resume() async {
+    if (!_isRecording || !_isPaused) return;
+    _isPaused = false;
+    try {
+      await _recorder.resume();
+    } catch (_) {}
+  }
+
   Future<RecordedAudio> stop() async {
     if (!_isRecording) {
+      _isPaused = false;
       return RecordedAudio(
         pcmBytes: Uint8List(0),
         wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
@@ -128,6 +152,7 @@ class DualTrackRecorder {
       );
     }
     _isRecording = false;
+    _isPaused = false;
     _ampTimer?.cancel();
     _ampTimer = null;
     try {

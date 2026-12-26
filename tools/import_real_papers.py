@@ -3,7 +3,7 @@
 转换为 OpenCELST 标准 JSON，同时输出到：
   - papers/real/<id>.json + papers/index.json
   - assets/papers/<id>.json + assets/papers/index.json
-并移除旧的 3 个 AI 示例卷 papers/celst-ai-*.celst.zip。
+并移除旧的 3 个 AI 示例卷 papers/celst-ai-*.zip。
 """
 import json
 import os
@@ -661,7 +661,7 @@ def main() -> int:
             shutil.rmtree(d)
         d.mkdir(parents=True, exist_ok=True)
 
-    for old_zip in (ROOT_DIR / "papers").glob("celst-ai-*.celst.zip"):
+    for old_zip in (ROOT_DIR / "papers").glob("celst-ai-*.zip"):
         old_zip.unlink()
         print(f"已移除旧 AI 示例卷: {old_zip.relative_to(ROOT_DIR)}")
 

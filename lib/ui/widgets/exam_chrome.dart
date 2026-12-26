@@ -13,9 +13,15 @@ class CelstTopBar extends StatelessWidget {
   final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
   final double volume;
   final ValueChanged<double>? onVolumeChanged;
+  final double? playbackSpeed;
+  final ValueChanged<double>? onPlaybackSpeedChanged;
+  final bool? isPaused;
+  final VoidCallback? onTogglePause;
   final VoidCallback? onExit;
   final bool showExit;
   final VoidCallback? onSkipStep;
+
+  static const List<double> speedOptions = [0.8, 1.0, 1.2, 1.5];
 
   const CelstTopBar({
     super.key,
@@ -24,6 +30,10 @@ class CelstTopBar extends StatelessWidget {
     required this.activePart,
     this.volume = 1.0,
     this.onVolumeChanged,
+    this.playbackSpeed,
+    this.onPlaybackSpeedChanged,
+    this.isPaused,
+    this.onTogglePause,
     this.onExit,
     this.showExit = false,
     this.onSkipStep,
@@ -158,9 +168,80 @@ class CelstTopBar extends StatelessWidget {
             ],
           ),
         ),
-        if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),
+        if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart, desktop: desktop),
+        if (onPlaybackSpeedChanged != null) ...[
+          SizedBox(width: desktop ? 10 : 4),
+          PopupMenuButton<double>(
+            tooltip: '倍速',
+            initialValue: playbackSpeed ?? 1.0,
+            color: Colors.white,
+            onSelected: onPlaybackSpeedChanged,
+            itemBuilder: (_) => speedOptions.map((s) {
+              final active = ((playbackSpeed ?? 1.0) - s).abs() < 0.01;
+              return PopupMenuItem<double>(
+                value: s,
+                height: 38,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      child: active
+                          ? const Icon(Icons.check_rounded, size: 16, color: CelstColors.bluePrimary)
+                          : null,
+                    ),
+                    Text(
+                      '${s.toStringAsFixed(1)}x',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        color: active ? CelstColors.blueDark : CelstColors.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            child: Container(
+              height: desktop ? 30 : 26,
+              padding: EdgeInsets.symmetric(horizontal: desktop ? 9 : 6),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '${(playbackSpeed ?? 1.0).toStringAsFixed(1)}x',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: desktop ? 11.5 : 10.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (onTogglePause != null) ...[
+          SizedBox(width: desktop ? 6 : 2),
+          IconButton(
+            onPressed: onTogglePause,
+            icon: Icon(
+              (isPaused ?? false) ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              color: Colors.white,
+              size: desktop ? 22 : 20,
+            ),
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints(
+              minWidth: desktop ? 34 : 28,
+              minHeight: desktop ? 34 : 28,
+            ),
+            tooltip: (isPaused ?? false) ? '继续' : '暂停',
+          ),
+        ],
         if (desktop && onVolumeChanged != null) ...[
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
           Container(
             height: 30,
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -208,22 +289,25 @@ class CelstTopBar extends StatelessWidget {
             ),
           ),
         ] else if (!desktop && onVolumeChanged != null) ...[
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           IconButton(
             onPressed: () => _openMobileVolumeSheet(context),
-            icon: const Icon(Icons.volume_up_rounded, color: Colors.white, size: 20),
+            icon: const Icon(Icons.volume_up_rounded, color: Colors.white, size: 19),
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             tooltip: '放音音量',
           ),
         ],
         if (onSkipStep != null) ...[
-          const SizedBox(width: 4),
+          SizedBox(width: desktop ? 4 : 2),
           IconButton(
             onPressed: onSkipStep,
-            icon: const Icon(Icons.skip_next_rounded, color: Colors.white, size: 22),
+            icon: Icon(Icons.skip_next_rounded, color: Colors.white, size: desktop ? 22 : 20),
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: BoxConstraints(
+              minWidth: desktop ? 34 : 28,
+              minHeight: desktop ? 34 : 28,
+            ),
             tooltip: '下一步',
           ),
         ],
@@ -243,7 +327,7 @@ class CelstTopBar extends StatelessWidget {
           bottom: false,
           child: Container(
             height: desktop ? 56 : 48,
-            padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
+            padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 8),
             child: desktop
                 ? Center(
                     child: ConstrainedBox(
@@ -258,8 +342,9 @@ class CelstTopBar extends StatelessWidget {
     );
   }
 
-  Widget _buildPartDots(int current) {
+  Widget _buildPartDots(int current, {required bool desktop}) {
     const labels = ['A', 'B', 'C'];
+    final dotSize = desktop ? 22.0 : 18.0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: List.generate(3, (i) {
@@ -267,9 +352,9 @@ class CelstTopBar extends StatelessWidget {
         final done = idx < current;
         final active = idx == current;
         return Container(
-          margin: const EdgeInsets.only(left: 5),
-          width: 22,
-          height: 22,
+          margin: EdgeInsets.only(left: desktop ? 5 : 3),
+          width: dotSize,
+          height: dotSize,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
@@ -278,11 +363,11 @@ class CelstTopBar extends StatelessWidget {
                 : (active ? Colors.white : Colors.white.withValues(alpha: 0.22)),
           ),
           child: done
-              ? const Icon(Icons.check, size: 13, color: Colors.white)
+              ? Icon(Icons.check, size: desktop ? 13 : 11, color: Colors.white)
               : Text(
                   labels[i],
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: desktop ? 11.5 : 10,
                     fontWeight: FontWeight.w700,
                     color: active ? CelstColors.blueDark : Colors.white,
                   ),
@@ -305,6 +390,8 @@ class CelstExamFooter extends StatelessWidget {
   final String progressRight;
   final double progressPct;
   final int remainingSec;
+  final bool isLoading;
+  final bool isPaused;
   final List<double> waveLevels;
 
   const CelstExamFooter({
@@ -315,6 +402,8 @@ class CelstExamFooter extends StatelessWidget {
     required this.progressRight,
     required this.progressPct,
     required this.remainingSec,
+    this.isLoading = false,
+    this.isPaused = false,
     this.waveLevels = const [],
   });
 
@@ -383,15 +472,24 @@ class CelstExamFooter extends StatelessWidget {
       ),
     );
 
-    final timerWidget = Text(
-      formatMmSs(remainingSec),
-      style: TextStyle(
-        fontSize: desktop ? 26 : 22,
-        fontWeight: FontWeight.w800,
-        color: barColor,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
+    final timerWidget = isLoading
+        ? SizedBox(
+            width: desktop ? 26 : 22,
+            height: desktop ? 26 : 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: barColor,
+            ),
+          )
+        : Text(
+            formatMmSs(remainingSec),
+            style: TextStyle(
+              fontSize: desktop ? 26 : 22,
+              fontWeight: FontWeight.w800,
+              color: barColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
 
     if (!desktop) {
       return Container(
@@ -447,7 +545,7 @@ class CelstExamFooter extends StatelessWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: LinearProgressIndicator(
-                    value: progressPct.clamp(0.0, 1.0),
+                    value: isLoading ? 0.0 : progressPct.clamp(0.0, 1.0),
                     minHeight: 5,
                     backgroundColor: const Color(0xFFE2E8F0),
                     valueColor: AlwaysStoppedAnimation<Color>(barColor),
@@ -498,7 +596,7 @@ class CelstExamFooter extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              progressRight,
+                              isLoading ? '加载中...' : (isPaused ? '已暂停' : progressRight),
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
                             ),
                           ],
@@ -507,7 +605,7 @@ class CelstExamFooter extends StatelessWidget {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(999),
                           child: LinearProgressIndicator(
-                            value: progressPct.clamp(0.0, 1.0),
+                            value: isLoading ? 0.0 : progressPct.clamp(0.0, 1.0),
                             minHeight: 7,
                             backgroundColor: const Color(0xFFE2E8F0),
                             valueColor: AlwaysStoppedAnimation<Color>(barColor),
@@ -530,7 +628,7 @@ class CelstExamFooter extends StatelessWidget {
                             : CelstColors.cardBorder,
                       ),
                     ),
-                    child: state == ExamFooterState.record
+                    child: state == ExamFooterState.record && !isPaused
                         ? Row(
                             children: [
                               const Icon(Icons.mic, size: 15, color: CelstColors.green),
@@ -545,10 +643,10 @@ class CelstExamFooter extends StatelessWidget {
                               ),
                             ],
                           )
-                        : const Center(
+                        : Center(
                             child: Text(
-                              '麦克风待机',
-                              style: TextStyle(
+                              isPaused ? '已暂停' : '麦克风待机',
+                              style: const TextStyle(
                                 fontSize: 12,
                                 color: CelstColors.textMuted,
                                 fontWeight: FontWeight.w600,

@@ -53,12 +53,27 @@ class BoostedAudioPlayer {
   web.GainNode? _boostNode;
   web.DynamicsCompressorNode? _compressor;
   web.GainNode? _gainNode;
+  web.AudioBuffer? _activeBuffer;
+  double _segStartOffsetSec = 0.0;
+  double _segDurationSec = 0.0;
+  double _playedMediaSec = 0.0;
+  double _startedCtxTime = 0.0;
+  double _playbackRate = 1.0;
   double _volume = 1.0;
+  bool _isPaused = false;
+  bool _usingWebAudio = false;
+  bool _suppressEndEvent = false;
+  int? _segmentRemainingMs;
+  DateTime? _segmentStartAt;
   int _playGen = 0;
   Duration? _lastDuration;
 
   BoostedAudioPlayer() {
     _fallbackCompleteSub = _fallbackPlayer.onPlayerComplete.listen((_) {
+      _segmentTimer?.cancel();
+      _segmentTimer = null;
+      _segmentRemainingMs = null;
+      _segmentStartAt = null;
       if (!_completeCtrl.isClosed) {
         _completeCtrl.add(null);
       }
@@ -68,6 +83,83 @@ class BoostedAudioPlayer {
   Stream<void> get onPlayerComplete => _completeCtrl.stream;
 
   double _mappedGain(double vol) => perceptualPlaybackGain(vol);
+
+  void _scheduleFallbackTimer(int gen, int remainingMediaMs) {
+    _segmentTimer?.cancel();
+    _segmentRemainingMs = remainingMediaMs < 0 ? 0 : remainingMediaMs;
+    _segmentStartAt = DateTime.now();
+    final wallMs = ((_segmentRemainingMs! / _playbackRate).round()).clamp(10, 600000);
+    _segmentTimer = Timer(Duration(milliseconds: wallMs), () {
+      if (gen != _playGen || _isPaused) return;
+      _segmentRemainingMs = null;
+      _segmentStartAt = null;
+      _fallbackPlayer.stop();
+      if (!_completeCtrl.isClosed) _completeCtrl.add(null);
+    });
+  }
+
+  void _snapshotFallbackRemaining() {
+    final rem = _segmentRemainingMs;
+    final start = _segmentStartAt;
+    if (rem == null || start == null) return;
+    final elapsedMediaMs = (DateTime.now().difference(start).inMilliseconds * _playbackRate).round();
+    _segmentRemainingMs = (rem - elapsedMediaMs).clamp(0, 600000);
+    _segmentStartAt = DateTime.now();
+  }
+
+  void _startWebAudioBuffer({
+    required web.AudioContext ctx,
+    required web.AudioBuffer buffer,
+    required double startOffsetSec,
+    required double durationSec,
+    required int gen,
+  }) {
+    final source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = _playbackRate;
+
+    final boostNode = ctx.createGain();
+    boostNode.gain.value = 1.8;
+
+    final compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -4.0;
+    compressor.knee.value = 6.0;
+    compressor.ratio.value = 8.0;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.15;
+
+    final gainNode = ctx.createGain();
+    gainNode.gain.value = _mappedGain(_volume);
+
+    source.connect(boostNode);
+    boostNode.connect(compressor);
+    compressor.connect(gainNode);
+    gainNode.connect(ctx.destination);
+
+    final myGen = gen;
+    source.addEventListener(
+      'ended',
+      ((web.Event _) {
+        if (!_suppressEndEvent && myGen == _playGen && !_isPaused && !_completeCtrl.isClosed) {
+          _usingWebAudio = false;
+          _activeBuffer = null;
+          _disconnectNodes();
+          _completeCtrl.add(null);
+        }
+      }).toJS,
+    );
+
+    _source = source;
+    _boostNode = boostNode;
+    _compressor = compressor;
+    _gainNode = gainNode;
+    _usingWebAudio = true;
+    _suppressEndEvent = false;
+    _isPaused = false;
+    _startedCtxTime = ctx.currentTime;
+
+    source.start(0, startOffsetSec, durationSec);
+  }
 
   Future<void> setVolume(double v) async {
     _volume = v.clamp(0.0, 1.0);
@@ -90,6 +182,99 @@ class BoostedAudioPlayer {
     try {
       await _fallbackPlayer.setVolume(mapped);
     } catch (_) {}
+  }
+
+  Future<void> setPlaybackRate(double rate) async {
+    final clamped = rate.clamp(0.5, 2.0);
+    if ((clamped - _playbackRate).abs() < 0.001) return;
+    if (_usingWebAudio && !_isPaused) {
+      final ctx = _sharedCtx;
+      if (ctx != null) {
+        final elapsed = (ctx.currentTime - _startedCtxTime).clamp(0.0, 3600.0);
+        _playedMediaSec = (_playedMediaSec + elapsed * _playbackRate).clamp(0.0, _segDurationSec);
+        _startedCtxTime = ctx.currentTime;
+      }
+      _playbackRate = clamped;
+      final src = _source;
+      if (src != null) {
+        try {
+          src.playbackRate.value = _playbackRate;
+        } catch (_) {}
+      }
+      return;
+    }
+    if (_segmentTimer != null && !_isPaused) {
+      _snapshotFallbackRemaining();
+    }
+    _playbackRate = clamped;
+    try {
+      await _fallbackPlayer.setPlaybackRate(_playbackRate);
+    } catch (_) {}
+    if (_segmentRemainingMs != null && !_isPaused) {
+      _scheduleFallbackTimer(_playGen, _segmentRemainingMs!);
+    }
+  }
+
+  Future<void> pause() async {
+    if (_isPaused) return;
+    if (_usingWebAudio) {
+      final ctx = _sharedCtx;
+      if (ctx != null) {
+        final elapsed = (ctx.currentTime - _startedCtxTime).clamp(0.0, 3600.0);
+        _playedMediaSec = (_playedMediaSec + elapsed * _playbackRate).clamp(0.0, _segDurationSec);
+      }
+      _isPaused = true;
+      _suppressEndEvent = true;
+      _disconnectNodes();
+      return;
+    }
+    _isPaused = true;
+    if (_segmentTimer != null) {
+      _snapshotFallbackRemaining();
+      _segmentTimer?.cancel();
+      _segmentTimer = null;
+    }
+    try {
+      await _fallbackPlayer.pause();
+    } catch (_) {}
+  }
+
+  Future<void> resume() async {
+    if (!_isPaused) return;
+    if (_usingWebAudio && _activeBuffer != null) {
+      final ctx = _ensureContext();
+      if (ctx != null) {
+        if (ctx.state == 'suspended') {
+          try {
+            await ctx.resume().toDart;
+          } catch (_) {}
+        }
+        final remaining = (_segDurationSec - _playedMediaSec).clamp(0.0, _segDurationSec);
+        if (remaining <= 0.02) {
+          _isPaused = false;
+          _usingWebAudio = false;
+          _activeBuffer = null;
+          if (!_completeCtrl.isClosed) _completeCtrl.add(null);
+          return;
+        }
+        _startWebAudioBuffer(
+          ctx: ctx,
+          buffer: _activeBuffer!,
+          startOffsetSec: _segStartOffsetSec + _playedMediaSec,
+          durationSec: remaining,
+          gen: _playGen,
+        );
+        return;
+      }
+    }
+    _isPaused = false;
+    try {
+      await _fallbackPlayer.setPlaybackRate(_playbackRate);
+      await _fallbackPlayer.resume();
+    } catch (_) {}
+    if (_segmentRemainingMs != null && _segmentRemainingMs! > 0) {
+      _scheduleFallbackTimer(_playGen, _segmentRemainingMs!);
+    }
   }
 
   Future<Uint8List?> _downloadFirstAvailable(List<String> urls) async {
@@ -174,44 +359,19 @@ class BoostedAudioPlayer {
             : totalDur;
         final segDur = (clampedEnd - clampedStart).clamp(0.05, totalDur);
 
-        final source = ctx.createBufferSource();
-        source.buffer = buffer;
-
-        final boostNode = ctx.createGain();
-        boostNode.gain.value = 1.8;
-
-        final compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -4.0;
-        compressor.knee.value = 6.0;
-        compressor.ratio.value = 8.0;
-        compressor.attack.value = 0.003;
-        compressor.release.value = 0.15;
-
-        final gainNode = ctx.createGain();
-        gainNode.gain.value = _mappedGain(_volume);
-
-        source.connect(boostNode);
-        boostNode.connect(compressor);
-        compressor.connect(gainNode);
-        gainNode.connect(ctx.destination);
-
-        source.addEventListener(
-          'ended',
-          ((web.Event _) {
-            if (gen == _playGen && !_completeCtrl.isClosed) {
-              _disconnectNodes();
-              _completeCtrl.add(null);
-            }
-          }).toJS,
-        );
-
-        _source = source;
-        _boostNode = boostNode;
-        _compressor = compressor;
-        _gainNode = gainNode;
+        _activeBuffer = buffer;
+        _segStartOffsetSec = clampedStart;
+        _segDurationSec = segDur;
+        _playedMediaSec = 0.0;
         _lastDuration = Duration(milliseconds: (segDur * 1000).round());
 
-        source.start(0, clampedStart, segDur);
+        _startWebAudioBuffer(
+          ctx: ctx,
+          buffer: buffer,
+          startOffsetSec: clampedStart,
+          durationSec: segDur,
+          gen: gen,
+        );
         return _lastDuration;
       }
     }
@@ -220,20 +380,21 @@ class BoostedAudioPlayer {
     final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (validUrls.isEmpty) return null;
     try {
+      _isPaused = false;
+      _usingWebAudio = false;
       await _fallbackPlayer.setVolume(_mappedGain(_volume));
       await _fallbackPlayer.stop();
       await _fallbackPlayer.play(UrlSource(validUrls.first));
+      try {
+        await _fallbackPlayer.setPlaybackRate(_playbackRate);
+      } catch (_) {}
       if (safeStart > 0) {
         await _fallbackPlayer.seek(Duration(milliseconds: (safeStart * 1000).round()));
       }
       if (endSec != null && endSec > safeStart) {
         final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
         _lastDuration = dur;
-        _segmentTimer = Timer(dur, () {
-          if (gen != _playGen) return;
-          _fallbackPlayer.stop();
-          if (!_completeCtrl.isClosed) _completeCtrl.add(null);
-        });
+        _scheduleFallbackTimer(gen, dur.inMilliseconds);
         return dur;
       }
       _lastDuration = await _fallbackPlayer.getDuration();
@@ -260,44 +421,19 @@ class BoostedAudioPlayer {
         final buffer = await ctx.decodeAudioData(copied.buffer.toJS).toDart;
         if (gen != _playGen) return _lastDuration;
 
-        final source = ctx.createBufferSource();
-        source.buffer = buffer;
-
-        final boostNode = ctx.createGain();
-        boostNode.gain.value = 1.8;
-
-        final compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -4.0;
-        compressor.knee.value = 6.0;
-        compressor.ratio.value = 8.0;
-        compressor.attack.value = 0.003;
-        compressor.release.value = 0.15;
-
-        final gainNode = ctx.createGain();
-        gainNode.gain.value = _mappedGain(_volume);
-
-        source.connect(boostNode);
-        boostNode.connect(compressor);
-        compressor.connect(gainNode);
-        gainNode.connect(ctx.destination);
-
-        source.addEventListener(
-          'ended',
-          ((web.Event _) {
-            if (gen == _playGen && !_completeCtrl.isClosed) {
-              _disconnectNodes();
-              _completeCtrl.add(null);
-            }
-          }).toJS,
-        );
-
-        _source = source;
-        _boostNode = boostNode;
-        _compressor = compressor;
-        _gainNode = gainNode;
+        _activeBuffer = buffer;
+        _segStartOffsetSec = 0.0;
+        _segDurationSec = buffer.duration;
+        _playedMediaSec = 0.0;
         _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
 
-        source.start(0);
+        _startWebAudioBuffer(
+          ctx: ctx,
+          buffer: buffer,
+          startOffsetSec: 0.0,
+          durationSec: buffer.duration,
+          gen: gen,
+        );
         return _lastDuration;
       } catch (_) {
         _disconnectNodes();
@@ -305,9 +441,14 @@ class BoostedAudioPlayer {
     }
 
     try {
+      _isPaused = false;
+      _usingWebAudio = false;
       await _fallbackPlayer.setVolume(_mappedGain(_volume));
       await _fallbackPlayer.stop();
       await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
+      try {
+        await _fallbackPlayer.setPlaybackRate(_playbackRate);
+      } catch (_) {}
       _lastDuration = await _fallbackPlayer.getDuration();
       return _lastDuration;
     } catch (_) {
@@ -353,6 +494,14 @@ class BoostedAudioPlayer {
 
   Future<void> stop() async {
     _playGen += 1;
+    _isPaused = false;
+    _usingWebAudio = false;
+    _suppressEndEvent = true;
+    _activeBuffer = null;
+    _playedMediaSec = 0.0;
+    _segDurationSec = 0.0;
+    _segmentRemainingMs = null;
+    _segmentStartAt = null;
     _segmentTimer?.cancel();
     _segmentTimer = null;
     _disconnectNodes();

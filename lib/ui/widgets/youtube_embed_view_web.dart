@@ -17,9 +17,11 @@ class YouTubeEmbedView extends StatefulWidget {
   final bool playing;
   final bool muted;
   final double volume; // 0.0..1.0
+  final double playbackRate;
   final int playToken;
   final ValueChanged<int>? onPositionMs;
   final ValueChanged<int>? onDurationMs;
+  final VoidCallback? onReady;
   final VoidCallback? onCompleted;
 
   const YouTubeEmbedView({
@@ -30,9 +32,11 @@ class YouTubeEmbedView extends StatefulWidget {
     this.playing = true,
     this.muted = false,
     this.volume = 1.0,
+    this.playbackRate = 1.0,
     this.playToken = 0,
     this.onPositionMs,
     this.onDurationMs,
+    this.onReady,
     this.onCompleted,
   });
 
@@ -88,7 +92,8 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
       final baseAt = _lastSyncAt;
       if (baseAt == null || !widget.playing) return;
       if (!_isPlayingRemote && _isReady) return;
-      final estMs = _lastSyncMs + DateTime.now().difference(baseAt).inMilliseconds;
+      final estMs = _lastSyncMs +
+          (DateTime.now().difference(baseAt).inMilliseconds * widget.playbackRate).round();
       widget.onPositionMs?.call(estMs);
       final end = widget.endMs;
       if (end != null && end > widget.startMs && estMs >= end && !_completed) {
@@ -127,6 +132,7 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
         [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
       );
     }
+    _sendCommand('setPlaybackRate', [widget.playbackRate]);
     if (seek) {
       _completed = false;
       _lastSyncMs = widget.startMs;
@@ -156,6 +162,7 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
       if (evt == 'onReady') {
         _isReady = true;
         _applyAudioAndPlaybackState(seek: widget.startMs > 0);
+        widget.onReady?.call();
         return;
       }
       if (evt == 'infoDelivery') {
@@ -210,6 +217,9 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
         [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
       );
       }
+    }
+    if (oldWidget.playbackRate != widget.playbackRate) {
+      _sendCommand('setPlaybackRate', [widget.playbackRate]);
     }
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startMs != widget.startMs) {

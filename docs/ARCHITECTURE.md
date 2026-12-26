@@ -39,7 +39,7 @@ flowchart LR
 | 音频播放 & 会话 | `just_audio` + `audio_session` | 播放试卷原音、`滴`声提示、回放内存 WAV 录音、管理录音后音量路由恢复 |
 | 讯飞通信与签名 | `web_socket_channel`、`crypto`、`http_parser` | 三合一 WebSocket 流式通信与 HMAC-SHA256 动态签名 |
 | 评测结果解析 | `xml` | 解析讯飞 ISE 四层 XML（拒识拦截、四维百分制、单词起止帧、音素错音） |
-| 题库导入与解压 | `file_picker`（`withData: true`）、`archive` | 直接在内存中解压 `.celst.zip`，三端零差异运行 |
+| 题库导入与解压 | `file_picker`（`withData: true`）、`archive` | 直接在内存中解压 `.zip`，三端零差异运行 |
 | 本地持久化 | `shared_preferences` + `drift`（`drift_flutter`） | 缓存已耗尽 Key 冷却状态、练习记录、错词本与已导入题库 |
 | 开源许可 | MIT License | 源码公开不含任何私钥与受版权保护的商业真题 |
 
@@ -395,9 +395,9 @@ Uint8List wrapPcm16kMonoAsWav(Uint8List pcmBytes) {
 
 ---
 
-## 5. 题库包格式 `.celst.zip`（对齐广东听说真卷）
+## 5. 题库包格式 `.zip`（对齐广东听说真卷）
 
-一套卷 = 一个 `.celst.zip`（`manifest.json` + `audio/*.mp3`），朋友之间微信/网盘直接传 zip 导入：
+一套卷 = 一个 `.zip`（`manifest.json` + `audio/*.mp3`），朋友之间微信/网盘直接传 zip 导入：
 
 ```json
 {
@@ -458,13 +458,13 @@ Uint8List wrapPcm16kMonoAsWav(Uint8List pcmBytes) {
 
 ### 5.1 AI 自动出卷与外部题源接入架构
 
-无论题源来自 **AI 自动生成**、**手工导入**，还是**未来接入的其他合法合规外部题源转换**，内部全部统一输出为标准 `.celst.zip`（`manifest.json` + `audio/*.mp3`）并登记到在线清单 `papers/index.json`。前端只需通过统一的 **`PaperSourceAdapter`** 读取（内置在线卷库 / 本地 `.celst.zip` 导入 / 在线 AI 实时生成），后续扩展新题源**零前端代码返工**：
+无论题源来自 **AI 自动生成**、**手工导入**，还是**未来接入的其他合法合规外部题源转换**，内部全部统一输出为标准 `.zip`（`manifest.json` + `audio/*.mp3`）并登记到在线清单 `papers/index.json`。前端只需通过统一的 **`PaperSourceAdapter`** 读取（内置在线卷库 / 本地 `.zip` 导入 / 在线 AI 实时生成），后续扩展新题源**零前端代码返工**：
 
 ```mermaid
 flowchart LR
   AI["AI 大模型出卷\n(DeepSeek / Gemini / GLM-4-Flash / 星火)"] --> Builder["统一转换与配音管道\nedge-tts 男女双音色 + ffmpeg 拼接"]
   Ext["未来外部合规题源\n(转换脚本)"] --> Builder
-  Local["手动编写 / 分享"] --> Zip[".celst.zip 标准包\nmanifest.json + audio/*.mp3"]
+  Local["手动编写 / 分享"] --> Zip[".zip 标准包\nmanifest.json + audio/*.mp3"]
   Builder --> Zip
   Zip --> Index["在线卷库清单\nopencelst.cv/papers/index.json"]
   Index --> Adapter["前端统一接口\nPaperSourceAdapter"]
@@ -478,10 +478,10 @@ flowchart LR
      - **Part B**：双人情景对话剧本 + 三问（中文提示、参考疑问句、电脑回复）+ 五答（盲听问句、要点与参考答案）。
      - **Part C**：中文故事梗概 + 4~5 个核心关键词 + 250~300 词记叙文独白 + 8~10 个精确踩分点。
    - **免费高仿真语音合成**：自动调用免费神经网络语音 **`edge-tts`**（英美男女双音色切换、`rate=-10%` 对齐高考语速），并用 `ffmpeg` / `pydub` 自动拼接 Part B 男女双人对话与考场指令提示音，输出全套 `.mp3`。
-   - **自动发布**：打包成 `.celst.zip` 自动上传发布到 **`opencelst.cv/papers/`** 并更新 `index.json`，朋友打开网页刷新就能刷到新卷。
+   - **自动发布**：打包成 `.zip` 自动上传发布到 **`opencelst.cv/papers/`** 并更新 `index.json`，朋友打开网页刷新就能刷到新卷。
 2. **后期扩展（网页端实时“AI 现出一套新卷” + 外部题源）**：
    - 后期把同款脚本挂到你国外服务器 **`api.opencelst.cv`**（轻量 FastAPI + `edge-tts`），实现网页上点一下按钮 **15 秒实时生成带音频新卷**。
-   - 若未来想接入其他合规来源题库，只需写一个几十行的解析脚本输出同款 `.celst.zip` 即可无缝挂载。
+   - 若未来想接入其他合规来源题库，只需写一个几十行的解析脚本输出同款 `.zip` 即可无缝挂载。
 
 ---
 
@@ -619,7 +619,7 @@ jobs:
 |---|---|---|
 | **今晚（Day 0，2小时）** | 1. GitHub 仓库改名 `OpenCELST`，在仓库页直接点 **Code → Codespaces → Create codespace**（免费开启云端开发环境，本机零安装）<br>2. 讯飞控制台开好第 1 组号（评测+听写+Spark Lite，关 IP 白名单）<br>3. 在 Codespaces 跑起 `flutter run -d web-server --web-port 8080`，点开它自动生成的 HTTPS 预览网址测通**录一句英文 → 出百分制分** | 本机只开一个浏览器窗口，对着麦克风读一句英文，页面跳出讯飞总分、准确度、流利度与单词分 |
 | **Day 1（明天）** | 1. 接入 `XfKeyPool` 多账号池（测通 `11200/11201` 自动切下一个号无感重推）<br>2. 接入内存 WAV 封装 + `just_audio` 原声回放 + 红黄绿单词着色与拒识拦截<br>3. 完成 **CELST Part A 模仿朗读 (20分)** + 本地历史存储（预留 `userId` / `synced` 字段） | 浏览器里能完整跑完 Part A 并回放自己的录音；推一次 GitHub Actions 首次拿到云端编译的 APK 与 EXE |
-| **Day 2（后天）** | 1. 接通 `/v2/iat` 英文听写（含 45s 静音平滑切段）+ `/v1.1/chat` 星火 Lite 判分<br>2. 完成 **Part B 三问五答 (16分)** + **Part C 故事复述 (24分)** + 全卷 `÷3` 成绩单<br>3. 接入 `.celst.zip` 内存解压导入 + 用 Edge-TTS 做第 1 套完整模拟卷 | 从头到尾做完一套 ABC 三部分模拟卷，交卷立刻出 20 分制高考折算总分与逐题解析 |
+| **Day 2（后天）** | 1. 接通 `/v2/iat` 英文听写（含 45s 静音平滑切段）+ `/v1.1/chat` 星火 Lite 判分<br>2. 完成 **Part B 三问五答 (16分)** + **Part C 故事复述 (24分)** + 全卷 `÷3` 成绩单<br>3. 接入 `.zip` 内存解压导入 + 用 Edge-TTS 做第 1 套完整模拟卷 | 从头到尾做完一套 ABC 三部分模拟卷，交卷立刻出 20 分制高考折算总分与逐题解析 |
 | **Day 3（大后天）** | 1. 收集齐朋友们的讯飞 Key 生成 `XF_KEY_POOL_B64` 填入 GitHub Secret<br>2. 检查 `AndroidManifest.xml` 权限与 iPhone Safari 录音释放细节<br>3. `git push` 触发 GitHub Actions：自动把 **Web 版部署到你的域名**，同时下载 Actions 编好的 **APK 和 EXE** 发给朋友实测！ | **本机没装任何重型编译器，三端全部交付**：网页绑好域名能考、安卓装 APK 能考、电脑打开 EXE 能考！ |
 
 ---

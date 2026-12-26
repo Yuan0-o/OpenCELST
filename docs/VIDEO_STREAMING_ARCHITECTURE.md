@@ -10,7 +10,7 @@
 flowchart LR
   subgraph Sources["数据源"]
     Bili["40 套高考真题 (2016-2025)\ntools/import_real_papers.py + papers/index.json\nB站 sourceBvid / sourceCid / videoSource"]
-    AI["AI 生成模拟卷 (.celst.zip)\nmanifest.json + audio/partA.mp3\nCoverr/Pixabay/Wikimedia 直链"]
+    AI["AI 生成模拟卷 (.zip)\nmanifest.json + audio/partA.mp3\nCoverr/Pixabay/Wikimedia 直链"]
     YT["YouTube 视频源 (扩展兼容)\n11 位 videoId"]
   end
 
@@ -99,7 +99,7 @@ Headers:
 - **客户端 `clipPlaylist` 同步机制**：
   - **画面层**：`media_kit` 恒定静音（`volume = 0.0`）+ `PlaylistMode.single` 循环播放当前时间槽对应的 Coverr/Pixabay 视频直链；若为 Wikimedia 静态图（`kind == "image"`），则渲染 `Image.network` + Ken Burns 平滑缩放动画。
   - **音频与主时钟层**：
-    - 听原音（`muted == false`）：由 `BoostedAudioPlayer` 播放 `.celst.zip` 内置的 `audio/partA.mp3`，驱动画面片段切换与 `SubtitleCue` 字幕同步。
+    - 听原音（`muted == false`）：由 `BoostedAudioPlayer` 播放 `.zip` 内置的 `audio/partA.mp3`，驱动画面片段切换与 `SubtitleCue` 字幕同步。
     - 消音跟读（`muted == true`）：完全静音，由高精度 `Stopwatch` + 50ms 定时器作为主时钟，严格按毫秒同步画面切换与 `SubtitleCue` 字幕。
 - **Token 时效说明**：Coverr 生产档直链带 `?token=`（一般至少 24 小时有效），若后续接入过期直链，可通过 `GET /api/video/resolve?provider=coverr&query=...` 重新获取。
 
@@ -152,7 +152,7 @@ Headers:
 }
 ```
 
-向后兼容性：旧版 `.celst.zip` 仅含 `videoAsset: "video/partA.mp4"` 或 `videoUrl: "https://..."` 时，`CelstPaper.effectivePartAVideoSource` 自动转换为兼容源对象，既有 3 套内置 AI 卷与单元测试无需改动。
+向后兼容性：旧版 `.zip` 仅含 `videoAsset: "video/partA.mp4"` 或 `videoUrl: "https://..."` 时，`CelstPaper.effectivePartAVideoSource` 自动转换为兼容源对象，既有 3 套内置 AI 卷与单元测试无需改动。
 
 ---
 

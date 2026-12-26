@@ -30,7 +30,7 @@ class ValidatePackTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "p.celst.zip"
+        self.path = Path(self.tmp.name) / "p.zip"
 
     def run_pack(self, m, sizes=None, extra=None, raw=None):
         sizes = sizes or {}

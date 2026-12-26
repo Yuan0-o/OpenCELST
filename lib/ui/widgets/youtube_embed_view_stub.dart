@@ -11,9 +11,11 @@ class YouTubeEmbedView extends StatefulWidget {
   final bool playing;
   final bool muted;
   final double volume; // 0.0..1.0
+  final double playbackRate;
   final int playToken;
   final ValueChanged<int>? onPositionMs;
   final ValueChanged<int>? onDurationMs;
+  final VoidCallback? onReady;
   final VoidCallback? onCompleted;
 
   const YouTubeEmbedView({
@@ -24,9 +26,11 @@ class YouTubeEmbedView extends StatefulWidget {
     this.playing = true,
     this.muted = false,
     this.volume = 1.0,
+    this.playbackRate = 1.0,
     this.playToken = 0,
     this.onPositionMs,
     this.onDurationMs,
+    this.onReady,
     this.onCompleted,
   });
 
@@ -35,37 +39,45 @@ class YouTubeEmbedView extends StatefulWidget {
 }
 
 class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
-  final Stopwatch _watch = Stopwatch();
+  double _accumulatedMs = 0;
+  DateTime? _lastTickAt;
   Timer? _ticker;
-  int _baseMs = 0;
   bool _completed = false;
 
   @override
   void initState() {
     super.initState();
-    _baseMs = widget.startMs;
+    _accumulatedMs = widget.startMs.toDouble();
     if (widget.endMs != null && widget.endMs! > widget.startMs) {
       widget.onDurationMs?.call(widget.endMs! - widget.startMs);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onReady?.call();
+    });
     _syncPlayback();
   }
 
   void _syncPlayback() {
     if (widget.playing) {
-      if (!_watch.isRunning) _watch.start();
-      _ticker ??= Timer.periodic(const Duration(milliseconds: 100), (_) {
+      _lastTickAt = DateTime.now();
+      _ticker ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
         if (!mounted || !widget.playing) return;
-        final pos = _baseMs + _watch.elapsedMilliseconds;
+        final now = DateTime.now();
+        final prev = _lastTickAt ?? now;
+        _lastTickAt = now;
+        _accumulatedMs += now.difference(prev).inMilliseconds * widget.playbackRate;
+        final pos = _accumulatedMs.round();
         widget.onPositionMs?.call(pos);
         final end = widget.endMs;
         if (end != null && end > widget.startMs && pos >= end && !_completed) {
           _completed = true;
-          _watch.stop();
+          _ticker?.cancel();
+          _ticker = null;
           widget.onCompleted?.call();
         }
       });
     } else {
-      _watch.stop();
+      _lastTickAt = null;
       _ticker?.cancel();
       _ticker = null;
     }
@@ -76,12 +88,12 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startMs != widget.startMs) {
-      _baseMs = widget.startMs;
+      _accumulatedMs = widget.startMs.toDouble();
+      _lastTickAt = widget.playing ? DateTime.now() : null;
       _completed = false;
-      _watch
-        ..reset()
-        ..start();
-      widget.onPositionMs?.call(_baseMs);
+      widget.onPositionMs?.call(widget.startMs);
+      _syncPlayback();
+      return;
     }
     if (oldWidget.playing != widget.playing) {
       _syncPlayback();
@@ -91,7 +103,6 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   @override
   void dispose() {
     _ticker?.cancel();
-    _watch.stop();
     super.dispose();
   }
 

@@ -9,11 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://opencelst.cv">在线练习 (opencelst.cv)</a> ·
-  <a href="https://opencelst.cv/intro/">产品介绍页</a> ·
-  <a href="https://yuan0-o.github.io/OpenCELST/">GitHub Pages</a> ·
-  <a href="https://github.com/Yuan0-o/OpenCELST/releases/latest">下载客户端</a> ·
-  <a href="docs/BRAND.md">品牌规范</a>
+  <a href="https://opencelst.cv">产品介绍页</a> ·
+  <a href="https://app.opencelst.cv">在线练习</a> ·
+  <a href="https://download.opencelst.cv">下载客户端</a>
 </p>
 
 **OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS（Universal DMG）/ Linux（单文件 AppImage）** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
@@ -43,18 +41,29 @@
   - 单文件 zip（根目录 `manifest.json` + `audio/*.mp3`），三端内存中直接解压导入。
   - 支持客户端实时 AI 出卷、GitHub Actions 手动出卷、本地 Python 脚本出卷与可选 FastAPI 实时配音后端。
 - **全平台云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动发布 Web 至 GitHub Pages（配置 Cloudflare Secrets 后同步部署 Cloudflare Pages），并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
 
 ---
 
-## 导入试卷 ZIP 格式规范（`.celst.zip`）
+## 技术栈
 
-客户端首页「导入试卷」**仅支持 `.zip` / `.celst.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。只要按以下目录结构和字段命名打包上传，系统即可自动识别 **Part A 的视频/音频/文字/字幕** 以及 **Part B、Part C 的音频/文字与全部提示词**。
+- **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，内置 `NotoSansSC` 字体与考场引导音频
+- **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
+- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **Spark-X2.6-4B**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），以及 Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
+- **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`
+- **出卷与配音工具链**：Python 3.12+、`edge-tts`（`en-GB-SoniaNeural` / `en-GB-RyanNeural` 英音男女双音色）+ `ffmpeg`（64kbps 单声道压制）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
+- **CI/CD 与托管**：GitHub Actions、Cloudflare Pages、GitHub Releases
+
+---
+
+## 导入试卷 ZIP 格式规范（`.zip`）
+
+客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。只要按以下目录结构和字段命名打包上传，系统即可自动识别 **Part A 的视频/音频/文字/字幕** 以及 **Part B、Part C 的音频/文字与全部提示词**。
 
 ### 1. 压缩包目录结构（必须位于 ZIP 根目录）
 
 ```text
-my-paper.celst.zip
+my-paper.zip
 ├── manifest.json                 # 【必填】试卷元数据、全部文字、提示词与时间轴配置
 ├── video/
 │   ├── partA.mp4                 # 【推荐】Part A 朗读视频（H.264/AAC MP4；缺省时退回纯文本模式）
@@ -168,10 +177,10 @@ my-paper.celst.zip
 
 ```bash
 # 在包含 manifest.json、audio/、video/ 的目录内打包（确保 manifest.json 在 zip 根目录）
-zip -r my-paper.celst.zip manifest.json audio/ video/
+zip -r my-paper.zip manifest.json audio/ video/
 
 # 使用项目自带脚本提前校验
-python tools/validate_pack.py my-paper.celst.zip
+python tools/validate_pack.py my-paper.zip
 ```
 
 ---
@@ -188,7 +197,7 @@ python tools/validate_pack.py my-paper.celst.zip
      ```bash
      python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-004 --out work/celst-ai-004
      python tools/tts_packager.py --in work/celst-ai-004 --topic "校园环保"
-     python tools/validate_pack.py papers/celst-ai-004.celst.zip
+     python tools/validate_pack.py papers/celst-ai-004.zip
      ```
    - 如需为客户端提供 15～30 秒实时带配音出卷接口，可参考 [server/DEPLOY_LA_VPS.md](server/DEPLOY_LA_VPS.md) 一键部署 `server/app.py`（FastAPI + `edge-tts` + Caddy）。
 

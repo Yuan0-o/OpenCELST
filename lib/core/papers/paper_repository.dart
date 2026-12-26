@@ -18,7 +18,7 @@ class PaperRepository {
   };
   static const String _nativePapersBaseUrl = String.fromEnvironment(
     'ONLINE_PAPERS_BASE_URL',
-    defaultValue: 'https://yuan0-o.github.io/OpenCELST/',
+    defaultValue: 'https://app.opencelst.cv/',
   );
 
   /// Resolves relative paths like `papers/index.json` across Web (same-origin)
@@ -126,7 +126,7 @@ class PaperRepository {
     return candidate.toLowerCase().endsWith('.zip');
   }
 
-  /// Decodes and strictly validates a `.zip` / `.celst.zip` archive in memory.
+  /// Decodes and strictly validates a `.zip` archive in memory.
   static CelstPaper importFromZipBytes(
     Uint8List zipBytes, {
     String? fileName,
@@ -193,6 +193,11 @@ class PaperRepository {
 
     if (manifest == null) {
       throw const FormatException('题库包缺少根目录 manifest.json');
+    }
+
+    final rawSchema = manifest['schemaVersion'];
+    if (rawSchema != null && (rawSchema is! int || rawSchema < 1 || rawSchema > 2)) {
+      throw const FormatException('manifest.json 的 schemaVersion 不受支持（仅支持 1 或 2）');
     }
 
     _requireText(manifest, 'id', '试卷ID');
