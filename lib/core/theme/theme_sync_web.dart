@@ -1,3 +1,5 @@
+import 'dart:js_interop';
+
 import 'package:web/web.dart' as web;
 
 const String _kThemeKey = 'oc-theme';
@@ -131,14 +133,38 @@ void persistWebThemePreference(String mode) {
 
 void applyWebThemeDocument({required bool isDark}) {
   try {
-    web.document.documentElement
-        ?.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    final scheme = isDark ? 'dark' : 'light';
+    final canvasBg = isDark ? '#0B111C' : '#F4F7FB';
+    final themeColor = isDark ? '#0D2548' : '#1557A8';
+
+    final root = web.document.documentElement;
+    root?.setAttribute('data-theme', scheme);
+    if (root != null && root.isA<web.HTMLElement>()) {
+      final rootStyle = (root as web.HTMLElement).style;
+      rootStyle.setProperty('background-color', canvasBg);
+      rootStyle.setProperty('color-scheme', scheme);
+    }
+
+    final body = web.document.body;
+    if (body != null) {
+      body.style.setProperty('background-color', canvasBg);
+      body.style.setProperty('color-scheme', scheme);
+    }
+
+    var colorSchemeMeta = web.document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta == null) {
+      colorSchemeMeta = web.document.createElement('meta');
+      colorSchemeMeta.setAttribute('name', 'color-scheme');
+      web.document.head?.appendChild(colorSchemeMeta);
+    }
+    colorSchemeMeta.setAttribute('content', scheme);
+
     var meta = web.document.querySelector('meta[name="theme-color"]');
     if (meta == null) {
       meta = web.document.createElement('meta');
       meta.setAttribute('name', 'theme-color');
       web.document.head?.appendChild(meta);
     }
-    meta.setAttribute('content', isDark ? '#0D2548' : '#1557A8');
+    meta.setAttribute('content', themeColor);
   } catch (_) {}
 }

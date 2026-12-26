@@ -23,20 +23,97 @@ _VIEWPORT_META_RE = re.compile(
     re.IGNORECASE,
 )
 _VIEWPORT_META_TAG = '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">'
+_COLOR_SCHEME_META_RE = re.compile(
+    r'<meta\b[^>]*\bname\s*=\s*["\']color-scheme["\'][^>]*>',
+    re.IGNORECASE,
+)
+_COLOR_SCHEME_META_TAG = '<meta name="color-scheme" content="dark light">'
+_APPLE_STATUS_BAR_RE = re.compile(
+    r'(<meta\b[^>]*\bname\s*=\s*["\']apple-mobile-web-app-status-bar-style["\'][^>]*\bcontent\s*=\s*["\'])([^"\']*)(["\'][^>]*>)',
+    re.IGNORECASE,
+)
+_APPLE_STATUS_BAR_TAG = '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">'
+_THEME_COLOR_META_RE = re.compile(
+    r'<meta\b[^>]*\bname\s*=\s*["\']theme-color["\'][^>]*>',
+    re.IGNORECASE,
+)
+_THEME_COLOR_META_TAG = '<meta name="theme-color" content="#1557A8">'
+_HEAD_CLOSE_RE = re.compile(r'(</head\s*>)', re.IGNORECASE)
+_SHELL_STYLE_RE = re.compile(
+    r'<style\b[^>]*\bid\s*=\s*["\']oc-shell-theme["\'][^>]*>.*?</style>',
+    re.IGNORECASE | re.DOTALL,
+)
+_SHELL_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bid\s*=\s*["\']oc-theme-init["\'][^>]*>.*?</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+_SHELL_STYLE_TAG = """<style id="oc-shell-theme">
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    min-height: 100dvh;
+    background-color: #F4F7FB;
+    color-scheme: light;
+    overscroll-behavior: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]),
+    html:not([data-theme="light"]) body {
+      background-color: #0B111C;
+      color-scheme: dark;
+    }
+  }
+  html[data-theme="dark"],
+  html[data-theme="dark"] body {
+    background-color: #0B111C;
+    color-scheme: dark;
+  }
+  html[data-theme="light"],
+  html[data-theme="light"] body {
+    background-color: #F4F7FB;
+    color-scheme: light;
+  }
+</style>"""
+_SHELL_SCRIPT_TAG = (
+    '<script id="oc-theme-init">'
+    '(function(){'
+    'var k="oc-theme",p=null;'
+    'try{var q=new URLSearchParams(location.search);var tv=(q.get("theme")||"").toLowerCase();'
+    'if(tv==="dark"||tv==="light"||tv==="system")p=tv;}catch(e){}'
+    'if(!p){try{var m=document.cookie.match(/(?:^|;\\s*)oc-theme=(dark|light)(?:;|$)/);if(m)p=m[1];}catch(e){}}'
+    'if(!p){try{var v=localStorage.getItem(k);if(v==="dark"||v==="light")p=v;}catch(e){}}'
+    'p=p||"system";'
+    'var dark=false;try{dark=matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}'
+    'var isDark=p==="dark"||(p==="system"&&dark);'
+    'var t=isDark?"dark":"light",bg=isDark?"#0B111C":"#F4F7FB",tc=isDark?"#0D2548":"#1557A8";'
+    'var root=document.documentElement;'
+    'if(root){root.setAttribute("data-theme",t);root.style.backgroundColor=bg;root.style.colorScheme=t;}'
+    'var cs=document.querySelector(\'meta[name="color-scheme"]\');if(cs)cs.setAttribute("content",t);'
+    'var mt=document.querySelector(\'meta[name="theme-color"]\');if(mt)mt.setAttribute("content",tc);'
+    '})();'
+    '</script>'
+)
 
 
 def _strip_html_comments(html: str) -> str:
     return _HTML_COMMENT_RE.sub("", html)
 
 
-def _find_active_viewport_match(html: str) -> re.Match[str] | None:
+def _find_active_match(html: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
     comment_spans = [m.span() for m in _HTML_COMMENT_RE.finditer(html)]
-    for m in _VIEWPORT_META_RE.finditer(html):
+    for m in pattern.finditer(html):
         start, end = m.span()
         if any(cs <= start and end <= ce for cs, ce in comment_spans):
             continue
         return m
     return None
+
+
+def _find_active_viewport_match(html: str) -> re.Match[str] | None:
+    return _find_active_match(html, _VIEWPORT_META_RE)
 
 
 def ensure_viewport_cover(index_html: str) -> str:
@@ -55,12 +132,70 @@ def ensure_viewport_cover(index_html: str) -> str:
     return new_html
 
 
+def _insert_after_head_open(html: str, tag: str) -> str:
+    new_html, head_count = _HEAD_OPEN_RE.subn(rf"\g<1>\n  {tag}", html, count=1)
+    if head_count == 0:
+        raise ValueError("Could not find <head> tag in index.html")
+    return new_html
+
+
+def ensure_web_shell_chrome(index_html: str) -> str:
+    html = ensure_viewport_cover(index_html)
+
+    if _find_active_match(html, _COLOR_SCHEME_META_RE) is None:
+        html = _insert_after_head_open(html, _COLOR_SCHEME_META_TAG)
+
+    apple_match = _find_active_match(html, _APPLE_STATUS_BAR_RE)
+    if apple_match is not None:
+        if apple_match.group(2).strip().lower() != "black-translucent":
+            html = (
+                html[: apple_match.start(2)]
+                + "black-translucent"
+                + html[apple_match.end(2) :]
+            )
+    else:
+        html = _insert_after_head_open(html, _APPLE_STATUS_BAR_TAG)
+
+    if _find_active_match(html, _THEME_COLOR_META_RE) is None:
+        html = _insert_after_head_open(html, _THEME_COLOR_META_TAG)
+
+    # Remove any prior injected shell style/script blocks (outside comments) so re-stamping is idempotent
+    html = _SHELL_STYLE_RE.sub("", html)
+    html = _SHELL_SCRIPT_RE.sub("", html)
+
+    block = f"  {_SHELL_STYLE_TAG}\n  {_SHELL_SCRIPT_TAG}\n"
+    new_html, close_count = _HEAD_CLOSE_RE.subn(lambda m: f"{block}{m.group(1)}", html, count=1)
+    if close_count == 0:
+        raise ValueError("Could not find </head> tag in index.html")
+    return new_html
+
+
 def has_active_viewport_cover(index_html: str) -> bool:
     uncommented = _strip_html_comments(index_html)
     for m in _VIEWPORT_META_RE.finditer(uncommented):
         if re.search(r'\bviewport-fit\s*=\s*cover\b', m.group(2), re.IGNORECASE):
             return True
     return False
+
+
+def has_web_shell_chrome(index_html: str) -> bool:
+    if not has_active_viewport_cover(index_html):
+        return False
+    uncommented = _strip_html_comments(index_html)
+    if _COLOR_SCHEME_META_RE.search(uncommented) is None:
+        return False
+    apple_match = _APPLE_STATUS_BAR_RE.search(uncommented)
+    if apple_match is None or apple_match.group(2).strip().lower() != "black-translucent":
+        return False
+    style_match = _SHELL_STYLE_RE.search(uncommented)
+    if style_match is None:
+        return False
+    style_text = style_match.group(0)
+    if "#0B111C" not in style_text or "#F4F7FB" not in style_text or "min-height: 100dvh" not in style_text:
+        return False
+    if _SHELL_SCRIPT_RE.search(uncommented) is None:
+        return False
+    return True
 
 
 def compute_web_token(web_dir: Path, build_number: int) -> str:
@@ -90,7 +225,7 @@ def stamp_web_bundle(web_dir: Path, build_number: int) -> str:
     new_index, idx_count = _BOOTSTRAP_SRC_RE.subn(rf"\g<1>flutter_bootstrap.js?v={token}\g<2>", index_text)
     if idx_count == 0:
         raise ValueError(f'Could not find src="flutter_bootstrap.js" in {index_path}')
-    new_index = ensure_viewport_cover(new_index)
+    new_index = ensure_web_shell_chrome(new_index)
     if not _CACHE_CONTROL_META_RE.search(new_index):
         new_index, head_count = _HEAD_OPEN_RE.subn(rf"\g<1>\n  {_CACHE_CONTROL_META_TAG}", new_index, count=1)
         if head_count == 0:
@@ -114,6 +249,11 @@ def verify_stamped_web_bundle(web_dir: Path, build_number: int) -> str:
         raise ValueError(f"{index_path} is missing http-equiv=\"Cache-Control\" meta tag")
     if not has_active_viewport_cover(index_text):
         raise ValueError(f"{index_path} is missing an active <meta name=\"viewport\" ... viewport-fit=cover> tag")
+    if not has_web_shell_chrome(index_text):
+        raise ValueError(
+            f"{index_path} is missing dark/light shell chrome "
+            "(color-scheme meta, black-translucent status bar, oc-shell-theme, or oc-theme-init)"
+        )
 
     bootstrap_path = web_dir / "flutter_bootstrap.js"
     if not bootstrap_path.is_file():

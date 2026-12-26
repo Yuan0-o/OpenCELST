@@ -27,7 +27,11 @@ void main() {
             defaultTargetPlatform == TargetPlatform.iOS)) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
-    SystemChrome.setSystemUIOverlayStyle(kCelstSystemUiOverlayStyle);
+    final initialBrightness =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    SystemChrome.setSystemUIOverlayStyle(
+      celstSystemUiOverlayStyle(initialBrightness),
+    );
   } catch (_) {}
   try {
     configureGlobalAudioContext();
@@ -110,10 +114,14 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         darkTheme: CelstColors.darkTheme(),
         themeMode: _themeController.mode,
         builder: (context, child) {
-          _themeController.syncPlatformChrome(Theme.of(context).brightness);
-          return ThemeControllerScope(
-            controller: _themeController,
-            child: child ?? const SizedBox.shrink(),
+          final brightness = Theme.of(context).brightness;
+          _themeController.syncPlatformChrome(brightness);
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: celstSystemUiOverlayStyle(brightness),
+            child: ThemeControllerScope(
+              controller: _themeController,
+              child: child ?? const SizedBox.shrink(),
+            ),
           );
         },
         home: switch (_route) {

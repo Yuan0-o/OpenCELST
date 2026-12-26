@@ -100,6 +100,33 @@ def _configure_android(root: Path, app_id: str) -> None:
                 )
                 if pkg_count == 0:
                     raise RuntimeError(f"{ma} 未找到 package 声明")
+                if (
+                    ext == "kt"
+                    and "FlutterActivity" in new_content
+                    and "setDecorFitsSystemWindows" not in new_content
+                ):
+                    new_content = (
+                        f"package {app_id}\n\n"
+                        "import android.graphics.Color\n"
+                        "import android.os.Build\n"
+                        "import android.os.Bundle\n"
+                        "import androidx.core.view.WindowCompat\n"
+                        "import io.flutter.embedding.android.FlutterActivity\n\n"
+                        "class MainActivity : FlutterActivity() {\n"
+                        "    override fun onCreate(savedInstanceState: Bundle?) {\n"
+                        "        WindowCompat.setDecorFitsSystemWindows(window, false)\n"
+                        '        @Suppress("DEPRECATION")\n'
+                        "        window.statusBarColor = Color.TRANSPARENT\n"
+                        '        @Suppress("DEPRECATION")\n'
+                        "        window.navigationBarColor = Color.TRANSPARENT\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "            window.isStatusBarContrastEnforced = false\n"
+                        "            window.isNavigationBarContrastEnforced = false\n"
+                        "        }\n"
+                        "        super.onCreate(savedInstanceState)\n"
+                        "    }\n"
+                        "}\n"
+                    )
                 target = src_root / pkg_rel / f"MainActivity.{ext}"
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(new_content, encoding="utf-8")
@@ -109,7 +136,58 @@ def _configure_android(root: Path, app_id: str) -> None:
                     _prune_empty_dirs(old_parent, src_root)
                 print(f"[Android] MainActivity -> {target.relative_to(root)} (package {app_id})")
 
-    # 3. Patch AndroidManifest.xml (permissions, label, stale package attribute)
+    # 3. Configure edge-to-edge transparent system bars and themed launch backgrounds
+    res_dir = android_dir / "app" / "src" / "main" / "res"
+    if res_dir.exists():
+        def _launch_bg_xml(hex_color: str) -> str:
+            return (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                "    <item>\n"
+                '        <shape android:shape="rectangle">\n'
+                f'            <solid android:color="{hex_color}"/>\n'
+                "        </shape>\n"
+                "    </item>\n"
+                "</layer-list>\n"
+            )
+
+        for folder, color in (("drawable", "#F4F7FB"), ("drawable-night", "#0B111C")):
+            bg_dir = res_dir / folder
+            bg_dir.mkdir(parents=True, exist_ok=True)
+            (bg_dir / "launch_background.xml").write_text(_launch_bg_xml(color), encoding="utf-8")
+
+        def _patch_style_block(xml_text: str, style_name: str, bg_color: str | None = None) -> str:
+            pat = re.compile(
+                rf'(<style\b[^>]*\bname="{re.escape(style_name)}"[^>]*>)(.*?)(</style>)',
+                re.DOTALL,
+            )
+
+            def _repl(m: re.Match[str]) -> str:
+                open_tag, body, close_tag = m.group(1), m.group(2), m.group(3)
+                if bg_color is not None:
+                    body = re.sub(
+                        r'(<item\s+name="android:windowBackground">)\?android:colorBackground(</item>)',
+                        rf"\g<1>{bg_color}\g<2>",
+                        body,
+                    )
+                for item_name in ("android:statusBarColor", "android:navigationBarColor"):
+                    item_tag = f'<item name="{item_name}">@android:color/transparent</item>'
+                    if f'name="{item_name}"' not in body:
+                        body = body.rstrip() + f"\n        {item_tag}\n    "
+                return f"{open_tag}{body}{close_tag}"
+
+            return pat.sub(_repl, xml_text)
+
+        for folder, bg_hex in (("values", "#F4F7FB"), ("values-night", "#0B111C")):
+            styles_path = res_dir / folder / "styles.xml"
+            if styles_path.exists():
+                stxt = styles_path.read_text(encoding="utf-8")
+                stxt = _patch_style_block(stxt, "LaunchTheme")
+                stxt = _patch_style_block(stxt, "NormalTheme", bg_color=bg_hex)
+                styles_path.write_text(stxt, encoding="utf-8")
+        print("[Android] Launch backgrounds & transparent system bar styles updated")
+
+    # 4. Patch AndroidManifest.xml (permissions, label, stale package attribute)
     manifest = android_dir / "app" / "src" / "main" / "AndroidManifest.xml"
     if manifest.exists():
         mtxt = manifest.read_text(encoding="utf-8")

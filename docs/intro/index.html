@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>OpenCELST · 开源版广东高考英语听说（CELST）全真模拟与训练系统</title>
   <meta name="description" content="OpenCELST 是一个面向广东高考英语听说考试（CELST）的开源全真模拟与训练系统，支持 Web、Android、iOS、Windows、macOS、Linux 全平台运行。">
   <meta name="theme-color" content="#1F72D4">
@@ -40,12 +40,17 @@
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
+    html {
+      background: var(--canvas-bg);
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
       background: linear-gradient(180deg, #EBF2FC 0%, var(--canvas-bg) 320px, var(--canvas-bg) 100%);
       color: var(--text-primary);
       line-height: 1.65;
       min-height: 100vh;
+      padding-bottom: env(safe-area-inset-bottom);
     }
 
     .accent-bar {

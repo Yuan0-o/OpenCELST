@@ -155,7 +155,7 @@ def page(parts: dict, *, title: str, desc: str, url: str, pg: str, csp: str, css
 <meta property="og:type" content="website">
 {parts["favicon"]}
 {parts["head_script"]}
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark light" id="metaColorScheme">
 <style>
 {parts["css_base"]}
 {parts["css_foot"]}

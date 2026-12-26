@@ -250,6 +250,65 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn('namespace = "cv.opencelst.app"', gtxt)
             self.assertIn('applicationId = "cv.opencelst.app"', gtxt)
 
+            # Android edge-to-edge MainActivity.kt, launch backgrounds & styles.xml (idempotent)
+            ma = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "opencelst" / "MainActivity.kt"
+            ma.parent.mkdir(parents=True)
+            ma.write_text(
+                "package cv.opencelst.opencelst\n\n"
+                "import io.flutter.embedding.android.FlutterActivity\n\n"
+                "class MainActivity : FlutterActivity()\n",
+                encoding="utf-8",
+            )
+            res = root / "android" / "app" / "src" / "main" / "res"
+            (res / "values").mkdir(parents=True)
+            (res / "values-night").mkdir(parents=True)
+            sample_styles = (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                "<resources>\n"
+                '    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n'
+                '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+                "    </style>\n"
+                '    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">\n'
+                '        <item name="android:windowBackground">?android:colorBackground</item>\n'
+                "    </style>\n"
+                "</resources>\n"
+            )
+            (res / "values" / "styles.xml").write_text(sample_styles, encoding="utf-8")
+            (res / "values-night" / "styles.xml").write_text(
+                sample_styles.replace("Theme.Light", "Theme.Black"),
+                encoding="utf-8",
+            )
+            mod._configure_android(root, "cv.opencelst.app")
+            new_ma = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "MainActivity.kt"
+            self.assertTrue(new_ma.exists())
+            ma_snap = new_ma.read_bytes()
+            day_bg_snap = (res / "drawable" / "launch_background.xml").read_bytes()
+            night_bg_snap = (res / "drawable-night" / "launch_background.xml").read_bytes()
+            day_st_snap = (res / "values" / "styles.xml").read_bytes()
+            night_st_snap = (res / "values-night" / "styles.xml").read_bytes()
+
+            mod._configure_android(root, "cv.opencelst.app")
+            self.assertEqual(new_ma.read_bytes(), ma_snap)
+            self.assertEqual((res / "drawable" / "launch_background.xml").read_bytes(), day_bg_snap)
+            self.assertEqual((res / "drawable-night" / "launch_background.xml").read_bytes(), night_bg_snap)
+            self.assertEqual((res / "values" / "styles.xml").read_bytes(), day_st_snap)
+            self.assertEqual((res / "values-night" / "styles.xml").read_bytes(), night_st_snap)
+
+            ma_txt = new_ma.read_text(encoding="utf-8")
+            self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", ma_txt)
+            self.assertIn("Color.TRANSPARENT", ma_txt)
+            self.assertIn("isNavigationBarContrastEnforced = false", ma_txt)
+            self.assertIn("#F4F7FB", day_bg_snap.decode("utf-8"))
+            self.assertIn("#0B111C", night_bg_snap.decode("utf-8"))
+            day_st = day_st_snap.decode("utf-8")
+            night_st = night_st_snap.decode("utf-8")
+            self.assertEqual(day_st.count('name="android:navigationBarColor"'), 2)
+            self.assertEqual(day_st.count('name="android:statusBarColor"'), 2)
+            self.assertIn('<item name="android:windowBackground">#F4F7FB</item>', day_st)
+            self.assertEqual(night_st.count('name="android:navigationBarColor"'), 2)
+            self.assertEqual(night_st.count('name="android:statusBarColor"'), 2)
+            self.assertIn('<item name="android:windowBackground">#0B111C</item>', night_st)
+
             # iOS smoke
             pbx = root / "ios" / "Runner.xcodeproj" / "project.pbxproj"
             pbx.parent.mkdir(parents=True)

@@ -12,6 +12,7 @@ import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
+import 'package:opencelst/main.dart' show OpenCelstApp;
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
@@ -1908,5 +1909,40 @@ void main() {
       expect(tester.takeException(), isNull, reason: '${c.label} -> 首页');
       expect(find.text('进入考试'), findsOneWidget, reason: c.label);
     }
+  });
+
+  testWidgets(
+      'SystemUiOverlayStyle uses transparent non-enforced nav bar and root AnnotatedRegion wraps app',
+      (tester) async {
+    final darkStyle = celstSystemUiOverlayStyle(Brightness.dark);
+    expect(darkStyle.statusBarColor, Colors.transparent);
+    expect(darkStyle.systemNavigationBarColor, Colors.transparent);
+    expect(darkStyle.systemNavigationBarDividerColor, Colors.transparent);
+    expect(darkStyle.systemNavigationBarContrastEnforced, isFalse);
+    expect(darkStyle.systemNavigationBarIconBrightness, Brightness.light);
+
+    final lightStyle = celstSystemUiOverlayStyle(Brightness.light);
+    expect(lightStyle.statusBarColor, Colors.transparent);
+    expect(lightStyle.systemNavigationBarColor, Colors.transparent);
+    expect(lightStyle.systemNavigationBarDividerColor, Colors.transparent);
+    expect(lightStyle.systemNavigationBarContrastEnforced, isFalse);
+    expect(lightStyle.systemNavigationBarIconBrightness, Brightness.dark);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(const OpenCelstApp());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    final regions = tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+        )
+        .toList();
+    expect(regions, isNotEmpty);
+    final rootRegion = regions.first;
+    expect(rootRegion.value.statusBarColor, Colors.transparent);
+    expect(rootRegion.value.systemNavigationBarColor, Colors.transparent);
+    expect(rootRegion.value.systemNavigationBarDividerColor, Colors.transparent);
+    expect(rootRegion.value.systemNavigationBarContrastEnforced, isFalse);
   });
 }

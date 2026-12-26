@@ -4,5 +4,6 @@ String? readInitialWebThemePreference() => null;
 /// Persists theme preference to Web cookie + localStorage (no-op on native platforms).
 void persistWebThemePreference(String mode) {}
 
-/// Updates document `data-theme` and `<meta name="theme-color">` (no-op on native platforms).
+/// Updates document `data-theme`, `color-scheme`, `html`/`body` background,
+/// and `<meta name="theme-color">` (no-op on native platforms).
 void applyWebThemeDocument({required bool isDark}) {}

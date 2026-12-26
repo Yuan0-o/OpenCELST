@@ -82,16 +82,10 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "tools")
-          from stamp_web_bundle import ensure_viewport_cover
+          from stamp_web_bundle import ensure_web_shell_chrome
 
           idx = Path("web/index.html")
-          html = ensure_viewport_cover(idx.read_text(encoding="utf-8"))
-          if 'name="theme-color"' not in html.lower():
-              html = html.replace(
-                  "<head>",
-                  '<head>\n  <meta name="theme-color" content="#1557A8">',
-                  1,
-              )
+          html = ensure_web_shell_chrome(idx.read_text(encoding="utf-8"))
           idx.write_text(html, encoding="utf-8")
           PY
       - run: flutter pub get
@@ -1244,10 +1238,14 @@ jobs:
               "https://app.opencelst.cv/index.html",
               "https://app.opencelst.cv/flutter_service_worker.js",
           ):
-              st, hdr, _body = fetch(url)
+              st, hdr, body = fetch(url)
               assert st == 200, f"{url} status={st}"
               cc = hdr.get("cache-control", "").lower()
               assert ("no-cache" in cc) or ("no-store" in cc), f"{url} missing no-cache/no-store Cache-Control: {cc!r}"
+              if url.endswith("/index.html"):
+                  text = body.decode("utf-8", errors="replace")
+                  for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#0B111C"):
+                      assert marker in text, f"{url} missing marker: {marker}"
 
           for url in (
               "https://opencelst.cv/",

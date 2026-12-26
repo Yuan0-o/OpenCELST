@@ -170,6 +170,71 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertEqual(len(mod._VIEWPORT_META_RE.findall(mod._strip_html_comments(stamped_html))), 1)
             mod.verify_stamped_web_bundle(web_dir, 82)
 
+    def test_shell_chrome_injection_upgrade_idempotency_and_verify_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            legacy_index = """<!DOCTYPE html>
+<html>
+<head>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+"""
+            web_dir = self._create_web_dir(td, b"shell-chrome")
+            (web_dir / "index.html").write_text(legacy_index, encoding="utf-8")
+
+            mod.stamp_web_bundle(web_dir, 90)
+            stamped = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertTrue(mod.has_web_shell_chrome(stamped))
+            self.assertIn('content="black-translucent"', stamped)
+            self.assertNotIn('content="black"', stamped)
+            self.assertIn('<meta name="color-scheme" content="dark light">', stamped)
+            self.assertIn('<style id="oc-shell-theme">', stamped)
+            self.assertIn('<script id="oc-theme-init">', stamped)
+            self.assertIn("#0B111C", stamped)
+            self.assertIn("#F4F7FB", stamped)
+            self.assertIn("min-height: 100dvh", stamped)
+            # Pre-boot script must stay read-only on URL/cookie so Dart owns persistence & replaceState
+            script_match = mod._SHELL_SCRIPT_RE.search(stamped)
+            self.assertIsNotNone(script_match)
+            assert script_match is not None
+            self.assertNotIn("replaceState", script_match.group(0))
+            self.assertNotIn("document.cookie=", script_match.group(0))
+            mod.verify_stamped_web_bundle(web_dir, 90)
+
+            # Re-stamp must be 100% idempotent (counts remain exactly 1)
+            mod.stamp_web_bundle(web_dir, 91)
+            restamped = (web_dir / "index.html").read_text(encoding="utf-8")
+            uncommented = mod._strip_html_comments(restamped)
+            self.assertEqual(restamped.count('id="oc-shell-theme"'), 1)
+            self.assertEqual(restamped.count('id="oc-theme-init"'), 1)
+            self.assertEqual(len(mod._COLOR_SCHEME_META_RE.findall(uncommented)), 1)
+            self.assertEqual(uncommented.count('name="apple-mobile-web-app-status-bar-style"'), 1)
+            self.assertEqual(len(mod._VIEWPORT_META_RE.findall(uncommented)), 1)
+            mod.verify_stamped_web_bundle(web_dir, 91)
+
+            # Verify fails when oc-shell-theme is missing
+            no_style = mod._SHELL_STYLE_RE.sub("", restamped)
+            (web_dir / "index.html").write_text(no_style, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "shell chrome"):
+                mod.verify_stamped_web_bundle(web_dir, 91)
+
+            # Verify fails when black-translucent is downgraded to black
+            bad_apple = restamped.replace("black-translucent", "black")
+            (web_dir / "index.html").write_text(bad_apple, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "shell chrome"):
+                mod.verify_stamped_web_bundle(web_dir, 91)
+
+            # Verify fails when color-scheme meta is missing
+            no_cs = restamped.replace('<meta name="color-scheme" content="dark light">', "")
+            (web_dir / "index.html").write_text(no_cs, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "shell chrome"):
+                mod.verify_stamped_web_bundle(web_dir, 91)
+
 
 if __name__ == "__main__":
     unittest.main()
