@@ -332,6 +332,7 @@ void main() {
       expect(SubtitleCue.activeTextAt(cues, 7000), 'Second sentence.');
 
       expect(CelstPaper.demoPaper().partA.burnedInSubtitles, isFalse);
+      expect(CelstPaper.demoPaper().partC.recordSec, 120);
 
       final demoJson = CelstPaper.demoPaper().toJson();
       (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'video/partA.mp4';
@@ -343,17 +344,144 @@ void main() {
       final archive = Archive();
       final mBytes = utf8.encode(jsonEncode(demoJson));
       archive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));
+      final fakeAudio = Uint8List.fromList(List.filled(16, 1));
+      for (final path in [
+        'audio/partA.mp3',
+        'audio/partB_dialogue.mp3',
+        'audio/partB_reply1.mp3',
+        'audio/partB_reply2.mp3',
+        'audio/partB_reply3.mp3',
+        'audio/partB_q1.mp3',
+        'audio/partB_q2.mp3',
+        'audio/partB_q3.mp3',
+        'audio/partB_q4.mp3',
+        'audio/partB_q5.mp3',
+        'audio/partC_story.mp3',
+      ]) {
+        archive.addFile(ArchiveFile(path, fakeAudio.length, fakeAudio));
+      }
       final fakeMp4 = Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112]);
       archive.addFile(ArchiveFile('video/partA.mp4', fakeMp4.length, fakeMp4));
       final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
-      final imported = PaperRepository.importFromZipBytes(zipBytes);
+      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'demo.celst.zip');
       expect(imported.hasPartAVideo, isTrue);
       expect(imported.partAVideoBytes, fakeMp4);
       expect(imported.partA.videoUrl, '/videos/demo_partA.mp4');
       expect(imported.partA.burnedInSubtitles, isTrue);
       expect(imported.partA.toJson()['burnedInSubtitles'], isTrue);
       expect(imported.partA.subtitles.length, 2);
+    });
+
+    test('PaperRepository parses SRT and strictly validates ZIP packages', () {
+      const srt = '''
+1
+00:00:00,000 --> 00:00:03,500
+Hello everyone.
+
+2
+00:00:04,200 --> 00:00:08,100
+Welcome to the park.
+''';
+      final cues = PaperRepository.parseSrt(srt);
+      expect(cues.length, 2);
+      expect(cues[0].startMs, 0);
+      expect(cues[0].endMs, 3500);
+      expect(cues[1].text, 'Welcome to the park.');
+
+      // Non-ZIP bytes & non-.zip extension rejected
+      expect(
+        () => PaperRepository.importFromZipBytes(
+          Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'paper.json',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => PaperRepository.importFromZipBytes(
+          Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'paper.zip',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+
+      // Missing audio file rejected
+      Archive buildCompleteArchive({
+        String? dropPath,
+        void Function(Map<String, dynamic>)? mutate,
+      }) {
+        final j = CelstPaper.demoPaper().toJson();
+        mutate?.call(j);
+        final a = Archive();
+        final mb = utf8.encode(jsonEncode(j));
+        a.addFile(ArchiveFile('manifest.json', mb.length, mb));
+        final fake = Uint8List.fromList(List.filled(16, 1));
+        for (final path in [
+          'audio/partA.mp3',
+          'audio/partB_dialogue.mp3',
+          'audio/partB_reply1.mp3',
+          'audio/partB_reply2.mp3',
+          'audio/partB_reply3.mp3',
+          'audio/partB_q1.mp3',
+          'audio/partB_q2.mp3',
+          'audio/partB_q3.mp3',
+          'audio/partB_q4.mp3',
+          'audio/partB_q5.mp3',
+          'audio/partC_story.mp3',
+        ]) {
+          if (path == dropPath) continue;
+          a.addFile(ArchiveFile(path, fake.length, fake));
+        }
+        return a;
+      }
+
+      final missingAudioZip = Uint8List.fromList(
+        ZipEncoder().encode(buildCompleteArchive(dropPath: 'audio/partB_q1.mp3')),
+      );
+      expect(
+        () => PaperRepository.importFromZipBytes(missingAudioZip, fileName: 'bad.zip'),
+        throwsA(isA<FormatException>()),
+      );
+
+      final missingPromptZip = Uint8List.fromList(
+        ZipEncoder().encode(buildCompleteArchive(mutate: (j) {
+          (j['partB'] as Map<String, dynamic>)['scenarioZh'] = '';
+        })),
+      );
+      expect(
+        () => PaperRepository.importFromZipBytes(missingPromptZip, fileName: 'bad.zip'),
+        throwsA(isA<FormatException>()),
+      );
+
+      final wrongThreeQZip = Uint8List.fromList(
+        ZipEncoder().encode(buildCompleteArchive(mutate: (j) {
+          final pb = j['partB'] as Map<String, dynamic>;
+          pb['threeQuestions'] = (pb['threeQuestions'] as List).take(2).toList();
+        })),
+      );
+      expect(
+        () => PaperRepository.importFromZipBytes(wrongThreeQZip, fileName: 'bad.zip'),
+        throwsA(isA<FormatException>()),
+      );
+
+      // SRT auto-binds when manifest has no subtitles
+      final srtArchive = buildCompleteArchive();
+      final srtBytes = utf8.encode(srt);
+      srtArchive.addFile(ArchiveFile('video/partA.srt', srtBytes.length, srtBytes));
+      final srtZip = Uint8List.fromList(ZipEncoder().encode(srtArchive));
+      final withSrt = PaperRepository.importFromZipBytes(srtZip, fileName: 'srt.zip');
+      expect(withSrt.partA.subtitles.length, 2);
+    });
+
+    test('Random topic & boosted recorder gain curve work as expected', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      expect(AiPaperService.pickRandomTopic().trim(), isNotEmpty);
+      final rec = DualTrackRecorder();
+      rec.recordVolume = 0.0;
+      expect(rec.gain, 0.0);
+      rec.recordVolume = 1.0;
+      expect(rec.gain, greaterThan(3.5));
+      await rec.dispose();
     });
   });
 }

@@ -10,9 +10,9 @@
 
 - **全真 CELST 机考与极简响应式界面**
   - 自适应桌面横屏与手机竖屏布局，前端界面保持极简，不暴露 API 配置项。
-  - **首页选卷与 AI 出卷**：支持下拉选择在线模拟卷（仓库内置 3 套 AI 模拟卷 `celst-ai-001`～`celst-ai-003`）、导入本地 `.celst.zip`，以及「AI 生成新卷」（支持 **基础巩固 / 高考标准 / 拔高冲刺** 难度选择与自定义/快捷主题）。
-  - **独立设备试音页**：自动播放中英试音音频（`assets/audio/soundcheck.mp3`），支持实时绿色波形录音、录音回放与音量调节。
-  - **完整机考流程**：开场导语（`assets/audio/exam_intro.mp3`）→ **Part A 模仿朗读（20 分）** → **Part B 角色扮演（16 分**：听两遍对话 → 三问逐题作答 → 五答逐题盲听）→ **Part C 故事复述（24 分**：中文梗概与 5 个关键词常驻 → 听两遍独白 → 60 秒准备 → 复述）。
+  - **首页选卷与 AI 出卷**：支持下拉选择在线模拟卷（仓库内置 3 套 AI 模拟卷 `celst-ai-001`～`celst-ai-003`）、严格导入符合规范的 `.zip` / `.celst.zip` 试卷包，以及「AI 生成新卷」（支持 **基础巩固 / 高考标准 / 拔高冲刺** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题，生成后直接自动填入「选择在线试卷」下拉框）。
+  - **独立设备试音页**：进入后停顿 **1.5 秒** 再自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均支持 **0%～100%** 大音量增益调节；试音录音固定 **10 秒倒计时自动结束**（不支持手动停止，可点击「跳过试音」直接进入考试）。
+  - **完整机考流程**：开场导语（`assets/audio/exam_intro.mp3`，页面清爽无底部进度条）→ **Part A 模仿朗读（20 分）** → **Part B 角色扮演（16 分**：听两遍对话 → 三问逐题作答 → 五答逐题盲听）→ **Part C 故事复述（24 分**：中文梗概与 5 个关键词常驻 → 听两遍 **1 分钟** 独白 → 60 秒准备 → **2 分钟** 复述）。
 - **考后统一批量评分与诊断成绩单**
   - 考中录音全程暂存于内存（零 `dart:io File` 依赖，规避考中网络抖动），交卷后统一并发上传评分。
   - 按广东高考规则 `round(卷面 60 分 ÷ 3)` 折算为 **20 分制**：
@@ -155,11 +155,140 @@ flutter run -d chrome \
 
 ---
 
+## 导入试卷 ZIP 格式规范（`.celst.zip`）
+
+客户端首页「导入试卷」**仅支持 `.zip` / `.celst.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。只要按以下目录结构和字段命名打包上传，系统即可自动识别 **Part A 的视频/音频/文字/字幕** 以及 **Part B、Part C 的音频/文字与全部提示词**。
+
+### 1. 压缩包目录结构（必须位于 ZIP 根目录）
+
+```text
+my-paper.celst.zip
+├── manifest.json                 # 【必填】试卷元数据、全部文字、提示词与时间轴配置
+├── video/
+│   ├── partA.mp4                 # 【推荐】Part A 朗读视频（H.264/AAC MP4；缺省时退回纯文本模式）
+│   └── partA.srt                 # 【可选】Part A 外挂 SRT 字幕（当 manifest 未填 subtitles 时自动解析）
+└── audio/
+    ├── partA.mp3                 # 【必填】Part A 示范朗读音频
+    ├── partB_dialogue.mp3        # 【必填】Part B 双人对话音频（播放两遍）
+    ├── partB_reply1.mp3          # 【必填】Part B 三问第 1 题电脑回答音频
+    ├── partB_reply2.mp3          # 【必填】Part B 三问第 2 题电脑回答音频
+    ├── partB_reply3.mp3          # 【必填】Part B 三问第 3 题电脑回答音频
+    ├── partB_q1.mp3              # 【必填】Part B 五答第 1 题提问音频
+    ├── partB_q2.mp3              # 【必填】Part B 五答第 2 题提问音频
+    ├── partB_q3.mp3              # 【必填】Part B 五答第 3 题提问音频
+    ├── partB_q4.mp3              # 【必填】Part B 五答第 4 题提问音频
+    ├── partB_q5.mp3              # 【必填】Part B 五答第 5 题提问音频
+    └── partC_story.mp3           # 【必填】Part C 故事独白音频（播放两遍，建议约 60 秒）
+```
+
+> 音频建议使用 MP3（单声道、64kbps、24kHz），所有文字与 JSON 文件须为 **UTF-8** 编码。若 ZIP 内存在 `video/partA.mp4` 或 `video/partA.srt`（也支持 `subtitles/partA.srt`），即使未在 `manifest.json` 中显式填写路径，系统也会自动绑定与解析。
+
+### 2. `manifest.json` 完整示例
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "my-paper-001",
+  "title": "自定义模拟卷 · 校园环保",
+  "description": "可选的试卷说明",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoAsset": "video/partA.mp4",
+    "burnedInSubtitles": false,
+    "subtitles": [
+      { "startMs": 0, "endMs": 4200, "text": "First sentence shown on screen." },
+      { "startMs": 5500, "endMs": 9800, "text": "Second sentence shown on screen." }
+    ],
+    "text": "95 to 115 words English passage without any parentheses or brackets.",
+    "highlightSentence": "First sentence shown on screen.",
+    "prepareSec": 60,
+    "recordSec": 59
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "角色：你是学生李华。任务：（1）向外国同学 Tom 询问……；（2）回答电脑的 5 个提问。",
+    "vocabHints": ["recycle（回收利用）", "volunteer（志愿者）"],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "dialogueTranscript": "F: Hi Tom...\nM: Hello Li Hua...",
+    "threeQuestions": [
+      {
+        "promptZh": "你们是什么时候举办这个活动的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": ["when", "hold", "event"],
+        "references": ["When did you hold the event?"],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "We held it last Saturday morning."
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "When did they hold the event?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": ["last Saturday morning"],
+        "references": ["Last Saturday morning."]
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：2～3 句中文交代主角、起因、转折与结局。",
+    "keywords": [
+      { "en": "recycle", "zh": "回收" },
+      { "en": "poster", "zh": "海报" },
+      { "en": "encourage", "zh": "鼓励" },
+      { "en": "teamwork", "zh": "团队合作" },
+      { "en": "proud", "zh": "自豪的" }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "storyTranscript": "145 to 165 words English story monologue without parentheses or brackets.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Core scoring point 1",
+      "Core scoring point 2"
+    ],
+    "sampleAnswer": "Third-person retelling sample answer."
+  }
+}
+```
+
+### 3. 必填字段与强校验规则
+
+| 模块 | 关键字段 / 文件 | 校验要求 |
+| --- | --- | --- |
+| 顶层 | `id`、`title` | 均必填且非空字符串；压缩包必须为合法 `.zip`（`PK` 文件头） |
+| Part A | `modelAudio`、`text` | `audio/partA.mp3` 须存在且非空；`text` 非空且**禁止出现** `()` `[]`；建议总词数 **95～115 词** |
+| Part A 视频字幕 | `videoAsset`、`subtitles` / `partA.srt` | 若指定 `videoAsset` 则文件必须存在且非空；字幕每条须满足 `0 <= startMs <= endMs` 且 `text` 非空 |
+| Part B 情景 | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；`audio/partB_dialogue.mp3` 须存在且非空；`vocabHints` 可选 |
+| Part B 三问 | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空，且 `audio/partB_reply1~3.mp3` 存在 |
+| Part B 五答 | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空，且 `audio/partB_q1~5.mp3` 存在 |
+| Part C | `storyHintZh`、`keywords`、`storyAudio`、`storyTranscript`、`keyPoints` | 全部必填且非空；`storyTranscript` **禁止出现** `()` `[]`；两遍听音各 1 分钟，默认 `prepareSec: 60`、`recordSec: 120` |
+
+### 4. 本地打包与校验命令
+
+```bash
+# 在包含 manifest.json、audio/、video/ 的目录内打包（确保 manifest.json 在 zip 根目录）
+zip -r my-paper.celst.zip manifest.json audio/ video/
+
+# 使用项目自带脚本提前校验
+python tools/validate_pack.py my-paper.celst.zip
+```
+
+---
+
 ## AI 出卷与配音
 
 项目提供三种出卷与配音方式：
 
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础巩固` / `高考标准` / `拔高冲刺`）并输入可选主题，客户端按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Lite** 顺序自动容灾生成。
+1. **客户端首页「AI 生成新卷」**：选择难度（`基础巩固` / `高考标准` / `拔高冲刺`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Lite** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
 2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
 3. **本地命令行 / 自建配音服务**：
    - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`

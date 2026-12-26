@@ -27,13 +27,13 @@ JSON 结构（字段名必须完全一致）：
   "manifest": {
     "schemaVersion": 1,
     "id": "<试卷ID>",
-    "title": "广东高考英语听说模拟卷（AI卷 <编号>：<主题>）",
+    "title": "AI 模拟卷 · <主题>",
     "description": "由 OpenCELST AI 出卷流水线生成（含双人对话与英音双音色配音）",
     "partA": {
       "title": "Part A Reading Aloud（模仿朗读）",
       "fullScore": 20,
       "modelAudio": "audio/partA.mp3",
-      "text": "120~140 词的英文朗读短文，高考难度，禁止出现括号或方括号",
+      "text": "95~115 词的英文朗读短文，高考难度，禁止出现括号或方括号",
       "highlightSentence": "从 text 中原样截取的一句代表性长句",
       "speakerHint": "British English · 约 135 词/分钟",
       "prepareSec": 60,
@@ -74,10 +74,10 @@ JSON 结构（字段名必须完全一致）：
       "storyHintZh": "梗概：2~3 句中文交代主角、起因、转折与结局。",
       "keywords": [{"en": "word", "zh": "中文"}],
       "storyAudio": "audio/partC_story.mp3",
-      "storyTranscript": "240~290 词的英文记叙文独白，禁止出现括号或方括号",
+      "storyTranscript": "145~165 词的英文记叙文独白（约 1 分钟），禁止出现括号或方括号",
       "playCount": 2,
       "prepareSec": 60,
-      "recordSec": 110,
+      "recordSec": 120,
       "keyPoints": ["8~10 条简洁英文核心踩分点"],
       "sampleAnswer": "110~150 词的第三人称转述范文"
     }
@@ -89,7 +89,7 @@ JSON 结构（字段名必须完全一致）：
 - threeQuestions 正好 3 题，computerReplyAudio 依次为 audio/partB_reply1.mp3 ~ reply3.mp3
 - fiveAnswers 正好 5 题，questionAudio 依次为 audio/partB_q1.mp3 ~ q5.mp3
 - partC.keywords 正好 5 个中英对照
-- partA.text 120~140 词；partC.storyTranscript 240~290 词；sampleAnswer 110~150 词
+- partA.text 严格 95~115 词；partC.storyTranscript 145~165 词（约 1 分钟）；sampleAnswer 110~150 词
 - partA.text 与 storyTranscript 禁止出现 ( ) [ ] 等舞台指示符
 - Part B 对话为一男一女双人对话（约 180~220 词），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致
 - 五答的答案必须能在对话或三问的电脑回答中找到依据；三问的电脑回答要给出具体信息
@@ -154,8 +154,13 @@ def check(manifest, dialogue_lines):
     for q in part_b.get("fiveAnswers", []):
         if not q.get("questionEn"):
             errors.append("fiveAnswers 有题目缺少 questionEn")
-    if not manifest.get("partA", {}).get("text") or not part_c.get("storyTranscript"):
+    part_a_text = manifest.get("partA", {}).get("text", "")
+    if not part_a_text or not part_c.get("storyTranscript"):
         errors.append("partA.text 或 partC.storyTranscript 为空")
+    else:
+        wc = len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", part_a_text))
+        if not (95 <= wc <= 115):
+            errors.append(f"partA.text 词数应为 95~115 词，实际 {wc} 词")
     return errors
 
 

@@ -31,12 +31,12 @@ class DualTrackRecorder {
   DateTime? _lastStreamLevelAt;
   bool _isRecording = false;
   bool _pollingAmp = false;
-  double _recordVolume = 0.7;
+  double _recordVolume = 0.85;
 
   bool get isRecording => _isRecording;
   double get recordVolume => _recordVolume;
   set recordVolume(double v) => _recordVolume = v.clamp(0.0, 1.0);
-  double get gain => _recordVolume * 2.0;
+  double get gain => _recordVolume <= 0.001 ? 0.0 : _recordVolume * 4.5;
   Stream<double> get levelStream => _levelCtrl.stream;
 
   Future<bool> hasPermission() async {

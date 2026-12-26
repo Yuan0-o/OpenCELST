@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/celst_paper.dart';
 
-/// Unified paper source adapter: built-in demo, online papers/index.json, and .celst.zip import.
+/// Unified paper source adapter: built-in demo, online papers/index.json, and strict `.zip` import.
 class PaperRepository {
   static const String _nativePapersBaseUrl = String.fromEnvironment(
     'ONLINE_PAPERS_BASE_URL',
@@ -29,11 +29,95 @@ class PaperRepository {
     return Uri.parse(base).resolve(pathOrUrl);
   }
 
-  /// Decodes a standard `.celst.zip` archive completely in memory (Web/Windows/Android safe).
-  static CelstPaper importFromZipBytes(Uint8List zipBytes) {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
+  /// Checks ZIP magic header (`PK`).
+  static bool isZipBytes(Uint8List bytes) {
+    return bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B;
+  }
+
+  static int? _parseSrtTimestampMs(String raw) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$').firstMatch(raw.trim());
+    if (m == null) return null;
+    final h = int.parse(m.group(1)!);
+    final min = int.parse(m.group(2)!);
+    final s = int.parse(m.group(3)!);
+    final msStr = m.group(4)!.padRight(3, '0');
+    final ms = int.parse(msStr);
+    return ((h * 60 + min) * 60 + s) * 1000 + ms;
+  }
+
+  /// Parses standard `.srt` subtitle text into millisecond-aligned [SubtitleCue] items.
+  static List<SubtitleCue> parseSrt(String srt) {
+    final normalized = srt
+        .replaceAll('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+    if (normalized.isEmpty) return const [];
+
+    final cues = <SubtitleCue>[];
+    final blocks = normalized.split(RegExp(r'\n{2,}'));
+    for (final block in blocks) {
+      final lines = block.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+      if (lines.length < 2) continue;
+      final timeIdx = lines.indexWhere((l) => l.contains('-->'));
+      if (timeIdx == -1 || timeIdx + 1 >= lines.length) continue;
+      final parts = lines[timeIdx].split('-->');
+      if (parts.length != 2) continue;
+      final startMs = _parseSrtTimestampMs(parts[0]);
+      final endMs = _parseSrtTimestampMs(parts[1]);
+      if (startMs == null || endMs == null || startMs < 0 || endMs < startMs) continue;
+      final text = lines.sublist(timeIdx + 1).join(' ').trim();
+      if (text.isEmpty) continue;
+      cues.add(SubtitleCue(startMs: startMs, endMs: endMs, text: text));
+    }
+    return cues;
+  }
+
+  static void _requireAsset(
+    Map<String, Uint8List> assets,
+    String path,
+    String label,
+  ) {
+    final data = assets[path];
+    if (data == null || data.isEmpty) {
+      throw FormatException('缺少$label文件：$path');
+    }
+  }
+
+  static String _requireText(
+    Map<String, dynamic> obj,
+    String key,
+    String label,
+  ) {
+    final val = (obj[key] as String?)?.trim() ?? '';
+    if (val.isEmpty) {
+      throw FormatException('manifest.json 缺少必填文字字段：$label ($key)');
+    }
+    return val;
+  }
+
+  /// Decodes and strictly validates a `.zip` / `.celst.zip` archive in memory.
+  static CelstPaper importFromZipBytes(
+    Uint8List zipBytes, {
+    String? fileName,
+  }) {
+    if (fileName != null && !fileName.toLowerCase().endsWith('.zip')) {
+      throw const FormatException('仅支持导入 .zip 格式试卷包');
+    }
+    if (!isZipBytes(zipBytes)) {
+      throw const FormatException('文件不是有效的 ZIP 压缩包');
+    }
+
+    Archive archive;
+    try {
+      archive = ZipDecoder().decodeBytes(zipBytes);
+    } catch (_) {
+      throw const FormatException('ZIP 压缩包已损坏或无法解压');
+    }
+
     Map<String, dynamic>? manifest;
-    final audioAssets = <String, Uint8List>{};
+    final assets = <String, Uint8List>{};
+    String? srtContent;
 
     for (final file in archive) {
       if (!file.isFile) continue;
@@ -44,26 +128,185 @@ class PaperRepository {
 
       if (normalizedName == 'manifest.json' ||
           normalizedName.endsWith('/manifest.json')) {
-        final jsonStr = utf8.decode(data);
-        manifest = jsonDecode(jsonStr) as Map<String, dynamic>;
-      } else {
-        // Store both original path and audio/ or video/ relative suffix for resilient lookup.
-        audioAssets[normalizedName] = data;
-        final audioIdx = normalizedName.indexOf('audio/');
-        if (audioIdx != -1) {
-          audioAssets[normalizedName.substring(audioIdx)] = data;
+        try {
+          final jsonStr = utf8.decode(data);
+          final decoded = jsonDecode(jsonStr);
+          if (decoded is! Map<String, dynamic>) {
+            throw const FormatException('manifest.json 根节点必须为 JSON 对象');
+          }
+          manifest = decoded;
+        } on FormatException {
+          rethrow;
+        } catch (_) {
+          throw const FormatException('manifest.json 不是合法的 UTF-8 JSON');
         }
-        final videoIdx = normalizedName.indexOf('video/');
-        if (videoIdx != -1) {
-          audioAssets[normalizedName.substring(videoIdx)] = data;
+      } else {
+        assets[normalizedName] = data;
+        for (final prefix in const ['audio/', 'video/', 'subtitles/']) {
+          final idx = normalizedName.indexOf(prefix);
+          if (idx != -1) {
+            assets[normalizedName.substring(idx)] = data;
+          }
+        }
+        if (normalizedName == 'video/partA.srt' ||
+            normalizedName.endsWith('/video/partA.srt') ||
+            normalizedName == 'subtitles/partA.srt' ||
+            normalizedName.endsWith('/subtitles/partA.srt')) {
+          try {
+            srtContent = utf8.decode(data);
+          } catch (_) {
+            throw const FormatException('partA.srt 必须为 UTF-8 编码');
+          }
         }
       }
     }
 
     if (manifest == null) {
-      throw const FormatException('题库包缺少 manifest.json');
+      throw const FormatException('题库包缺少根目录 manifest.json');
     }
-    return CelstPaper.fromJson(manifest, audioAssets: audioAssets);
+
+    _requireText(manifest, 'id', '试卷ID');
+    _requireText(manifest, 'title', '试卷标题');
+
+    final rawPartA = manifest['partA'];
+    final rawPartB = manifest['partB'];
+    final rawPartC = manifest['partC'];
+    if (rawPartA is! Map<String, dynamic>) {
+      throw const FormatException('manifest.json 缺少 partA 对象');
+    }
+    if (rawPartB is! Map<String, dynamic>) {
+      throw const FormatException('manifest.json 缺少 partB 对象');
+    }
+    if (rawPartC is! Map<String, dynamic>) {
+      throw const FormatException('manifest.json 缺少 partC 对象');
+    }
+
+    final partA = Map<String, dynamic>.from(rawPartA);
+    final partB = Map<String, dynamic>.from(rawPartB);
+    final partC = Map<String, dynamic>.from(rawPartC);
+
+    // Part A validation + optional video/partA.mp4 & SRT auto-binding
+    final partAText = _requireText(partA, 'text', 'Part A 朗读短文');
+    if (RegExp(r'[()\[\]]').hasMatch(partAText)) {
+      throw const FormatException('partA.text 不能包含括号 ( ) [ ]');
+    }
+    final partAAudio = (partA['modelAudio'] as String?)?.trim().isNotEmpty == true
+        ? (partA['modelAudio'] as String).trim()
+        : 'audio/partA.mp3';
+    partA['modelAudio'] = partAAudio;
+    _requireAsset(assets, partAAudio, 'Part A 示范音频');
+
+    final existingVideoAsset = (partA['videoAsset'] as String?)?.trim() ?? '';
+    if (existingVideoAsset.isEmpty && (assets['video/partA.mp4']?.isNotEmpty ?? false)) {
+      partA['videoAsset'] = 'video/partA.mp4';
+    } else if (existingVideoAsset.isNotEmpty) {
+      _requireAsset(assets, existingVideoAsset, 'Part A 视频');
+    }
+
+    final existingSubs = partA['subtitles'];
+    if ((existingSubs == null || (existingSubs is List && existingSubs.isEmpty)) &&
+        srtContent != null &&
+        srtContent.trim().isNotEmpty) {
+      final parsedCues = parseSrt(srtContent);
+      if (parsedCues.isEmpty) {
+        throw const FormatException('partA.srt 格式无效，未解析出有效字幕条目');
+      }
+      partA['subtitles'] = parsedCues.map((c) => c.toJson()).toList();
+    } else if (existingSubs != null) {
+      if (existingSubs is! List) {
+        throw const FormatException('partA.subtitles 必须为数组');
+      }
+      for (var i = 0; i < existingSubs.length; i++) {
+        final cue = existingSubs[i];
+        if (cue is! Map<String, dynamic>) {
+          throw FormatException('partA.subtitles[${i + 1}] 必须为对象');
+        }
+        final startMs = (cue['startMs'] as num?)?.toInt();
+        final endMs = (cue['endMs'] as num?)?.toInt();
+        final text = (cue['text'] as String?)?.trim() ?? '';
+        if (startMs == null || endMs == null || startMs < 0 || endMs < startMs) {
+          throw FormatException('partA.subtitles[${i + 1}] 时间轴非法');
+        }
+        if (text.isEmpty) {
+          throw FormatException('partA.subtitles[${i + 1}] 字幕文本为空');
+        }
+      }
+    }
+
+    // Part B validation
+    _requireText(partB, 'scenarioZh', 'Part B 情景提示词');
+    final dialogueAudio = (partB['dialogueAudio'] as String?)?.trim().isNotEmpty == true
+        ? (partB['dialogueAudio'] as String).trim()
+        : 'audio/partB_dialogue.mp3';
+    partB['dialogueAudio'] = dialogueAudio;
+    _requireAsset(assets, dialogueAudio, 'Part B 对话音频');
+
+    final threeQs = partB['threeQuestions'];
+    if (threeQs is! List || threeQs.length != 3) {
+      throw FormatException(
+        'partB.threeQuestions 必须正好为 3 题（当前 ${threeQs is List ? threeQs.length : 0} 题）',
+      );
+    }
+    for (var i = 0; i < threeQs.length; i++) {
+      final rawItem = threeQs[i];
+      if (rawItem is! Map<String, dynamic>) {
+        throw FormatException('partB.threeQuestions[${i + 1}] 格式错误');
+      }
+      _requireText(rawItem, 'promptZh', 'Part B 三问第${i + 1}题中文提示');
+      _requireText(rawItem, 'computerReplyTranscript', 'Part B 三问第${i + 1}题电脑回答文本');
+      final replyAudio = (rawItem['computerReplyAudio'] as String?)?.trim() ?? '';
+      if (replyAudio.isEmpty) {
+        throw FormatException('partB.threeQuestions[${i + 1}] 缺少 computerReplyAudio');
+      }
+      _requireAsset(assets, replyAudio, 'Part B 三问第${i + 1}题回答音频');
+    }
+
+    final fiveAns = partB['fiveAnswers'];
+    if (fiveAns is! List || fiveAns.length != 5) {
+      throw FormatException(
+        'partB.fiveAnswers 必须正好为 5 题（当前 ${fiveAns is List ? fiveAns.length : 0} 题）',
+      );
+    }
+    for (var i = 0; i < fiveAns.length; i++) {
+      final rawItem = fiveAns[i];
+      if (rawItem is! Map<String, dynamic>) {
+        throw FormatException('partB.fiveAnswers[${i + 1}] 格式错误');
+      }
+      _requireText(rawItem, 'questionEn', 'Part B 五答第${i + 1}题英文提问');
+      final qAudio = (rawItem['questionAudio'] as String?)?.trim() ?? '';
+      if (qAudio.isEmpty) {
+        throw FormatException('partB.fiveAnswers[${i + 1}] 缺少 questionAudio');
+      }
+      _requireAsset(assets, qAudio, 'Part B 五答第${i + 1}题提问音频');
+    }
+
+    // Part C validation
+    _requireText(partC, 'storyHintZh', 'Part C 故事梗概提示词');
+    final keywords = partC['keywords'];
+    if (keywords is! List || keywords.isEmpty) {
+      throw const FormatException('partC.keywords 不能为空（建议提供 5 个关键词）');
+    }
+    final storyTranscript = _requireText(partC, 'storyTranscript', 'Part C 故事原文');
+    if (RegExp(r'[()\[\]]').hasMatch(storyTranscript)) {
+      throw const FormatException('partC.storyTranscript 不能包含括号 ( ) [ ]');
+    }
+    final storyAudio = (partC['storyAudio'] as String?)?.trim().isNotEmpty == true
+        ? (partC['storyAudio'] as String).trim()
+        : 'audio/partC_story.mp3';
+    partC['storyAudio'] = storyAudio;
+    _requireAsset(assets, storyAudio, 'Part C 故事音频');
+
+    final keyPoints = partC['keyPoints'];
+    if (keyPoints is! List || keyPoints.isEmpty) {
+      throw const FormatException('partC.keyPoints 不能为空');
+    }
+
+    final normalizedManifest = Map<String, dynamic>.from(manifest)
+      ..['partA'] = partA
+      ..['partB'] = partB
+      ..['partC'] = partC;
+
+    return CelstPaper.fromJson(normalizedManifest, audioAssets: assets);
   }
 
   /// Fetches optional online catalog at `papers/index.json` (silently returns empty if absent).
@@ -94,6 +337,6 @@ class PaperRepository {
     if (resp.statusCode != 200) {
       throw StateError('下载试卷失败 (${resp.statusCode})');
     }
-    return importFromZipBytes(resp.bodyBytes);
+    return importFromZipBytes(resp.bodyBytes, fileName: entry.url);
   }
 }

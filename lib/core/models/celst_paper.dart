@@ -179,7 +179,7 @@ class CelstPaper {
             'Last year, Tom took part in the school music festival with his band. Before the show, they practiced hard every afternoon for a month. When Tom walked onto the stage, he saw hundreds of students watching him and suddenly felt very nervous. During the first minute, he even forgot the lyrics of the song. Luckily, his teammates smiled warmly and encouraged him to keep going. Tom took a deep breath, regained his confidence, and sang wonderfully. In the end, their band finished the performance successfully and won first prize.',
         playCount: 2,
         prepareSec: 60,
-        recordSec: 110,
+        recordSec: 120,
         keyPoints: [
           'Tom took part in the school music festival last year',
           'He practiced hard with his band for a month',
@@ -479,7 +479,7 @@ class PartCData {
     this.storyTranscript,
     this.playCount = 2,
     this.prepareSec = 60,
-    this.recordSec = 110,
+    this.recordSec = 120,
     required this.keyPoints,
     this.sampleAnswer,
   });
@@ -495,7 +495,7 @@ class PartCData {
         storyTranscript: j['storyTranscript'] as String?,
         playCount: (j['playCount'] as num?)?.toInt() ?? 2,
         prepareSec: (j['prepareSec'] as num?)?.toInt() ?? 60,
-        recordSec: (j['recordSec'] as num?)?.toInt() ?? 110,
+        recordSec: (j['recordSec'] as num?)?.toInt() ?? 120,
         keyPoints: (j['keyPoints'] as List<dynamic>? ?? [])
             .map((e) => e.toString())
             .toList(),

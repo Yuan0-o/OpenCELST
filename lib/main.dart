@@ -3,6 +3,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
 import 'core/ai/openai_compat_client.dart';
+import 'core/audio/boosted_audio_player.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
@@ -15,6 +16,9 @@ import 'ui/theme/celst_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    configureGlobalAudioContext();
+  } catch (_) {}
   try {
     MediaKit.ensureInitialized();
   } catch (_) {}

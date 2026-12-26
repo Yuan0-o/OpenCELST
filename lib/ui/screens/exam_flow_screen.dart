@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
@@ -83,7 +83,7 @@ class ExamFlowScreen extends StatefulWidget {
 }
 
 class _ExamFlowScreenState extends State<ExamFlowScreen> {
-  final AudioPlayer _player = AudioPlayer();
+  final BoostedAudioPlayer _player = BoostedAudioPlayer();
   final DualTrackRecorder _recorder = DualTrackRecorder();
   StreamSubscription<double>? _levelSub;
   StreamSubscription<void>? _completeSub;
@@ -172,9 +172,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _bundledAudioCache[assetPath] = bytes;
       }
       await _player.setVolume(_volume);
-      await _player.stop();
-      await _player.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
-      final dur = await _player.getDuration();
+      final dur = await _player.playBytes(bytes, mimeType: 'audio/mpeg');
       final sec = (dur?.inSeconds ?? fallbackSec).clamp(4, 90);
       if (!mounted || _stage != expectedStage) return;
       _startCountdown(sec);
@@ -184,7 +182,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
   }
 
-  Future<void> _playPaperAudio(String key, {int fallbackSec = 8}) async {
+  Future<void> _playPaperAudio(
+    String key, {
+    int fallbackSec = 8,
+    int? minSec,
+  }) async {
     final bytes = paper.audioAssets[key];
     if (bytes == null || bytes.isEmpty) {
       _startCountdown(fallbackSec);
@@ -192,11 +194,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
     try {
       await _player.setVolume(_volume);
-      await _player.stop();
       final mime = key.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
-      await _player.play(BytesSource(bytes, mimeType: mime));
-      final dur = await _player.getDuration();
-      final sec = (dur?.inSeconds ?? fallbackSec).clamp(3, 180);
+      final dur = await _player.playBytes(bytes, mimeType: mime);
+      final sec = (dur?.inSeconds ?? fallbackSec).clamp(minSec ?? 3, 180);
       _startCountdown(sec);
     } catch (_) {
       _startCountdown(fallbackSec);
@@ -229,9 +229,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   Future<void> _playBeepAndRecord(int recordSec) async {
     final expectedStage = _stage;
     try {
-      await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.5, 1.0));
-      await _player.stop();
-      await _player.play(BytesSource(_beepWav, mimeType: 'audio/wav'));
+      await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
+      await _player.playBytes(_beepWav, mimeType: 'audio/wav');
       await Future.delayed(const Duration(milliseconds: 500));
     } catch (_) {}
     if (!mounted || _stage != expectedStage) return;
@@ -292,11 +291,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         await _playBundledAudio('assets/audio/partC_intro.mp3', _Stage.cIntro, fallbackSec: 10);
       case _Stage.cListen1:
       case _Stage.cListen2:
-        await _playPaperAudio(paper.partC.storyAudio, fallbackSec: 12);
+        await _playPaperAudio(paper.partC.storyAudio, fallbackSec: 60, minSec: 60);
       case _Stage.cPrep:
         _startCountdown(paper.partC.prepareSec);
       case _Stage.cRecord:
-        await _playBeepAndRecord(paper.partC.recordSec);
+        await _playBeepAndRecord(paper.partC.recordSec > 0 ? paper.partC.recordSec : 120);
       case _Stage.grading:
         await _finishAndGradeAll();
     }
@@ -551,7 +550,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     ),
             },
           ),
-          if (_stage != _Stage.grading)
+          if (_stage != _Stage.grading && _stage != _Stage.examIntro)
             CelstExamFooter(
               state: fState,
               statusTitle: fTitle,

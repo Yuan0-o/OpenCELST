@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
@@ -36,7 +36,7 @@ class ScoreReportScreen extends StatefulWidget {
 }
 
 class _ScoreReportScreenState extends State<ScoreReportScreen> {
-  final AudioPlayer _player = AudioPlayer();
+  final BoostedAudioPlayer _player = BoostedAudioPlayer();
   int _tabIndex = 0;
   double _volume = 1.0;
   WordEvalResult? _selectedWord;
@@ -140,8 +140,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     }
     try {
       await _player.setVolume(_volume);
-      await _player.stop();
-      await _player.play(BytesSource(bytes, mimeType: mime));
+      await _player.playBytes(bytes, mimeType: mime);
       setState(() => _toast = '正在播放：$label');
     } catch (e) {
       setState(() => _toast = '播放失败：$e');

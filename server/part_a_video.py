@@ -18,7 +18,9 @@
   4. 统一输出 H.264 (AVC) + AAC + faststart MP4，100% 兼容 Web / Android / Windows
 """
 import asyncio
+import base64
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -39,6 +41,30 @@ PARTA_VOICES = {
 }
 DEFAULT_EDGE_VOICE = PARTA_VOICE_MALE
 PARTA_VOICE_RATE = "-6%"
+LOUDNORM_FILTER = "loudnorm=I=-11:TP=-1.0:LRA=7"
+
+DOCUMENTARY_SEED_THEMES: list[tuple[str, list[str]]] = [
+    ("urban morning park", ["city park morning", "people walking trees", "sunlight leaves", "bench pond", "jogging path"]),
+    ("ocean coast conservation", ["ocean waves coast", "beach cleanup", "coral reef underwater", "seabirds sky", "lighthouse sunset"]),
+    ("traditional tea culture", ["tea plantation hills", "pouring hot tea", "ceramic teapot", "bamboo garden", "calm morning mist"]),
+    ("mountain forest wildlife", ["misty mountain forest", "river stones stream", "birds branch", "deer woods", "pine trees sunlight"]),
+    ("city library reading", ["modern library interior", "bookshelves aisle", "student reading book", "notebook desk pen", "quiet study window"]),
+    ("sustainable farm harvest", ["green farm field", "fresh vegetables basket", "sunrise greenhouse", "watering plants", "farmers market"]),
+    ("bicycle green city", ["cycling bike lane", "electric tram city", "solar panels rooftop", "green street trees", "pedestrian bridge"]),
+    ("pottery craft workshop", ["pottery wheel hands", "clay vase studio", "painting ceramics", "artisan tools table", "finished bowls shelf"]),
+    ("autumn mountain hiking", ["autumn forest trail", "hikers mountain view", "golden leaves wind", "campfire dusk", "valley clouds"]),
+    ("astronomy night sky", ["starry night sky", "milky way mountains", "telescope observatory", "moon clouds", "sunrise horizon"]),
+    ("street food market", ["night market lanterns", "cooking wok steam", "fresh spices bowls", "smiling vendor stall", "bakery bread oven"]),
+    ("rainy day cafe", ["raindrops cafe window", "coffee brewing pour", "umbrella wet street", "warm lamp book", "city reflection night"]),
+    ("science laboratory", ["lab microscope close", "scientist glass tubes", "robot arm workshop", "circuit board soldering", "greenhouse sensor"]),
+    ("classical music rehearsal", ["violin bow closeup", "piano keys hands", "orchestra stage lights", "sheet music stand", "guitar acoustic play"]),
+    ("wetland bird sanctuary", ["wetland reeds water", "heron flying lake", "binoculars birdwatch", "wooden boardwalk marsh", "sunset lake reflection"]),
+    ("bakery bread craft", ["kneading dough flour", "fresh bread oven", "croissants wooden tray", "wheat field wind", "morning cafe counter"]),
+    ("bamboo weaving craft", ["bamboo forest sunlight", "weaving basket hands", "traditional courtyard", "wooden workshop tools", "handmade lantern"]),
+    ("community garden", ["planting seedlings soil", "watering can flowers", "urban garden boxes", "volunteers smiling park", "ripe tomatoes vine"]),
+    ("coastal fishing village", ["harbor fishing boats", "wooden pier morning", "mending fishing net", "seagulls harbor", "ocean horizon calm"]),
+    ("historic architecture", ["old stone bridge", "courtyard roof tiles", "wooden doorway carving", "narrow alley lantern", "ancient tower sky"]),
+]
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "they", "them", "their",
@@ -176,11 +202,33 @@ async def _synthesize_sentence(
     return target_voice
 
 
-async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
-    """Fetches landscape stock video from Coverr API (Bearer auth) and pings stats/downloads."""
+def _extract_keyframe_b64(src_path: Path, src_kind: str, out_jpg: Path) -> Optional[str]:
+    """Extracts a lightweight 480px JPEG keyframe for optional Gemini visual grounding."""
+    try:
+        if src_kind == "video":
+            cmd = [
+                "ffmpeg", "-y", "-ss", "0.5", "-i", str(src_path),
+                "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "7", str(out_jpg),
+            ]
+        elif src_kind == "image":
+            cmd = [
+                "ffmpeg", "-y", "-i", str(src_path),
+                "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "7", str(out_jpg),
+            ]
+        else:
+            return None
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        if out_jpg.exists() and out_jpg.stat().st_size > 500:
+            return base64.b64encode(out_jpg.read_bytes()).decode("ascii")
+    except Exception:
+        return None
+    return None
+
+
+async def _fetch_coverr_meta(query: str, used: set[str], out_path: Path) -> Optional[dict]:
     key = os.environ.get("COVERR_API_KEY", "").strip()
     if not key:
-        return False
+        return None
     headers = {"Authorization": f"Bearer {key}"}
     queries = [query.strip()]
     first_word = query.strip().split()[0] if query.strip() else ""
@@ -192,11 +240,13 @@ async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
             for q in queries:
                 r = await client.get(
                     "https://api.coverr.co/videos",
-                    params={"query": q, "urls": "true", "page_size": 8},
+                    params={"query": q, "urls": "true", "page_size": 12},
                     headers=headers,
                 )
                 r.raise_for_status()
-                for hit in r.json().get("hits", []):
+                hits = list(r.json().get("hits", []))
+                random.shuffle(hits)
+                for hit in hits:
                     if hit.get("is_vertical") is True:
                         continue
                     vid_id = str(hit.get("id", "")).strip()
@@ -219,25 +269,37 @@ async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
                                 )
                             except Exception:
                                 pass
-                        return True
+                        raw_tags = hit.get("tags") or []
+                        tags = [str(t) for t in raw_tags if str(t).strip()][:8]
+                        return {
+                            "path": out_path,
+                            "kind": "video",
+                            "source": "coverr",
+                            "title": str(hit.get("title") or q).strip(),
+                            "description": str(hit.get("description") or "").strip(),
+                            "tags": tags,
+                            "query": q,
+                        }
     except Exception:
-        return False
-    return False
+        return None
+    return None
 
 
-async def _fetch_pexels(query: str, used: set[str], out_path: Path) -> bool:
+async def _fetch_pexels_meta(query: str, used: set[str], out_path: Path) -> Optional[dict]:
     key = os.environ.get("PEXELS_API_KEY", "").strip()
     if not key:
-        return False
+        return None
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             r = await client.get(
                 "https://api.pexels.com/videos/search",
-                params={"query": query, "orientation": "landscape", "per_page": 6, "size": "medium"},
+                params={"query": query, "orientation": "landscape", "per_page": 10, "size": "medium", "page": random.randint(1, 2)},
                 headers={"Authorization": key},
             )
             r.raise_for_status()
-            for v in r.json().get("videos", []):
+            videos = list(r.json().get("videos", []))
+            random.shuffle(videos)
+            for v in videos:
                 files = [
                     f for f in v.get("video_files", [])
                     if f.get("file_type") == "video/mp4" and (f.get("width") or 0) >= 640
@@ -252,24 +314,36 @@ async def _fetch_pexels(query: str, used: set[str], out_path: Path) -> bool:
                 vr = await client.get(link)
                 vr.raise_for_status()
                 out_path.write_bytes(vr.content)
-                return out_path.stat().st_size > 10_000
+                if out_path.stat().st_size > 10_000:
+                    slug = str(v.get("url") or "").rstrip("/").split("/")[-1].replace("-", " ")
+                    return {
+                        "path": out_path,
+                        "kind": "video",
+                        "source": "pexels",
+                        "title": slug or query,
+                        "description": slug,
+                        "tags": [w for w in slug.split() if len(w) > 2][:6],
+                        "query": query,
+                    }
     except Exception:
-        return False
-    return False
+        return None
+    return None
 
 
-async def _fetch_pixabay(query: str, used: set[str], out_path: Path) -> bool:
+async def _fetch_pixabay_meta(query: str, used: set[str], out_path: Path) -> Optional[dict]:
     key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not key:
-        return False
+        return None
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             r = await client.get(
                 "https://pixabay.com/api/videos/",
-                params={"key": key, "q": query, "per_page": 6, "safesearch": "true"},
+                params={"key": key, "q": query, "per_page": 10, "safesearch": "true", "page": random.randint(1, 2)},
             )
             r.raise_for_status()
-            for hit in r.json().get("hits", []):
+            hits = list(r.json().get("hits", []))
+            random.shuffle(hits)
+            for hit in hits:
                 vids = hit.get("videos", {})
                 cand = vids.get("medium") or vids.get("small") or vids.get("large") or {}
                 link = cand.get("url", "")
@@ -279,13 +353,23 @@ async def _fetch_pixabay(query: str, used: set[str], out_path: Path) -> bool:
                 vr = await client.get(link)
                 vr.raise_for_status()
                 out_path.write_bytes(vr.content)
-                return out_path.stat().st_size > 10_000
+                if out_path.stat().st_size > 10_000:
+                    tags = [t.strip() for t in str(hit.get("tags") or "").split(",") if t.strip()][:8]
+                    return {
+                        "path": out_path,
+                        "kind": "video",
+                        "source": "pixabay",
+                        "title": ", ".join(tags[:3]) or query,
+                        "description": ", ".join(tags),
+                        "tags": tags,
+                        "query": query,
+                    }
     except Exception:
-        return False
-    return False
+        return None
+    return None
 
 
-async def _fetch_wikimedia_image(query: str, used: set[str], out_path: Path) -> bool:
+async def _fetch_wikimedia_image_meta(query: str, used: set[str], out_path: Path) -> Optional[dict]:
     headers = {"User-Agent": "OpenCELST/1.0 (https://opencelst.cv)"}
     try:
         async with httpx.AsyncClient(timeout=18.0, follow_redirects=True, headers=headers) as client:
@@ -296,7 +380,7 @@ async def _fetch_wikimedia_image(query: str, used: set[str], out_path: Path) -> 
                     "generator": "search",
                     "gsrsearch": f"{query} filetype:bitmap",
                     "gsrnamespace": 6,
-                    "gsrlimit": 6,
+                    "gsrlimit": 10,
                     "prop": "imageinfo",
                     "iiprop": "url|size|mime",
                     "iiurlwidth": 960,
@@ -304,8 +388,9 @@ async def _fetch_wikimedia_image(query: str, used: set[str], out_path: Path) -> 
                 },
             )
             r.raise_for_status()
-            pages = r.json().get("query", {}).get("pages", {})
-            for page in pages.values():
+            pages = list(r.json().get("query", {}).get("pages", {}).values())
+            random.shuffle(pages)
+            for page in pages:
                 infos = page.get("imageinfo", [])
                 if not infos:
                     continue
@@ -320,10 +405,86 @@ async def _fetch_wikimedia_image(query: str, used: set[str], out_path: Path) -> 
                 ir = await client.get(url)
                 ir.raise_for_status()
                 out_path.write_bytes(ir.content)
-                return out_path.stat().st_size > 8_000
+                if out_path.stat().st_size > 8_000:
+                    raw_title = str(page.get("title") or query).replace("File:", "")
+                    clean_title = re.sub(r"\.[a-zA-Z0-9]+$", "", raw_title).replace("_", " ").strip()
+                    return {
+                        "path": out_path,
+                        "kind": "image",
+                        "source": "wikimedia_free",
+                        "title": clean_title or query,
+                        "description": clean_title,
+                        "tags": [w for w in clean_title.split() if len(w) > 2][:6],
+                        "query": query,
+                    }
     except Exception:
-        return False
-    return False
+        return None
+    return None
+
+
+async def _fetch_coverr(query: str, used: set[str], out_path: Path) -> bool:
+    return (await _fetch_coverr_meta(query, used, out_path)) is not None
+
+
+async def _fetch_pexels(query: str, used: set[str], out_path: Path) -> bool:
+    return (await _fetch_pexels_meta(query, used, out_path)) is not None
+
+
+async def _fetch_pixabay(query: str, used: set[str], out_path: Path) -> bool:
+    return (await _fetch_pixabay_meta(query, used, out_path)) is not None
+
+
+async def _fetch_wikimedia_image(query: str, used: set[str], out_path: Path) -> bool:
+    return (await _fetch_wikimedia_image_meta(query, used, out_path)) is not None
+
+
+async def prefetch_random_part_a_clips(out_dir: Path, clip_count: int = 5) -> dict:
+    """Randomly picks a documentary visual theme and fetches 4~6 clips BEFORE script generation."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    theme_name, queries = random.choice(DOCUMENTARY_SEED_THEMES)
+    picked_queries = list(queries)
+    random.shuffle(picked_queries)
+    picked_queries = picked_queries[: max(4, min(6, clip_count))]
+
+    used: set[str] = set()
+    clips: list[dict] = []
+    sources_used: set[str] = set()
+    keyframes_b64: list[str] = []
+
+    for i, q in enumerate(picked_queries):
+        cand_mp4 = out_dir / f"clip_{i}.mp4"
+        cand_img = out_dir / f"clip_{i}.jpg"
+        meta = await _fetch_coverr_meta(q, used, cand_mp4)
+        if not meta:
+            meta = await _fetch_pexels_meta(q, used, cand_mp4)
+        if not meta:
+            meta = await _fetch_pixabay_meta(q, used, cand_mp4)
+        if not meta:
+            meta = await _fetch_wikimedia_image_meta(q, used, cand_img)
+        if meta:
+            sources_used.add(meta["source"])
+            kf = _extract_keyframe_b64(meta["path"], meta["kind"], out_dir / f"kf_{i}.jpg")
+            if kf:
+                keyframes_b64.append(kf)
+            clips.append(meta)
+        else:
+            sources_used.add("gradient_fallback")
+            clips.append({
+                "path": None,
+                "kind": "none",
+                "source": "gradient_fallback",
+                "title": q,
+                "description": f"scenic {theme_name} scene: {q}",
+                "tags": q.split(),
+                "query": q,
+            })
+
+    return {
+        "theme": theme_name,
+        "clips": clips,
+        "video_source": "+".join(sorted(sources_used)) or "gradient_fallback",
+        "keyframes_b64": keyframes_b64[:4],
+    }
 
 
 def _render_segment(
@@ -374,11 +535,12 @@ def _render_segment(
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
 
 
-async def build_part_a_video(
+async def build_part_a_video_from_clips(
     part_a_text: str,
     out_dir: Path,
-    scene_queries: Optional[list[str]] = None,
+    prefetched: dict,
 ) -> dict:
+    """Assembles Part A 58~62s video & loud narration directly from prefetched random clips."""
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise RuntimeError("ffmpeg / ffprobe not installed")
 
@@ -394,8 +556,7 @@ async def build_part_a_video(
     width = 1280 if height == 720 else 960
     bgm_enabled = os.environ.get("PARTA_BGM_ENABLED", "1").strip() != "0"
 
-    used: set[str] = set()
-    sources_used: set[str] = set()
+    clips = prefetched.get("clips") or []
     voice_name = resolve_part_a_voice()
     voice_engine = f"edge_tts ({voice_name})"
 
@@ -449,8 +610,8 @@ async def build_part_a_video(
         if bgm_enabled and DEFAULT_BGM_MP3.exists():
             fade_out = max(1.0, total_sec - 2.2)
             fc = (
-                f"[0:a]loudnorm=I=-16:TP=-1.5:LRA=11[narr];"
-                f"[1:a]volume=0.075,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
+                f"[0:a]{LOUDNORM_FILTER}[narr];"
+                f"[1:a]volume=0.06,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
                 f"[narr][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]"
             )
             subprocess.run(
@@ -465,38 +626,21 @@ async def build_part_a_video(
             subprocess.run(
                 [
                     "ffmpeg", "-y", "-i", str(narr_wav),
-                    "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+                    "-af", LOUDNORM_FILTER,
                     "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
                 ],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
 
         seg_mp4s: list[Path] = []
-        for i, (sent, slot) in enumerate(zip(sentences, slots)):
-            q = (
-                scene_queries[i].strip()
-                if scene_queries and i < len(scene_queries) and str(scene_queries[i]).strip()
-                else extract_scene_query(sent)
-            )
+        for i, slot in enumerate(slots):
             raw_clip: Optional[Path] = None
             src_kind = "none"
-            cand_mp4 = td_path / f"raw{i}.mp4"
-            cand_img = td_path / f"raw{i}.jpg"
-            if await _fetch_coverr(q, used, cand_mp4):
-                raw_clip, src_kind = cand_mp4, "video"
-                sources_used.add("coverr")
-            elif await _fetch_pexels(q, used, cand_mp4):
-                raw_clip, src_kind = cand_mp4, "video"
-                sources_used.add("pexels")
-            elif await _fetch_pixabay(q, used, cand_mp4):
-                raw_clip, src_kind = cand_mp4, "video"
-                sources_used.add("pixabay")
-            elif await _fetch_wikimedia_image(q, used, cand_img):
-                raw_clip, src_kind = cand_img, "image"
-                sources_used.add("wikimedia_free")
-            else:
-                sources_used.add("gradient_fallback")
-
+            if clips:
+                chosen = clips[i % len(clips)]
+                if chosen.get("path") is not None:
+                    raw_clip = Path(chosen["path"])
+                    src_kind = str(chosen.get("kind") or "none")
             seg_mp4 = td_path / f"seg{i}.mp4"
             await asyncio.to_thread(_render_segment, raw_clip, src_kind, slot["slot_sec"], seg_mp4, width, height, i)
             seg_mp4s.append(seg_mp4)
@@ -525,5 +669,52 @@ async def build_part_a_video(
         "subtitles": subtitles,
         "duration_sec": round(final_dur, 2),
         "voice_engine": voice_engine,
-        "video_source": "+".join(sorted(sources_used)),
+        "video_source": str(prefetched.get("video_source") or "gradient_fallback"),
     }
+
+
+async def build_part_a_video(
+    part_a_text: str,
+    out_dir: Path,
+    scene_queries: Optional[list[str]] = None,
+) -> dict:
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise RuntimeError("ffmpeg / ffprobe not installed")
+
+    sentences = split_sentences(part_a_text)
+    if not sentences:
+        raise ValueError("partA.text is empty")
+
+    with tempfile.TemporaryDirectory(prefix="celst-fetch-") as fd:
+        fd_path = Path(fd)
+        used: set[str] = set()
+        sources_used: set[str] = set()
+        clips: list[dict] = []
+        for i, sent in enumerate(sentences):
+            q = (
+                scene_queries[i].strip()
+                if scene_queries and i < len(scene_queries) and str(scene_queries[i]).strip()
+                else extract_scene_query(sent)
+            )
+            cand_mp4 = fd_path / f"raw{i}.mp4"
+            cand_img = fd_path / f"raw{i}.jpg"
+            meta = await _fetch_coverr_meta(q, used, cand_mp4)
+            if not meta:
+                meta = await _fetch_pexels_meta(q, used, cand_mp4)
+            if not meta:
+                meta = await _fetch_pixabay_meta(q, used, cand_mp4)
+            if not meta:
+                meta = await _fetch_wikimedia_image_meta(q, used, cand_img)
+            if meta:
+                sources_used.add(meta["source"])
+                clips.append(meta)
+            else:
+                sources_used.add("gradient_fallback")
+                clips.append({"path": None, "kind": "none", "source": "gradient_fallback", "query": q})
+        prefetched = {
+            "theme": "custom",
+            "clips": clips,
+            "video_source": "+".join(sorted(sources_used)) or "gradient_fallback",
+            "keyframes_b64": [],
+        }
+        return await build_part_a_video_from_clips(part_a_text, out_dir, prefetched)

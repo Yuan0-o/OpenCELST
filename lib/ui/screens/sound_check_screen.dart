@@ -1,20 +1,20 @@
 import 'dart:async';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
 import '../theme/celst_theme.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/live_waveform.dart';
 
-enum SoundCheckPhase { listening, readyToRecord, recording, recorded }
+enum SoundCheckPhase { preparing, listening, readyToRecord, recording, recorded }
 
 /// Authentic Guangdong CELST Sound-Check screen (zero subtitles):
-/// 1) Auto-plays sound-check audio
-/// 2) Adjusts BOTH 放音音量 (playback) and 录音音量 (recording gain)
-/// 3) Record -> Playback / Re-record -> Confirm & enter exam
+/// 1) 1.5s calm pause, then auto-plays sound-check audio
+/// 2) Adjusts BOTH 放音音量 (playback) and 录音音量 (recording gain) from 0 to max
+/// 3) Record is 10s countdown auto-stop only (or skip) -> Playback / Re-record -> Confirm
 class SoundCheckScreen extends StatefulWidget {
   final double initialVolume;
   final double initialRecordVolume;
@@ -26,7 +26,7 @@ class SoundCheckScreen extends StatefulWidget {
   const SoundCheckScreen({
     super.key,
     this.initialVolume = 1.0,
-    this.initialRecordVolume = 0.7,
+    this.initialRecordVolume = 0.85,
     this.onVolumeChanged,
     this.onRecordVolumeChanged,
     required this.onConfirmed,
@@ -38,21 +38,25 @@ class SoundCheckScreen extends StatefulWidget {
 }
 
 class _SoundCheckScreenState extends State<SoundCheckScreen> {
-  final AudioPlayer _player = AudioPlayer();
+  static const int kRecordDurationSec = 10;
+  static const Duration kInitialPlaybackDelay = Duration(milliseconds: 1500);
+
+  final BoostedAudioPlayer _player = BoostedAudioPlayer();
   final DualTrackRecorder _recorder = DualTrackRecorder();
 
   StreamSubscription<double>? _levelSub;
   StreamSubscription<void>? _completeSub;
+  Timer? _initialDelayTimer;
   Timer? _fallbackTimer;
   Timer? _recordTimer;
 
   final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
 
-  SoundCheckPhase _phase = SoundCheckPhase.listening;
+  SoundCheckPhase _phase = SoundCheckPhase.preparing;
   double _volume = 1.0;
-  double _recordVolume = 0.7;
+  double _recordVolume = 0.85;
   double _currentLevel = 0.0;
-  int _recordSec = 0;
+  int _recordRemainSec = kRecordDurationSec;
   bool _isPlayingBack = false;
   Uint8List? _sampleBytes;
   Uint8List? _recordedWav;
@@ -82,11 +86,15 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         setState(() => _isPlayingBack = false);
       }
     });
-    _playSample();
+    _initialDelayTimer = Timer(kInitialPlaybackDelay, () {
+      if (!mounted || _phase != SoundCheckPhase.preparing) return;
+      _playSample();
+    });
   }
 
   @override
   void dispose() {
+    _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     _recordTimer?.cancel();
     _completeSub?.cancel();
@@ -97,6 +105,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _playSample() async {
+    _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     if (_phase == SoundCheckPhase.recording) {
       await _recorder.stop();
@@ -114,8 +123,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .buffer
           .asUint8List();
       await _player.setVolume(_volume);
-      await _player.stop();
-      await _player.play(BytesSource(_sampleBytes!, mimeType: 'audio/mpeg'));
+      await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       _fallbackTimer = Timer(const Duration(seconds: 14), () {
         if (!mounted || _phase != SoundCheckPhase.listening) return;
         setState(() => _phase = SoundCheckPhase.readyToRecord);
@@ -127,6 +135,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _startRecording() async {
+    _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     await _player.stop();
     _recorder.recordVolume = _recordVolume;
@@ -143,7 +152,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     setState(() {
       _errorMsg = null;
       _isPlayingBack = false;
-      _recordSec = 0;
+      _recordRemainSec = kRecordDurationSec;
       _currentLevel = 0;
       _phase = SoundCheckPhase.recording;
     });
@@ -152,7 +161,13 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         t.cancel();
         return;
       }
-      setState(() => _recordSec += 1);
+      if (_recordRemainSec <= 1) {
+        t.cancel();
+        setState(() => _recordRemainSec = 0);
+        _stopRecording();
+      } else {
+        setState(() => _recordRemainSec -= 1);
+      }
     });
   }
 
@@ -182,12 +197,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     }
     try {
       await _player.setVolume(_volume);
-      await _player.stop();
       setState(() {
         _errorMsg = null;
         _isPlayingBack = true;
       });
-      await _player.play(BytesSource(wav, mimeType: 'audio/wav'));
+      await _player.playBytes(wav, mimeType: 'audio/wav');
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -198,6 +212,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _confirmAndContinue() async {
+    _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     _recordTimer?.cancel();
     if (_phase == SoundCheckPhase.recording) {
@@ -220,7 +235,14 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             activePart: 0,
             volume: _volume,
             showExit: true,
+            onSkipStep: _confirmAndContinue,
+            onVolumeChanged: (v) async {
+              setState(() => _volume = v);
+              widget.onVolumeChanged?.call(v);
+              await _player.setVolume(v);
+            },
             onExit: () async {
+              _initialDelayTimer?.cancel();
               _fallbackTimer?.cancel();
               _recordTimer?.cancel();
               if (_phase == SoundCheckPhase.recording) {
@@ -320,6 +342,12 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   Widget _buildStatusSection({required bool desktop}) {
     final (statusText, statusColor, statusBg, statusIcon) = switch (_phase) {
+      SoundCheckPhase.preparing => (
+          '即将播放试音音频...',
+          CelstColors.blueDark,
+          CelstColors.infoBg,
+          Icons.headphones_rounded,
+        ),
       SoundCheckPhase.listening => (
           '正在播放试音音频',
           CelstColors.blueDark,
@@ -369,7 +397,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             color: statusColor,
           ),
         ),
-        if (_phase == SoundCheckPhase.listening) ...[
+        if (_phase == SoundCheckPhase.listening || _phase == SoundCheckPhase.preparing) ...[
           const SizedBox(height: 20),
           SizedBox(
             width: desktop ? 220 : 180,
@@ -513,7 +541,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               const SizedBox(width: 8),
               Text(
                 isRecording
-                    ? formatMmSs(_recordSec)
+                    ? formatMmSs(_recordRemainSec)
                     : (_phase == SoundCheckPhase.recorded
                         ? '${(_recordedDurationMs / 1000).toStringAsFixed(1)}s'
                         : (pct > 0 ? '$pct%' : '')),
@@ -545,6 +573,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   List<Widget> _buildPhaseButtons() {
     switch (_phase) {
+      case SoundCheckPhase.preparing:
       case SoundCheckPhase.listening:
       case SoundCheckPhase.readyToRecord:
         return [
@@ -563,35 +592,88 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          SizedBox(
-            height: 44,
-            child: OutlinedButton.icon(
-              onPressed: _playSample,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: CelstColors.blueDark,
-                side: const BorderSide(color: CelstColors.infoBorder),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: _playSample,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: CelstColors.blueDark,
+                      side: const BorderSide(color: CelstColors.infoBorder),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.replay_rounded, size: 18),
+                    label: const Text('再听一次', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                  ),
+                ),
               ),
-              icon: const Icon(Icons.replay_rounded, size: 18),
-              label: const Text('再听一次', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton(
+                    onPressed: _confirmAndContinue,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: CelstColors.textBody,
+                      side: const BorderSide(color: CelstColors.cardBorder),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    child: const Text('跳过试音', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ];
 
       case SoundCheckPhase.recording:
         return [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: CelstColors.redBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: CelstColors.redBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '录音中，剩余 $_recordRemainSec 秒后自动结束',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: CelstColors.redDark,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: ((kRecordDurationSec - _recordRemainSec) / kRecordDurationSec)
+                        .clamp(0.0, 1.0),
+                    minHeight: 6,
+                    backgroundColor: Colors.white,
+                    valueColor: const AlwaysStoppedAnimation<Color>(CelstColors.red),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           SizedBox(
-            height: 46,
-            child: ElevatedButton.icon(
-              onPressed: _stopRecording,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CelstColors.red,
-                foregroundColor: Colors.white,
-                elevation: 0,
+            height: 44,
+            child: OutlinedButton(
+              onPressed: _confirmAndContinue,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: CelstColors.textBody,
+                side: const BorderSide(color: CelstColors.cardBorder),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              icon: const Icon(Icons.stop_rounded, size: 22),
-              label: const Text('停止录音', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              child: const Text('跳过试音', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
             ),
           ),
         ];

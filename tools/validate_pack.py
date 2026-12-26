@@ -42,11 +42,48 @@ def validate(path):
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         return [f"manifest.json 解析失败：{e}"]
 
+    if not str(manifest.get("id", "")).strip():
+        errors.append("manifest.json 缺少 id")
+    if not str(manifest.get("title", "")).strip():
+        errors.append("manifest.json 缺少 title")
+
+    part_a = manifest.get("partA", {})
     part_b = manifest.get("partB", {})
-    if len(part_b.get("threeQuestions", [])) != 3:
-        errors.append(f"threeQuestions 应为 3 题，实际 {len(part_b.get('threeQuestions', []))} 题")
-    if len(part_b.get("fiveAnswers", [])) != 5:
-        errors.append(f"fiveAnswers 应为 5 题，实际 {len(part_b.get('fiveAnswers', []))} 题")
+    part_c = manifest.get("partC", {})
+
+    if not str(part_a.get("text", "")).strip():
+        errors.append("partA.text 不能为空")
+    if not str(part_b.get("scenarioZh", "")).strip():
+        errors.append("partB.scenarioZh 不能为空")
+
+    three_qs = part_b.get("threeQuestions", [])
+    if len(three_qs) != 3:
+        errors.append(f"threeQuestions 应为 3 题，实际 {len(three_qs)} 题")
+    else:
+        for idx, q in enumerate(three_qs, 1):
+            if not str(q.get("promptZh", "")).strip():
+                errors.append(f"threeQuestions[{idx}] 缺少 promptZh")
+            if not str(q.get("computerReplyTranscript", "")).strip():
+                errors.append(f"threeQuestions[{idx}] 缺少 computerReplyTranscript")
+
+    five_ans = part_b.get("fiveAnswers", [])
+    if len(five_ans) != 5:
+        errors.append(f"fiveAnswers 应为 5 题，实际 {len(five_ans)} 题")
+    else:
+        for idx, q in enumerate(five_ans, 1):
+            if not str(q.get("questionEn", "")).strip():
+                errors.append(f"fiveAnswers[{idx}] 缺少 questionEn")
+
+    if not str(part_c.get("storyHintZh", "")).strip():
+        errors.append("partC.storyHintZh 不能为空")
+    if not isinstance(part_c.get("keywords"), list) or not part_c.get("keywords"):
+        errors.append("partC.keywords 不能为空")
+    if not str(part_c.get("storyTranscript", "")).strip():
+        errors.append("partC.storyTranscript 不能为空")
+    elif re.search(r"[()\[\]]", part_c.get("storyTranscript", "")):
+        errors.append("partC.storyTranscript 包含括号 ( ) [ ]")
+    if not isinstance(part_c.get("keyPoints"), list) or not part_c.get("keyPoints"):
+        errors.append("partC.keyPoints 不能为空")
 
     try:
         for audio in referenced_audio(manifest):
@@ -57,10 +94,9 @@ def validate(path):
     except KeyError as e:
         errors.append(f"manifest.json 缺少字段 {e}")
 
-    if re.search(r"[()\[\]]", manifest.get("partA", {}).get("text", "")):
+    if re.search(r"[()\[\]]", part_a.get("text", "")):
         errors.append("partA.text 包含括号 ( ) [ ]")
 
-    part_a = manifest.get("partA", {})
     video_asset = part_a.get("videoAsset")
     if video_asset:
         if video_asset not in names:

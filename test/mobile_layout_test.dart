@@ -74,6 +74,9 @@ void main() {
       expect(find.text('录音音量'), findsOneWidget);
       expect(find.text('再听一次'), findsOneWidget);
       expect(find.text('开始录音'), findsOneWidget);
+      expect(find.text('跳过试音'), findsOneWidget);
+      expect(find.text('停止录音'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1600));
     });
 
     testWidgets('ExamFlowScreen opening intro renders cleanly at $label',
@@ -112,6 +115,9 @@ void main() {
       );
       // Recording volume is locked & hidden after sound check.
       expect(find.text('录音音量'), findsNothing);
+      // Opening welcome screen hides bottom countdown progress bar.
+      expect(find.text('开场播报'), findsNothing);
+      expect(find.text('考试即将开始'), findsNothing);
     });
 
     for (final introSpec in const [
@@ -232,7 +238,7 @@ void main() {
     });
   }
 
-  testWidgets('AI generate dialog shows 3 Gaokao difficulties without AI 配置',
+  testWidgets('AI generate dialog shows 3 Gaokao difficulties without topic selection',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     await tester.pumpWidget(
@@ -246,6 +252,7 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(find.text('选择在线试卷'), findsOneWidget);
     await tester.tap(find.text('AI 生成新卷'));
     await tester.pumpAndSettle();
 
@@ -253,6 +260,8 @@ void main() {
     expect(find.text('基础巩固'), findsOneWidget);
     expect(find.text('高考标准'), findsOneWidget);
     expect(find.text('拔高冲刺'), findsOneWidget);
+    expect(find.text('主题（可选）'), findsNothing);
+    expect(find.text('校园生活'), findsNothing);
     expect(find.textContaining('AI 配置'), findsNothing);
   });
 
@@ -327,6 +336,7 @@ void main() {
 
     final footerRect = tester.getRect(find.text('听故事'));
     expect(footerRect.bottom, lessThanOrEqualTo(640));
+    expect(find.text('01:00'), findsOneWidget);
     expect(find.text('录音音量'), findsNothing);
   });
 

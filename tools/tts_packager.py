@@ -41,6 +41,7 @@ PARTA_RATE = "-6%"
 VOICE_F = "en-GB-SoniaNeural"
 VOICE_M = "en-GB-RyanNeural"
 RATE = "-10%"
+LOUDNORM_FILTER = "loudnorm=I=-11:TP=-1.0:LRA=7"
 
 
 def resolve_part_a_voice():
@@ -64,12 +65,37 @@ def run(cmd):
     subprocess.run(cmd, check=True, capture_output=True, text=True)
 
 
+def probe_duration(path):
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
+        text=True,
+    ).strip()
+    return max(0.1, float(out))
+
+
 def to_mono_64k(src, dst):
-    run(["ffmpeg", "-y", "-i", src, "-ac", "1", "-b:a", "64k", dst])
+    run(["ffmpeg", "-y", "-i", src, "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
+
+
+def normalize_part_c_audio(src, dst, target_sec=60.0):
+    """Paces Part C story audio to ~1 minute (58~62s) and applies loud speech mastering."""
+    dur = probe_duration(src)
+    if dur > 62.0:
+        speed = min(1.25, dur / target_sec)
+        af = f"atempo={speed:.4f},{LOUDNORM_FILTER}"
+        run(["ffmpeg", "-y", "-i", src, "-af", af, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
+    elif dur < 58.0:
+        pad = target_sec - dur
+        af = f"{LOUDNORM_FILTER},apad=pad_dur={pad:.3f}"
+        run(["ffmpeg", "-y", "-i", src, "-af", af, "-t", f"{target_sec:.3f}",
+             "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
+    else:
+        to_mono_64k(src, dst)
 
 
 def concat_with_silence(parts, dst, tmpdir):
-    """parts: mp3 路径列表，句间插入 0.5 秒静音后合并。"""
+    """parts: mp3 路径列表，句间插入 0.5 秒静音后合并并做响度提升。"""
     silence = os.path.join(tmpdir, "silence.mp3")
     run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
          "-t", "0.5", "-ac", "1", "-b:a", "64k", silence])
@@ -80,7 +106,7 @@ def concat_with_silence(parts, dst, tmpdir):
                 f.write(f"file '{silence}'\n")
             f.write(f"file '{os.path.abspath(p)}'\n")
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-         "-ac", "1", "-b:a", "64k", dst])
+         "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
 async def build_audio(manifest, dialogue_lines, audio_dir, tmpdir):
@@ -97,7 +123,11 @@ async def build_audio(manifest, dialogue_lines, audio_dir, tmpdir):
     for text, voice, rate, name in jobs:
         raw = os.path.join(tmpdir, "raw_" + name)
         await synth(text, voice, raw, rate=rate)
-        to_mono_64k(raw, os.path.join(audio_dir, name))
+        out_mp3 = os.path.join(audio_dir, name)
+        if name == "partC_story.mp3":
+            normalize_part_c_audio(raw, out_mp3)
+        else:
+            to_mono_64k(raw, out_mp3)
         print(f"  配音完成 audio/{name} ({voice})")
 
     # Part B 双人对话：逐句合成（男女声交替）后句间 0.5 秒静音合并

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -173,6 +174,39 @@ class AiPaperService {
     } catch (_) {}
   }
 
+  static const List<String> _randomTopics = [
+    '校园生活',
+    '环境保护',
+    '科技学习',
+    '传统文化',
+    '志愿服务',
+    '健康饮食',
+    '体育锻炼',
+    '城市交通',
+    '野生动物保护',
+    '阅读与图书馆',
+    '太空探索',
+    '海洋保护',
+    '绿色出行',
+    '社区活动',
+    '手工艺传承',
+    '音乐与艺术',
+    '智慧农业',
+    '节约能源',
+    '心理健康',
+    '校园园艺',
+    '人工智能助学',
+    '垃圾分类',
+    '乡村旅游',
+    '历史博物馆',
+  ];
+
+  static final Random _rng = Random();
+
+  static String pickRandomTopic() {
+    return _randomTopics[_rng.nextInt(_randomTopics.length)];
+  }
+
   static const String paperSystemPrompt = '''
 你是一名广东省高考英语听说考试（CELST）命题专家。请按给定主题命制一套完整模拟卷，只输出一个合法 JSON 对象，禁止输出任何解释或 Markdown 标记。
 
@@ -180,13 +214,13 @@ class AiPaperService {
 {
   "schemaVersion": 1,
   "id": "celst-ai-gen",
-  "title": "广东高考英语听说模拟卷（AI现出：<主题>）",
+  "title": "AI 模拟卷 · <主题>",
   "description": "由 OpenCELST 内嵌大模型实时生成",
   "partA": {
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "text": "110-135词高考难度英文短文，严禁出现括号或方括号",
+    "text": "95-115词高考难度英文短文，严禁出现括号或方括号",
     "highlightSentence": "从text中原样截取的一句代表性长句",
     "speakerHint": "British English",
     "prepareSec": 60,
@@ -227,38 +261,41 @@ class AiPaperService {
     "storyHintZh": "梗概：2-3句中文交代主角、起因、转折与结局。",
     "keywords": [{"en": "word", "zh": "中文"}],
     "storyAudio": "audio/partC_story.mp3",
-    "storyTranscript": "220-270词英文记叙文独白，严禁出现括号或方括号",
+    "storyTranscript": "145-165词英文记叙文独白（约1分钟），严禁出现括号或方括号",
     "playCount": 2,
     "prepareSec": 60,
-    "recordSec": 110,
+    "recordSec": 120,
     "keyPoints": ["8条简洁英文核心踩分点"],
     "sampleAnswer": "110-140词第三人称转述范文"
   }
 }
 
-硬性要求：threeQuestions 正好3题、fiveAnswers 正好5题、partC.keywords 正好5个；partA.text 与 storyTranscript 禁止出现圆括号和方括号；全卷人名必须前后一致。
+硬性要求：threeQuestions 正好3题、fiveAnswers 正好5题、partC.keywords 正好5个；partA.text 严格控制在 95-115 词；partA.text 与 storyTranscript 禁止出现圆括号和方括号；全卷人名必须前后一致。
 ''';
 
-  /// One-click generation with automatic fallback:
-  /// Backend (with real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark Lite.
+  /// One-click generation with random topic & automatic fallback:
+  /// Backend (random video-first Part A + real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark Lite.
   Future<CelstPaper> generatePaper({
-    required String topic,
+    String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
     void Function(String status)? onStatus,
   }) async {
-    final effectiveTopic = topic.trim().isEmpty ? '高中校园与科技生活' : topic.trim();
+    final trimmed = topic.trim();
+    final effectiveTopic = (trimmed.isEmpty || trimmed == '随机')
+        ? pickRandomTopic()
+        : trimmed;
     final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}';
     final errors = <String>[];
     final promptText =
-        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。';
+        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。partA.text 总词数必须严格在 95-115 词之间，partC.storyTranscript 控制在 145-165 词左右。';
 
-    // 1. Prefer backend VPS returning full .celst.zip with 11 real edge-tts MP3 files
+    // 1. Prefer backend VPS returning full .celst.zip with random Part A video & real MP3s
     if (_config.hasBackendServer) {
       try {
         onStatus?.call(
-          '正在请求 AI 配音出卷服务（${difficulty.label}，含 11 段真人级英音配音，约 15~30 秒）...',
+          '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
         );
-        return await _generateViaBackend(effectiveTopic, paperId, difficulty);
+        return await _generateViaBackend(paperId, difficulty);
       } catch (e) {
         errors.add('出卷后端: $e');
       }
@@ -342,7 +379,6 @@ class AiPaperService {
   }
 
   Future<CelstPaper> _generateViaBackend(
-    String topic,
     String paperId,
     ExamDifficulty difficulty,
   ) async {
@@ -359,7 +395,6 @@ class AiPaperService {
           uri,
           headers: headers,
           body: jsonEncode({
-            'topic': topic,
             'paper_id': paperId,
             'difficulty': difficulty.code,
           }),
@@ -570,7 +605,7 @@ class AiPaperService {
         : fallbackId;
     manifest['title'] = (manifest['title'] as String?)?.trim().isNotEmpty == true
         ? manifest['title']
-        : '广东高考英语听说模拟卷（AI：$topic [${difficulty.label}]）';
+        : 'AI 模拟卷 · $topic';
 
     String stripBrackets(String s) => s
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
@@ -608,6 +643,7 @@ class AiPaperService {
     final partC = Map<String, dynamic>.from(manifest['partC'] as Map<String, dynamic>);
     partC['storyTranscript'] = stripBrackets(partC['storyTranscript']?.toString() ?? '');
     partC['storyAudio'] = 'audio/partC_story.mp3';
+    partC['recordSec'] ??= 120;
     manifest['partC'] = partC;
 
     if ((partA['text'] as String).isEmpty || (partC['storyTranscript'] as String).isEmpty) {

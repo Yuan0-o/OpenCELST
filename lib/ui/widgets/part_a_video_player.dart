@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -62,6 +63,12 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     _initPlayer();
   }
 
+  double _targetVolume() => widget.muted
+      ? 0.0
+      : (kIsWeb
+          ? (widget.volume * 100.0).clamp(0.0, 100.0)
+          : (widget.volume * 160.0).clamp(0.0, 160.0));
+
   Future<void> _initPlayer() async {
     try {
       final prepared = await prepareVideoSource(
@@ -100,8 +107,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         widget.onCompleted?.call();
       });
 
-      final targetVol =
-          widget.muted ? 0.0 : (widget.volume * 100.0).clamp(0.0, 100.0);
+      final targetVol = _targetVolume();
       await player.setVolume(targetVol);
       await player.open(Media(prepared.uri), play: widget.playing);
       await player.setVolume(targetVol);
@@ -118,9 +124,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (player == null) return;
 
     if (oldWidget.muted != widget.muted || oldWidget.volume != widget.volume) {
-      player.setVolume(
-        widget.muted ? 0.0 : (widget.volume * 100.0).clamp(0.0, 100.0),
-      );
+      player.setVolume(_targetVolume());
     }
 
     if (oldWidget.playToken != widget.playToken) {

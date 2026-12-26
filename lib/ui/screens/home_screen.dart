@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/papers/paper_repository.dart';
@@ -21,7 +22,7 @@ class ExamStartConfig {
     required this.candidateName,
     required this.practiceMode,
     required this.volume,
-    this.recordVolume = 0.7,
+    this.recordVolume = 0.85,
     required this.paper,
   });
 
@@ -66,20 +67,54 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _aiStatusText;
 
   late final CelstPaper _demoPaper = CelstPaper.demoPaper();
+  late final OnlinePaperEntry _demoEntry = OnlinePaperEntry(
+    id: _demoPaper.id,
+    title: _demoPaper.title,
+    url: 'builtin://demo',
+  );
   late CelstPaper _selectedPaper = _demoPaper;
+  final Map<String, CelstPaper> _localPaperCache = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
 
   @override
   void initState() {
     super.initState();
+    _selectedOnline = _demoEntry;
     _loadOnlinePapers();
   }
 
   Future<void> _loadOnlinePapers() async {
     final items = await widget.paperRepository.fetchOnlineCatalog();
     if (!mounted) return;
-    setState(() => _onlinePapers = items);
+    setState(() {
+      final localEntries = _onlinePapers
+          .where((e) => e.url.startsWith('local://'))
+          .toList();
+      final localIds = localEntries.map((e) => e.id).toSet();
+      _onlinePapers = [
+        ...localEntries,
+        ...items.where((e) => !localIds.contains(e.id)),
+      ];
+    });
+  }
+
+  void _addAndSelectLocalPaper(CelstPaper paper, {String? status}) {
+    final entry = OnlinePaperEntry(
+      id: paper.id,
+      title: paper.title,
+      url: 'local://${paper.id}',
+    );
+    _localPaperCache[paper.id] = paper;
+    setState(() {
+      _onlinePapers = [
+        entry,
+        ..._onlinePapers.where((e) => e.id != entry.id),
+      ];
+      _selectedPaper = paper;
+      _selectedOnline = entry;
+      _statusMessage = status;
+    });
   }
 
   Future<void> _importZipPaper() async {
@@ -90,20 +125,39 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
-      final paper = PaperRepository.importFromZipBytes(bytes);
+      final paper = PaperRepository.importFromZipBytes(
+        bytes,
+        fileName: file.name,
+      );
       if (!mounted) return;
-      setState(() {
-        _selectedPaper = paper;
-        _selectedOnline = null;
-        _statusMessage = '已导入试卷';
-      });
+      _addAndSelectLocalPaper(paper, status: '已导入试卷：${paper.title}');
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() => _statusMessage = '导入失败：${e.message}');
     } catch (_) {
       if (!mounted) return;
-      setState(() => _statusMessage = '导入失败，请确认文件格式');
+      setState(() => _statusMessage = '导入失败，请确认文件为符合规范的 .zip 试卷包');
     }
   }
 
   Future<void> _selectOnlinePaper(OnlinePaperEntry entry) async {
+    if (entry.id == _demoEntry.id) {
+      setState(() {
+        _selectedPaper = _demoPaper;
+        _selectedOnline = _demoEntry;
+        _statusMessage = null;
+      });
+      return;
+    }
+    final cached = _localPaperCache[entry.id];
+    if (cached != null) {
+      setState(() {
+        _selectedPaper = cached;
+        _selectedOnline = entry;
+        _statusMessage = null;
+      });
+      return;
+    }
     setState(() {
       _loadingPaper = true;
       _selectedOnline = entry;
@@ -112,6 +166,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final paper = await widget.paperRepository.downloadOnlinePaper(entry);
       if (!mounted) return;
+      _localPaperCache[entry.id] = paper;
       setState(() {
         _selectedPaper = paper;
         _statusMessage = null;
@@ -126,9 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openAiGenerateDialog() async {
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
-    final topicCtrl = TextEditingController();
     var selectedDifficulty = ExamDifficulty.standard;
-    final quickTopics = ['随机', '校园生活', '环境保护', '科技学习', '传统文化', '志愿服务'];
 
     await showDialog<void>(
       context: context,
@@ -166,28 +219,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               ))
                           .toList(),
                     ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: topicCtrl,
-                      enabled: !_generatingPaper,
-                      decoration: const InputDecoration(
-                        labelText: '主题（可选）',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: quickTopics
-                          .map((t) => ActionChip(
-                                label: Text(t, style: const TextStyle(fontSize: 12)),
-                                onPressed: _generatingPaper
-                                    ? null
-                                    : () => topicCtrl.text = t == '随机' ? '' : t,
-                              ))
-                          .toList(),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '系统将随机抓取视频与主题自动命制试卷',
+                      style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted),
                     ),
                     if (_generatingPaper) ...[
                       const SizedBox(height: 16),
@@ -220,7 +255,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         setDlg(() {});
                         try {
                           final paper = await svc.generatePaper(
-                            topic: topicCtrl.text,
                             difficulty: selectedDifficulty,
                             onStatus: (msg) {
                               if (!mounted) return;
@@ -229,12 +263,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             },
                           );
                           if (!mounted) return;
-                          setState(() {
-                            _selectedPaper = paper;
-                            _selectedOnline = null;
-                            _generatingPaper = false;
-                            _statusMessage = null;
-                          });
+                          _generatingPaper = false;
+                          _addAndSelectLocalPaper(paper);
                           if (ctx.mounted) Navigator.pop(ctx);
                         } catch (_) {
                           if (!mounted) return;
@@ -257,17 +287,17 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
     );
-    topicCtrl.dispose();
   }
 
   void _enterSoundCheck() {
+    unlockAudioOnUserGesture();
     widget.onEnterSoundCheck(
       ExamStartConfig(
         candidateNo: '202600010088',
         candidateName: '考生',
         practiceMode: false,
         volume: _volume,
-        recordVolume: 0.7,
+        recordVolume: 0.85,
         paper: _selectedPaper,
       ),
     );
@@ -528,13 +558,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         _buildPaperRow(
                           title: _demoPaper.title,
-                          selected: _selectedOnline == null && _selectedPaper.id == _demoPaper.id,
+                          selected: (_selectedOnline == null || _selectedOnline?.id == _demoEntry.id) &&
+                              _selectedPaper.id == _demoPaper.id,
                           icon: Icons.description_outlined,
                           onTap: _loadingPaper
                               ? null
                               : () => setState(() {
                                     _selectedPaper = _demoPaper;
-                                    _selectedOnline = null;
+                                    _selectedOnline = _demoEntry;
                                     _statusMessage = null;
                                   }),
                         ),
@@ -543,8 +574,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             padding: const EdgeInsets.only(top: 8),
                             child: _buildPaperRow(
                               title: entry.title,
-                              selected: _selectedOnline == entry,
-                              icon: Icons.cloud_outlined,
+                              selected: _selectedOnline?.id == entry.id,
+                              icon: entry.url.startsWith('local://')
+                                  ? Icons.auto_awesome_outlined
+                                  : Icons.cloud_outlined,
                               onTap: _loadingPaper ? null : () => _selectOnlinePaper(entry),
                             ),
                           ),
@@ -759,6 +792,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMobilePaperCard() {
+    final dropdownItems = <OnlinePaperEntry>[
+      _demoEntry,
+      ..._onlinePapers.where((e) => e.id != _demoEntry.id),
+    ];
+    final activeEntry = dropdownItems.firstWhere(
+      (e) => e.id == (_selectedOnline?.id ?? _demoEntry.id),
+      orElse: () => _demoEntry,
+    );
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -773,40 +815,28 @@ class _HomeScreenState extends State<HomeScreen> {
             '当前试卷',
             style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: CelstColors.textMuted),
           ),
-          const SizedBox(height: 6),
-          Text(
-            _selectedPaper.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: CelstColors.textPrimary,
+          const SizedBox(height: 10),
+          DropdownButtonFormField<OnlinePaperEntry>(
+            key: ValueKey('mobile-paper-${activeEntry.id}-${dropdownItems.length}'),
+            initialValue: activeEntry,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '选择在线试卷',
+              isDense: true,
+              border: OutlineInputBorder(),
             ),
+            items: dropdownItems
+                .map((e) => DropdownMenuItem(
+                      value: e,
+                      child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
+                    ))
+                .toList(),
+            onChanged: _loadingPaper
+                ? null
+                : (v) {
+                    if (v != null) _selectOnlinePaper(v);
+                  },
           ),
-          if (_onlinePapers.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            DropdownButtonFormField<OnlinePaperEntry>(
-              initialValue: _selectedOnline,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '选择在线试卷',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: _onlinePapers
-                  .map((e) => DropdownMenuItem(
-                        value: e,
-                        child: Text(e.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5)),
-                      ))
-                  .toList(),
-              onChanged: _loadingPaper
-                  ? null
-                  : (v) {
-                      if (v != null) _selectOnlinePaper(v);
-                    },
-            ),
-          ],
           const SizedBox(height: 18),
           Row(
             children: [
