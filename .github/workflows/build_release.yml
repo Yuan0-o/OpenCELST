@@ -1064,6 +1064,7 @@ jobs:
             landing/download.html \
             landing/issue/index.html \
             landing/changelog/index.html \
+            landing/license/index.html \
             landing/_headers \
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \
@@ -1087,7 +1088,7 @@ jobs:
           mkdir -p dist/stage/web dist/stage/landing dist/stage/server
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
-          cp -a landing/issue landing/changelog dist/stage/landing/
+          cp -a landing/issue landing/changelog landing/license dist/stage/landing/
           cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
           chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
           tar -czf dist/deploy-bundle.tar.gz -C dist/stage .
@@ -1107,13 +1108,13 @@ jobs:
             cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
           ### VPS Auto-Deploy Bundle Verified (Awaiting Secrets)
 
-          The deploy bundle (`app` Web bundle, `landing`/`download`/`issue`/`changelog`, `server/deploy_remote.sh`, `server/configure_web_cache_headers.py`, and `_headers`) passed all checks, but live SSH deployment was skipped because `VPS_HOST` and/or `VPS_SSH_KEY` are not yet set in GitHub Secrets.
+          The deploy bundle (`app` Web bundle, `landing`/`download`/`issue`/`changelog`/`license`, `server/deploy_remote.sh`, `server/configure_web_cache_headers.py`, and `_headers`) passed all checks, but live SSH deployment was skipped because `VPS_HOST` and/or `VPS_SSH_KEY` are not yet set in GitHub Secrets.
 
           To enable automatic VPS deployment on every green CI run:
           1. On the VPS, run: `sudo bash server/setup_autodeploy.sh`
           2. Add **Settings → Secrets and variables → Actions**:
              - Required: `VPS_HOST`, `VPS_SSH_KEY`
-             - Optional: `VPS_USER` (default `root`), `VPS_PORT` (default `22`), `VPS_SSH_KNOWN_HOSTS`, `VPS_APP_REPO_DIR`, `VPS_API_SERVICE` (default `opencelst-api`), `VPS_APP_WEB_ROOT`, `VPS_LANDING_ROOT`, `VPS_DOWNLOAD_ROOT`, `VPS_ISSUE_ROOT`, `VPS_CHANGELOG_ROOT`, `CF_API_TOKEN`, `CF_ZONE_ID`
+             - Optional: `VPS_USER` (default `root`), `VPS_PORT` (default `22`), `VPS_SSH_KNOWN_HOSTS`, `VPS_APP_REPO_DIR`, `VPS_API_SERVICE` (default `opencelst-api`), `VPS_APP_WEB_ROOT`, `VPS_LANDING_ROOT`, `VPS_DOWNLOAD_ROOT`, `VPS_ISSUE_ROOT`, `VPS_CHANGELOG_ROOT`, `VPS_LICENSE_ROOT`, `CF_API_TOKEN`, `CF_ZONE_ID`
           MD
           fi
       - name: Deploy to VPS via SSH
@@ -1132,6 +1133,7 @@ jobs:
           VPS_DOWNLOAD_ROOT: ${{ secrets.VPS_DOWNLOAD_ROOT }}
           VPS_ISSUE_ROOT: ${{ secrets.VPS_ISSUE_ROOT }}
           VPS_CHANGELOG_ROOT: ${{ secrets.VPS_CHANGELOG_ROOT }}
+          VPS_LICENSE_ROOT: ${{ secrets.VPS_LICENSE_ROOT }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1155,7 +1157,7 @@ jobs:
           scp "${SCP_OPTS[@]}" dist/deploy-bundle.tar.gz "${SSH_USER}@${VPS_HOST}:${REMOTE_ARCHIVE}"
 
           REMOTE_ENV=""
-          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT; do
+          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT VPS_LICENSE_ROOT; do
             val="${!var:-}"
             if [ -n "$val" ]; then
               REMOTE_ENV="${REMOTE_ENV} ${var}=$(printf '%q' "$val")"
@@ -1203,7 +1205,9 @@ jobs:
               "https://issue.opencelst.cv/",
               "https://issue.opencelst.cv/index.html",
               "https://changelog.opencelst.cv/",
-              "https://changelog.opencelst.cv/index.html"
+              "https://changelog.opencelst.cv/index.html",
+              "https://license.opencelst.cv/",
+              "https://license.opencelst.cv/index.html"
             ]}')"
           echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
       - name: Post-deploy live verification
@@ -1216,7 +1220,7 @@ jobs:
           for attempt in $(seq 1 6); do
             echo "=== Live verification attempt ${attempt}/6 ==="
             if python3 - "$BUILD_NUMBER" <<'PY'
-          import json, sys, time, urllib.request
+          import json, re, socket, sys, time, urllib.request
 
           expected = str(sys.argv[1])
 
@@ -1285,10 +1289,34 @@ jobs:
               "https://issue.opencelst.cv/",
               "https://changelog.opencelst.cv/",
           ):
-              st, _hdr, _body = fetch(url)
+              st, _hdr, body = fetch(url)
               assert st == 200, f"{url} status={st}"
+              if url == "https://opencelst.cv/":
+                  landing_text = body.decode("utf-8", errors="replace")
+                  m_res = re.search(r'<div class="m-res">(.*?)</div>', landing_text, re.S)
+                  assert m_res, "https://opencelst.cv/ missing .m-res menu block"
+                  res_html = m_res.group(1)
+                  assert 'href="https://license.opencelst.cv">MIT 许可证</a>' in res_html, "missing license.opencelst.cv link in .m-res"
+                  assert 'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>' in res_html, "missing GitHub repo link in .m-res"
+                  assert "<svg" not in res_html.lower(), "unexpected arrow <svg> remaining in .m-res"
+                  assert res_html.index("MIT 许可证") < res_html.index("GitHub 仓库"), "MIT 许可证 must appear before GitHub 仓库"
 
-          print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 5 sites 200")
+          license_url = "https://license.opencelst.cv/"
+          license_dns_ok = False
+          try:
+              socket.getaddrinfo("license.opencelst.cv", 443)
+              license_dns_ok = True
+          except socket.gaierror:
+              print("[warn] license.opencelst.cv DNS is not yet configured (NXDOMAIN); skipping public HTTPS probe")
+
+          if license_dns_ok:
+              st, hdr, body = fetch(license_url)
+              assert st == 200, f"{license_url} status={st}"
+              assert has_nocache(hdr), f"{license_url} missing no-cache/no-store Cache-Control: {hdr.get('cache-control', '')!r}"
+              assert "MIT License" in body.decode("utf-8", errors="replace"), f"{license_url} missing 'MIT License'"
+              print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 6 sites 200")
+          else:
+              print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, 5 live sites 200 (license DNS pending)")
           PY
             then
               ok=1

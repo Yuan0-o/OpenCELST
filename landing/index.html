@@ -125,7 +125,6 @@ html[data-theme=dark] #themeBtn .i-sun,html[data-theme=light] #themeBtn .i-moon{
 .m-plats a.is-rec::after{content:"推荐";position:absolute;top:-6px;right:5px;font:600 9.5px/1.2 var(--mono);padding:1.5px 5px;border-radius:99px;background:var(--grad);color:#fff}
 .m-res{display:grid;grid-template-columns:1fr 1fr;gap:4px 6px}
 .m-res a{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:36px;padding:0 10px;border-radius:9px;font-size:13px;color:var(--muted);transition:background .18s,color .18s}
-.m-res a svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.65;transition:transform .18s,opacity .18s}
 .m-nav a:active,.m-plats a:not(.is-rec):active,.m-res a:active{background:var(--surface-2)}
 
 /* buttons */
@@ -263,7 +262,6 @@ footer .fine{font-size:12px}
   .m-plats a:not(.is-rec):hover{background:var(--surface-2);border-color:var(--line2)}
   .m-plats a.is-rec:hover{transform:translateY(-1px)}
   .m-res a:hover{background:var(--surface-2);color:var(--text)}
-  .m-res a:hover svg{transform:translate(1px,-1px);opacity:1}
   footer a:hover{color:var(--text)}
 }
 
@@ -391,8 +389,8 @@ footer .fine{font-size:12px}
     <div class="m-res">
       <a href="https://changelog.opencelst.cv">更新日志</a>
       <a href="https://issue.opencelst.cv">问题反馈</a>
-      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
-      <a href="https://github.com/Yuan0-o/OpenCELST/blob/main/LICENSE" target="_blank" rel="noopener">MIT 许可证<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+      <a href="https://license.opencelst.cv">MIT 许可证</a>
+      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>
     </div>
   </div>
 </div>
@@ -621,6 +619,7 @@ footer .fine{font-size:12px}
       <a href="https://download.opencelst.cv">下载</a>
       <a href="https://changelog.opencelst.cv">更新日志</a>
       <a href="https://issue.opencelst.cv">反馈</a>
+      <a href="https://license.opencelst.cv">许可证</a>
       <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </div>

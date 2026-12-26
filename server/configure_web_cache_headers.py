@@ -23,6 +23,7 @@ LANDING_DOMAIN = "opencelst.cv"
 DOWNLOAD_DOMAIN = "download.opencelst.cv"
 ISSUE_DOMAIN = "issue.opencelst.cv"
 CHANGELOG_DOMAIN = "changelog.opencelst.cv"
+LICENSE_DOMAIN = "license.opencelst.cv"
 
 DOMAIN_ENV_MAP: dict[str, str] = {
     APP_DOMAIN: "VPS_APP_WEB_ROOT",
@@ -30,6 +31,7 @@ DOMAIN_ENV_MAP: dict[str, str] = {
     DOWNLOAD_DOMAIN: "VPS_DOWNLOAD_ROOT",
     ISSUE_DOMAIN: "VPS_ISSUE_ROOT",
     CHANGELOG_DOMAIN: "VPS_CHANGELOG_ROOT",
+    LICENSE_DOMAIN: "VPS_LICENSE_ROOT",
 }
 
 DOMAIN_OUTPUT_VAR: dict[str, str] = {
@@ -38,6 +40,7 @@ DOMAIN_OUTPUT_VAR: dict[str, str] = {
     DOWNLOAD_DOMAIN: "DOWNLOAD_ROOT",
     ISSUE_DOMAIN: "ISSUE_ROOT",
     CHANGELOG_DOMAIN: "CHANGELOG_ROOT",
+    LICENSE_DOMAIN: "LICENSE_ROOT",
 }
 
 STATIC_DOMAINS: tuple[str, ...] = (
@@ -45,6 +48,7 @@ STATIC_DOMAINS: tuple[str, ...] = (
     DOWNLOAD_DOMAIN,
     ISSUE_DOMAIN,
     CHANGELOG_DOMAIN,
+    LICENSE_DOMAIN,
 )
 
 ALL_DOMAINS: tuple[str, ...] = (APP_DOMAIN, *STATIC_DOMAINS)
@@ -702,6 +706,210 @@ def apply_caddy_cache_headers(
     return {"changed": True, "reloaded": True, "dry_run": dry_run}
 
 
+_SSL_DIRECTIVE_RE = re.compile(
+    r"^(\s*(?:ssl_certificate|ssl_certificate_key|ssl_trusted_certificate)\s+)(\S+)(\s*;.*)$"
+)
+
+
+def _derive_cloned_webroot(template_root: str, template_domain: str, domain: str) -> str:
+    t_root = template_root.rstrip("/")
+    t_slug = template_domain.split(".")[0]
+    slug = domain.split(".")[0]
+    if t_root.endswith(f"-{t_slug}"):
+        return f"{t_root[: -len(t_slug)]}{slug}"
+    if t_root.endswith(f"/{t_slug}"):
+        return f"{t_root[: -len(t_slug)]}{slug}"
+    return str(Path(t_root).parent / f"opencelst-{slug}")
+
+
+def _rewrite_cloned_nginx_block(
+    raw_block: str,
+    template_domain: str,
+    domain: str,
+    template_root: str,
+    new_root: str,
+) -> str:
+    dom_re = re.compile(rf"(?<![A-Za-z0-9.-]){re.escape(template_domain)}(?![A-Za-z0-9-])")
+    t_root = template_root.rstrip("/")
+    root_re = re.compile(rf"(?<!\S){re.escape(t_root)}(?=$|[;\s/])")
+    out_lines: list[str] = []
+    for line in raw_block.splitlines(keepends=True):
+        m = _SSL_DIRECTIVE_RE.match(line.rstrip("\r\n"))
+        if m:
+            prefix, raw_cert, suffix = m.groups()
+            quote = raw_cert[0] if len(raw_cert) >= 2 and raw_cert[0] == raw_cert[-1] and raw_cert[0] in ('"', "'") else ""
+            cert_unquoted = raw_cert[1:-1] if quote else raw_cert
+            candidate_unquoted = dom_re.sub(domain, cert_unquoted)
+            if candidate_unquoted != cert_unquoted and Path(candidate_unquoted).exists():
+                eol = line[len(line.rstrip("\r\n")) :]
+                out_lines.append(f"{prefix}{quote}{candidate_unquoted}{quote}{suffix}{eol}")
+            else:
+                out_lines.append(line)
+            continue
+        rewritten = root_re.sub(new_root, line)
+        rewritten = dom_re.sub(domain, rewritten)
+        out_lines.append(rewritten)
+    return "".join(out_lines)
+
+
+def ensure_nginx_static_vhost(
+    domain: str,
+    nginx_root: Path = Path("/etc/nginx"),
+    template_domains: Sequence[str] = (
+        CHANGELOG_DOMAIN,
+        ISSUE_DOMAIN,
+        DOWNLOAD_DOMAIN,
+        LANDING_DOMAIN,
+    ),
+    validate_cmd: Sequence[str] | None = None,
+    reload_cmd: Sequence[str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Idempotently provision an Nginx vhost for a static subdomain by cloning an existing one.
+
+    Preserves existing SSL certificate paths when a per-domain certificate for `domain`
+    does not yet exist on disk, preventing `nginx -t` failures.
+    """
+    config_dirs = [nginx_root / "sites-enabled", nginx_root / "conf.d"]
+    existing = discover_nginx_webroots(config_dirs)
+    if domain in existing:
+        return {
+            "domain": domain,
+            "root": existing[domain],
+            "created": False,
+            "config_path": "",
+            "reloaded": False,
+            "dry_run": dry_run,
+        }
+
+    vhost_files = _iter_nginx_config_files(config_dirs)
+    matched_cfg: Path | None = None
+    matched_text = ""
+    matched_template_domain = ""
+    matched_root = ""
+    matched_blocks: list[NginxServerBlock] = []
+
+    parsed_files: list[tuple[Path, str, list[NginxServerBlock]]] = []
+    for cfg in vhost_files:
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        parsed_files.append((cfg, text, parse_nginx_server_blocks(text)))
+
+    for t_dom in template_domains:
+        for cfg, text, blocks in parsed_files:
+            dom_blocks = [b for b in blocks if t_dom in b.server_names]
+            root_block = next((b for b in dom_blocks if b.root), None)
+            if root_block and root_block.root:
+                matched_cfg = cfg
+                matched_text = text
+                matched_template_domain = t_dom
+                matched_root = root_block.root
+                matched_blocks = dom_blocks
+                break
+        if matched_cfg is not None:
+            break
+
+    if matched_cfg is None or not matched_blocks:
+        return {
+            "domain": domain,
+            "root": "",
+            "created": False,
+            "config_path": "",
+            "reloaded": False,
+            "dry_run": dry_run,
+            "reason": "no template vhost found",
+        }
+
+    slug = domain.split(".")[0]
+    new_root = _derive_cloned_webroot(matched_root, matched_template_domain, domain)
+    cloned_parts = [
+        _rewrite_cloned_nginx_block(
+            matched_text[b.start : b.end],
+            matched_template_domain,
+            domain,
+            matched_root,
+            new_root,
+        ).strip()
+        for b in matched_blocks
+    ]
+    rendered = (
+        "# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)\n"
+        + "\n\n".join(cloned_parts)
+        + "\n"
+    )
+
+    sites_avail = nginx_root / "sites-available"
+    sites_enabled = nginx_root / "sites-enabled"
+    if sites_avail.is_dir() and sites_enabled.is_dir():
+        cfg_path = sites_avail / f"opencelst-{slug}.conf"
+        link_path: Path | None = sites_enabled / f"opencelst-{slug}.conf"
+    else:
+        cfg_path = nginx_root / "conf.d" / f"opencelst-{slug}.conf"
+        link_path = None
+
+    result: dict[str, object] = {
+        "domain": domain,
+        "root": new_root,
+        "created": False,
+        "config_path": str(cfg_path),
+        "template_domain": matched_template_domain,
+        "template_file": str(matched_cfg),
+        "reloaded": False,
+        "dry_run": dry_run,
+    }
+
+    if dry_run:
+        return result
+
+    Path(new_root).mkdir(parents=True, exist_ok=True)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    created_cfg = False
+    created_link = False
+    prev_cfg_text = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
+    try:
+        if prev_cfg_text is None:
+            created_cfg = True
+        cfg_path.write_text(rendered, encoding="utf-8")
+        if link_path is not None and not link_path.exists() and not link_path.is_symlink():
+            link_path.symlink_to(cfg_path)
+            created_link = True
+
+        vcmd = list(validate_cmd) if validate_cmd is not None else ["nginx", "-t"]
+        proc = subprocess.run(vcmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Nginx validation failed ({' '.join(vcmd)}): "
+                f"{(proc.stderr or proc.stdout).strip()}"
+            )
+    except Exception:
+        if created_link and link_path is not None and (link_path.is_symlink() or link_path.exists()):
+            link_path.unlink()
+        if created_cfg and cfg_path.exists():
+            cfg_path.unlink()
+        elif prev_cfg_text is not None:
+            cfg_path.write_text(prev_cfg_text, encoding="utf-8")
+        raise
+
+    if reload_cmd is None:
+        if shutil.which("systemctl"):
+            rcmd = ["systemctl", "reload", "nginx"]
+        else:
+            rcmd = ["nginx", "-s", "reload"]
+    else:
+        rcmd = list(reload_cmd)
+    rproc = subprocess.run(rcmd, capture_output=True, text=True, check=False)
+    if rproc.returncode != 0:
+        raise RuntimeError(
+            f"Nginx reload failed ({' '.join(rcmd)}): "
+            f"{(rproc.stderr or rproc.stdout).strip()}"
+        )
+    result["created"] = True
+    result["reloaded"] = True
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Discover OpenCELST webroots and apply no-cache headers."
@@ -721,6 +929,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Plan no-cache header updates without modifying files or reloading.",
     )
+    ap.add_argument(
+        "--ensure-static-vhost",
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help="Idempotently clone an existing static Nginx vhost for DOMAIN if missing.",
+    )
     ap.add_argument("--nginx-root", type=Path, default=Path("/etc/nginx"))
     ap.add_argument("--caddyfile", type=Path, default=Path("/etc/caddy/Caddyfile"))
     return ap
@@ -728,9 +943,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not (args.discover_roots or args.apply or args.dry_run):
-        print("Specify --discover-roots, --apply, or --dry-run", file=sys.stderr)
+    if not (args.discover_roots or args.apply or args.dry_run or args.ensure_static_vhost):
+        print("Specify --discover-roots, --apply, --dry-run, or --ensure-static-vhost", file=sys.stderr)
         return 2
+
+    if args.ensure_static_vhost:
+        dry_run = bool(args.dry_run and not args.apply)
+        if args.nginx_root.is_dir():
+            for domain in args.ensure_static_vhost:
+                res = ensure_nginx_static_vhost(
+                    domain,
+                    nginx_root=args.nginx_root,
+                    dry_run=dry_run,
+                )
+                print(f"[ensure static vhost] {res}")
 
     if args.discover_roots:
         roots = resolve_all_webroots(

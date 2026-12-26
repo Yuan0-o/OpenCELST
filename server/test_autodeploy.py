@@ -2,6 +2,7 @@
 """Pure stdlib tests for CI/CD auto-deploy, web cache headers, and landing assets."""
 from __future__ import annotations
 
+import html
 import os
 import re
 import subprocess
@@ -221,6 +222,7 @@ class AutoDeployTests(unittest.TestCase):
             landing_dir / "download.html",
             landing_dir / "issue" / "index.html",
             landing_dir / "changelog" / "index.html",
+            landing_dir / "license" / "index.html",
             landing_dir / "tools" / "build_community_pages.py",
             landing_dir / "_headers",
         ]
@@ -293,6 +295,148 @@ class AutoDeployTests(unittest.TestCase):
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)
         )
         self.assertEqual(build_count, 7)
+
+    def test_license_page_synced_with_repo_license_and_menu_updated(self) -> None:
+        landing_dir = ROOT_DIR / "landing"
+        repo_license = (ROOT_DIR / "LICENSE").read_text(encoding="utf-8").strip()
+        license_html = (landing_dir / "license" / "index.html").read_text(encoding="utf-8")
+
+        m_pre = re.search(r'<pre[^>]*id="licText"[^>]*>(.*?)</pre>', license_html, re.S)
+        self.assertIsNotNone(m_pre, "landing/license/index.html missing #licText <pre>")
+        rendered_license = html.unescape(m_pre.group(1)).strip()
+        self.assertEqual(rendered_license, repo_license)
+
+        self.assertIn("SPDX: MIT", license_html)
+        self.assertIn("https://github.com/Yuan0-o/OpenCELST/blob/main/LICENSE", license_html)
+        self.assertIn("https://license.opencelst.cv", license_html)
+        self.assertIn("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:", license_html)
+
+        index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
+        m_res = re.search(r'<div class="m-res">(.*?)</div>', index_html, re.S)
+        self.assertIsNotNone(m_res, "landing/index.html missing .m-res menu block")
+        res_html = m_res.group(1)
+        self.assertIn('href="https://license.opencelst.cv">MIT 许可证</a>', res_html)
+        self.assertIn(
+            'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>',
+            res_html,
+        )
+        self.assertNotIn("<svg", res_html.lower())
+        self.assertLess(res_html.index("MIT 许可证"), res_html.index("GitHub 仓库"))
+
+        for rel in (
+            "index.html",
+            "download.html",
+            "changelog/index.html",
+            "issue/index.html",
+            "license/index.html",
+        ):
+            page_html = (landing_dir / rel).read_text(encoding="utf-8")
+            m_foot = re.search(r"<footer>(.*?)</footer>", page_html, re.S)
+            self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
+            self.assertIn('href="https://license.opencelst.cv"', m_foot.group(1), f"landing/{rel} footer missing license link")
+
+    def test_license_domain_discovery_and_ensure_nginx_static_vhost(self) -> None:
+        sample_changelog_tpl = """
+server {{
+    listen 80;
+    server_name changelog.opencelst.cv;
+    return 301 https://$host$request_uri;
+}}
+
+server {{
+    listen 443 ssl http2;
+    server_name changelog.opencelst.cv;
+    root {changelog_root};
+    index index.html;
+    ssl_certificate /etc/letsencrypt/live/changelog.opencelst.cv/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/changelog.opencelst.cv/privkey.pem;
+    access_log /var/log/nginx/changelog.opencelst.cv.access.log;
+}}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            avail = nginx_root / "sites-available"
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            avail.mkdir()
+            enabled.mkdir()
+            changelog_root = nginx_root / "www" / "opencelst-changelog"
+            expected_license_root = str(nginx_root / "www" / "opencelst-license")
+
+            tpl = avail / "opencelst-changelog.conf"
+            tpl.write_text(sample_changelog_tpl.format(changelog_root=changelog_root), encoding="utf-8")
+            (enabled / "opencelst-changelog.conf").symlink_to(tpl)
+
+            # 1) Clone changelog vhost for license.opencelst.cv (preserving missing per-domain SSL cert)
+            res = cwch.ensure_nginx_static_vhost(
+                cwch.LICENSE_DOMAIN,
+                nginx_root=nginx_root,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertTrue(res["created"])
+            self.assertTrue(res["reloaded"])
+            self.assertEqual(res["root"], expected_license_root)
+
+            cfg_path = avail / "opencelst-license.conf"
+            link_path = enabled / "opencelst-license.conf"
+            self.assertTrue(cfg_path.is_file())
+            self.assertTrue(link_path.is_symlink())
+            self.assertTrue(Path(expected_license_root).is_dir())
+            cfg_text = cfg_path.read_text(encoding="utf-8")
+            self.assertIn("server_name license.opencelst.cv;", cfg_text)
+            self.assertIn(f"root {expected_license_root};", cfg_text)
+            self.assertIn("access_log /var/log/nginx/license.opencelst.cv.access.log;", cfg_text)
+            # Non-existent license cert must NOT break nginx -t; original existing cert path is preserved
+            self.assertIn("/etc/letsencrypt/live/changelog.opencelst.cv/fullchain.pem", cfg_text)
+            self.assertIn("/etc/letsencrypt/live/changelog.opencelst.cv/privkey.pem", cfg_text)
+
+            # Discovery finds license.opencelst.cv
+            discovered = cwch.discover_nginx_webroots([enabled])
+            self.assertEqual(discovered[cwch.LICENSE_DOMAIN], expected_license_root)
+
+            # No-cache snippet injection picks up license.opencelst.cv
+            res_hdr = cwch.apply_nginx_cache_headers(
+                nginx_root=nginx_root,
+                snippet_dir=snippets,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertIn(cwch.LICENSE_DOMAIN, res_hdr["injected_domains"])
+            self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, cfg_path.read_text(encoding="utf-8"))
+
+            # 2) Idempotent on second call
+            res2 = cwch.ensure_nginx_static_vhost(
+                cwch.LICENSE_DOMAIN,
+                nginx_root=nginx_root,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertFalse(res2["created"])
+            self.assertFalse(res2["reloaded"])
+            self.assertEqual(res2["root"], expected_license_root)
+
+        # 3) Rollback removes newly created config and symlink if nginx -t fails
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            avail = nginx_root / "sites-available"
+            enabled = nginx_root / "sites-enabled"
+            avail.mkdir()
+            enabled.mkdir()
+            changelog_root = nginx_root / "www" / "opencelst-changelog"
+            tpl = avail / "opencelst-changelog.conf"
+            tpl.write_text(sample_changelog_tpl.format(changelog_root=changelog_root), encoding="utf-8")
+            (enabled / "opencelst-changelog.conf").symlink_to(tpl)
+
+            with self.assertRaisesRegex(RuntimeError, "validation failed"):
+                cwch.ensure_nginx_static_vhost(
+                    cwch.LICENSE_DOMAIN,
+                    nginx_root=nginx_root,
+                    validate_cmd=[sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(1)"],
+                    reload_cmd=[sys.executable, "-c", "pass"],
+                )
+            self.assertFalse((avail / "opencelst-license.conf").exists())
+            self.assertFalse((enabled / "opencelst-license.conf").exists())
 
 
 if __name__ == "__main__":

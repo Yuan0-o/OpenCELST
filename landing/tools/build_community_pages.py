@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""生成 issue.opencelst.cv / changelog.opencelst.cv 两个单文件静态页。
+"""生成 issue.opencelst.cv / changelog.opencelst.cv / license.opencelst.cv 三个单文件静态页。
 
 共享部分（favicon / logo 的 base64、防闪烁主题脚本、主题 token、顶栏、页脚、主题切换与返回官网逻辑）
 全部**从 download.html 原样抽取**，保证与下载页像素级一致、不手打 base64。
 
 用法：python3 landing/tools/build_community_pages.py
-产物：landing/issue/index.html、landing/changelog/index.html
+产物：landing/issue/index.html、landing/changelog/index.html、landing/license/index.html
 """
 from __future__ import annotations
 
+import html
 import re
 import sys
 from pathlib import Path
 
 LANDING = Path(__file__).resolve().parent.parent
 SRC = LANDING / "download.html"
+LICENSE_FILE = LANDING.parent / "LICENSE"
 
 
 def between(s: str, start: str, end: str, *, include_end: bool = True) -> str:
@@ -120,6 +122,7 @@ def footer(current: str) -> str:
         ("https://download.opencelst.cv", "下载", False),
         ("https://changelog.opencelst.cv", "更新日志", False),
         ("https://issue.opencelst.cv", "反馈", False),
+        ("https://license.opencelst.cv", "许可证", False),
     ]
     out = []
     for href, label, home in links:
@@ -660,14 +663,167 @@ api('/api/community/config').then(function(c){
 """
 
 
+# ---------------------------------------------------------------------------
+# license（MIT 许可证，与 GitHub 仓库 LICENSE 文件逐字一致）
+# ---------------------------------------------------------------------------
+
+LICENSE_CSS = r"""
+.lic-stack{display:grid;gap:18px;max-width:860px;margin:10px auto 0}
+.lic-summary{padding:24px}
+.lic-sum-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.lic-sum-head h2{font-size:21px;font-weight:700;letter-spacing:-.01em}
+.lic-sum-head p{color:var(--muted);font-size:14px;margin-top:6px;max-width:600px;line-height:1.6}
+.lic-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding-top:18px}
+.lic-col h3{font:600 12.5px var(--mono);letter-spacing:.04em;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
+.lic-col ul{list-style:none;display:grid;gap:8px;font-size:14px;color:var(--text)}
+.lic-col li{display:flex;align-items:flex-start;gap:8px;line-height:1.45}
+.lic-col li svg{width:16px;height:16px;flex:none;margin-top:2px;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.lic-col li.ok svg{stroke:var(--g)}
+.lic-col li.no svg{stroke:var(--r)}
+.lic-col li.info svg{stroke:var(--cyan)}
+.lic-col li small{display:block;font-size:12px;color:var(--dim);margin-top:1px}
+.lic-note{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--dim);line-height:1.55}
+.lic-file{padding:0;overflow:hidden}
+.lic-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.lic-meta{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.lic-fname{display:inline-flex;align-items:center;gap:7px;font:600 13.5px var(--mono);color:var(--text)}
+.lic-fname svg{width:15px;height:15px;stroke:var(--muted);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lic-stat{font:12px var(--mono);color:var(--dim)}
+.lic-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lic-actions .btn{height:32px;padding:0 12px;font-size:12.5px;border-radius:9px}
+.lic-actions .btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.lic-pre{margin:0;padding:22px 24px;font:13.5px/1.75 var(--mono);color:var(--text);white-space:pre-wrap;word-break:break-word;overflow-x:auto;background:transparent}
+@media (max-width:720px){
+  .lic-summary{padding:18px}
+  .lic-cols{grid-template-columns:1fr;gap:16px}
+  .lic-bar{padding:12px 14px}
+  .lic-actions{width:100%}
+  .lic-actions .btn{flex:1 1 auto;justify-content:center}
+  .lic-pre{padding:16px 14px;font-size:12.5px;line-height:1.7}
+}
+"""
+
+
+def build_license_body(license_text: str) -> str:
+    lines = len(license_text.splitlines())
+    byte_len = len((license_text + "\n").encode("utf-8"))
+    escaped = html.escape(license_text)
+    check_svg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+    x_svg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+    info_svg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>'
+    return f"""<main>
+  <div class="wrap">
+    <section class="hero">
+      <span class="eyebrow">MIT License · SPDX: MIT</span>
+      <h1><span class="grad">MIT 许可证</span></h1>
+      <p class="lead">OpenCELST 采用 MIT 开源许可协议发布。以下摘要与完整原文均与 GitHub 仓库的 LICENSE 文件保持一致。</p>
+    </section>
+
+    <div class="lic-stack">
+      <section class="card lic-summary" aria-label="许可证摘要">
+        <div class="lic-sum-head">
+          <div>
+            <h2>MIT License</h2>
+            <p>一种简短且宽松的开源许可证，仅要求在衍生作品中保留版权与许可声明。在许可的范围内，修改和分发后的代码可以使用不同条款，且无需公开源代码。</p>
+          </div>
+          <span class="pill ok"><i></i>SPDX: MIT</span>
+        </div>
+        <div class="lic-cols">
+          <div class="lic-col">
+            <h3>允许 · Permissions</h3>
+            <ul>
+              <li class="ok">{check_svg}<span>商业使用<small>Commercial use</small></span></li>
+              <li class="ok">{check_svg}<span>修改<small>Modification</small></span></li>
+              <li class="ok">{check_svg}<span>分发<small>Distribution</small></span></li>
+              <li class="ok">{check_svg}<span>私人使用<small>Private use</small></span></li>
+            </ul>
+          </div>
+          <div class="lic-col">
+            <h3>限制 · Limitations</h3>
+            <ul>
+              <li class="no">{x_svg}<span>免责声明<small>Liability</small></span></li>
+              <li class="no">{x_svg}<span>无担保<small>Warranty</small></span></li>
+            </ul>
+          </div>
+          <div class="lic-col">
+            <h3>条件 · Conditions</h3>
+            <ul>
+              <li class="info">{info_svg}<span>保留许可与版权声明<small>License and copyright notice</small></span></li>
+            </ul>
+          </div>
+        </div>
+        <p class="lic-note">以上摘要与 GitHub 许可证页一致，仅供参考，不构成法律建议；具体条款以完整原文为准。</p>
+      </section>
+
+      <section class="card lic-file" aria-label="LICENSE 原文">
+        <div class="lic-bar">
+          <div class="lic-meta">
+            <span class="lic-fname"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>LICENSE</span>
+            <span class="lic-stat">{lines} lines · {byte_len} bytes</span>
+            <span class="pill info"><i></i>与 GitHub main 分支一致</span>
+          </div>
+          <div class="lic-actions">
+            <button class="btn btn-ghost" type="button" id="copyLic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制全文</span></button>
+            <button class="btn btn-ghost" type="button" id="dlLic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>下载 LICENSE</span></button>
+            <a class="btn btn-primary" href="https://github.com/Yuan0-o/OpenCELST/blob/main/LICENSE" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg><span>GitHub 原文件</span></a>
+          </div>
+        </div>
+        <pre class="lic-pre" id="licText">{escaped}</pre>
+      </section>
+    </div>
+  </div>
+</main>"""
+
+
+LICENSE_JS = r"""
+var licEl = $('licText');
+var copyBtn = $('copyLic');
+var dlBtn = $('dlLic');
+if (copyBtn && licEl) {
+  copyBtn.addEventListener('click', function(){
+    var label = copyBtn.querySelector('span');
+    copyText(licEl.textContent).then(function(){
+      if (label) { label.textContent = '已复制'; setTimeout(function(){ label.textContent = '复制全文'; }, 1600); }
+      toast('<span class="ck">✓</span> 已复制 LICENSE 全文');
+    }, function(){
+      toast('复制失败，请手动选择复制');
+    });
+  });
+}
+if (dlBtn && licEl) {
+  dlBtn.addEventListener('click', function(){
+    try {
+      var blob = new Blob([licEl.textContent + '\n'], { type: 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'LICENSE';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+      toast('<span class="ck">✓</span> 已开始下载 <span class="fn">LICENSE</span>');
+    } catch (e) {
+      toast('下载失败，请复制全文或前往 GitHub 下载');
+    }
+  });
+}
+"""
+
+
 def main() -> int:
     src = SRC.read_text(encoding="utf-8")
     parts = extract(src)
+    license_text = LICENSE_FILE.read_text(encoding="utf-8").strip()
     cl_csp = CSP_BASE.format(extra_script="", extra_connect="", frame="")
     is_csp = CSP_BASE.format(
         extra_script=" https://challenges.cloudflare.com",
         extra_connect=" https://challenges.cloudflare.com",
         frame="frame-src https://challenges.cloudflare.com; ",
+    )
+    lic_csp = (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "img-src data:; base-uri 'none'; form-action 'none'"
     )
     outputs = {
         LANDING / "changelog" / "index.html": page(
@@ -693,6 +849,18 @@ def main() -> int:
             body=ISSUE_BODY,
             js=ISSUE_JS,
             current="反馈",
+        ),
+        LANDING / "license" / "index.html": page(
+            parts,
+            title="MIT 许可证 · OpenCELST",
+            desc="OpenCELST 采用 MIT 开源许可证，页面内容与 GitHub 仓库 LICENSE 文件逐字一致。",
+            url="https://license.opencelst.cv",
+            pg="许可证",
+            csp=lic_csp,
+            css=LICENSE_CSS,
+            body=build_license_body(license_text),
+            js=LICENSE_JS,
+            current="许可证",
         ),
     }
     for path, html in outputs.items():

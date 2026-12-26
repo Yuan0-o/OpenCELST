@@ -118,7 +118,7 @@ sudo systemctl restart opencelst-api
 推送 `main` 后，只有前 7 个构建/测试/发布 Job **全部绿灯**，第 8 个 Job `8. Auto-Deploy to VPS (App + API + Sites)` 才会自动执行：
 1. 同步最新版 `OpenCELST-Web-Bundle` 到 `app.opencelst.cv` 站点根目录（带防缓存戳与 `version.json` 校验）。
 2. 在 VPS 后端仓库执行 `git fetch origin main && git reset --hard origin/main`（保留 `server/.env`、`.venv`、`data/`、`generated_papers/`），按 `requirements.txt` 哈希增量更新依赖，重启 `opencelst-api` 并等待 `/health` 返回 `status: ok`。
-3. 同步 4 个单文件静态站：`landing/index.html` → `opencelst.cv`、`landing/download.html` → `download.opencelst.cv`、`landing/issue/index.html` → `issue.opencelst.cv`、`landing/changelog/index.html` → `changelog.opencelst.cv`。
+3. 同步 5 个单文件静态站：`landing/index.html` → `opencelst.cv`、`landing/download.html` → `download.opencelst.cv`、`landing/issue/index.html` → `issue.opencelst.cv`、`landing/changelog/index.html` → `changelog.opencelst.cv`、`landing/license/index.html` → `license.opencelst.cv`。
 4. 自动幂等配置 Nginx/Caddy 防缓存响应头（对 `index.html`、`flutter_service_worker.js`、`flutter_bootstrap.js`、`flutter.js`、`version.json`、`manifest.json`、`papers/index.json` 设置 `no-store, no-cache, must-revalidate`，对 `main.dart.js` 设置 `no-cache, must-revalidate`），校验失败自动回滚。
 5. 若配置了 `CF_API_TOKEN` + `CF_ZONE_ID`，自动刷新 Cloudflare 边缘缓存；最后对全部线上入口做 HTTP 200 / `build_number` / `Cache-Control` 实测校验。
 
@@ -139,5 +139,5 @@ sudo systemctl restart opencelst-api
 | `VPS_SSH_KNOWN_HOSTS` | 可选 | `ssh-keyscan` 固定主机指纹（推荐） |
 | `VPS_APP_REPO_DIR` | 可选 | 后端 git 仓库路径（默认自动从 systemd `WorkingDirectory` 探测） |
 | `VPS_API_SERVICE` | 可选 | systemd 服务名（默认 `opencelst-api`） |
-| `VPS_APP_WEB_ROOT` / `VPS_LANDING_ROOT` / `VPS_DOWNLOAD_ROOT` / `VPS_ISSUE_ROOT` / `VPS_CHANGELOG_ROOT` | 可选 | 各站点根目录（默认自动从 Nginx/Caddy 配置探测） |
+| `VPS_APP_WEB_ROOT` / `VPS_LANDING_ROOT` / `VPS_DOWNLOAD_ROOT` / `VPS_ISSUE_ROOT` / `VPS_CHANGELOG_ROOT` / `VPS_LICENSE_ROOT` | 可选 | 各站点根目录（默认自动从 Nginx/Caddy 配置探测） |
 | `CF_API_TOKEN` / `CF_ZONE_ID` | 可选 | 自动清理 Cloudflare 边缘缓存（需 `Zone.Cache Purge` 权限） |
