@@ -1829,4 +1829,84 @@ void main() {
       }
     }
   });
+
+  testWidgets(
+      'FloatingGlassNavBar renders visibly with pointer hover regions across desktop/web and mobile viewports in light and dark themes',
+      (tester) async {
+    final cases = [
+      (size: const Size(1280, 720), theme: CelstColors.theme(), label: 'desktop-1280-light'),
+      (size: const Size(1440, 900), theme: CelstColors.darkTheme(), label: 'desktop-1440-dark'),
+      (size: const Size(1920, 1080), theme: CelstColors.theme(), label: 'desktop-1920-light'),
+      (size: const Size(720, 800), theme: CelstColors.darkTheme(), label: 'tablet-720-dark'),
+      (size: const Size(390, 844), theme: CelstColors.theme(), label: 'mobile-390-light'),
+    ];
+
+    for (final c in cases) {
+      await setViewport(tester, c.size);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: c.theme,
+          home: HomeScreen(
+            key: ValueKey('cross-platform-nav-${c.label}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: c.label);
+
+      final nav = find.byType(FloatingGlassNavBar);
+      expect(nav, findsOneWidget, reason: c.label);
+
+      final backdrop = find.descendant(
+        of: nav,
+        matching: find.byType(BackdropFilter),
+      );
+      expect(backdrop, findsOneWidget, reason: c.label);
+
+      final pillRect = tester.getRect(backdrop);
+      expect(pillRect.width, greaterThan(0), reason: c.label);
+      expect(pillRect.height, greaterThan(0), reason: c.label);
+      expect(pillRect.left, greaterThanOrEqualTo(0), reason: c.label);
+      expect(pillRect.right, lessThanOrEqualTo(c.size.width), reason: c.label);
+      expect(pillRect.bottom, lessThanOrEqualTo(c.size.height), reason: c.label);
+      expect(
+        pillRect.center.dx,
+        closeTo(c.size.width / 2, 1.0),
+        reason: '${c.label} pill should be horizontally centered',
+      );
+
+      final mouseRegions = find.descendant(
+        of: nav,
+        matching: find.byType(MouseRegion),
+      );
+      expect(mouseRegions, findsNWidgets(4), reason: c.label);
+      for (final mr in tester.widgetList<MouseRegion>(mouseRegions)) {
+        expect(mr.cursor, SystemMouseCursors.click, reason: c.label);
+      }
+
+      // Switch across all 4 tabs and verify expected view mounts cleanly
+      await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: '${c.label} -> 板块特训');
+      expect(find.byType(SectionTrainingPlaceholderView), findsOneWidget, reason: c.label);
+
+      await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: '${c.label} -> 历史成绩');
+      expect(find.byType(HistoryScoresPlaceholderView), findsOneWidget, reason: c.label);
+
+      await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: '${c.label} -> 账号');
+      expect(find.byType(AccountPlaceholderView), findsOneWidget, reason: c.label);
+
+      await tester.tap(find.descendant(of: nav, matching: find.text('首页')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: '${c.label} -> 首页');
+      expect(find.text('进入考试'), findsOneWidget, reason: c.label);
+    }
+  });
 }

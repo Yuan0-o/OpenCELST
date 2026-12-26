@@ -78,24 +78,14 @@ jobs:
           python3 tools/apply_brand_icons.py --root . --platforms web --verify
           grep -q 'name="referrer"' web/index.html || sed -i 's|<head>|<head>\n  <meta name="referrer" content="no-referrer">|g' web/index.html
           python3 - <<'PY'
-          import re
+          import sys
           from pathlib import Path
 
+          sys.path.insert(0, "tools")
+          from stamp_web_bundle import ensure_viewport_cover
+
           idx = Path("web/index.html")
-          html = idx.read_text(encoding="utf-8")
-          vp_re = re.compile(r'<meta\s+name="viewport"\s+content="([^"]*)"\s*/?>', re.IGNORECASE)
-          m = vp_re.search(html)
-          if m:
-              content = m.group(1)
-              if "viewport-fit=" not in content.lower():
-                  new_content = f"{content}, viewport-fit=cover"
-                  html = html[:m.start(1)] + new_content + html[m.end(1):]
-          else:
-              html = html.replace(
-                  "<head>",
-                  '<head>\n  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
-                  1,
-              )
+          html = ensure_viewport_cover(idx.read_text(encoding="utf-8"))
           if 'name="theme-color"' not in html.lower():
               html = html.replace(
                   "<head>",

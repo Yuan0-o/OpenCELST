@@ -57,6 +57,13 @@ class FloatingGlassNavBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(32),
         boxShadow: [
           BoxShadow(
+            color: p.isDark
+                ? const Color(0x2693C5FD)
+                : const Color(0x2E1F72D4),
+            blurRadius: 0,
+            spreadRadius: 1,
+          ),
+          BoxShadow(
             color: p.glassShadow,
             blurRadius: 28,
             spreadRadius: -4,
@@ -159,52 +166,12 @@ class FloatingGlassNavBar extends StatelessWidget {
                             children: List.generate(items.length, (i) {
                               final item = items[i];
                               final selected = i == clampedIndex;
-                              final fgColor = selected
-                                  ? p.glassActiveFg
-                                  : p.glassInactiveFg;
                               return Expanded(
-                                child: Semantics(
-                                  button: true,
+                                child: _FloatingNavSlot(
+                                  item: item,
                                   selected: selected,
-                                  label: item.label,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => onSelected(i),
-                                    child: Center(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            AnimatedScale(
-                                              scale: selected ? 1.08 : 1.0,
-                                              duration: const Duration(milliseconds: 220),
-                                              curve: Curves.easeOutCubic,
-                                              child: Icon(
-                                                selected ? item.activeIcon : item.icon,
-                                                size: 21,
-                                                color: fgColor,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              item.label,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                height: 1.15,
-                                                fontWeight: selected
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                                color: fgColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                  palette: p,
+                                  onTap: () => onSelected(i),
                                 ),
                               );
                             }),
@@ -232,6 +199,97 @@ class FloatingGlassNavBar extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: desktop ? 440.0 : 480.0),
           child: pill,
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingNavSlot extends StatefulWidget {
+  final FloatingNavItem item;
+  final bool selected;
+  final CelstPalette palette;
+  final VoidCallback onTap;
+
+  const _FloatingNavSlot({
+    required this.item,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  State<_FloatingNavSlot> createState() => _FloatingNavSlotState();
+}
+
+class _FloatingNavSlotState extends State<_FloatingNavSlot> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final selected = widget.selected;
+    final fgColor = selected ? p.glassActiveFg : p.glassInactiveFg;
+    final showHover = _hovered && !selected;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: widget.item.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!_hovered) setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (_hovered) setState(() => _hovered = false);
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              color: showHover
+                  ? p.accent.withValues(alpha: p.isDark ? 0.12 : 0.07)
+                  : Colors.transparent,
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedScale(
+                      scale: selected ? 1.08 : 1.0,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        selected ? widget.item.activeIcon : widget.item.icon,
+                        size: 21,
+                        color: fgColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.15,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: fgColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

@@ -106,6 +106,70 @@ class StampWebBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "flutter_bootstrap.js"):
                 mod.stamp_web_bundle(web_dir, 75)
 
+    def test_commented_out_viewport_gets_active_tag_and_verify_rejects_commented(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            commented_index = """<!DOCTYPE html>
+<html>
+<head>
+  <base href="/">
+  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+"""
+            web_dir = self._create_web_dir(td, b"viewport-test")
+            (web_dir / "index.html").write_text(commented_index, encoding="utf-8")
+
+            token = mod.stamp_web_bundle(web_dir, 80)
+            self.assertEqual(mod.verify_stamped_web_bundle(web_dir, 80), token)
+            stamped_html = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertTrue(mod.has_active_viewport_cover(stamped_html))
+            uncommented = mod._strip_html_comments(stamped_html)
+            self.assertEqual(len(mod._VIEWPORT_META_RE.findall(uncommented)), 1)
+
+            # Re-stamp must stay idempotent
+            mod.stamp_web_bundle(web_dir, 81)
+            restamped_html = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertEqual(restamped_html.count('http-equiv="Cache-Control"'), 1)
+            self.assertEqual(len(mod._VIEWPORT_META_RE.findall(mod._strip_html_comments(restamped_html))), 1)
+
+            # Verify must fail if only commented-out viewport tag remains
+            broken_html = restamped_html.replace(
+                mod._VIEWPORT_META_TAG,
+                "",
+                1,
+            )
+            (web_dir / "index.html").write_text(broken_html, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "viewport-fit=cover"):
+                mod.verify_stamped_web_bundle(web_dir, 81)
+
+    def test_existing_active_viewport_appends_viewport_fit_without_duplication(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            active_index = """<!DOCTYPE html>
+<html>
+<head>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+"""
+            web_dir = self._create_web_dir(td, b"viewport-append")
+            (web_dir / "index.html").write_text(active_index, encoding="utf-8")
+
+            mod.stamp_web_bundle(web_dir, 82)
+            stamped_html = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn(
+                '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
+                stamped_html,
+            )
+            self.assertEqual(len(mod._VIEWPORT_META_RE.findall(mod._strip_html_comments(stamped_html))), 1)
+            mod.verify_stamped_web_bundle(web_dir, 82)
+
 
 if __name__ == "__main__":
     unittest.main()
