@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,7 @@ import '../auth/xf_key_pool.dart';
 import '../models/celst_paper.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_signer.dart';
+import 'azure_tts_client.dart';
 import 'gemini_client.dart';
 import 'openai_compat_client.dart';
 
@@ -52,6 +54,8 @@ class AiPaperConfig {
   final String llmBaseUrl;
   final String llmApiKey;
   final String llmModel;
+  final String azureSpeechKey;
+  final String azureSpeechRegion;
 
   const AiPaperConfig({
     this.apiBaseUrl = '',
@@ -60,14 +64,19 @@ class AiPaperConfig {
     this.llmBaseUrl = '',
     this.llmApiKey = '',
     this.llmModel = '',
+    this.azureSpeechKey = '',
+    this.azureSpeechRegion = '',
   });
 
   bool get hasBackendServer => apiBaseUrl.trim().isNotEmpty;
   bool get hasGemini => geminiApiKey.trim().isNotEmpty;
   bool get hasOpenAiCompat =>
       llmBaseUrl.trim().isNotEmpty && llmApiKey.trim().isNotEmpty;
+  bool get hasAzureTts => azureSpeechKey.trim().isNotEmpty;
   String get effectiveLlmModel =>
       llmModel.trim().isEmpty ? 'deepseek-chat' : llmModel.trim();
+  String get effectiveAzureRegion =>
+      azureSpeechRegion.trim().isEmpty ? 'eastasia' : azureSpeechRegion.trim();
 }
 
 /// Unified one-click AI paper generator supporting:
@@ -90,6 +99,8 @@ class AiPaperService {
     llmBaseUrl: OpenAiCompatClient.envBaseUrl,
     llmApiKey: OpenAiCompatClient.envApiKey,
     llmModel: OpenAiCompatClient.envModel,
+    azureSpeechKey: AzureTtsClient.envKey.trim(),
+    azureSpeechRegion: AzureTtsClient.envRegion.trim(),
   );
 
   AiPaperService(this.keyPool);
@@ -127,6 +138,8 @@ class AiPaperService {
         llmBaseUrl: pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl),
         llmApiKey: pick('llmApiKey', OpenAiCompatClient.envApiKey),
         llmModel: pick('llmModel', OpenAiCompatClient.envModel),
+        azureSpeechKey: pick('azureSpeechKey', AzureTtsClient.envKey),
+        azureSpeechRegion: pick('azureSpeechRegion', AzureTtsClient.envRegion),
       );
     } catch (_) {}
   }
@@ -139,6 +152,8 @@ class AiPaperService {
       llmBaseUrl: next.llmBaseUrl.trim(),
       llmApiKey: next.llmApiKey.trim(),
       llmModel: next.llmModel.trim(),
+      azureSpeechKey: next.azureSpeechKey.trim(),
+      azureSpeechRegion: next.azureSpeechRegion.trim(),
     );
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -151,6 +166,8 @@ class AiPaperService {
           'llmBaseUrl': _config.llmBaseUrl,
           'llmApiKey': _config.llmApiKey,
           'llmModel': _config.llmModel,
+          'azureSpeechKey': _config.azureSpeechKey,
+          'azureSpeechRegion': _config.azureSpeechRegion,
         }),
       );
     } catch (_) {}
@@ -247,7 +264,7 @@ class AiPaperService {
       }
     }
 
-    // 2. Embedded Gemini fallback (text-only pack, immediately brushable)
+    // 2. Embedded Gemini fallback
     if (_config.hasGemini) {
       try {
         onStatus?.call('正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...');
@@ -257,12 +274,13 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
-        return parseAndValidateAiPaperJson(
+        final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
         errors.add('Gemini: $e');
       }
@@ -284,12 +302,13 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
-        return parseAndValidateAiPaperJson(
+        final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
         errors.add('${_config.effectiveLlmModel}: $e');
       }
@@ -302,12 +321,13 @@ class AiPaperService {
         final raw = await keyPool.runWithFailover(
           (cred) => _generateViaSparkLite(cred, effectiveTopic, paperId, difficulty),
         );
-        return parseAndValidateAiPaperJson(
+        final paper = parseAndValidateAiPaperJson(
           raw,
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
         errors.add('星火 Lite: $e');
       }
@@ -433,6 +453,65 @@ class AiPaperService {
     } finally {
       await sub.cancel();
       await channel.sink.close(1000);
+    }
+  }
+
+  Future<CelstPaper> _attachAzureAudioIfConfigured(
+    CelstPaper paper,
+    String rawJson,
+    void Function(String status)? onStatus,
+  ) async {
+    if (!_config.hasAzureTts) return paper;
+    try {
+      final dialogueLines = extractDialogueLines(rawJson);
+      final tts = AzureTtsClient(
+        subscriptionKey: _config.azureSpeechKey,
+        region: _config.effectiveAzureRegion,
+      );
+      final audioAssets = await tts.synthesizePaperAudio(
+        paper,
+        dialogueLines: dialogueLines,
+        onStatus: onStatus,
+      );
+      if (audioAssets.isEmpty) return paper;
+      return CelstPaper(
+        schemaVersion: paper.schemaVersion,
+        id: paper.id,
+        title: paper.title,
+        description: paper.description,
+        partA: paper.partA,
+        partB: paper.partB,
+        partC: paper.partC,
+        audioAssets: Map<String, Uint8List>.from(audioAssets),
+      );
+    } catch (_) {
+      return paper;
+    }
+  }
+
+  /// Extracts optional `dialogue_lines` array from raw LLM JSON when provided.
+  static List<Map<String, String>> extractDialogueLines(String raw) {
+    try {
+      var cleaned = raw.trim();
+      cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*'), '');
+      cleaned = cleaned.replaceAll(RegExp(r'\s*```$'), '');
+      final start = cleaned.indexOf('{');
+      final end = cleaned.lastIndexOf('}');
+      if (start == -1 || end <= start) return const [];
+      final decoded = jsonDecode(cleaned.substring(start, end + 1));
+      if (decoded is! Map<String, dynamic>) return const [];
+      final rawLines = decoded['dialogue_lines'];
+      if (rawLines is! List<dynamic>) return const [];
+      return rawLines
+          .whereType<Map<String, dynamic>>()
+          .map((m) => {
+                'speaker': (m['speaker'] ?? 'F').toString(),
+                'text': (m['text'] ?? '').toString(),
+              })
+          .where((m) => m['text']!.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
     }
   }
 

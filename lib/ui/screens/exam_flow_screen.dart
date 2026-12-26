@@ -14,16 +14,27 @@ import '../theme/celst_theme.dart';
 import '../widgets/exam_chrome.dart';
 import 'home_screen.dart';
 
-enum ExamInitialStage { intro, partA, partBAsk, partBAns, partC }
+enum ExamInitialStage {
+  intro,
+  partAIntro,
+  partA,
+  partBIntro,
+  partBAsk,
+  partBAns,
+  partCIntro,
+  partC,
+}
 
 enum _Stage {
   // Opening intro
   examIntro,
   // Part A
+  aIntro,
   aListen,
   aPrep,
   aRecord,
   // Part B
+  bIntro,
   bDialogue1,
   bDialogue2,
   bAskPrep,
@@ -33,6 +44,7 @@ enum _Stage {
   bAnsPrep,
   bAnsRecord,
   // Part C
+  cIntro,
   cListen1,
   cListen2,
   cPrep,
@@ -79,7 +91,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
   late final Uint8List _beepWav;
   late final DateTime _startedAt;
-  Uint8List? _introAudioBytes;
+  final Map<String, Uint8List> _bundledAudioCache = {};
 
   _Stage _stage = _Stage.examIntro;
   int _bIndex = 0;
@@ -113,7 +125,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     });
     _completeSub = _player.onPlayerComplete.listen((_) {
       if (!mounted) return;
-      if (_stage == _Stage.examIntro) {
+      if (_stage == _Stage.examIntro ||
+          _stage == _Stage.aIntro ||
+          _stage == _Stage.bIntro ||
+          _stage == _Stage.cIntro) {
         _advanceStage();
       }
     });
@@ -121,9 +136,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final start = widget.startAtPartC ? ExamInitialStage.partC : widget.initialStage;
     _stage = switch (start) {
       ExamInitialStage.intro => _Stage.examIntro,
+      ExamInitialStage.partAIntro => _Stage.aIntro,
       ExamInitialStage.partA => _Stage.aListen,
+      ExamInitialStage.partBIntro => _Stage.bIntro,
       ExamInitialStage.partBAsk => _Stage.bAskPrep,
       ExamInitialStage.partBAns => _Stage.bAnsListen,
+      ExamInitialStage.partCIntro => _Stage.cIntro,
       ExamInitialStage.partC => _Stage.cListen1,
     };
     _enterStage(_stage);
@@ -139,21 +157,27 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     super.dispose();
   }
 
-  Future<void> _playIntroAudio() async {
+  Future<void> _playBundledAudio(
+    String assetPath,
+    _Stage expectedStage, {
+    required int fallbackSec,
+  }) async {
     try {
-      _introAudioBytes ??= (await rootBundle.load('assets/audio/exam_intro.mp3'))
-          .buffer
-          .asUint8List();
+      var bytes = _bundledAudioCache[assetPath];
+      if (bytes == null) {
+        bytes = (await rootBundle.load(assetPath)).buffer.asUint8List();
+        _bundledAudioCache[assetPath] = bytes;
+      }
       await _player.setVolume(_volume);
       await _player.stop();
-      await _player.play(BytesSource(_introAudioBytes!, mimeType: 'audio/mpeg'));
+      await _player.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
       final dur = await _player.getDuration();
-      final sec = (dur?.inSeconds ?? 14).clamp(6, 40);
-      if (!mounted || _stage != _Stage.examIntro) return;
+      final sec = (dur?.inSeconds ?? fallbackSec).clamp(4, 40);
+      if (!mounted || _stage != expectedStage) return;
       _startCountdown(sec);
     } catch (_) {
-      if (!mounted || _stage != _Stage.examIntro) return;
-      _startCountdown(10);
+      if (!mounted || _stage != expectedStage) return;
+      _startCountdown(fallbackSec);
     }
   }
 
@@ -221,13 +245,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playIntroAudio();
+        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 12);
+      case _Stage.aIntro:
+        await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
         await _playPaperAudio(paper.partA.modelAudio, fallbackSec: 12);
       case _Stage.aPrep:
         _startCountdown(paper.partA.prepareSec);
       case _Stage.aRecord:
         await _playBeepAndRecord(paper.partA.recordSec);
+      case _Stage.bIntro:
+        await _playBundledAudio('assets/audio/partB_intro.mp3', _Stage.bIntro, fallbackSec: 16);
       case _Stage.bDialogue1:
       case _Stage.bDialogue2:
         await _playPaperAudio(paper.partB.dialogueAudio, fallbackSec: 10);
@@ -249,6 +277,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _startCountdown(paper.partB.fiveAnswers[_bIndex].prepareSec);
       case _Stage.bAnsRecord:
         await _playBeepAndRecord(paper.partB.fiveAnswers[_bIndex].recordSec);
+      case _Stage.cIntro:
+        await _playBundledAudio('assets/audio/partC_intro.mp3', _Stage.cIntro, fallbackSec: 10);
       case _Stage.cListen1:
       case _Stage.cListen2:
         await _playPaperAudio(paper.partC.storyAudio, fallbackSec: 12);
@@ -268,6 +298,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     try {
       switch (_stage) {
         case _Stage.examIntro:
+          await _enterStage(_Stage.aIntro);
+        case _Stage.aIntro:
           await _enterStage(_Stage.aListen);
         case _Stage.aListen:
           await _enterStage(_Stage.aPrep);
@@ -275,6 +307,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
           _partAAudio = await _recorder.stop();
+          await _enterStage(_Stage.bIntro);
+        case _Stage.bIntro:
           await _enterStage(_Stage.bDialogue1);
         case _Stage.bDialogue1:
           await _enterStage(_Stage.bDialogue2);
@@ -285,7 +319,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           } else if (paper.partB.fiveAnswers.isNotEmpty) {
             await _enterStage(_Stage.bAnsListen);
           } else {
-            await _enterStage(_Stage.cListen1);
+            await _enterStage(_Stage.cIntro);
           }
         case _Stage.bAskPrep:
           await _enterStage(_Stage.bAskRecord);
@@ -311,7 +345,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             if (paper.partB.fiveAnswers.isNotEmpty) {
               await _enterStage(_Stage.bAnsListen);
             } else {
-              await _enterStage(_Stage.cListen1);
+              await _enterStage(_Stage.cIntro);
             }
           }
         case _Stage.bAnsListen:
@@ -334,8 +368,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             _bIndex += 1;
             await _enterStage(_Stage.bAnsListen);
           } else {
-            await _enterStage(_Stage.cListen1);
+            await _enterStage(_Stage.cIntro);
           }
+        case _Stage.cIntro:
+          await _enterStage(_Stage.cListen1);
         case _Stage.cListen1:
           await _enterStage(_Stage.cListen2);
         case _Stage.cListen2:
@@ -409,7 +445,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int get _partNumber {
     return switch (_stage) {
       _Stage.examIntro => 0,
-      _Stage.aListen || _Stage.aPrep || _Stage.aRecord => 1,
+      _Stage.aIntro || _Stage.aListen || _Stage.aPrep || _Stage.aRecord => 1,
+      _Stage.bIntro ||
       _Stage.bDialogue1 ||
       _Stage.bDialogue2 ||
       _Stage.bAskPrep ||
@@ -419,7 +456,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.bAnsPrep ||
       _Stage.bAnsRecord =>
         2,
-      _Stage.cListen1 || _Stage.cListen2 || _Stage.cPrep || _Stage.cRecord => 3,
+      _Stage.cIntro ||
+      _Stage.cListen1 ||
+      _Stage.cListen2 ||
+      _Stage.cPrep ||
+      _Stage.cRecord =>
+        3,
       _Stage.grading => 4,
     };
   }
@@ -457,31 +499,46 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             },
           ),
           Expanded(
-            child: _stage == _Stage.grading
-                ? _buildGradingView()
-                : (_stage == _Stage.examIntro
-                    ? _buildIntroView(desktop)
-                    : (_partNumber == 3
-                        ? Padding(
-                            padding: EdgeInsets.all(desktop ? 24 : 10),
-                            child: Center(
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: desktop ? 960 : 600),
-                                child: _buildPartCView(desktop),
-                              ),
-                            ),
-                          )
-                        : SingleChildScrollView(
-                            padding: EdgeInsets.all(desktop ? 28 : 14),
-                            child: Center(
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: desktop ? 920 : 600),
-                                child: _partNumber == 1
-                                    ? _buildPartAView(desktop)
-                                    : _buildPartBView(desktop),
-                              ),
-                            ),
-                          ))),
+            child: switch (_stage) {
+              _Stage.grading => _buildGradingView(),
+              _Stage.examIntro => _buildIntroView(desktop),
+              _Stage.aIntro => _buildPartIntroView(
+                  desktop,
+                  'Part A: Reading Aloud',
+                  'In this part, you are required to watch a video clip and read after the speaker in the video.',
+                ),
+              _Stage.bIntro => _buildPartIntroView(
+                  desktop,
+                  'Part B: Role Play',
+                  'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+                ),
+              _Stage.cIntro => _buildPartIntroView(
+                  desktop,
+                  'Part C: Retelling',
+                  'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+                ),
+              _ => _partNumber == 3
+                  ? Padding(
+                      padding: EdgeInsets.all(desktop ? 24 : 10),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: desktop ? 960 : 600),
+                          child: _buildPartCView(desktop),
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      padding: EdgeInsets.all(desktop ? 28 : 14),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: desktop ? 920 : 600),
+                          child: _partNumber == 1
+                              ? _buildPartAView(desktop)
+                              : _buildPartBView(desktop),
+                        ),
+                      ),
+                    ),
+            },
           ),
           if (_stage != _Stage.grading)
             CelstExamFooter(
@@ -503,9 +560,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final ansTotal = paper.partB.fiveAnswers.length;
     return switch (_stage) {
       _Stage.examIntro => (ExamFooterState.listen, '开场播报', '考试即将开始'),
+      _Stage.aIntro => (ExamFooterState.listen, '题型说明', 'Part A · 题型说明'),
       _Stage.aListen => (ExamFooterState.listen, '听原音', 'Part A · 听原音'),
       _Stage.aPrep => (ExamFooterState.prep, '准备', 'Part A · 准备'),
       _Stage.aRecord => (ExamFooterState.record, '录音中', 'Part A · 朗读'),
+      _Stage.bIntro => (ExamFooterState.listen, '题型说明', 'Part B · 题型说明'),
       _Stage.bDialogue1 => (ExamFooterState.listen, '听对话', 'Part B · 第 1 / 2 遍'),
       _Stage.bDialogue2 => (ExamFooterState.listen, '听对话', 'Part B · 第 2 / 2 遍'),
       _Stage.bAskPrep => (ExamFooterState.prep, '准备', '三问 ${_bIndex + 1}/$askTotal · 准备'),
@@ -514,12 +573,74 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.bAnsListen => (ExamFooterState.listen, '听提问', '五答 ${_bIndex + 1}/$ansTotal · 听提问'),
       _Stage.bAnsPrep => (ExamFooterState.prep, '准备', '五答 ${_bIndex + 1}/$ansTotal · 准备'),
       _Stage.bAnsRecord => (ExamFooterState.record, '录音中', '五答 ${_bIndex + 1}/$ansTotal · 作答'),
+      _Stage.cIntro => (ExamFooterState.listen, '题型说明', 'Part C · 题型说明'),
       _Stage.cListen1 => (ExamFooterState.listen, '听故事', 'Part C · 第 1 / 2 遍'),
       _Stage.cListen2 => (ExamFooterState.listen, '听故事', 'Part C · 第 2 / 2 遍'),
       _Stage.cPrep => (ExamFooterState.prep, '准备', 'Part C · 准备'),
       _Stage.cRecord => (ExamFooterState.record, '录音中', 'Part C · 复述'),
       _Stage.grading => (ExamFooterState.listen, '评卷中', '正在评分'),
     };
+  }
+
+  Widget _buildPartIntroView(bool desktop, String heading, String body) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(desktop ? 32 : 20),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: desktop ? 820 : 500),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: desktop ? 44 : 24,
+              vertical: desktop ? 48 : 34,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: CelstColors.cardBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: CelstColors.infoBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.volume_up_rounded,
+                    size: 30,
+                    color: CelstColors.bluePrimary,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Text(
+                  heading,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 26 : 21,
+                    fontWeight: FontWeight.w800,
+                    color: CelstColors.blueDark,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  body,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 18 : 15.5,
+                    height: 1.65,
+                    fontWeight: FontWeight.w500,
+                    color: CelstColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildIntroView(bool desktop) {

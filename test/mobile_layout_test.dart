@@ -103,6 +103,53 @@ void main() {
       );
     });
 
+    for (final introSpec in const [
+      (
+        ExamInitialStage.partAIntro,
+        'Part A: Reading Aloud',
+        'In this part, you are required to watch a video clip and read after the speaker in the video.',
+      ),
+      (
+        ExamInitialStage.partBIntro,
+        'Part B: Role Play',
+        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+      ),
+      (
+        ExamInitialStage.partCIntro,
+        'Part C: Retelling',
+        'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+      ),
+    ]) {
+      testWidgets('${introSpec.$2} intro renders cleanly at $label',
+          (tester) async {
+        await setViewport(tester, size);
+        final paper = CelstPaper.demoPaper();
+        final cfg = ExamStartConfig(
+          candidateNo: '20260001',
+          candidateName: '考生',
+          practiceMode: false,
+          volume: 1.0,
+          paper: paper,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: ExamFlowScreen(
+              config: cfg,
+              evaluator: CelstEvaluator(XfKeyPool()),
+              onFinished: (_) {},
+              onExit: () {},
+              initialStage: introSpec.$1,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text(introSpec.$2), findsOneWidget);
+        expect(find.text(introSpec.$3), findsOneWidget);
+      });
+    }
+
     testWidgets('ScoreReportScreen renders cleanly at $label without demo banner',
         (tester) async {
       await setViewport(tester, size);

@@ -61,7 +61,9 @@ jobs:
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
             --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -81,7 +83,9 @@ jobs:
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
             --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
           if [ -d papers ]; then cp -r papers build/web/papers; fi
       - name: Push to Cloudflare Pages
         if: ${{ env.HAS_CF == 'true' }}
@@ -130,7 +134,9 @@ jobs:
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
             --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Android-APK
@@ -160,7 +166,9 @@ jobs:
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" `
             --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" `
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" `
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Windows-x64

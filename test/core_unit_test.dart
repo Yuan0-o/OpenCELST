@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
+import 'package:opencelst/core/ai/azure_tts_client.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
@@ -253,6 +254,29 @@ void main() {
       await svc.saveConfig(cfg);
       expect(svc.hasAnyEngine, isTrue);
       expect(svc.activeEngineSummary, contains('deepseek-chat'));
+    });
+
+    test('AzureTtsClient escapes XML and builds single & dialogue SSML', () {
+      expect(
+        AzureTtsClient.escapeXml('A & B <C> "D" \'E\''),
+        'A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;',
+      );
+      final single = AzureTtsClient.buildSingleVoiceSsml(
+        'Tom & Jerry',
+        voice: AzureTtsClient.voiceMale,
+      );
+      expect(single, contains('en-GB-RyanNeural'));
+      expect(single, contains('Tom &amp; Jerry'));
+
+      final dialogue = AzureTtsClient.buildDialogueSsml([
+        {'speaker': 'F', 'text': 'Hi Tom!'},
+        {'speaker': 'M', 'text': 'Hello Li Hua!'},
+      ]);
+      expect(dialogue, contains('en-GB-SoniaNeural'));
+      expect(dialogue, contains('en-GB-RyanNeural'));
+      expect(dialogue, contains('<break time="350ms"/>'));
+      expect(dialogue, contains('Hi Tom!'));
+      expect(dialogue, contains('Hello Li Hua!'));
     });
   });
 }
