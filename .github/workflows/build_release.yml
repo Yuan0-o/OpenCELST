@@ -132,6 +132,16 @@ jobs:
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
             --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
             --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+      - name: Verify APK package name
+        run: |
+          grep -E "namespace|applicationId" android/app/build.gradle*
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$AAPT2" ]; then
+            for apk in build/app/outputs/flutter-apk/*.apk; do
+              echo "=== $apk ==="
+              "$AAPT2" dump badging "$apk" | head -n 2
+            done
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Android-APK
