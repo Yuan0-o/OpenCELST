@@ -136,6 +136,7 @@ class PartAVideoSource {
   final int page;
   final String? youtubeId;
   final String? url;
+  final List<String> backupUrls;
   final String? embedUrl;
   final int? durationMs;
   final String? cacheKey;
@@ -151,6 +152,7 @@ class PartAVideoSource {
     this.page = 1,
     this.youtubeId,
     this.url,
+    this.backupUrls = const [],
     this.embedUrl,
     this.durationMs,
     this.cacheKey,
@@ -208,6 +210,7 @@ class PartAVideoSource {
 
   factory PartAVideoSource.directUrl({
     required String url,
+    List<String> backupUrls = const [],
     int? durationMs,
     String? cacheKey,
     VideoSegmentWindow? window,
@@ -217,6 +220,7 @@ class PartAVideoSource {
         mode: VideoPlaybackMode.singleStream,
         hasAudioTrack: true,
         url: url,
+        backupUrls: backupUrls,
         durationMs: durationMs,
         cacheKey: cacheKey,
         window: window,
@@ -253,6 +257,10 @@ class PartAVideoSource {
         page: (j['page'] as num?)?.toInt() ?? 1,
         youtubeId: (j['youtubeId'] as String?)?.trim(),
         url: (j['url'] as String?)?.trim(),
+        backupUrls: (j['backupUrls'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList(),
         embedUrl: (j['embedUrl'] as String?)?.trim(),
         durationMs: (j['durationMs'] as num?)?.toInt(),
         cacheKey: (j['cacheKey'] as String?)?.trim(),
@@ -275,6 +283,7 @@ class PartAVideoSource {
         if (page != 1) 'page': page,
         if (youtubeId != null && youtubeId!.isNotEmpty) 'youtubeId': youtubeId,
         if (url != null && url!.isNotEmpty) 'url': url,
+        if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
         if (embedUrl != null && embedUrl!.isNotEmpty) 'embedUrl': embedUrl,
         if (durationMs != null) 'durationMs': durationMs,
         if (cacheKey != null && cacheKey!.isNotEmpty) 'cacheKey': cacheKey,

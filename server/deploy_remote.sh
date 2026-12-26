@@ -203,6 +203,49 @@ if [ -n "${LICENSE_ROOT:-}" ]; then
   }
 fi
 
+echo "=== [B2] Sync 48-paper 720p media pack -> /var/www/opencelst-media ==="
+MEDIA_RELEASE_TAG="media-2016-2026"
+MEDIA_ASSET="opencelst-papers-media-2016-2026.tar.gz"
+MEDIA_RELEASE_SHA256="2556ae0dbf1fa6f99aa4b4415268081c35e4e4a33700cb2c7721770667758744"
+MEDIA_ROOT="${VPS_MEDIA_ROOT:-/var/www/opencelst-media}"
+MEDIA_STAMP="${MEDIA_ROOT}/.media-release.sha256"
+
+if [ "$(cat "$MEDIA_STAMP" 2>/dev/null || true)" = "$MEDIA_RELEASE_SHA256" ] \
+  && [ -f "$MEDIA_ROOT/papers/2026-A/partA.mp4" ] \
+  && [ -f "$MEDIA_ROOT/papers/2018-E/partA.mp4" ]; then
+  echo "Media pack already synced (${MEDIA_RELEASE_TAG}, sha256=${MEDIA_RELEASE_SHA256:0:12}...); skipping download."
+else
+  MEDIA_URL="https://github.com/Yuan0-o/OpenCELST/releases/download/${MEDIA_RELEASE_TAG}/${MEDIA_ASSET}"
+  MEDIA_TMP_TAR="$(mktemp /tmp/opencelst-media-XXXXXX.tar.gz)"
+  MEDIA_STAGE_DIR="$(mktemp -d /tmp/opencelst-media-stage-XXXXXX)"
+  cleanup_media_tmp() { rm -rf "$MEDIA_TMP_TAR" "$MEDIA_STAGE_DIR" 2>/dev/null || true; }
+  trap cleanup_media_tmp EXIT
+  echo "Downloading ${MEDIA_URL} ..."
+  curl -fsSL --retry 3 --retry-delay 5 -o "$MEDIA_TMP_TAR" "$MEDIA_URL"
+  ACTUAL_MEDIA_SHA="$(sha256sum "$MEDIA_TMP_TAR" | awk '{print $1}')"
+  if [ "$ACTUAL_MEDIA_SHA" != "$MEDIA_RELEASE_SHA256" ]; then
+    echo "ERROR: Media pack SHA-256 mismatch: expected ${MEDIA_RELEASE_SHA256}, got ${ACTUAL_MEDIA_SHA}" >&2
+    exit 1
+  fi
+  tar -xzf "$MEDIA_TMP_TAR" -C "$MEDIA_STAGE_DIR"
+  if [ ! -f "$MEDIA_STAGE_DIR/papers/2026-A/partA.mp4" ] || [ ! -f "$MEDIA_STAGE_DIR/papers/2018-E/partA.mp4" ]; then
+    echo "ERROR: Extracted media pack missing expected papers/2026-A/partA.mp4 or papers/2018-E/partA.mp4" >&2
+    exit 1
+  fi
+  run_priv mkdir -p "$MEDIA_ROOT"
+  if command -v rsync >/dev/null 2>&1; then
+    run_priv rsync -a --delete --delay-updates "$MEDIA_STAGE_DIR/" "$MEDIA_ROOT/"
+  else
+    run_priv rm -rf "$MEDIA_ROOT/papers" "$MEDIA_ROOT/media_manifest.json"
+    run_priv cp -a "$MEDIA_STAGE_DIR/." "$MEDIA_ROOT/"
+  fi
+  run_priv chmod -R a+rX "$MEDIA_ROOT"
+  printf '%s\n' "$MEDIA_RELEASE_SHA256" | run_priv tee "$MEDIA_STAMP" >/dev/null
+  cleanup_media_tmp
+  trap - EXIT
+  echo "Media pack synced to ${MEDIA_ROOT} (${MEDIA_RELEASE_TAG})."
+fi
+
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
 

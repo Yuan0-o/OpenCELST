@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409241,
-    "biliPage": 14,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2022-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 4.4,
-    "listenEndSec": 65.4,
-    "recStartSec": 210.0,
-    "recEndSec": 271.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 65.0,
+    "recStartSec": 65.0,
+    "recEndSec": 127.9,
     "videoTimeline": {
-      "listenStartSec": 4.4,
-      "listenEndSec": 65.4,
-      "recStartSec": 210.0,
-      "recEndSec": 271.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 65.0,
+      "recStartSec": 65.0,
+      "recEndSec": 127.9
     },
     "text": "Dickens was born into a comfortable middle class family and as a child he loved books and reading. But in 1823, his father got into debt. The family were locked up in Marshalsea prison, and 12-year-old Charles was sent out to work. He found himself in a blacking factory by the river Thames, putting labels on bottles of shoe polish. Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society. He wrote about what he saw: the huge houses of the rich and the terrible conditions that the poor lived in.",
     "highlightSentence": "Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society.",
     "speakerHint": "原真题视频 · 99 词",
     "prepareSec": 60,
-    "recordSec": 61,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 14,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=14",
-    "sourceCid": 28223409241,
+    "recordSec": 63,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 14,
-      "cacheKey": "bili_BV1MS4y1673R_28223409241",
+      "url": "https://api.opencelst.cv/media/papers/2022-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2022-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2022-C_partA",
+      "durationMs": 127900,
       "window": {
-        "listenStartMs": 4400,
-        "listenEndMs": 65400,
-        "recordStartMs": 210000,
-        "recordEndMs": 271000
-      },
-      "cid": 28223409241,
-      "durationMs": 272100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 65000,
+        "recordStartMs": 65000,
+        "recordEndMs": 127900
+      }
     }
   },
   "partB": {

@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969943,
-    "biliPage": 32,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2018-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.9,
-    "listenEndSec": 79.8,
-    "recStartSec": 225.5,
-    "recEndSec": 289.4,
+    "listenStartSec": 0.0,
+    "listenEndSec": 69.0,
+    "recStartSec": 69.0,
+    "recEndSec": 135.9,
     "videoTimeline": {
-      "listenStartSec": 15.9,
-      "listenEndSec": 79.8,
-      "recStartSec": 225.5,
-      "recEndSec": 289.4
+      "listenStartSec": 0.0,
+      "listenEndSec": 69.0,
+      "recStartSec": 69.0,
+      "recEndSec": 135.9
     },
     "text": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans. It's an interaction that can have major long term consequences. But it can also bring short term disaster. The sea acts as a main store of the sun's heat. There's more energy in the top 3 meters of the ocean than the whole of the atmosphere. By pumping this energy into the air, the ocean is constantly influencing the wind. A principle that is demonstrated each year: the hotter the ocean, the faster the air above rises.",
     "highlightSentence": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 64,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 32,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=32",
-    "sourceCid": 518969943,
+    "recordSec": 67,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 32,
-      "cacheKey": "bili_BV1MS4y1673R_518969943",
+      "url": "https://api.opencelst.cv/media/papers/2018-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2018-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2018-D_partA",
+      "durationMs": 135900,
       "window": {
-        "listenStartMs": 15900,
-        "listenEndMs": 79800,
-        "recordStartMs": 225500,
-        "recordEndMs": 289400
-      },
-      "cid": 518969943,
-      "durationMs": 289400,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 69000,
+        "recordStartMs": 69000,
+        "recordEndMs": 135900
+      }
     }
   },
   "partB": {

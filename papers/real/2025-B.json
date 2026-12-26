@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 32035898127,
-    "biliPage": 2,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2025-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 18.5,
-    "listenEndSec": 81.5,
-    "recStartSec": 230.0,
-    "recEndSec": 293.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 67.31,
+    "recStartSec": 67.31,
+    "recEndSec": 134.67,
     "videoTimeline": {
-      "listenStartSec": 18.5,
-      "listenEndSec": 81.5,
-      "recStartSec": 230.0,
-      "recEndSec": 293.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 67.31,
+      "recStartSec": 67.31,
+      "recEndSec": 134.67
     },
     "text": "Caffeine occurs naturally in coffee beans, tea leaves and some tree nuts. People have been consuming it for centuries, but daily consumption took off at different times in different places around the world. Coffee became popular in the 15th and 16th centuries. Tea became popular by the 14th century in China, but didn't catch on in Britain until almost 400 years later. Today, caffeine can be found nearly everywhere, and more and more caffeine-infused products are hitting the shelves every day. While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
     "highlightSentence": "While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
     "speakerHint": "原真题视频 · 105 词",
     "prepareSec": 60,
-    "recordSec": 63,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 2,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=2",
-    "sourceCid": 32035898127,
+    "recordSec": 67,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 2,
-      "cacheKey": "bili_BV1MS4y1673R_32035898127",
+      "url": "https://api.opencelst.cv/media/papers/2025-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2025-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2025-B_partA",
+      "durationMs": 134670,
       "window": {
-        "listenStartMs": 18500,
-        "listenEndMs": 81500,
-        "recordStartMs": 230000,
-        "recordEndMs": 293000
-      },
-      "cid": 32035898127,
-      "durationMs": 293300,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 67310,
+        "recordStartMs": 67310,
+        "recordEndMs": 134670
+      }
     }
   },
   "partB": {

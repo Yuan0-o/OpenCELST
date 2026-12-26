@@ -1,7 +1,7 @@
 import 'package:opencelst/core/models/celst_paper.dart';
 
 /// Test-only paper fixture used by unit and widget tests.
-/// Production builds bundle the 40 real Guangdong CELST papers in `assets/papers/`.
+/// Production builds bundle the 48 real Guangdong CELST papers (2016–2026) in `assets/papers/`.
 CelstPaper buildTestPaper() {
   return const CelstPaper(
     schemaVersion: 1,

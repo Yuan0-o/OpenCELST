@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518972919,
-    "biliPage": 41,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2016-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.1,
-    "listenEndSec": 82.4,
-    "recStartSec": 231.3,
-    "recEndSec": 298.6,
+    "listenStartSec": 0.0,
+    "listenEndSec": 68.62,
+    "recStartSec": 68.62,
+    "recEndSec": 137.27,
     "videoTimeline": {
-      "listenStartSec": 15.1,
-      "listenEndSec": 82.4,
-      "recStartSec": 231.3,
-      "recEndSec": 298.6
+      "listenStartSec": 0.0,
+      "listenEndSec": 68.62,
+      "recStartSec": 68.62,
+      "recEndSec": 137.27
     },
     "text": "Almost eleven kilometers deep, the Pacific is the deepest body of water on the planet. But sometimes, the seabed shoots to the surface.The creation of a new island. This is Kavachi,one of the most active undersea volcanoes in the world. Powerful waves keep sweeping its efforts away.Today,only 1%of this vast ocean is land,and much of it owes its existence to the powers of volcanoes like Kavachi. The never-ending rise and fall of land in the Pacific will continue to produce strange and wonderful worlds.The natural force that created land here in the first place, the ocean volcano.",
     "highlightSentence": "The never-ending rise and fall of land in the Pacific will continue to produce strange and wonderful worlds.The natural force that created land here in the first place, the ocean volcano.",
     "speakerHint": "原真题视频 · 104 词",
     "prepareSec": 60,
-    "recordSec": 67,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 41,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=41",
-    "sourceCid": 518972919,
+    "recordSec": 69,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 41,
-      "cacheKey": "bili_BV1MS4y1673R_518972919",
+      "url": "https://api.opencelst.cv/media/papers/2016-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2016-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2016-B_partA",
+      "durationMs": 137270,
       "window": {
-        "listenStartMs": 15100,
-        "listenEndMs": 82400,
-        "recordStartMs": 231300,
-        "recordEndMs": 298600
-      },
-      "cid": 518972919,
-      "durationMs": 298600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 68620,
+        "recordStartMs": 68620,
+        "recordEndMs": 137270
+      }
     }
   },
   "partB": {

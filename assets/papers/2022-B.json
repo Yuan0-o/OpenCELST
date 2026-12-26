@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409099,
-    "biliPage": 13,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2022-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 4.4,
-    "listenEndSec": 63.4,
-    "recStartSec": 207.0,
-    "recEndSec": 266.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 63.0,
+    "recStartSec": 63.0,
+    "recEndSec": 124.43,
     "videoTimeline": {
-      "listenStartSec": 4.4,
-      "listenEndSec": 63.4,
-      "recStartSec": 207.0,
-      "recEndSec": 266.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 63.0,
+      "recStartSec": 63.0,
+      "recEndSec": 124.43
     },
     "text": "A week has passed. The elephants are still searching for water. They've survived so far by draining the last drops from dried-up water holes. The oldest member of the herd must lead them to water soon. With a mental map formed over decades, she's brought the family to an ancient seep. It's a hidden lifeline in times of drought. The elephants can smell the water through the earth, and they know that to get to it, they must dig. For the adults, it's easy. But for calves, it's more of a challenge. They won't have tusks to dig with until they're two years old.",
     "highlightSentence": "The elephants can smell the water through the earth, and they know that to get to it, they must dig.",
     "speakerHint": "原真题视频 · 111 词",
     "prepareSec": 60,
-    "recordSec": 59,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 13,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=13",
-    "sourceCid": 28223409099,
+    "recordSec": 61,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 13,
-      "cacheKey": "bili_BV1MS4y1673R_28223409099",
+      "url": "https://api.opencelst.cv/media/papers/2022-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2022-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2022-B_partA",
+      "durationMs": 124430,
       "window": {
-        "listenStartMs": 4400,
-        "listenEndMs": 63400,
-        "recordStartMs": 207000,
-        "recordEndMs": 266000
-      },
-      "cid": 28223409099,
-      "durationMs": 266300,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 63000,
+        "recordStartMs": 63000,
+        "recordEndMs": 124430
+      }
     }
   },
   "partB": {

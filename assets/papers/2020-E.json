@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2020/2020-E_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518834388,
-    "biliPage": 24,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2020-E/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.4,
-    "listenEndSec": 77.2,
-    "recStartSec": 220.7,
-    "recEndSec": 280.5,
+    "listenStartSec": 0.0,
+    "listenEndSec": 65.0,
+    "recStartSec": 65.0,
+    "recEndSec": 128.73,
     "videoTimeline": {
-      "listenStartSec": 17.4,
-      "listenEndSec": 77.2,
-      "recStartSec": 220.7,
-      "recEndSec": 280.5
+      "listenStartSec": 0.0,
+      "listenEndSec": 65.0,
+      "recStartSec": 65.0,
+      "recEndSec": 128.73
     },
     "text": "In the last years of the nineteenth century, thousands of people came to London to see these works of art of an African society. The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization. In fact, created from the 16th century onwards in the ancient West African kingdom, these works record Benin's great kings, her wealth, power and the history that Africans were supposed to lack. They are now regarded as one of Africa's greatest treasures.",
     "highlightSentence": "The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 60,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 24,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=24",
-    "sourceCid": 518834388,
+    "recordSec": 64,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 24,
-      "cacheKey": "bili_BV1MS4y1673R_518834388",
+      "url": "https://api.opencelst.cv/media/papers/2020-E/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2020-E/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2020-E_partA",
+      "durationMs": 128730,
       "window": {
-        "listenStartMs": 17400,
-        "listenEndMs": 77200,
-        "recordStartMs": 220700,
-        "recordEndMs": 280500
-      },
-      "cid": 518834388,
-      "durationMs": 280600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2020/2020-E_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 65000,
+        "recordStartMs": 65000,
+        "recordEndMs": 128730
+      }
     }
   },
   "partB": {

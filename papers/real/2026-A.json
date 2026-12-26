@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 2,
+  "id": "2026-A",
+  "title": "2026年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2026年 A卷 · 话题：油纸伞）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2026-A/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 68.58,
+    "recStartSec": 68.58,
+    "recEndSec": 137.2,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 68.58,
+      "recStartSec": 68.58,
+      "recEndSec": 137.2
+    },
+    "text": "Today, Mars is dry, desolate and cold. But billions of years ago, the planet was much warmer and had a watery surface. Lake beds and river valleys snake along the face of Mars, indicating that liquid water was present. Water on the Red Planet still exists today, but mostly in the form of polar ice caps. Because of factors such as the presence of water, some scientists believe life may have existed on the Red Planet, and may exist again. Space programs from around the world have launched missions to Mars in attempts to understand the planet's past, present, and potential for sustaining life.",
+    "highlightSentence": "Space programs from around the world have launched missions to Mars in attempts to understand the planet's past, present, and potential for sustaining life.",
+    "speakerHint": "原真题视频 · 104 词",
+    "prepareSec": 60,
+    "recordSec": 69,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2026-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2026-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2026-A_partA",
+      "durationMs": 137200,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 68580,
+        "recordStartMs": 68580,
+        "recordEndMs": 137200
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Mary。\n任务：(1) 与朋友Tom谈论油纸伞的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-A/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2026-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 63.1,
+    "dialogueTranscript": "W: Your oil-paper umbrella looks fantastic, Tom. Thank you for inviting me to your workshop.\nM: It's my pleasure.\nW: Your workshop is bigger than I thought.\nM: Well, there are 50 people working in my workshop.\nW: Did you start this business?\nM: Not really, my dad founded the workshop years ago.\nW: Oh, I see, it's a family business.\nM: Indeed, my dad had always wanted me to take over the business, so he started training me when I was only 8 years old.\nW: Did you enjoy making umbrellas at such a young age.\nM: To be honest, I hated it at that time.",
+    "threeQuestions": [
+      {
+        "promptZh": "为什么那时候你不喜欢做伞？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "didn't",
+          "like",
+          "making",
+          "umbrellas",
+          "time"
+        ],
+        "references": [
+          "Why didn't you like making umbrellas at that time?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, for a kid, it was hard and boring. I had to spend almost all my spare time learning to make umbrellas. I had little time to play with my friends. So whenever my dad wasn't around, I'd just slip away. Running the umbrella business, that was absolutely not for me. To escape from the family business, I chose to study in a university far away from home.",
+        "replyStartSec": 98.08,
+        "replyEndSec": 160.68
+      },
+      {
+        "promptZh": "什么让你后来改变主意了呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "made",
+          "change",
+          "mind",
+          "later"
+        ],
+        "references": [
+          "What made you change your mind later?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "One of my university projects. The project required students to design things that mixed tradition with modern technology. While I was searching for ideas, my dad happened to send me some photos of his newly made umbrellas. This gave me a clue. I decided to design an oilpaper umbrella that could shine in the dark. I told my dad about it and asked for his help.",
+        "replyStartSec": 194.87,
+        "replyEndSec": 259.15
+      },
+      {
+        "promptZh": "你爸爸同意帮助你了吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "father",
+          "agree",
+          "help",
+          "give"
+        ],
+        "references": [
+          "Did your father agree to help you?",
+          "Did your father agree to give you help?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "At first, my dad said no. So I went home and persuaded him to give it a try. After researching and testing for days, we found a special paint that shines in the dark. I applied the paint to an oilpaper umbrella, and handed it in for the project. My professor said the shiny umbrella was a piece of modern art. And my dad was very proud.",
+        "replyStartSec": 293.1,
+        "replyEndSec": 353.19
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How many people are there working in Tom's workshop?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "working",
+          "workshop"
+        ],
+        "references": [
+          "There are 50 people working in my workshop.",
+          "50 people."
+        ],
+        "questionStartSec": 362.28,
+        "questionEndSec": 374.28
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Who founded the workshop years ago?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "tom's",
+          "dad",
+          "father"
+        ],
+        "references": [
+          "Tom's dad.",
+          "Tom's father."
+        ],
+        "questionStartSec": 396.33,
+        "questionEndSec": 402.42
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Tom choose to do to escape from the family business?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "tom",
+          "chose",
+          "study",
+          "university",
+          "far",
+          "away",
+          "home"
+        ],
+        "references": [
+          "Tom chose to study in a university far away from home."
+        ],
+        "questionStartSec": 424.32,
+        "questionEndSec": 434.01
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What did the project require students to design?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "design",
+          "things",
+          "mixed",
+          "tradition",
+          "modern",
+          "technology"
+        ],
+        "references": [
+          "To design things that mixed tradition with modern technology."
+        ],
+        "questionStartSec": 455.87,
+        "questionEndSec": 463.43
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Tom's professor say?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "professor",
+          "said",
+          "shiny",
+          "umbrella",
+          "piece",
+          "modern",
+          "art"
+        ],
+        "references": [
+          "His professor said the shiny umbrella was a piece of modern art."
+        ],
+        "questionStartSec": 486.12,
+        "questionEndSec": 491.02
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom喜欢写歌，机缘巧合，歌手Mary演唱他的歌并获奖，Tom因此成名。",
+    "keywords": [
+      {
+        "en": "songs",
+        "zh": "歌曲"
+      },
+      {
+        "en": "attracted",
+        "zh": "被吸引"
+      },
+      {
+        "en": "contest",
+        "zh": "比赛"
+      },
+      {
+        "en": "won",
+        "zh": "赢得"
+      },
+      {
+        "en": "famous",
+        "zh": "著名的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-A/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2026-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 109.02,
+    "secondPlayStartSec": 112.4,
+    "secondPlayEndSec": 221.42,
+    "storyTranscript": "Tom was a taxi driver. He was very fond of writing songs in his spare time. He dreamed that his songs could be heard by more people, so he recorded his songs and played them in the taxi. One day, Tom picked up a passenger from the airport. As usual, Tom turned on the music. It was one of his new songs. The passenger was immediately attracted to it. She asked Tom what was the title of the song. Tom proudly said it was called Driven by Dreams, a song that he wrote and sang himself. The passenger became very excited. She told Tom that her name was Mary, and she was a singer. She asked Tom whether she could sing the song in an upcoming national singing contest. Tom gladly agreed. A month later, he was invited by Mary to watch the singing contest. Tom was overjoyed to see that Mary won the championship by singing his song Driven by Dreams. When Mary received her award on the stage, she shared how she met Tom and got the chance to sing the song. The story was later widely reported. Tom became famous as the \"dream driver.\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a taxi driver. He was very fond of writing songs in his spare time.",
+      "He dreamed that his songs could be heard by more people, so he recorded his songs and played them in the taxi. One day, Tom picked up a passenger from the airport.",
+      "As usual, Tom turned on the music. It was one of his new songs.",
+      "The passenger was immediately attracted to it. She asked Tom what was the title of the song.",
+      "Tom proudly said it was called Driven by Dreams, a song that he wrote and sang himself. The passenger became very excited.",
+      "She told Tom that her name was Mary, and she was a singer. She asked Tom whether she could sing the song in an upcoming national singing contest.",
+      "Tom gladly agreed. A month later, he was invited by Mary to watch the singing contest.",
+      "Tom was overjoyed to see that Mary won the championship by singing his song Driven by Dreams. When Mary received her award on the stage, she shared how she met Tom and got the chance to sing the song.",
+      "The story was later widely reported. Tom became famous as the \"dream driver.\""
+    ],
+    "sampleAnswer": "Tom was a taxi driver, and he really liked writing songs in his spare time. He hoped that more people could listen to his songs, so he recorded them and played them in his taxi. One day, he picked up a passenger at the airport. As usual, he played his music, and it happened to be one of his new songs. The passenger liked it immediately and asked him the title. Tom told her proudly that it was called Driven by Dreams and that he both wrote and sang it. The passenger got very excited and said her name was Mary, and she was a singer. She asked if she could perform that song in a national singing contest that was coming up. Tom was happy to agree. About a month later, Mary invited Tom to watch the contest. He was really happy when he saw Mary win first place with his song. When Mary got her award on stage, she told everyone how she had met Tom and how she got the chance to sing that song. Later, the story was reported by many news outlets, and Tom became wellknown as the \"dream driver.\""
+  }
+}

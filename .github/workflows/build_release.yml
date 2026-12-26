@@ -1245,13 +1245,35 @@ jobs:
           actual = str(json.loads(body).get("build_number", ""))
           assert actual == expected, f"app version.json build_number={actual}, expected={expected}"
 
+          st, _hdr, body = fetch("https://app.opencelst.cv/papers/index.json")
+          assert st == 200, f"app papers/index.json status={st}"
+          papers_idx = json.loads(body)
+          assert len(papers_idx) == 48, f"expected 48 papers in index.json, got {len(papers_idx)}"
+          assert papers_idx[0].get("id") == "2026-A", f"expected first paper 2026-A, got {papers_idx[0].get('id')}"
+
+          for media_url, expected_ctype in (
+              ("https://api.opencelst.cv/media/papers/2026-A/partA.mp4", "video/mp4"),
+              ("https://app.opencelst.cv/media/papers/2026-A/partA.mp4", "video/mp4"),
+              ("https://api.opencelst.cv/media/papers/2026-A/partB.m4a", "audio/"),
+              ("https://api.opencelst.cv/media/papers/2018-E/partA.mp4", "video/mp4"),
+          ):
+              media_req = urllib.request.Request(
+                  media_url,
+                  headers={"User-Agent": "OpenCELST-CI-Verify/1.0", "Range": "bytes=0-1023"},
+              )
+              with urllib.request.urlopen(media_req, timeout=10) as media_resp:
+                  assert media_resp.status == 206, f"expected 206 for {media_url}, got {media_resp.status}"
+                  ctype = media_resp.headers.get("Content-Type", "")
+                  assert expected_ctype in ctype, f"{media_url} unexpected Content-Type: {ctype}"
+                  assert len(media_resp.read()) == 1024, f"{media_url} short Range body"
+
           index_url = "https://app.opencelst.cv/index.html"
           st, hdr, body = fetch(index_url)
           assert st == 200, f"{index_url} status={st}"
           cc = hdr.get("cache-control", "").lower()
           assert has_nocache(hdr), f"{index_url} missing no-cache/no-store Cache-Control: {cc!r}"
           text = body.decode("utf-8", errors="replace")
-          for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#0B111C"):
+          for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#000000"):
               assert marker in text, f"{index_url} missing marker: {marker}"
 
           sw_url = "https://app.opencelst.cv/flutter_service_worker.js"

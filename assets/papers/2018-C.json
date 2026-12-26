@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969832,
-    "biliPage": 31,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2018-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 16.1,
-    "listenEndSec": 75.9,
-    "recStartSec": 217.0,
-    "recEndSec": 276.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 64.0,
+    "recStartSec": 64.0,
+    "recEndSec": 125.67,
     "videoTimeline": {
-      "listenStartSec": 16.1,
-      "listenEndSec": 75.9,
-      "recStartSec": 217.0,
-      "recEndSec": 276.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 64.0,
+      "recStartSec": 64.0,
+      "recEndSec": 125.67
     },
     "text": "For thousands of years, human beings have been fascinated by whales. It is uncertain when, how or why the ancestors of the whale gradually moved into a purely aquatic environment. Freed from the gravity of the land, the whales evolved to become the true ocean beings of the planet. For most of our shared history, our relationship with the whales has been a distant one. If a memory remains behind the eyes of these gentle creatures, it is rarely if ever shown. Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
     "highlightSentence": "Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
     "speakerHint": "原真题视频 · 104 词",
     "prepareSec": 60,
-    "recordSec": 60,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 31,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=31",
-    "sourceCid": 518969832,
+    "recordSec": 62,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 31,
-      "cacheKey": "bili_BV1MS4y1673R_518969832",
+      "url": "https://api.opencelst.cv/media/papers/2018-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2018-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2018-C_partA",
+      "durationMs": 125670,
       "window": {
-        "listenStartMs": 16100,
-        "listenEndMs": 75900,
-        "recordStartMs": 217000,
-        "recordEndMs": 276800
-      },
-      "cid": 518969832,
-      "durationMs": 276800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 64000,
+        "recordStartMs": 64000,
+        "recordEndMs": 125670
+      }
     }
   },
   "partB": {

@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409220,
-    "biliPage": 12,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2022-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 5.0,
+    "listenStartSec": 0.0,
     "listenEndSec": 62.0,
-    "recStartSec": 204.0,
-    "recEndSec": 261.0,
+    "recStartSec": 62.0,
+    "recEndSec": 121.8,
     "videoTimeline": {
-      "listenStartSec": 5.0,
+      "listenStartSec": 0.0,
       "listenEndSec": 62.0,
-      "recStartSec": 204.0,
-      "recEndSec": 261.0
+      "recStartSec": 62.0,
+      "recEndSec": 121.8
     },
     "text": "Everyone has their own routine and personal habits. Although it is difficult to change them, sometimes it's a good idea to try something different, like Rodman and Gina. They're adopting a greener family lifestyle for a TV show called Urban Conversion. Rodman doesn't care much about the environment. But his wife, Gina, is in favour of a life that is environmentally responsible and closer to to nature. Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed. So what is stopping us from trying new things?",
     "highlightSentence": "Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed.",
     "speakerHint": "原真题视频 · 103 词",
     "prepareSec": 60,
-    "recordSec": 57,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 12,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=12",
-    "sourceCid": 28223409220,
+    "recordSec": 60,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 12,
-      "cacheKey": "bili_BV1MS4y1673R_28223409220",
+      "url": "https://api.opencelst.cv/media/papers/2022-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2022-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2022-A_partA",
+      "durationMs": 121800,
       "window": {
-        "listenStartMs": 5000,
+        "listenStartMs": 0,
         "listenEndMs": 62000,
-        "recordStartMs": 204000,
-        "recordEndMs": 261000
-      },
-      "cid": 28223409220,
-      "durationMs": 262500,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-A_partA.mp4"
+        "recordStartMs": 62000,
+        "recordEndMs": 121800
+      }
     }
   },
   "partB": {

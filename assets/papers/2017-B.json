@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518970816,
-    "biliPage": 35,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2017-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 16.4,
-    "listenEndSec": 85.7,
-    "recStartSec": 236.7,
-    "recEndSec": 306.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 71.0,
+    "recStartSec": 71.0,
+    "recEndSec": 141.67,
     "videoTimeline": {
-      "listenStartSec": 16.4,
-      "listenEndSec": 85.7,
-      "recStartSec": 236.7,
-      "recEndSec": 306.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 71.0,
+      "recStartSec": 71.0,
+      "recEndSec": 141.67
     },
     "text": "Aging is happening to us all of the time. Our own family is often our best guide to what it will mean. When we imagine our older age, a lot of us look at our parents. We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future. And that's something we're likely to have mixed feelings about. Because we inherit our parents' genes, we might also be vulnerable to some of the same illnesses. Our skin cells simply can't replace themselves as well as they did. Even if you have spectacular genes, eventually we'll start to look older.",
     "highlightSentence": "We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future.",
     "speakerHint": "原真题视频 · 117 词",
     "prepareSec": 60,
-    "recordSec": 69,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 35,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=35",
-    "sourceCid": 518970816,
+    "recordSec": 71,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 35,
-      "cacheKey": "bili_BV1MS4y1673R_518970816",
+      "url": "https://api.opencelst.cv/media/papers/2017-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2017-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2017-B_partA",
+      "durationMs": 141670,
       "window": {
-        "listenStartMs": 16400,
-        "listenEndMs": 85700,
-        "recordStartMs": 236700,
-        "recordEndMs": 306000
-      },
-      "cid": 518970816,
-      "durationMs": 306000,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 71000,
+        "recordStartMs": 71000,
+        "recordEndMs": 141670
+      }
     }
   },
   "partB": {

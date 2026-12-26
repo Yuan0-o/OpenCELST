@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 32035898100,
-    "biliPage": 1,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2025-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 18.0,
-    "listenEndSec": 78.8,
-    "recStartSec": 225.0,
-    "recEndSec": 285.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 66.0,
+    "recStartSec": 66.0,
+    "recEndSec": 130.7,
     "videoTimeline": {
-      "listenStartSec": 18.0,
-      "listenEndSec": 78.8,
-      "recStartSec": 225.0,
-      "recEndSec": 285.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 66.0,
+      "recStartSec": 66.0,
+      "recEndSec": 130.7
     },
     "text": "As Chinese New Year draws near, while some are having fun on ice, for others, ice is an obstruction. While sailing an ice-bound sea, a ship can very easily get stuck. But it can't suppress people's desire to go home for reunion. That's why people have come up with this combination. Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely. This is what Chinese people are like. No matter how far away they are or how difficult it is, they get together for reunion on this day.",
     "highlightSentence": "Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely.",
     "speakerHint": "原真题视频 · 104 词",
     "prepareSec": 60,
-    "recordSec": 61,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 1,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=1",
-    "sourceCid": 32035898100,
+    "recordSec": 65,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 1,
-      "cacheKey": "bili_BV1MS4y1673R_32035898100",
+      "url": "https://api.opencelst.cv/media/papers/2025-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2025-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2025-A_partA",
+      "durationMs": 130700,
       "window": {
-        "listenStartMs": 18000,
-        "listenEndMs": 78800,
-        "recordStartMs": 225000,
-        "recordEndMs": 285800
-      },
-      "cid": 32035898100,
-      "durationMs": 285800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 66000,
+        "recordStartMs": 66000,
+        "recordEndMs": 130700
+      }
     }
   },
   "partB": {

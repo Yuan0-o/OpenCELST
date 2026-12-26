@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518970706,
-    "biliPage": 34,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2017-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 14.7,
-    "listenEndSec": 82.1,
-    "recStartSec": 231.1,
-    "recEndSec": 298.5,
+    "listenStartSec": 0.0,
+    "listenEndSec": 70.0,
+    "recStartSec": 70.0,
+    "recEndSec": 137.63,
     "videoTimeline": {
-      "listenStartSec": 14.7,
-      "listenEndSec": 82.1,
-      "recStartSec": 231.1,
-      "recEndSec": 298.5
+      "listenStartSec": 0.0,
+      "listenEndSec": 70.0,
+      "recStartSec": 70.0,
+      "recEndSec": 137.63
     },
     "text": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls. But then everything changed, as richer farmland and gold were discovered in the west. And many of the settlers chased their fortunes elsewhere. Towns like Livermore disappeared as quickly as they had been formed. Slowly, the trees of New England grew around the ruins and reclaimed the land. This new forest was very different. By chopping down the old-growth trees, people had given fast-growing maples and oaks a chance to claim the land. They grew back in greater numbers than ever before.",
     "highlightSentence": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls.",
     "speakerHint": "原真题视频 · 109 词",
     "prepareSec": 60,
-    "recordSec": 67,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 34,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=34",
-    "sourceCid": 518970706,
+    "recordSec": 68,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 34,
-      "cacheKey": "bili_BV1MS4y1673R_518970706",
+      "url": "https://api.opencelst.cv/media/papers/2017-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2017-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2017-A_partA",
+      "durationMs": 137630,
       "window": {
-        "listenStartMs": 14700,
-        "listenEndMs": 82100,
-        "recordStartMs": 231100,
-        "recordEndMs": 298500
-      },
-      "cid": 518970706,
-      "durationMs": 298500,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 70000,
+        "recordStartMs": 70000,
+        "recordEndMs": 137630
+      }
     }
   },
   "partB": {

@@ -168,6 +168,7 @@ class VideoSourceResolver {
           mode: VideoPlaybackMode.singleStream,
           hasAudioTrack: source.hasAudioTrack,
           uri: cachedPath,
+          backupUris: source.backupUrls,
           isLocalCache: true,
           durationMs: source.durationMs,
         );
@@ -184,6 +185,7 @@ class VideoSourceResolver {
       mode: VideoPlaybackMode.singleStream,
       hasAudioTrack: source.hasAudioTrack,
       uri: rawUrl,
+      backupUris: source.backupUrls,
       durationMs: source.durationMs,
     );
   }

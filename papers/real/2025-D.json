@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 32035898378,
-    "biliPage": 4,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2025-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.6,
-    "listenEndSec": 81.4,
-    "recStartSec": 229.0,
-    "recEndSec": 292.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 68.0,
+    "recStartSec": 68.0,
+    "recEndSec": 134.7,
     "videoTimeline": {
-      "listenStartSec": 17.6,
-      "listenEndSec": 81.4,
-      "recStartSec": 229.0,
-      "recEndSec": 292.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 68.0,
+      "recStartSec": 68.0,
+      "recEndSec": 134.7
     },
     "text": "The Earth is bathed in a flood of energy from the sun. A tiny part of that energy is the sunlight we see. All light, and therefore all color, carries energy. This is a star that's glowing red. This color tells us its temperature is about 3,000 degrees Celsius. From this, we know we're looking at an aging star coming to the end of its life. And this is a star that's glowing blue. This color indicates a temperature of nearly 10,000 degrees. So we know it's a younger and hotter star. So color isn't just energy. It's also information.",
     "highlightSentence": "From this, we know we're looking at an aging star coming to the end of its life.",
     "speakerHint": "原真题视频 · 108 词",
     "prepareSec": 60,
-    "recordSec": 64,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 4,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=4",
-    "sourceCid": 32035898378,
+    "recordSec": 67,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 4,
-      "cacheKey": "bili_BV1MS4y1673R_32035898378",
+      "url": "https://api.opencelst.cv/media/papers/2025-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2025-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2025-D_partA",
+      "durationMs": 134700,
       "window": {
-        "listenStartMs": 17600,
-        "listenEndMs": 81400,
-        "recordStartMs": 229000,
-        "recordEndMs": 292800
-      },
-      "cid": 32035898378,
-      "durationMs": 292800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 68000,
+        "recordStartMs": 68000,
+        "recordEndMs": 134700
+      }
     }
   },
   "partB": {

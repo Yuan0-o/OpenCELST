@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-F_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518971915,
-    "biliPage": 39,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2017-F/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 14.7,
-    "listenEndSec": 77.5,
-    "recStartSec": 221.1,
-    "recEndSec": 283.9,
+    "listenStartSec": 0.0,
+    "listenEndSec": 63.87,
+    "recStartSec": 63.87,
+    "recEndSec": 127.8,
     "videoTimeline": {
-      "listenStartSec": 14.7,
-      "listenEndSec": 77.5,
-      "recStartSec": 221.1,
-      "recEndSec": 283.9
+      "listenStartSec": 0.0,
+      "listenEndSec": 63.87,
+      "recStartSec": 63.87,
+      "recEndSec": 127.8
     },
     "text": "In this part, you are required to watch a video clip and read after the speaker in the video. A night that lasts for months. Without the sun's light, nothing can grow. How can anything survive here? For the first explorers who came here from Europe 400 years ago, the Svalbard winter felt like an eternity . They must have wondered whether the sun would ever return. For many, it never did. But there is light here. When the moon rises, it can stay up for a week. And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
     "highlightSentence": "And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
     "speakerHint": "原真题视频 · 120 词",
     "prepareSec": 60,
-    "recordSec": 63,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 39,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=39",
-    "sourceCid": 518971915,
+    "recordSec": 64,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 39,
-      "cacheKey": "bili_BV1MS4y1673R_518971915",
+      "url": "https://api.opencelst.cv/media/papers/2017-F/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2017-F/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2017-F_partA",
+      "durationMs": 127800,
       "window": {
-        "listenStartMs": 14700,
-        "listenEndMs": 77500,
-        "recordStartMs": 221100,
-        "recordEndMs": 283900
-      },
-      "cid": 518971915,
-      "durationMs": 283900,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-F_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 63870,
+        "recordStartMs": 63870,
+        "recordEndMs": 127800
+      }
     }
   },
   "partB": {

@@ -623,7 +623,7 @@ async def _try_gemini_rotated(
                 consecutive_503 = 0
             if not errors:
                 first_quota = is_quota
-            sanitized = sanitize_error_text(str(exc), all_secrets)
+            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
             errors.append(f"{label}: {sanitized}")
             reason_tag = "quota_exceeded" if is_quota else "error"
             logger(f"[OpenCELST] Provider '{label}' failed ({reason_tag}): {sanitized}")
@@ -706,7 +706,7 @@ async def generate_with_failover(
             is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
             first_failed_provider = spark_spec.name
             first_failed_is_quota = is_quota
-            sanitized = sanitize_error_text(str(exc), all_secrets)
+            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
             errors.append(f"{spark_spec.name}: {sanitized}")
             reason_tag = "quota_exceeded" if is_quota else "error"
             logger(f"[OpenCELST] Provider '{spark_spec.name}' failed ({reason_tag}): {sanitized}")
@@ -723,8 +723,8 @@ async def generate_with_failover(
         all_secrets=all_secrets,
         rotator=active_rotator,
         logger=logger,
-        per_key_timeout=40.0,
-        max_total_sec=50.0,
+        per_key_timeout=75.0,
+        max_total_sec=90.0,
     )
     if gem_result is not None:
         if errors:
@@ -781,7 +781,7 @@ async def generate_with_failover(
             if first_failed_provider is None:
                 first_failed_provider = openai_spec.name
                 first_failed_is_quota = is_quota
-            sanitized = sanitize_error_text(str(exc), all_secrets)
+            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
             errors.append(f"{openai_spec.name}: {sanitized}")
             reason_tag = "quota_exceeded" if is_quota else "error"
             logger(f"[OpenCELST] Provider '{openai_spec.name}' failed ({reason_tag}): {sanitized}")
@@ -915,7 +915,7 @@ async def grade_open_weighted(
             return parse_fn(raw), []
         except Exception as exc:
             is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
-            sanitized = sanitize_error_text(str(exc), all_secrets)
+            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
             reason_tag = "quota_exceeded" if is_quota else "error"
             logger(f"[OpenCELST] Provider '{spark_spec.name}' failed ({reason_tag}): {sanitized}")
             return None, [f"{spark_spec.name}: {sanitized}"]
@@ -1003,7 +1003,7 @@ async def grade_open_weighted(
                 errors=errors,
             )
         except Exception as exc:
-            sanitized = sanitize_error_text(str(exc), all_secrets)
+            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
             errors.append(f"{openai_spec.name}: {sanitized}")
 
     raise AllProvidersFailedError(

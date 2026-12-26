@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969214,
-    "biliPage": 27,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2019-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 18.2,
-    "listenEndSec": 75.2,
-    "recStartSec": 213.8,
-    "recEndSec": 270.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 62.0,
+    "recStartSec": 62.0,
+    "recEndSec": 121.63,
     "videoTimeline": {
-      "listenStartSec": 18.2,
-      "listenEndSec": 75.2,
-      "recStartSec": 213.8,
-      "recEndSec": 270.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 62.0,
+      "recStartSec": 62.0,
+      "recEndSec": 121.63
     },
     "text": "Exercise. I know I should. But I don't particularly enjoy it, and I never seem to make much progress. So I wanted to find out what I should be doing, how much and why. I have been meeting scientists who are changing our view of exercise. They discovered that we all respond to exercise in very different ways. And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week. And research is also showing us how, without breaking a sweat, we can all live healthier and longer lives.",
     "highlightSentence": "And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 57,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 27,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=27",
-    "sourceCid": 518969214,
+    "recordSec": 60,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 27,
-      "cacheKey": "bili_BV1MS4y1673R_518969214",
+      "url": "https://api.opencelst.cv/media/papers/2019-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2019-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2019-C_partA",
+      "durationMs": 121630,
       "window": {
-        "listenStartMs": 18200,
-        "listenEndMs": 75200,
-        "recordStartMs": 213800,
-        "recordEndMs": 270800
-      },
-      "cid": 518969214,
-      "durationMs": 270800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 62000,
+        "recordStartMs": 62000,
+        "recordEndMs": 121630
+      }
     }
   },
   "partB": {

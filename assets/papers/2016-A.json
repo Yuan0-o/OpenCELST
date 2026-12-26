@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518972579,
-    "biliPage": 40,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2016-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 16.0,
-    "listenEndSec": 77.0,
-    "recStartSec": 219.5,
-    "recEndSec": 280.5,
+    "listenStartSec": 0.0,
+    "listenEndSec": 63.64,
+    "recStartSec": 63.64,
+    "recEndSec": 127.33,
     "videoTimeline": {
-      "listenStartSec": 16.0,
-      "listenEndSec": 77.0,
-      "recStartSec": 219.5,
-      "recEndSec": 280.5
+      "listenStartSec": 0.0,
+      "listenEndSec": 63.64,
+      "recStartSec": 63.64,
+      "recEndSec": 127.33
     },
     "text": "The modern city is a new kind of nature,man-made nature. It reflects back an image of ourselves through the things we have designed.But for the designer, the world is not enough. Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living. Not everything here is a design classic, but everything here has been designed to meet a need, fulfill a desire, or simply to raise a cheer at the breakfast table.",
     "highlightSentence": "Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living.",
     "speakerHint": "原真题视频 · 96 词",
     "prepareSec": 60,
-    "recordSec": 61,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 40,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=40",
-    "sourceCid": 518972579,
+    "recordSec": 64,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 40,
-      "cacheKey": "bili_BV1MS4y1673R_518972579",
+      "url": "https://api.opencelst.cv/media/papers/2016-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2016-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2016-A_partA",
+      "durationMs": 127330,
       "window": {
-        "listenStartMs": 16000,
-        "listenEndMs": 77000,
-        "recordStartMs": 219500,
-        "recordEndMs": 280500
-      },
-      "cid": 518972579,
-      "durationMs": 280500,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 63640,
+        "recordStartMs": 63640,
+        "recordEndMs": 127330
+      }
     }
   },
   "partB": {

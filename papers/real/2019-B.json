@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969109,
-    "biliPage": 26,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2019-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.6,
-    "listenEndSec": 77.6,
-    "recStartSec": 221.1,
-    "recEndSec": 283.1,
+    "listenStartSec": 0.0,
+    "listenEndSec": 67.0,
+    "recStartSec": 67.0,
+    "recEndSec": 131.2,
     "videoTimeline": {
-      "listenStartSec": 15.6,
-      "listenEndSec": 77.6,
-      "recStartSec": 221.1,
-      "recEndSec": 283.1
+      "listenStartSec": 0.0,
+      "listenEndSec": 67.0,
+      "recStartSec": 67.0,
+      "recEndSec": 131.2
     },
     "text": "We all worry about the weather. But now there is a new kind of weather to worry about, solar storms. This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat. But, when sun spots erupt on its surface, it could shut us down. Why is it that some sun spots just pass calmly across the sun's surface, while others erupt? This is the secret to understanding this violent weather from space. The force that makes sun spots erupt is something few of us even think about. So what is this force?",
     "highlightSentence": "This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat.",
     "speakerHint": "原真题视频 · 99 词",
     "prepareSec": 60,
-    "recordSec": 62,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 26,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=26",
-    "sourceCid": 518969109,
+    "recordSec": 64,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 26,
-      "cacheKey": "bili_BV1MS4y1673R_518969109",
+      "url": "https://api.opencelst.cv/media/papers/2019-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2019-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2019-B_partA",
+      "durationMs": 131200,
       "window": {
-        "listenStartMs": 15600,
-        "listenEndMs": 77600,
-        "recordStartMs": 221100,
-        "recordEndMs": 283100
-      },
-      "cid": 518969109,
-      "durationMs": 283100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 67000,
+        "recordStartMs": 67000,
+        "recordEndMs": 131200
+      }
     }
   },
   "partB": {

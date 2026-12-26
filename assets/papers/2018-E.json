@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-E_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518970187,
-    "biliPage": 33,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2018-E/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.9,
-    "listenEndSec": 77.8,
-    "recStartSec": 221.1,
-    "recEndSec": 283.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 61.9,
+    "recStartSec": 61.9,
+    "recEndSec": 123.8,
     "videoTimeline": {
-      "listenStartSec": 15.9,
-      "listenEndSec": 77.8,
-      "recStartSec": 221.1,
-      "recEndSec": 283.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 61.9,
+      "recStartSec": 61.9,
+      "recEndSec": 123.8
     },
     "text": "The consumer revolution created both a huge opportunity and a problem for manufacturers. The potential to increase trade was there. But at the beginning of the 18th century, the difficulty of getting raw materials to their workshops, and the finished products to the market was obvious. From 1706, the length of roads increased from 3 hundred miles to 15 thousand miles just 70 years later. And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country. As the roads improved in Britain, so journey time's decreased.",
     "highlightSentence": "And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country.",
     "speakerHint": "原真题视频 · 103 词",
     "prepareSec": 60,
     "recordSec": 62,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 33,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=33",
-    "sourceCid": 518970187,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 33,
-      "cacheKey": "bili_BV1MS4y1673R_518970187",
+      "url": "https://api.opencelst.cv/media/papers/2018-E/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2018-E/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2018-E_partA",
+      "durationMs": 123800,
       "window": {
-        "listenStartMs": 15900,
-        "listenEndMs": 77800,
-        "recordStartMs": 221100,
-        "recordEndMs": 283000
-      },
-      "cid": 518970187,
-      "durationMs": 283000,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-E_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 61900,
+        "recordStartMs": 61900,
+        "recordEndMs": 123800
+      }
     }
   },
   "partB": {

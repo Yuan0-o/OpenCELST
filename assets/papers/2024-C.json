@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2024/2024-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409509,
-    "biliPage": 8,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2024-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 4.9,
-    "listenEndSec": 67.9,
-    "recStartSec": 214.0,
-    "recEndSec": 277.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 66.0,
+    "recStartSec": 66.0,
+    "recEndSec": 131.27,
     "videoTimeline": {
-      "listenStartSec": 4.9,
-      "listenEndSec": 67.9,
-      "recStartSec": 214.0,
-      "recEndSec": 277.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 66.0,
+      "recStartSec": 66.0,
+      "recEndSec": 131.27
     },
     "text": "Wave energy comes from ocean waves, which are endless because they're caused by how the Earth and Moon move. This energy can be turned into electricity, even from small waves. Unlike solar or wind power, wave energy is reliable, working day and night and getting stronger in bad weather. Technology now lets us capture this energy more efficiently. Devices in the ocean turn wave movement into electricity, which can power homes and cities, especially since many people live near coasts. But using wave energy is challenging because ocean water can damage devices. They need to be tough and protected against rust and water.",
     "highlightSentence": "Devices in the ocean turn wave movement into electricity, which can power homes and cities, especially since many people live near coasts.",
     "speakerHint": "原真题视频 · 104 词",
     "prepareSec": 60,
-    "recordSec": 63,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 8,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=8",
-    "sourceCid": 28223409509,
+    "recordSec": 65,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 8,
-      "cacheKey": "bili_BV1MS4y1673R_28223409509",
+      "url": "https://api.opencelst.cv/media/papers/2024-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2024-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2024-C_partA",
+      "durationMs": 131270,
       "window": {
-        "listenStartMs": 4900,
-        "listenEndMs": 67900,
-        "recordStartMs": 214000,
-        "recordEndMs": 277000
-      },
-      "cid": 28223409509,
-      "durationMs": 277900,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2024/2024-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 66000,
+        "recordStartMs": 66000,
+        "recordEndMs": 131270
+      }
     }
   },
   "partB": {

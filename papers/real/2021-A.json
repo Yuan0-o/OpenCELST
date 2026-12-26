@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 516934700,
-    "biliPage": 16,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2021-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.1,
-    "listenEndSec": 80.5,
-    "recStartSec": 225.6,
-    "recEndSec": 289.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 62.0,
+    "recStartSec": 62.0,
+    "recEndSec": 126.97,
     "videoTimeline": {
-      "listenStartSec": 17.1,
-      "listenEndSec": 80.5,
-      "recStartSec": 225.6,
-      "recEndSec": 289.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 62.0,
+      "recStartSec": 62.0,
+      "recEndSec": 126.97
     },
     "text": "In recent years, more and more ice has been melting. And for one animal, this is a critical issue. A mother bear and her cub rest on a small piece of sea ice. With the melt, they're forced to swim greater distances to hunt for seals. Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal. If future ice melts are as extreme as this one, bears like these may starve or drown, lost at sea. This is one of the last pieces of ice now floating. The polar bear's icy world has melted away.",
     "highlightSentence": "Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 63,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 16,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=16",
-    "sourceCid": 516934700,
+    "recordSec": 65,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 16,
-      "cacheKey": "bili_BV1MS4y1673R_516934700",
+      "url": "https://api.opencelst.cv/media/papers/2021-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2021-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2021-A_partA",
+      "durationMs": 126970,
       "window": {
-        "listenStartMs": 17100,
-        "listenEndMs": 80500,
-        "recordStartMs": 225600,
-        "recordEndMs": 289000
-      },
-      "cid": 516934700,
-      "durationMs": 289000,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 62000,
+        "recordStartMs": 62000,
+        "recordEndMs": 126970
+      }
     }
   },
   "partB": {

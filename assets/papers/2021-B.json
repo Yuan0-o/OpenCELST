@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 516934725,
-    "biliPage": 17,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2021-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 12.7,
-    "listenEndSec": 72.1,
-    "recStartSec": 212.4,
-    "recEndSec": 271.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 62.0,
+    "recStartSec": 62.0,
+    "recEndSec": 124.03,
     "videoTimeline": {
-      "listenStartSec": 12.7,
-      "listenEndSec": 72.1,
-      "recStartSec": 212.4,
-      "recEndSec": 271.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 62.0,
+      "recStartSec": 62.0,
+      "recEndSec": 124.03
     },
     "text": "London has always been the centre of the British theatre world. It's home to the West End, a small area of Central London with some of the most famous theatres in the world. Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world. Many of today's famous actors started their careers at this school. Before RADA and the West End, Shakespeare had made London his home. After he became a famous playwright , the shrewd Shakespeare opened his own theatre, the Globe. Today a recreated version of the Globe Theatre attracts thousands of visitors a year.",
     "highlightSentence": "Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world.",
     "speakerHint": "原真题视频 · 107 词",
     "prepareSec": 60,
-    "recordSec": 59,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 17,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=17",
-    "sourceCid": 516934725,
+    "recordSec": 62,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 17,
-      "cacheKey": "bili_BV1MS4y1673R_516934725",
+      "url": "https://api.opencelst.cv/media/papers/2021-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2021-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2021-B_partA",
+      "durationMs": 124030,
       "window": {
-        "listenStartMs": 12700,
-        "listenEndMs": 72100,
-        "recordStartMs": 212400,
-        "recordEndMs": 271800
-      },
-      "cid": 516934725,
-      "durationMs": 271800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 62000,
+        "recordStartMs": 62000,
+        "recordEndMs": 124030
+      }
     }
   },
   "partB": {

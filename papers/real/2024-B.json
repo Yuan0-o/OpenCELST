@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2024/2024-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409296,
-    "biliPage": 7,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2024-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 3.8,
-    "listenEndSec": 62.8,
-    "recStartSec": 204.0,
-    "recEndSec": 263.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 62.0,
+    "recStartSec": 62.0,
+    "recEndSec": 122.5,
     "videoTimeline": {
-      "listenStartSec": 3.8,
-      "listenEndSec": 62.8,
-      "recStartSec": 204.0,
-      "recEndSec": 263.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 62.0,
+      "recStartSec": 62.0,
+      "recEndSec": 122.5
     },
     "text": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water. Animals that spend a lot of time underwater have some incredible ways of exploiting the fact that bubbles reduce the density of water. These are emperor penguins. They store air in their feathers, which they release as clouds of bubbles. This makes the water around the penguin less dense and much easier to move through. It means the penguins can travel up to 50% faster than if there were no bubbles.",
     "highlightSentence": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 59,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 7,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=7",
-    "sourceCid": 28223409296,
+    "recordSec": 60,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 7,
-      "cacheKey": "bili_BV1MS4y1673R_28223409296",
+      "url": "https://api.opencelst.cv/media/papers/2024-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2024-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2024-B_partA",
+      "durationMs": 122500,
       "window": {
-        "listenStartMs": 3800,
-        "listenEndMs": 62800,
-        "recordStartMs": 204000,
-        "recordEndMs": 263000
-      },
-      "cid": 28223409296,
-      "durationMs": 263600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2024/2024-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 62000,
+        "recordStartMs": 62000,
+        "recordEndMs": 122500
+      }
     }
   },
   "partB": {

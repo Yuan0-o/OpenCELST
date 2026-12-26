@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 2,
+  "id": "2020-A",
+  "title": "2020年广东高考英语听说考试 A卷",
+  "description": "广东高考英语听说真题（2020年 A卷 · 话题：古扇展览）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2020-A/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 73.0,
+    "recStartSec": 73.0,
+    "recEndSec": 143.9,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 73.0,
+      "recStartSec": 73.0,
+      "recEndSec": 143.9
+    },
+    "text": "It was the beginning of a totally new way of life. But there was another very important difference between these hunter-gatherers and any of their predecessors. They were settling down. A huge shift, which would help spark Europe-wide revolution. Communities settled down and populations expanded. This could've driven the need to start producing food. And as farming spread, the landscape was transformed . Forests were cleared and villages, then towns, then cities would grow, founded by descendants of the small groups of pioneers who first entered Europe around 45, 000 years ago. Those early Europeans were people just like you and me .",
+    "highlightSentence": "Forests were cleared and villages, then towns, then cities would grow, founded by descendants of the small groups of pioneers who first entered Europe around 45, 000 years ago.",
+    "speakerHint": "原真题视频 · 103 词",
+    "prepareSec": 60,
+    "recordSec": 71,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2020-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2020-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2020-A_partA",
+      "durationMs": 143900,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 73000,
+        "recordStartMs": 73000,
+        "recordEndMs": 143900
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与同学Mary谈论古扇展览的话题； (2)根据谈话内容回答另一同学的提问。",
+    "vocabHints": [
+      "ivory象牙"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-A/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2020-A/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 49.32,
+    "dialogueTranscript": "M: Hello, Mary. What did you do today?\nW: Oh, I've just come back from the City Museum. There's a wonderful exhibition of ancient fans this week.\nM: Fans? You mean the fans that cool us down in hot weather?\nW: Yeah. This exhibition is about ancient fans of different dynasties in Chinese history. It is part of the Chinese Culture Month organized by the City Museum.\nM: Wow! How special!\nW: Yes. It was amazing. The exhibition will end on this Saturday. You really should go.",
+    "threeQuestions": [
+      {
+        "promptZh": "我从哪里能得到这个展览的票呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "get",
+          "ticket",
+          "exhibition"
+        ],
+        "references": [
+          "Where can I get the ticket to the exhibition?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, the museum offers only e-tickets. First, you have to sign up on its website and then watch a short video about the fans in the exhibition. At the end of the video, there are ten questions. If you can answer at least five questions correctly, you will get an e-ticket.",
+        "replyStartSec": 86.93,
+        "replyEndSec": 131.75
+      },
+      {
+        "promptZh": "这些问题是关于什么的呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "questions"
+        ],
+        "references": [
+          "What are the questions about?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "They are mostly about the history and material of the fans. They are not very difficult. You can always find the answers in the video. The questions are designed to raise the interest of visitors. I think it is a very good way preparing the visitors with basic knowledge of the exhibition.",
+        "replyStartSec": 168.5,
+        "replyEndSec": 213.19
+      },
+      {
+        "promptZh": "展览上有多少把扇子？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "many",
+          "fans",
+          "exhibition"
+        ],
+        "references": [
+          "How many fans are there in the exhibition?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "There are more than 120 ancient fans in the exhibition. These beautiful fans were made of different materials, including silk, wood, gold, silver and even ivory. These fans are all valuable antiques borrowed from museums all over China. The City Museum has put a lot of money and efforts in this exhibition.",
+        "replyStartSec": 250.13,
+        "replyEndSec": 307.84
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Who organizes the Chinese Culture Month?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "city",
+          "museum"
+        ],
+        "references": [
+          "The City Museum."
+        ],
+        "questionStartSec": 327.32,
+        "questionEndSec": 329.95
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "When will the exhibition end?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "exhibition",
+          "end",
+          "saturday"
+        ],
+        "references": [
+          "The exhibition will end on this Saturday."
+        ],
+        "questionStartSec": 356.62,
+        "questionEndSec": 361.91
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What do you need to do before answering the questions?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "watch",
+          "short",
+          "video",
+          "fans",
+          "exhibition"
+        ],
+        "references": [
+          "Watch a short video about the fans in the exhibition."
+        ],
+        "questionStartSec": 388.21,
+        "questionEndSec": 396.33
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "For what purpose are the questions designed?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "questions",
+          "designed",
+          "raise",
+          "interest",
+          "visitors"
+        ],
+        "references": [
+          "The questions are designed to raise interest of visitors."
+        ],
+        "questionStartSec": 422.83,
+        "questionEndSec": 429.86
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Where are the fans borrowed from?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "borrowed",
+          "museums",
+          "china"
+        ],
+        "references": [
+          "They are borrowed from museums all over China."
+        ],
+        "questionStartSec": 456.41,
+        "questionEndSec": 461.77
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom以为奶奶被邻居骗钱，后来发现邻居只是一个来帮忙的小男孩。",
+    "keywords": [
+      {
+        "en": "grandma",
+        "zh": "奶奶"
+      },
+      {
+        "en": "young man",
+        "zh": "年轻人"
+      },
+      {
+        "en": "money",
+        "zh": "钱"
+      },
+      {
+        "en": "car",
+        "zh": "汽车"
+      },
+      {
+        "en": "misunderstood",
+        "zh": "误会"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-A/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2020-A/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 98.39,
+    "secondPlayStartSec": 100.76,
+    "secondPlayEndSec": 209.81,
+    "storyTranscript": "Tom paid regular visits to his grandma who lived by herself. Last month, he bought her a smart TV and tried to teach her how to use it. But the old lady was a slow learner. Tom felt he was going to lose his patience. One day, grandma told him that he didn't need to teach her any more, because she had got a helper. Grandma said a young man just became her neighbor. He was quite warm-hearted. Tom didn't believe the young man would help a lonely old lady for no reason. He asked grandma if she had given him some money. \" No.\" Grandma said. But she was going to buy the young man a nice car, because he had been so kind to her. Tom thought the man was a cheater. Knowing that the man would meet grandma at nine o'clock the next morning, Tom managed to get there at nine, too. When he entered the living room, he saw a little boy playing with a red toy car. The boy looked seven years old. Grandma introduced the boy to Tom, calling him \"young man\". Tom felt ashamed. He had misunderstood everything.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom paid regular visits to his grandma who lived by herself. Last month, he bought her a smart TV and tried to teach her how to use it.",
+      "But the old lady was a slow learner. Tom felt he was going to lose his patience.",
+      "One day, grandma told him that he didn't need to teach her any more, because she had got a helper. Grandma said a young man just became her neighbor.",
+      "He was quite warm-hearted. Tom didn't believe the young man would help a lonely old lady for no reason.",
+      "He asked grandma if she had given him some money. \" No.\" Grandma said.",
+      "But she was going to buy the young man a nice car, because he had been so kind to her. Tom thought the man was a cheater.",
+      "Knowing that the man would meet grandma at nine o'clock the next morning, Tom managed to get there at nine, too. When he entered the living room, he saw a little boy playing with a red toy car.",
+      "The boy looked seven years old. Grandma introduced the boy to Tom, calling him \"young man\".",
+      "Tom felt ashamed. He had misunderstood everything."
+    ],
+    "sampleAnswer": "Tom paid regular visits to his grandma who lived by herself. Last month, he bought her a smart TV and tried to teach her how to use it. But the old lady was a slow learner. Tom felt he was going to lose his patience. One day, grandma told him that he didn't need to teach her any more, because she had got a helper. Grandma said a young man just became her neighbor. He was quite warm-hearted. Tom didn't believe the young man would help a lonely old lady for no reason. He asked grandma if she had given him some money. \" No.\" Grandma said. But she was going to buy the young man a nice car, because he had been so kind to her. Tom thought the man was a cheater. Knowing that the man would meet grandma at nine o'clock the next morning, Tom managed to get there at nine, too. When he entered the living room, he saw a little boy playing with a red toy car. The boy looked seven years old. Grandma introduced the boy to Tom, calling him \"young man\". Tom felt ashamed. He had misunderstood everything."
+  }
+}

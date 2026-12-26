@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518970949,
-    "biliPage": 36,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2017-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 14.9,
-    "listenEndSec": 77.2,
-    "recStartSec": 220.3,
-    "recEndSec": 282.6,
+    "listenStartSec": 0.0,
+    "listenEndSec": 63.0,
+    "recStartSec": 63.0,
+    "recEndSec": 125.63,
     "videoTimeline": {
-      "listenStartSec": 14.9,
-      "listenEndSec": 77.2,
-      "recStartSec": 220.3,
-      "recEndSec": 282.6
+      "listenStartSec": 0.0,
+      "listenEndSec": 63.0,
+      "recStartSec": 63.0,
+      "recEndSec": 125.63
     },
     "text": "At the time Hawking was working on black holes, he'd achieved amazing insights into the workings of these objects. Black holes are the most terrifying places in the universe. Created when a giant star dies, at their dark hearts is a point of infinite gravity. So powerful, nothing can escape it, not even light. Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information. Every black hole has a boundary. It's the point of no return. If anything passes the boundary, it takes its information with it.",
     "highlightSentence": "Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 62,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 36,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=36",
-    "sourceCid": 518970949,
+    "recordSec": 63,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 36,
-      "cacheKey": "bili_BV1MS4y1673R_518970949",
+      "url": "https://api.opencelst.cv/media/papers/2017-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2017-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2017-C_partA",
+      "durationMs": 125630,
       "window": {
-        "listenStartMs": 14900,
-        "listenEndMs": 77200,
-        "recordStartMs": 220300,
-        "recordEndMs": 282600
-      },
-      "cid": 518970949,
-      "durationMs": 282600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 63000,
+        "recordStartMs": 63000,
+        "recordEndMs": 125630
+      }
     }
   },
   "partB": {

@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969598,
-    "biliPage": 29,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2018-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 16.9,
-    "listenEndSec": 74.3,
-    "recStartSec": 213.8,
-    "recEndSec": 271.2,
+    "listenStartSec": 0.0,
+    "listenEndSec": 55.0,
+    "recStartSec": 55.0,
+    "recEndSec": 116.63,
     "videoTimeline": {
-      "listenStartSec": 16.9,
-      "listenEndSec": 74.3,
-      "recStartSec": 213.8,
-      "recEndSec": 271.2
+      "listenStartSec": 0.0,
+      "listenEndSec": 55.0,
+      "recStartSec": 55.0,
+      "recEndSec": 116.63
     },
     "text": "This is one of the greatest masterpieces of Chinese landscape painting. When westerners first discovered Chinese paintings like this one, they could not see their value. To understand painting, you need to understand calligraphy. The character is not a picture of an object in the real world, but a symbol for an idea. As Chinese characters are symbols for ideas, so elements in a Chinese landscape, rocks, water, trees and mountains, became symbols of concepts. For the Chinese, pictures painted with a brush are symbols that carry both the surface meaning and additional hidden meanings. Chinese paintings are not just pretty pictures. They mean something.",
     "highlightSentence": "As Chinese characters are symbols for ideas, so elements in a Chinese landscape, rocks, water, trees and mountains, became symbols of concepts.",
     "speakerHint": "原真题视频 · 105 词",
     "prepareSec": 60,
-    "recordSec": 57,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 29,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=29",
-    "sourceCid": 518969598,
+    "recordSec": 62,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 29,
-      "cacheKey": "bili_BV1MS4y1673R_518969598",
+      "url": "https://api.opencelst.cv/media/papers/2018-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2018-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2018-A_partA",
+      "durationMs": 116630,
       "window": {
-        "listenStartMs": 16900,
-        "listenEndMs": 74300,
-        "recordStartMs": 213800,
-        "recordEndMs": 271200
-      },
-      "cid": 518969598,
-      "durationMs": 271200,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 55000,
+        "recordStartMs": 55000,
+        "recordEndMs": 116630
+      }
     }
   },
   "partB": {

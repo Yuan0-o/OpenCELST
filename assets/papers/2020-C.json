@@ -1,0 +1,251 @@
+{
+  "schemaVersion": 2,
+  "id": "2020-C",
+  "title": "2020年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2020年 C卷 · 话题：组织阅读活动）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2020-C/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 70.0,
+    "recStartSec": 70.0,
+    "recEndSec": 138.0,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 70.0,
+      "recStartSec": 70.0,
+      "recEndSec": 138.0
+    },
+    "text": "In 1905, sitting alone on a city bus, Einstein looks back at the clock tower and what he sees is astonishing. In his imagination, as he reaches the speed of light, the hands of the clock appear frozen in time. Einstein knows that back at the clock tower, time is passing normally. But on Einstein's light-speed bus, the light from the clock can no longer catch up to him. The faster he races through space, the slower he moves through time. This sparks the birth of Einstein's \"Special Theory of Relativity\", which says that space and time are deeply connected.",
+    "highlightSentence": "This sparks the birth of Einstein's \"Special Theory of Relativity\", which says that space and time are deeply connected.",
+    "speakerHint": "原真题视频 · 100 词",
+    "prepareSec": 60,
+    "recordSec": 68,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2020-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2020-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2020-C_partA",
+      "durationMs": 138000,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 70000,
+        "recordStartMs": 70000,
+        "recordEndMs": 138000
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与同学Mary谈论组织阅读活动的话题； (2)根据谈话内容回答另一同学的提问。",
+    "vocabHints": [
+      "drama戏剧",
+      "legend传说"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-C/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2020-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 57.18,
+    "dialogueTranscript": "M: Hi, Mary. I went to your dorm last night, but didn't find you. Where were you?\nW: Oh, I was at the Student Union last night till 10:30 pm.\nM: Why so late?\nW: I was in a meeting and it lasted for three hours. I was so tired.\nM: Three hours? It was quite long. What was this meeting about?\nW: It was about a reading project we're going to carry out on campus. The head teacher was also at the meeting to support us.\nM: Sounds interesting. Will all the students participate in the reading project?\nW: Not really. We will give it a try on all the Grade 11 students in this term.",
+    "threeQuestions": [
+      {
+        "promptZh": "你们将如何组织这个阅读活动？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "organize",
+          "reading",
+          "activity"
+        ],
+        "references": [
+          "How will you organize the reading activity?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, we're going to put the students in different reading groups. We will give them a theme each week with a reading list. Each group will produce a reading report every two weeks. We may also organize other activities, for example, storytelling competition and drama show.",
+        "replyStartSec": 94.69,
+        "replyEndSec": 138.05
+      },
+      {
+        "promptZh": "有些什么主题呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "themes"
+        ],
+        "references": [
+          "What themes are there?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "We have chosen ten themes covering Chinese history, space travel, legends, music, adventures, etc. There are 18 weeks this term, so we need more themes. The Student Union has designed a poster calling for all the students to come up with themes for the remaining weeks.",
+        "replyStartSec": 174.51,
+        "replyEndSec": 222.86
+      },
+      {
+        "promptZh": "学生们可以在哪里找到书单上的书？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "students",
+          "find",
+          "books",
+          "reading"
+        ],
+        "references": [
+          "Where can students find the books on the reading?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "They can find most of the books on the list in the school library. We have spent quite a lot of time in sorting out the books in the library according to different reading themes. We will also provide them with some electronic books. The students can download them from either the school website or the city library website.",
+        "replyStartSec": 259.31,
+        "replyEndSec": 307.92
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "How long did Mary's meeting last?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "three",
+          "hours"
+        ],
+        "references": [
+          "Three hours."
+        ],
+        "questionStartSec": 326.83,
+        "questionEndSec": 329.2
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "Who will participate in the reading project for this term?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "grade",
+          "students"
+        ],
+        "references": [
+          "All the Grade 11 students."
+        ],
+        "questionStartSec": 355.77,
+        "questionEndSec": 364.66
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "How often should each group write a reading report?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "every",
+          "two",
+          "weeks"
+        ],
+        "references": [
+          "Every two weeks."
+        ],
+        "questionStartSec": 390.94,
+        "questionEndSec": 399.31
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why did the Student Union design a poster?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "call",
+          "students",
+          "come",
+          "themes",
+          "remaining",
+          "week"
+        ],
+        "references": [
+          "To call for all the students to come up with the themes for the remaining week."
+        ],
+        "questionStartSec": 425.94,
+        "questionEndSec": 433.71
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "Where can the students download the electronic books from?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "either",
+          "school",
+          "website",
+          "city",
+          "library"
+        ],
+        "references": [
+          "From either the school website or the city library website."
+        ],
+        "questionStartSec": 460.32,
+        "questionEndSec": 469.76
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom的双胞胎兄弟走失，长大后兄弟俩因同一件T恤衫而重逢相认。",
+    "keywords": [
+      {
+        "en": "twin",
+        "zh": "双胞胎"
+      },
+      {
+        "en": "T-shirt",
+        "zh": "T恤衫"
+      },
+      {
+        "en": "missing",
+        "zh": "走失的"
+      },
+      {
+        "en": "the same",
+        "zh": "长得一样"
+      },
+      {
+        "en": "excited",
+        "zh": "激动的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-C/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2020-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 101.59,
+    "secondPlayStartSec": 103.65,
+    "secondPlayEndSec": 215.6,
+    "storyTranscript": "Tom had a twin brother who went lost at the age of five. Tom did not have much memory of his brother. He only remembered vaguely that they were both in green T-shirt the day his twin brother was missing. One day, when he was walking along the street, a green T-shirt in the store window attracted his attention. He went in and reached out for the T-shirt. Just then, he heard a gentle voice behind him saying, \"It's a nice T-shirt. I really like it.\" The voice sounded like his own. Tom looked back and saw a young man. The young man's face surprised him. And the young man was also astonished when he saw Tom's face. It was as if they were looking into a mirror. The two looked just the same. They immediately talked to each other. In their conversation, the young man told Tom that he was adopted and couldn't only remember much about his biological family. He remembered that he was in a green T-shirt when he got on the wrong bus and left his family from then on. On hearing this, Tom got very excited and burst into tears, \"I am your brother.\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom had a twin brother who went lost at the age of five. Tom did not have much memory of his brother.",
+      "He only remembered vaguely that they were both in green T-shirt the day his twin brother was missing. One day, when he was walking along the street, a green T-shirt in the store window attracted his attention.",
+      "He went in and reached out for the T-shirt. Just then, he heard a gentle voice behind him saying, \"It's a nice T-shirt.",
+      "I really like it.\" The voice sounded like his own. Tom looked back and saw a young man.",
+      "The young man's face surprised him. And the young man was also astonished when he saw Tom's face.",
+      "It was as if they were looking into a mirror. The two looked just the same.",
+      "They immediately talked to each other. In their conversation, the young man told Tom that he was adopted and couldn't only remember much about his biological family.",
+      "He remembered that he was in a green T-shirt when he got on the wrong bus and left his family from then on. On hearing this, Tom got very excited and burst into tears, \"I am your brother.\""
+    ],
+    "sampleAnswer": "Tom had a twin brother who went lost at the age of five. Tom did not have much memory of his brother. He only remembered vaguely that they were both in green T-shirt the day his twin brother was missing. One day, when he was walking along the street, a green T-shirt in the store window attracted his attention. He went in and reached out for the T-shirt. Just then, he heard a gentle voice behind him saying, \"It's a nice T-shirt. I really like it.\" The voice sounded like his own. Tom looked back and saw a young man. The young man's face surprised him. And the young man was also astonished when he saw Tom's face. It was as if they were looking into a mirror. The two looked just the same. They immediately talked to each other. In their conversation, the young man told Tom that he was adopted and couldn't only remember much about his biological family. He remembered that he was in a green T-shirt when he got on the wrong bus and left his family from then on. On hearing this, Tom got very excited and burst into tears, \"I am your brother.\""
+  }
+}

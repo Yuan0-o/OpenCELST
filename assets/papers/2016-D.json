@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518973568,
-    "biliPage": 43,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2016-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.6,
-    "listenEndSec": 73.1,
-    "recStartSec": 210.4,
-    "recEndSec": 267.9,
+    "listenStartSec": 0.0,
+    "listenEndSec": 58.0,
+    "recStartSec": 58.0,
+    "recEndSec": 115.63,
     "videoTimeline": {
-      "listenStartSec": 15.6,
-      "listenEndSec": 73.1,
-      "recStartSec": 210.4,
-      "recEndSec": 267.9
+      "listenStartSec": 0.0,
+      "listenEndSec": 58.0,
+      "recStartSec": 58.0,
+      "recEndSec": 115.63
     },
     "text": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers. One by one, the sea beans start on theirvoyages. This one is setting off down a small river in Africa.After a few miles,even, perhaps,a few hundred miles, the seed arrives at the mouth of its river. It can voyage through groups of islands and out into the open sea to ride the great ocean currents for as much as a year and still remain alive.",
     "highlightSentence": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 57,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 43,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=43",
-    "sourceCid": 518973568,
+    "recordSec": 58,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 43,
-      "cacheKey": "bili_BV1MS4y1673R_518973568",
+      "url": "https://api.opencelst.cv/media/papers/2016-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2016-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2016-D_partA",
+      "durationMs": 115630,
       "window": {
-        "listenStartMs": 15600,
-        "listenEndMs": 73100,
-        "recordStartMs": 210400,
-        "recordEndMs": 267900
-      },
-      "cid": 518973568,
-      "durationMs": 267900,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 58000,
+        "recordStartMs": 58000,
+        "recordEndMs": 115630
+      }
     }
   },
   "partB": {

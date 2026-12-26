@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2019/2019-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969011,
-    "biliPage": 25,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2019-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 14.9,
-    "listenEndSec": 86.1,
-    "recStartSec": 240.0,
-    "recEndSec": 311.2,
+    "listenStartSec": 0.0,
+    "listenEndSec": 75.0,
+    "recStartSec": 75.0,
+    "recEndSec": 147.63,
     "videoTimeline": {
-      "listenStartSec": 14.9,
-      "listenEndSec": 86.1,
-      "recStartSec": 240.0,
-      "recEndSec": 311.2
+      "listenStartSec": 0.0,
+      "listenEndSec": 75.0,
+      "recStartSec": 75.0,
+      "recEndSec": 147.63
     },
     "text": "At the heart of being human is our culture, and something that goes hand in hand with human culture is our ability to co-operate. But co-operation in the chimp world is a fragile thing. Chimps will co-operate, but only for selfish ends. Human children did something that no other ape will do. In that small act of sharing, they reveal something that really does lie at the heart of what it is to be human. It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
     "highlightSentence": "It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 71,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 25,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=25",
-    "sourceCid": 518969011,
+    "recordSec": 73,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 25,
-      "cacheKey": "bili_BV1MS4y1673R_518969011",
+      "url": "https://api.opencelst.cv/media/papers/2019-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2019-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2019-A_partA",
+      "durationMs": 147630,
       "window": {
-        "listenStartMs": 14900,
-        "listenEndMs": 86100,
-        "recordStartMs": 240000,
-        "recordEndMs": 311200
-      },
-      "cid": 518969011,
-      "durationMs": 311200,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2019/2019-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 75000,
+        "recordStartMs": 75000,
+        "recordEndMs": 147630
+      }
     }
   },
   "partB": {

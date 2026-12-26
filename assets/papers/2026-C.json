@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "id": "2026-C",
+  "title": "2026年广东高考英语听说考试 C卷",
+  "description": "广东高考英语听说真题（2026年 C卷 · 话题：玻璃工艺品）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2026-C/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 66.0,
+    "recStartSec": 66.0,
+    "recEndSec": 130.7,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 66.0,
+      "recStartSec": 66.0,
+      "recEndSec": 130.7
+    },
+    "text": "On the day of the traditional Dragon Boat Festival, contenders across the world race against time. Here, people are taking it slow. Speed isn't the top priority on this dragon boat tour. What's important is for the boats to paddle through every waterway and deliver blessings to villagers along the banks. In a fishing village by the sea, instead of a clock, the ebbing tide is the ocean's signal for stopping work, and the beginning of leisure time for locals. What makes life worth living if not enjoying every meal, feeling the sea breeze in your face and tending to your garden?",
+    "highlightSentence": "In a fishing village by the sea, instead of a clock, the ebbing tide is the ocean's signal for stopping work, and the beginning of leisure time for locals.",
+    "speakerHint": "原真题视频 · 102 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2026-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2026-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2026-C_partA",
+      "durationMs": 130700,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 66000,
+        "recordStartMs": 66000,
+        "recordEndMs": 130700
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与Mary谈论玻璃工艺品（glasswork）的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-C/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2026-C/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 60.77,
+    "dialogueTranscript": "M: Hi Mary! I saw the video you posted online last night. I really love it.\nW: Thank you.\nM: You looked so skillful making glass work in the video. How did you manage to do that?\nW: Well, through years of practice, my uncle taught me how to make glasswork several years ago.\nM: I see. Is it difficult to make glasswork?\nW: Sure, it's also time-consuming. For example, it usually takes three weeks to make one glass flower. It's delicate work.\nM: Oh, you make glasss flowers?\nW: Yes, I've made quite a few. They are my fans favorites.",
+    "threeQuestions": [
+      {
+        "promptZh": "你是什么时候开始制作玻璃花的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "start",
+          "making",
+          "glass",
+          "flowers"
+        ],
+        "references": [
+          "When did you start making glass flowers?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Two years ago. Before that, I posted videos of myself making glass animals just for fun. Gradually, I had some fans. They encouraged me to try something different. Then I made my first glass flower, which was a pink glass rose. Unexpectedly, it attracted over 80,000 more fans. Many of them wanted to make their own glasswork but didn't know where to go. So I opened a workshop.",
+        "replyStartSec": 95.61,
+        "replyEndSec": 166.69
+      },
+      {
+        "promptZh": "你的工作室主要提供什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "workshop",
+          "mainly",
+          "provide",
+          "provided"
+        ],
+        "references": [
+          "What does your workshop mainly provide?",
+          "What is mainly provided by your workshop?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "Well, it mainly provides facilities for making glasswork. We also offer a two-hour course so that people can learn to make glasswork with professional instructions. We take photos of their learning process. At the end of the course, people can take home their finished glasswork and the photos. Recently, some people shared their experiences in the course on the social media. This has drawn more people to my workshop.",
+        "replyStartSec": 200.58,
+        "replyEndSec": 269.61
+      },
+      {
+        "promptZh": "工作室的生意如何？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "business",
+          "workshop",
+          "workshop's",
+          "doing"
+        ],
+        "references": [
+          "How is the business of the workshop?",
+          "How is the workshop's business doing?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Pretty good. Besides the course, the workshop also sells some of my glasswork. Right now, the workshop is already making a profit. Thanks to the social media, there is a growing number of buyers from home and abroad. I will find a larger place for the workshop to handle the increasing demand from customers. It's challenging, but I'm full of hope.",
+        "replyStartSec": 303.49,
+        "replyEndSec": 359.01
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Who taught Mary how to make glasswork many years ago?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "uncle"
+        ],
+        "references": [
+          "Her uncle."
+        ],
+        "questionStartSec": 367.45,
+        "questionEndSec": 379.45
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long does she usually take to make one glass flower?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "usually",
+          "takes",
+          "three",
+          "weeks",
+          "make",
+          "one",
+          "glass",
+          "flower"
+        ],
+        "references": [
+          "It usually takes three weeks (to make one glass flower)."
+        ],
+        "questionStartSec": 401.3,
+        "questionEndSec": 409.56
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What was the first glass flower Mary made?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "pink",
+          "glass",
+          "rose"
+        ],
+        "references": [
+          "It was a pink glass rose."
+        ],
+        "questionStartSec": 431.14,
+        "questionEndSec": 437.44
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What can people take home after the two-hour course?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "people",
+          "take",
+          "home",
+          "finished",
+          "glasswork",
+          "photos"
+        ],
+        "references": [
+          "People can take home their finished glasswork and the photos."
+        ],
+        "questionStartSec": 458.95,
+        "questionEndSec": 466.33
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What will Mary do to handle the increasing demand from customers?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "find",
+          "larger",
+          "place",
+          "workshop"
+        ],
+        "references": [
+          "She will find a larger place for the workshop."
+        ],
+        "questionStartSec": 487.85,
+        "questionEndSec": 497.08
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom仓促推出雪糕新品，未获成功；Mary调研后设计新配方，大受欢迎。",
+    "keywords": [
+      {
+        "en": "worried",
+        "zh": "担忧的"
+      },
+      {
+        "en": "research",
+        "zh": "调研"
+      },
+      {
+        "en": "stuck to",
+        "zh": "坚持"
+      },
+      {
+        "en": "take care of",
+        "zh": "打理"
+      },
+      {
+        "en": "surprised",
+        "zh": "惊讶的"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-C/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2026-C/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 102.89,
+    "secondPlayStartSec": 105.01,
+    "secondPlayEndSec": 201.24,
+    "storyTranscript": "Tom owned an ice cream shop. His business was not doing well recently. He became very worried and started to try some new recipes. To Tom's disappointment, his new ice creams didn't sell well. Seeing this, his granddaughter Mary decided to help out. She conducted market research and found out that customers preferred ice creams with less sugar. She asked Tom to try a recipe based on the research result, but Tom didn't listen. In his mind, an ice cream not sweet enough was not an ice cream at all. Tom stuck to his own way of making ice creams. He worked so hard that he fell ill. He had to stay in bed for days. He asked Mary to take care of the ice cream shop, but deep in his heart, Tom doubted whether Mary could handle the business alone. When he returned to work a week later, he was surprised to find a big crowd in front of his shop. He hurried in and found Mary busy selling ice creams. On the wall, there was a new poster, \"Less Sugar, Much Healthier\". When Mary saw Tom coming in, she shouted excitedly, \"Grandpa, my recipe works.\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom owned an ice cream shop. His business was not doing well recently.",
+      "He became very worried and started to try some new recipes. To Tom's disappointment, his new ice creams didn't sell well.",
+      "Seeing this, his granddaughter Mary decided to help out. She conducted market research and found out that customers preferred ice creams with less sugar.",
+      "She asked Tom to try a recipe based on the research result, but Tom didn't listen. In his mind, an ice cream not sweet enough was not an ice cream at all.",
+      "Tom stuck to his own way of making ice creams. He worked so hard that he fell ill.",
+      "He had to stay in bed for days. He asked Mary to take care of the ice cream shop, but deep in his heart, Tom doubted whether Mary could handle the business alone.",
+      "When he returned to work a week later, he was surprised to find a big crowd in front of his shop. He hurried in and found Mary busy selling ice creams.",
+      "On the wall, there was a new poster, \"Less Sugar, Much Healthier\". When Mary saw Tom coming in, she shouted excitedly, \"Grandpa, my recipe works.\""
+    ],
+    "sampleAnswer": "Tom had an ice cream shop, but recently his business wasn't doing well. He got worried and began trying some new recipes. However, to his disappointment, those new ice creams still didn't sell well. His granddaughter Mary saw this and decided to help. She did market research and learned that customers preferred ice creams with less sugar. She suggested Tom try a recipe based on that, but Tom refused, because he believed that an ice cream not sweet enough was not really an ice cream. So he kept to his own methods. He worked so hard that he got sick and had to stay in bed for several days. He left Mary in charge of the shop, though he secretly doubted if she could manage it alone. A week later, when he came back, he was amazed to see a large crowd outside. He went in quickly and saw Mary busy serving ice creams. There was a new poster on the wall saying \"Less Sugar, Much Healthier\". Mary noticed him and shouted happily, \"Grandpa, my recipe works!\""
+  }
+}

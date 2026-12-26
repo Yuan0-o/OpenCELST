@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2023/2023-A_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409262,
-    "biliPage": 9,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2023-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 5.1,
-    "listenEndSec": 60.1,
-    "recStartSec": 199.0,
-    "recEndSec": 254.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 59.0,
+    "recStartSec": 59.0,
+    "recEndSec": 115.83,
     "videoTimeline": {
-      "listenStartSec": 5.1,
-      "listenEndSec": 60.1,
-      "recStartSec": 199.0,
-      "recEndSec": 254.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 59.0,
+      "recStartSec": 59.0,
+      "recEndSec": 115.83
     },
     "text": "When we think of our childhood, we often think of it as a time of long school holidays, a time of exploration. As well as growing new talents, we also think of this stage of childhood as a time of growing upwards. But the strange thing is our growth actually slows right down. In studying our consumption of energy, scientists have provided one of the reasons why we take so long to grow up. It's a trade-off between growing our body versus growing our brain. We simply can't get enough calories to fully grow both at the same time.",
     "highlightSentence": "In studying our consumption of energy, scientists have provided one of the reasons why we take so long to grow up.",
     "speakerHint": "原真题视频 · 101 词",
     "prepareSec": 60,
-    "recordSec": 55,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 9,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=9",
-    "sourceCid": 28223409262,
+    "recordSec": 57,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 9,
-      "cacheKey": "bili_BV1MS4y1673R_28223409262",
+      "url": "https://api.opencelst.cv/media/papers/2023-A/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2023-A/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2023-A_partA",
+      "durationMs": 115830,
       "window": {
-        "listenStartMs": 5100,
-        "listenEndMs": 60100,
-        "recordStartMs": 199000,
-        "recordEndMs": 254000
-      },
-      "cid": 28223409262,
-      "durationMs": 254600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2023/2023-A_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 59000,
+        "recordStartMs": 59000,
+        "recordEndMs": 115830
+      }
     }
   },
   "partB": {

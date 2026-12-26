@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 32035898287,
-    "biliPage": 3,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2025-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.7,
-    "listenEndSec": 76.7,
-    "recStartSec": 220.0,
-    "recEndSec": 279.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 64.0,
+    "recStartSec": 64.0,
+    "recEndSec": 126.7,
     "videoTimeline": {
-      "listenStartSec": 17.7,
-      "listenEndSec": 76.7,
-      "recStartSec": 220.0,
-      "recEndSec": 279.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 64.0,
+      "recStartSec": 64.0,
+      "recEndSec": 126.7
     },
     "text": "Our oceans give us life and food. They can feed one billion people every day forever. But plastic waste is hurting our oceans. Every minute, a truckload of plastic goes into the sea. Plastic floats on top, mixes with water, and sits at the bottom of the ocean. It never disappears. Instead, it breaks into tiny pieces called microplastics. This plastic is killing sea animals. Turtles, whales, and small sea creatures eat it. Even humans eat and drink plastic without knowing it. We can help by using less plastic and choosing plastic-free products. Together, we can save our oceans.",
     "highlightSentence": "Plastic floats on top, mixes with water, and sits at the bottom of the ocean.",
     "speakerHint": "原真题视频 · 99 词",
     "prepareSec": 60,
-    "recordSec": 59,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 3,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=3",
-    "sourceCid": 32035898287,
+    "recordSec": 63,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 3,
-      "cacheKey": "bili_BV1MS4y1673R_32035898287",
+      "url": "https://api.opencelst.cv/media/papers/2025-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2025-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2025-C_partA",
+      "durationMs": 126700,
       "window": {
-        "listenStartMs": 17700,
-        "listenEndMs": 76700,
-        "recordStartMs": 220000,
-        "recordEndMs": 279000
-      },
-      "cid": 32035898287,
-      "durationMs": 279100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 64000,
+        "recordStartMs": 64000,
+        "recordEndMs": 126700
+      }
     }
   },
   "partB": {

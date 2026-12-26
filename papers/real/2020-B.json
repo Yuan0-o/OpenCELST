@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 2,
+  "id": "2020-B",
+  "title": "2020年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2020年 B卷 · 话题：园艺）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2020-B/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 65.3,
+    "recStartSec": 65.3,
+    "recEndSec": 130.6,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 65.3,
+      "recStartSec": 65.3,
+      "recEndSec": 130.6
+    },
+    "text": "Back then, most of Arabia was brutal desert. Is it really possible that a handful of Stone Age people could've trekked through hundreds of miles of this and gone on to populate the whole world? There is no way they could've done it without more widespread sources of fresh water. So, around 70, 000 years ago, the Arabian coastline was very different to today. Freshwater springs bubbled up all the way along it. If our ancestors attempted this route, they would've found a lifeline. And it's perhaps no wonder that there seems to have been just one successful attempt in our ancestors' journey.",
+    "highlightSentence": "Is it really possible that a handful of Stone Age people could've trekked through hundreds of miles of this and gone on to populate the whole world?",
+    "speakerHint": "原真题视频 · 103 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2020-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2020-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2020-B_partA",
+      "durationMs": 130600,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 65300,
+        "recordStartMs": 65300,
+        "recordEndMs": 130600
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与朋友Mary谈论园艺的话题； (2)根据谈话内容回答另一同学的提问。",
+    "vocabHints": [
+      "fertilizer肥料"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-B/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2020-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 59.75,
+    "dialogueTranscript": "M: Hi, Mary. What were you doing this weekend?\nW: I helped my friend with her gardening.\nM: It must be very interesting. I know you are good at gardening. When did you start gardening?\nW: When I was seven, my science teacher encouraged our class to take care of fruits and vegetables in the school garden. I have been in love with gardening since then.\nM: Wonderful. Do you have a garden yourself?\nW: No, but I have grown some plants and flowers on my balcony. They grow very well now. Whenever my family and friends come to visit me, I would invite them to have a look at my balcony. It is the best part of my apartment.",
+    "threeQuestions": [
+      {
+        "promptZh": "你如何得到种子呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "get",
+          "seeds"
+        ],
+        "references": [
+          "How do you get the seeds?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Well, I usually buy seeds from the flower market near my apartment. It takes me only twenty minutes to walk from my apartment to the market. I like to spend a whole morning or afternoon there, talking to sellers and learning from them how to take care of flowers.",
+        "replyStartSec": 97.26,
+        "replyEndSec": 140.91
+      },
+      {
+        "promptZh": "你做园艺时通常做些什么事呢？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "usually",
+          "doing",
+          "gardening"
+        ],
+        "references": [
+          "What do you usually do when you are doing gardening?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I water the plants and add fertilizers regularly. When the plants are not growing very well, I have to be patient and find a way out. I am really into it. I have bought many books to better my gardening skills.",
+        "replyStartSec": 177.72,
+        "replyEndSec": 215.34
+      },
+      {
+        "promptZh": "你从做园艺中学到了什么？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "learn",
+          "doing",
+          "gardening"
+        ],
+        "references": [
+          "What do you learn from doing gardening?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Well, a couple of things. I have become more patient and focused by doing gardening. I've learned that the best result will come as long as you pay enough attention to it. What's more, gardening always cheers me up. Whenever I feel upset, I will go to my balcony and stay with my plants and flowers for a while.",
+        "replyStartSec": 252.19,
+        "replyEndSec": 305.6
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Who encouraged Mary to do gardening when she was seven?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "science",
+          "teacher"
+        ],
+        "references": [
+          "Her science teacher."
+        ],
+        "questionStartSec": 326.05,
+        "questionEndSec": 329.88
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "What is the best part of Mary's apartment?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "balcony"
+        ],
+        "references": [
+          "Her balcony."
+        ],
+        "questionStartSec": 356.43,
+        "questionEndSec": 364.13
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What does Mary learn from the sellers in the flower market?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "learns",
+          "take",
+          "care",
+          "flowers"
+        ],
+        "references": [
+          "She learns from them how to take care of flowers."
+        ],
+        "questionStartSec": 390.9,
+        "questionEndSec": 400.97
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why does Mary buy gardening books?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "better",
+          "gardening",
+          "skills"
+        ],
+        "references": [
+          "To better her gardening skills."
+        ],
+        "questionStartSec": 427.74,
+        "questionEndSec": 434.07
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What will Mary do when she feels upset?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "balcony",
+          "stay",
+          "plants",
+          "flowers",
+          "while"
+        ],
+        "references": [
+          "She will go to her balcony and stay with her plants and flowers for a while."
+        ],
+        "questionStartSec": 460.4,
+        "questionEndSec": 467.94
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Tom不满舞台剧的落日灯效，某日发现效果极佳，原来是剧院着火了。",
+    "keywords": [
+      {
+        "en": "play",
+        "zh": "舞台剧"
+      },
+      {
+        "en": "lighting",
+        "zh": "灯光"
+      },
+      {
+        "en": "to please",
+        "zh": "难以取悦的"
+      },
+      {
+        "en": "sunset",
+        "zh": "落日"
+      },
+      {
+        "en": "fire",
+        "zh": "火"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2020-B/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2020-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 111.13,
+    "secondPlayStartSec": 113.48,
+    "secondPlayEndSec": 235.31,
+    "storyTranscript": "Tom was a successful writer. He had written a play and this play was going to be performed on stage. Not surprisingly, he was invited to give his advice on the scenery, the lighting and all the other things that helped to make the play successful. But Tom was a man very difficult to please, as he had his own ideas of how each thing should look like. In one of the scenes in the play, the young lovers watch the sunset together before singing love songs. So it was necessary to produce the effect of a wonderful sunset. Lighting engineers of the theatre worked very hard to produce the sunset effect. They tried out all kinds of arrangements and combinations of lights - red lights, orange lights, yellow lights, blue lights, lights from above, lights from behind. Yet nothing satisfied Tom. One afternoon in the theatre, when he was feeling sleepy, all of a sudden, he saw the exact effect that he had been dreaming of. Tom was very excited. \"That's it!\" he shouted to the lighting engineers working behind the stage. But the chief engineer said he couldn't keep it like that. In fact, lighting the theatre was on fire.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Tom was a successful writer. He had written a play and this play was going to be performed on stage.",
+      "Not surprisingly, he was invited to give his advice on the scenery, the lighting and all the other things that helped to make the play successful. But Tom was a man very difficult to please, as he had his own ideas of how each thing should look like.",
+      "In one of the scenes in the play, the young lovers watch the sunset together before singing love songs. So it was necessary to produce the effect of a wonderful sunset.",
+      "Lighting engineers of the theatre worked very hard to produce the sunset effect. They tried out all kinds of arrangements and combinations of lights - red lights, orange lights, yellow lights, blue lights, lights from above, lights from behind.",
+      "Yet nothing satisfied Tom. One afternoon in the theatre, when he was feeling sleepy, all of a sudden, he saw the exact effect that he had been dreaming of.",
+      "Tom was very excited. \"That's it!\" he shouted to the lighting engineers working behind the stage.",
+      "But the chief engineer said he couldn't keep it like that. In fact, lighting the theatre was on fire."
+    ],
+    "sampleAnswer": "Tom was a successful writer. He had written a play and this play was going to be performed on stage. Not surprisingly, he was invited to give his advice on the scenery, the lighting and all the other things that helped to make the play successful. But Tom was a man very difficult to please, as he had his own ideas of how each thing should look like. In one of the scenes in the play, the young lovers watch the sunset together before singing love songs. So it was necessary to produce the effect of a wonderful sunset. Lighting engineers of the theatre worked very hard to produce the sunset effect. They tried out all kinds of arrangements and combinations of lights - red lights, orange lights, yellow lights, blue lights, lights from above, lights from behind. Yet nothing satisfied Tom. One afternoon in the theatre, when he was feeling sleepy, all of a sudden, he saw the exact effect that he had been dreaming of. Tom was very excited. \"That's it!\" he shouted to the lighting engineers working behind the stage. But the chief engineer said he couldn't keep it like that. In fact, lighting the theatre was on fire."
+  }
+}

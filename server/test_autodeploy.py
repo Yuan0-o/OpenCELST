@@ -142,11 +142,16 @@ class AutoDeployTests(unittest.TestCase):
             self.assertEqual(res1["injected_domains"], ["app.opencelst.cv", "opencelst.cv"])
             self.assertTrue((snippets / cwch.APP_NOCACHE_SNIPPET_NAME).is_file())
             self.assertTrue((snippets / cwch.STATIC_NOCACHE_SNIPPET_NAME).is_file())
+            self.assertTrue((snippets / cwch.MEDIA_SNIPPET_NAME).is_file())
 
             updated = vhost.read_text(encoding="utf-8")
             self.assertEqual(updated.count(cwch.APP_NOCACHE_SNIPPET_NAME), 1)
             self.assertEqual(updated.count(cwch.STATIC_NOCACHE_SNIPPET_NAME), 1)
+            self.assertEqual(updated.count(cwch.MEDIA_SNIPPET_NAME), 1)
             self.assertNotIn("location = / ", (snippets / cwch.APP_NOCACHE_SNIPPET_NAME).read_text(encoding="utf-8"))
+            media_snip = (snippets / cwch.MEDIA_SNIPPET_NAME).read_text(encoding="utf-8")
+            self.assertIn("location ^~ /media/", media_snip)
+            self.assertIn("alias /var/www/opencelst-media/;", media_snip)
             # No backup files left inside sites-enabled or conf.d
             self.assertEqual([p.name for p in enabled.iterdir()], ["app.conf"])
             self.assertEqual(list(conf_d.iterdir()), [])
@@ -183,7 +188,57 @@ class AutoDeployTests(unittest.TestCase):
             self.assertEqual(vhost.read_text(encoding="utf-8"), SAMPLE_NGINX_MULTI)
             self.assertFalse((snippets / cwch.APP_NOCACHE_SNIPPET_NAME).exists())
             self.assertFalse((snippets / cwch.STATIC_NOCACHE_SNIPPET_NAME).exists())
+            self.assertFalse((snippets / cwch.MEDIA_SNIPPET_NAME).exists())
             self.assertEqual([p.name for p in enabled.iterdir()], ["app.conf"])
+
+    def test_apply_nginx_media_snippet_injects_into_api_proxy_and_app(self) -> None:
+        api_vhost = """
+server {
+    listen 80;
+    server_name api.opencelst.cv;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name api.opencelst.cv;
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            enabled.mkdir()
+            (enabled / "api.conf").write_text(api_vhost, encoding="utf-8")
+            (enabled / "app.conf").write_text(SAMPLE_NGINX_MULTI, encoding="utf-8")
+
+            res = cwch.apply_nginx_cache_headers(
+                nginx_root=nginx_root,
+                snippet_dir=snippets,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertTrue(res["reloaded"])
+            self.assertIn("api.opencelst.cv", res["injected_domains"])
+            self.assertIn("app.opencelst.cv", res["injected_domains"])
+            api_updated = (enabled / "api.conf").read_text(encoding="utf-8")
+            self.assertEqual(api_updated.count(cwch.MEDIA_SNIPPET_NAME), 1)
+            self.assertNotIn(cwch.APP_NOCACHE_SNIPPET_NAME, api_updated)
+            app_updated = (enabled / "app.conf").read_text(encoding="utf-8")
+            self.assertEqual(app_updated.count(cwch.MEDIA_SNIPPET_NAME), 1)
+            self.assertEqual(app_updated.count(cwch.APP_NOCACHE_SNIPPET_NAME), 1)
+
+            # Second run is idempotent
+            res2 = cwch.apply_nginx_cache_headers(
+                nginx_root=nginx_root,
+                snippet_dir=snippets,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertFalse(res2["reloaded"])
+            self.assertEqual(res2["changed_files"], [])
 
     def test_discover_and_inject_caddy_nocache_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -286,6 +341,10 @@ class AutoDeployTests(unittest.TestCase):
         self.assertIn("secrets.VPS_SSH_KEY", wf)
         self.assertIn("name: OpenCELST-Web-Bundle", wf)
         self.assertIn("deploy_remote.sh", wf)
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        self.assertIn("/var/www/opencelst-media", deploy_sh)
+        self.assertIn("media-2016-2026", deploy_sh)
+        self.assertIn("2556ae0dbf1fa6f99aa4b4415268081c35e4e4a33700cb2c7721770667758744", deploy_sh)
         self.assertIn("build/web/_headers", wf)
         self.assertIn("flutter_service_worker.js", wf)
         self.assertIn("cf-cache-status", wf)

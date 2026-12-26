@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 516934709,
-    "biliPage": 19,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2021-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.2,
-    "listenEndSec": 74.2,
-    "recStartSec": 217.0,
-    "recEndSec": 276.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 61.81,
+    "recStartSec": 61.81,
+    "recEndSec": 123.67,
     "videoTimeline": {
-      "listenStartSec": 15.2,
-      "listenEndSec": 74.2,
-      "recStartSec": 217.0,
-      "recEndSec": 276.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 61.81,
+      "recStartSec": 61.81,
+      "recEndSec": 123.67
     },
     "text": "The living room and bedroom of Eon Felton's new home are large and comfortable. The building has a new kind of green construction that is becoming popular in Europe. It is made of recycled shipping containers. The shipping containers bring goods back and forth between Asia and Europe. But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers. In the past, the empty containers became junk and a problem for the ports. Now the containers are used as a quick and cheap way to build homes, schools and offices.",
     "highlightSentence": "But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers.",
     "speakerHint": "原真题视频 · 100 词",
     "prepareSec": 60,
-    "recordSec": 59,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 19,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=19",
-    "sourceCid": 516934709,
+    "recordSec": 62,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 19,
-      "cacheKey": "bili_BV1MS4y1673R_516934709",
+      "url": "https://api.opencelst.cv/media/papers/2021-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2021-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2021-D_partA",
+      "durationMs": 123670,
       "window": {
-        "listenStartMs": 15200,
-        "listenEndMs": 74200,
-        "recordStartMs": 217000,
-        "recordEndMs": 276000
-      },
-      "cid": 516934709,
-      "durationMs": 276600,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 61810,
+        "recordStartMs": 61810,
+        "recordEndMs": 123670
+      }
     }
   },
   "partB": {

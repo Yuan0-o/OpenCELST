@@ -67,6 +67,17 @@ void main() {
       final plBack = PartAVideoSource.fromJson(playlist.toJson());
       expect(plBack.clips.length, 2);
       expect(plBack.hasAudioTrack, isFalse);
+
+      final direct = PartAVideoSource.directUrl(
+        url: 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4',
+        backupUrls: const ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4'],
+        durationMs: 124000,
+        cacheKey: 'vps_720p_2026-A_partA',
+      );
+      final directBack = PartAVideoSource.fromJson(direct.toJson());
+      expect(directBack.provider, VideoProvider.directUrl);
+      expect(directBack.url, 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4');
+      expect(directBack.backupUrls, ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4']);
     });
 
     test('CelstPaper synthesizes Bilibili PartAVideoSource from legacy fields', () {
@@ -201,6 +212,15 @@ void main() {
       expect(pl.mode, VideoPlaybackMode.clipPlaylist);
       expect(pl.clips.length, 2);
       expect(pl.hasAudioTrack, isFalse);
+
+      final direct = await resolver.resolve(
+        PartAVideoSource.directUrl(
+          url: 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4',
+          backupUrls: const ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4'],
+        ),
+      );
+      expect(direct.uri, 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4');
+      expect(direct.backupUris, ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4']);
     });
   });
 

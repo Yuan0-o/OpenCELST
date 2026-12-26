@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 APP_DOMAIN = "app.opencelst.cv"
+API_DOMAIN = "api.opencelst.cv"
 LANDING_DOMAIN = "opencelst.cv"
 DOWNLOAD_DOMAIN = "download.opencelst.cv"
 ISSUE_DOMAIN = "issue.opencelst.cv"
@@ -55,6 +56,8 @@ ALL_DOMAINS: tuple[str, ...] = (APP_DOMAIN, *STATIC_DOMAINS)
 
 APP_NOCACHE_SNIPPET_NAME = "opencelst-nocache-app.conf"
 STATIC_NOCACHE_SNIPPET_NAME = "opencelst-nocache-static.conf"
+MEDIA_SNIPPET_NAME = "opencelst-media.conf"
+MEDIA_ROOT_DEFAULT = "/var/www/opencelst-media"
 
 # Do NOT add `location = /` to avoid duplicate-location errors with existing
 # vhost configs; Nginx `index index.html;` internally redirects `/` to
@@ -131,6 +134,29 @@ location = /download.html {
     add_header Cloudflare-CDN-Cache-Control "no-store" always;
     add_header CDN-Cache-Control "no-store" always;
     add_header Pragma "no-cache" always;
+}
+"""
+
+MEDIA_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Serve compressed watermark-free 720p exam videos & audio directly via Nginx.
+location ^~ /media/ {
+    alias /var/www/opencelst-media/;
+    autoindex off;
+    sendfile on;
+    tcp_nopush on;
+    if ($request_method = OPTIONS) {
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header Access-Control-Allow-Headers "Range, Origin, Accept" always;
+        add_header Access-Control-Max-Age 86400 always;
+        add_header Content-Length 0;
+        return 204;
+    }
+    add_header Accept-Ranges "bytes" always;
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges" always;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
 }
 """
 
@@ -476,9 +502,15 @@ def _has_include(body: str, snippet_path: str) -> bool:
     return bool(pat.search(clean))
 
 
+def _is_proxy_block(body: str) -> bool:
+    clean = _strip_comments_preserve_len(body)
+    return bool(re.search(r"\bproxy_pass\s+", clean))
+
+
 def inject_nginx_snippet_into_text(
     text: str,
     domain_to_snippet: Mapping[str, str],
+    domain_to_extra_snippets: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[str, list[str]]:
     """Idempotently inject `include <snippet>;` into matching Nginx `server {}` blocks."""
     blocks = parse_nginx_server_blocks(text)
@@ -489,25 +521,32 @@ def inject_nginx_snippet_into_text(
     injected_domains: list[str] = []
 
     for block in blocks:
-        if not block.root:
+        has_root = bool(block.root)
+        has_proxy = _is_proxy_block(block.body)
+        if not has_root and not has_proxy:
             continue
-        matched_snippets: list[str] = []
+        snippets_to_add: list[str] = []
         matched_domains: list[str] = []
         for name in block.server_names:
-            snippet = domain_to_snippet.get(name)
+            snippet = domain_to_snippet.get(name) if has_root else None
             if snippet:
                 matched_domains.append(name)
-                if snippet not in matched_snippets:
-                    matched_snippets.append(snippet)
-        if not matched_snippets:
+                if snippet not in snippets_to_add:
+                    snippets_to_add.append(snippet)
+            if domain_to_extra_snippets:
+                for extra in domain_to_extra_snippets.get(name, ()):
+                    if name not in matched_domains:
+                        matched_domains.append(name)
+                    if extra not in snippets_to_add:
+                        snippets_to_add.append(extra)
+        if not snippets_to_add:
             continue
-        # Prefer app snippet if a single block ever lists both
-        snippet_to_add = matched_snippets[0]
-        if _has_include(block.body, snippet_to_add):
+        missing = [s for s in snippets_to_add if not _has_include(block.body, s)]
+        if not missing:
             continue
         close_pos = block.end - 1
         prefix_nl = "" if close_pos > 0 and text[close_pos - 1] == "\n" else "\n"
-        insert_text = f"{prefix_nl}    include {snippet_to_add};\n"
+        insert_text = prefix_nl + "".join(f"    include {s};\n" for s in missing)
         edits.append((close_pos, insert_text))
         for dom in matched_domains:
             if dom not in injected_domains:
@@ -529,15 +568,20 @@ def apply_nginx_cache_headers(
     reload_cmd: Sequence[str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Write no-cache snippets and inject includes into matching Nginx vhosts with rollback."""
+    """Write no-cache & media snippets and inject includes into matching Nginx vhosts with rollback."""
     if snippet_dir is None:
         snippet_dir = nginx_root / "snippets"
     app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
+    media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
 
     domain_to_snippet: dict[str, str] = {APP_DOMAIN: str(app_snippet_path)}
     for dom in STATIC_DOMAINS:
         domain_to_snippet[dom] = str(static_snippet_path)
+    domain_to_extra_snippets: dict[str, list[str]] = {
+        APP_DOMAIN: [str(media_snippet_path)],
+        API_DOMAIN: [str(media_snippet_path)],
+    }
 
     config_dirs = [nginx_root / "sites-enabled", nginx_root / "conf.d"]
     vhost_files = _iter_nginx_config_files(config_dirs)
@@ -545,7 +589,11 @@ def apply_nginx_cache_headers(
     planned_edits: list[tuple[Path, str, list[str]]] = []
     for cfg in vhost_files:
         orig = cfg.read_text(encoding="utf-8")
-        updated, injected = inject_nginx_snippet_into_text(orig, domain_to_snippet)
+        updated, injected = inject_nginx_snippet_into_text(
+            orig,
+            domain_to_snippet,
+            domain_to_extra_snippets=domain_to_extra_snippets,
+        )
         if updated != orig:
             planned_edits.append((cfg, updated, injected))
 
@@ -554,6 +602,8 @@ def apply_nginx_cache_headers(
         or app_snippet_path.read_text(encoding="utf-8") != APP_NOCACHE_NGINX_SNIPPET
         or not static_snippet_path.is_file()
         or static_snippet_path.read_text(encoding="utf-8") != STATIC_NOCACHE_NGINX_SNIPPET
+        or not media_snippet_path.is_file()
+        or media_snippet_path.read_text(encoding="utf-8") != MEDIA_NGINX_SNIPPET
     )
 
     result: dict[str, object] = {
@@ -573,7 +623,7 @@ def apply_nginx_cache_headers(
         backups: list[tuple[Path, Path | None]] = []
 
         # Back up snippets & vhost files outside /etc/nginx/
-        for idx, sp in enumerate((app_snippet_path, static_snippet_path)):
+        for idx, sp in enumerate((app_snippet_path, static_snippet_path, media_snippet_path)):
             if sp.is_file():
                 bp = bak_dir / f"snippet-{idx}.bak"
                 shutil.copy2(sp, bp)
@@ -589,6 +639,7 @@ def apply_nginx_cache_headers(
         try:
             app_snippet_path.write_text(APP_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
             static_snippet_path.write_text(STATIC_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
+            media_snippet_path.write_text(MEDIA_NGINX_SNIPPET, encoding="utf-8")
             for cfg, updated, _doms in planned_edits:
                 cfg.write_text(updated, encoding="utf-8")
 

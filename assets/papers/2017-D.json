@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2017/2017-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518971129,
-    "biliPage": 37,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2017-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.6,
-    "listenEndSec": 80.5,
-    "recStartSec": 226.9,
-    "recEndSec": 291.8,
+    "listenStartSec": 0.0,
+    "listenEndSec": 66.0,
+    "recStartSec": 66.0,
+    "recEndSec": 131.63,
     "videoTimeline": {
-      "listenStartSec": 15.6,
-      "listenEndSec": 80.5,
-      "recStartSec": 226.9,
-      "recEndSec": 291.8
+      "listenStartSec": 0.0,
+      "listenEndSec": 66.0,
+      "recStartSec": 66.0,
+      "recEndSec": 131.63
     },
     "text": "When do we first become aware of ourselves? To address that very question, watch a well-established experiment known as the mirror test. First up is 16-month-old Owen. If Owen knows who he is, he should notice the mark and know it is on his cheek. Next it's the turn of Bethan. Her mum puts the mark on her face as instructed. Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware. It is this that distinguishes us from other animals and gives us a unique relationship with the world.",
     "highlightSentence": "Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware.",
     "speakerHint": "原真题视频 · 105 词",
     "prepareSec": 60,
-    "recordSec": 65,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 37,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=37",
-    "sourceCid": 518971129,
+    "recordSec": 66,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 37,
-      "cacheKey": "bili_BV1MS4y1673R_518971129",
+      "url": "https://api.opencelst.cv/media/papers/2017-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2017-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2017-D_partA",
+      "durationMs": 131630,
       "window": {
-        "listenStartMs": 15600,
-        "listenEndMs": 80500,
-        "recordStartMs": 226900,
-        "recordEndMs": 291800
-      },
-      "cid": 518971129,
-      "durationMs": 291800,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2017/2017-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 66000,
+        "recordStartMs": 66000,
+        "recordEndMs": 131630
+      }
     }
   },
   "partB": {

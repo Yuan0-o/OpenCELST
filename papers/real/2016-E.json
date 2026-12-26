@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-E_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518973856,
-    "biliPage": 44,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2016-E/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.0,
-    "listenEndSec": 69.9,
-    "recStartSec": 206.3,
-    "recEndSec": 261.2,
+    "listenStartSec": 0.0,
+    "listenEndSec": 55.0,
+    "recStartSec": 55.0,
+    "recEndSec": 109.63,
     "videoTimeline": {
-      "listenStartSec": 15.0,
-      "listenEndSec": 69.9,
-      "recStartSec": 206.3,
-      "recEndSec": 261.2
+      "listenStartSec": 0.0,
+      "listenEndSec": 55.0,
+      "recStartSec": 55.0,
+      "recEndSec": 109.63
     },
     "text": "Ever since I was a child, food is meant the world to me.Iopened my first restaurant at the age of twenty. NowI'm better known for writing cook books. For me, nothing beats cooking at home. It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of. Meals you could make in your own kitchen.Lovely home-made dishes that would impress your family and friends. Follow my lead and you'll be able to cook some exceptionally good food.",
     "highlightSentence": "It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of.",
     "speakerHint": "原真题视频 · 96 词",
     "prepareSec": 60,
     "recordSec": 55,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 44,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=44",
-    "sourceCid": 518973856,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 44,
-      "cacheKey": "bili_BV1MS4y1673R_518973856",
+      "url": "https://api.opencelst.cv/media/papers/2016-E/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2016-E/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2016-E_partA",
+      "durationMs": 109630,
       "window": {
-        "listenStartMs": 15000,
-        "listenEndMs": 69900,
-        "recordStartMs": 206300,
-        "recordEndMs": 261200
-      },
-      "cid": 518973856,
-      "durationMs": 261200,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-E_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 55000,
+        "recordStartMs": 55000,
+        "recordEndMs": 109630
+      }
     }
   },
   "partB": {

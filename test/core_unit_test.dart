@@ -561,7 +561,7 @@ Welcome to the park.
           .toList();
       final realCount = entries.where((e) => e.category == 'real').length;
       final aiCount = entries.where((e) => e.category == 'ai').length;
-      expect(realCount, 40);
+      expect(realCount, 48);
       expect(aiCount, 0);
       expect(entries.every((e) => e.id.isNotEmpty && e.title.isNotEmpty && e.url.isNotEmpty), isTrue);
       expect(entries.every((e) => e.isRealExam && e.assetPath != null && e.year != null), isTrue);
@@ -616,7 +616,16 @@ Welcome to the park.
       final paper = CelstPaper.fromJson(json);
       expect(paper.id, '2025-A');
       expect(paper.hasPartAVideo, isTrue);
-      expect(paper.effectivePartAVideoSource?.provider, VideoProvider.bilibili);
+      expect(paper.effectivePartAVideoSource?.provider, VideoProvider.directUrl);
+      expect(
+        paper.effectivePartAVideoSource?.url,
+        startsWith('https://api.opencelst.cv/media/papers/2025-A/partA.mp4'),
+      );
+      expect(
+        paper.effectivePartAVideoSource?.backupUrls,
+        contains('https://app.opencelst.cv/media/papers/2025-A/partA.mp4'),
+      );
+      expect(paper.partA.sourceBvid, isNull);
       expect(paper.partB.audioUrls.length, 2);
       expect(paper.partB.dialoguePlayCount, 1);
       expect(paper.partB.threeQuestions.length, 3);
@@ -714,7 +723,7 @@ Woman：Got it, thanks.
       expect(ssml, isNot(contains('<break time="350ms"/>')));
     });
 
-    test('bundled 40 real papers load cleanly and legacy sample papers are excluded', () async {
+    test('bundled 48 real papers load cleanly and legacy sample papers are excluded', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       const deprecatedIds = {
         'celst-demo-01',
@@ -726,10 +735,14 @@ Woman：Got it, thanks.
       final bundledIdxFile = File('assets/papers/index.json');
       expect(bundledIdxFile.existsSync(), isTrue);
       final rawList = jsonDecode(bundledIdxFile.readAsStringSync()) as List<dynamic>;
-      expect(rawList.length, 40);
+      expect(rawList.length, 48);
 
+      final allIds = <String>{};
+      final allYears = <int>{};
       for (final rawEntry in rawList) {
         final entry = OnlinePaperEntry.fromJson(rawEntry as Map<String, dynamic>);
+        allIds.add(entry.id);
+        if (entry.year != null) allYears.add(entry.year!);
         expect(deprecatedIds.contains(entry.id), isFalse);
         expect(entry.title.contains('内置示范'), isFalse);
         expect(entry.assetPath, isNotNull);
@@ -740,9 +753,15 @@ Woman：Got it, thanks.
         );
         expect(parsed.id, entry.id);
         expect(parsed.partA.text.trim(), isNotEmpty);
+        expect(parsed.effectivePartAVideoSource?.provider, VideoProvider.directUrl);
+        expect(parsed.partA.sourceBvid, isNull);
         expect(parsed.partB.threeQuestions.length, 3);
         expect(parsed.partB.fiveAnswers.length, 5);
         expect((parsed.partC.storyTranscript ?? '').trim(), isNotEmpty);
+      }
+      expect(allYears, equals({for (var y = 2016; y <= 2026; y++) y}));
+      for (final id in ['2020-A', '2020-B', '2020-C', '2020-D', '2020-E', '2026-A', '2026-B', '2026-C', '2026-D', '2018-E']) {
+        expect(allIds.contains(id), isTrue, reason: 'Missing paper $id');
       }
 
       final papersDir = Directory('papers');
@@ -760,13 +779,13 @@ Woman：Got it, thanks.
 
       final repo = PaperRepository();
       final catalog = await repo.fetchOnlineCatalog();
-      expect(catalog.length, 40);
-      expect(catalog.first.id, '2025-A');
+      expect(catalog.length, 48);
+      expect(catalog.first.id, '2026-A');
       expect(catalog.every((e) => !deprecatedIds.contains(e.id)), isTrue);
 
       final loadedPaper = await repo.downloadOnlinePaper(catalog.first);
-      expect(loadedPaper.id, '2025-A');
-      expect(loadedPaper.title, '2025年广东高考英语听说考试 A卷');
+      expect(loadedPaper.id, '2026-A');
+      expect(loadedPaper.title, '2026年广东高考英语听说考试 A卷');
     });
 
     test('perceptual volume curve is monotonic and dB-linear across slider steps', () async {
@@ -818,13 +837,16 @@ Woman：Got it, thanks.
       expect(buildTestPaper().resolvedPartAListenSec, 60);
       expect(buildTestPaper().resolvedPartARecordSec, 60);
 
-      // (b) real paper 2025-A.json: listenEndSec(78.8) - listenStartSec(18.0) = 60.8 -> 61s
+      // (b) real paper 2025-A.json matches its transcoded Part A videoTimeline
       final file = File('papers/real/2025-A.json');
       final realPaper = CelstPaper.fromJson(
         jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
       );
-      expect(realPaper.resolvedPartAListenSec, 61);
-      expect(realPaper.resolvedPartARecordSec, 61);
+      final tl = realPaper.partA.videoTimeline!;
+      expect(realPaper.resolvedPartAListenSec, (tl.listenEndSec - tl.listenStartSec).ceil());
+      expect(realPaper.resolvedPartARecordSec, (tl.recEndSec - tl.recStartSec).ceil());
+      expect(realPaper.resolvedPartAListenSec, inInclusiveRange(55, 72));
+      expect(realPaper.resolvedPartARecordSec, inInclusiveRange(55, 72));
 
       // (c) v2 videoSource.window without legacy videoTimeline
       final v2Json = buildTestPaper().toJson();

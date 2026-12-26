@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/celst_paper.dart';
 
-/// Unified paper source adapter: bundled 40 real papers (`assets/papers/`),
+/// Unified paper source adapter: bundled 48 real papers (2016–2026, `assets/papers/`),
 /// HTTP `papers/index.json` fallback, and strict `.zip` import.
 class PaperRepository {
   static const Set<String> _deprecatedSampleIds = {
@@ -384,7 +384,7 @@ class PaperRepository {
         .toList();
   }
 
-  /// Loads the 40 real Guangdong CELST papers bundled inside `assets/papers/index.json`.
+  /// Loads the 48 real Guangdong CELST papers (2016–2026) bundled inside `assets/papers/index.json`.
   Future<List<OnlinePaperEntry>> loadBundledCatalog() async {
     try {
       final data = await rootBundle.load('assets/papers/index.json');
@@ -397,7 +397,7 @@ class PaperRepository {
     }
   }
 
-  /// Loads the bundled 40 real papers (`assets/papers/index.json`) first,
+  /// Loads the bundled 48 real papers (2016–2026, `assets/papers/index.json`) first,
   /// falling back to HTTP `papers/index.json` only if the bundled catalog is unavailable.
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async {
     final bundled = await loadBundledCatalog();

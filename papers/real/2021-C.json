@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2021/2021-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 516934757,
-    "biliPage": 18,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2021-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.6,
-    "listenEndSec": 78.6,
-    "recStartSec": 224.0,
-    "recEndSec": 285.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 58.0,
+    "recStartSec": 58.0,
+    "recEndSec": 122.03,
     "videoTimeline": {
-      "listenStartSec": 17.6,
-      "listenEndSec": 78.6,
-      "recStartSec": 224.0,
-      "recEndSec": 285.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 58.0,
+      "recStartSec": 58.0,
+      "recEndSec": 122.03
     },
     "text": "Macronutrients are in meats, nuts , grains, fish, eggs,and other things. They give us energy and keep us healthy. So, be sure to eat the right amount of macronutrients each day. The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else. Junk foods may be too high in fat and not have enough protein, for example. It's OK to have junk food once in a while. But you should try to eat a healthy diet every day. Make sure you get plenty of micro- and macronutrients for your health and wellbeing.",
     "highlightSentence": "The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 61,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 18,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=18",
-    "sourceCid": 516934757,
+    "recordSec": 64,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 18,
-      "cacheKey": "bili_BV1MS4y1673R_516934757",
+      "url": "https://api.opencelst.cv/media/papers/2021-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2021-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2021-C_partA",
+      "durationMs": 122030,
       "window": {
-        "listenStartMs": 17600,
-        "listenEndMs": 78600,
-        "recordStartMs": 224000,
-        "recordEndMs": 285000
-      },
-      "cid": 516934757,
-      "durationMs": 285100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2021/2021-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 58000,
+        "recordStartMs": 58000,
+        "recordEndMs": 122030
+      }
     }
   },
   "partB": {

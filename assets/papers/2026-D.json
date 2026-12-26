@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 2,
+  "id": "2026-D",
+  "title": "2026年广东高考英语听说考试 D卷",
+  "description": "广东高考英语听说真题（2026年 D卷 · 话题：接待英国朋友）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2026-D/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 68.0,
+    "recStartSec": 68.0,
+    "recEndSec": 135.3,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 68.0,
+      "recStartSec": 68.0,
+      "recEndSec": 135.3
+    },
+    "text": "Against the cliffs on Mount Heng, an ancient temple is seemingly suspended in mid-air, a remarkable structure known as the Hanging Temple. With its distinct blend of danger, innovation and elegance, the Hanging Temple stands out as a unique masterpiece among the world's cliffside structures. Rooted in solid stone with slender wooden supports, its pavilions seem to grow organically from the cliff itself. Despite braving the elements for centuries above a deep valley, the temple has remained silently yet firmly fixed to the cliffside. Visitors from all over the world are drawn here to applaud its architectural wonder.",
+    "highlightSentence": "With its distinct blend of danger, innovation and elegance, the Hanging Temple stands out as a unique masterpiece among the world's cliffside structures.",
+    "speakerHint": "原真题视频 · 98 词",
+    "prepareSec": 60,
+    "recordSec": 67,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2026-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2026-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2026-D_partA",
+      "durationMs": 135300,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 68000,
+        "recordStartMs": 68000,
+        "recordEndMs": 135300
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与朋友Mary谈论接待英国朋友的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [
+      "host family 寄宿家庭"
+    ],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-D/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2026-D/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 53.9,
+    "dialogueTranscript": "M: Hello Mary! do you have any plan for tomorrow?\nW: Yes, I'm going to the airport to see of my English friend Lucy tomorrow. My family is hosting her now.\nM: I see, she must be an old friend of yours.\nW: Well, I only got to know her recently from a host family program. She was assigned to my family.\nM: How's she getting along with your family?\nW: Very well. Lucy has been staying with my family for 10 days. It's not a long time, but my parents already take her as another daughter now.",
+    "threeQuestions": [
+      {
+        "promptZh": "你父母会说英语吗？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "parents",
+          "speak",
+          "english"
+        ],
+        "references": [
+          "Can your parents speak English?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "Just a little. Whenever they talked with Lucy, I would translate for them. When I wasn't available, My parents used simple English and even body language to communicate with her. Five days ago, we went on a road trip. My parents bought two translation devices for the trip, one for themselves and the other for Lucy. So I wasn't the only translator on the trip.",
+        "replyStartSec": 88.72,
+        "replyEndSec": 147.18
+      },
+      {
+        "promptZh": "你们的旅行目的地是哪里？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "trip's",
+          "destination",
+          "trip"
+        ],
+        "references": [
+          "Where is your trip's destination?",
+          "What is the destination of your trip?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "My parents hometown. We attended a wedding there. Lucy was curious and kept asking questions. My parents explained patiently. What impressed Lucy most was the grand wedding dinner. She thought that attending the wedding was a wonderful experience of Chinese culture. We wished we could have stayed longer at the wedding, but we left early because we had arranged an activity for the next day.",
+        "replyStartSec": 180.92,
+        "replyEndSec": 248.01
+      },
+      {
+        "promptZh": "你们参加了什么活动？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "activities",
+          "participate",
+          "take",
+          "part"
+        ],
+        "references": [
+          "What activities did you participate in?",
+          "What activities did you take part in?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "A tea tasting activity. You know, my parents hometown is famous for black tea. There are many tea gardens. In order to show Lucy the Chinese tea culture, I booked an two-hour tea tasting session in one of the tea gardens. We got dressed in traditional clothes for the session. With traditional Chinese music in the background, we enjoyed fine tea from beautiful cups. It made our day.",
+        "replyStartSec": 281.5,
+        "replyEndSec": 335.6
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "Where is Mary going tomorrow?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "she's",
+          "going",
+          "airport",
+          "see",
+          "english",
+          "friend",
+          "lucy"
+        ],
+        "references": [
+          "She's going to the airport to see of her English friend Lucy."
+        ],
+        "questionStartSec": 346.23,
+        "questionEndSec": 361.65
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How long has Lucy been staying with Mary's family?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "lucy",
+          "staying",
+          "mary's",
+          "family",
+          "days"
+        ],
+        "references": [
+          "(Lucy has been staying with Mary's family) for 10 days."
+        ],
+        "questionStartSec": 383.26,
+        "questionEndSec": 389.86
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What did Mary's parents buy for the trip?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "parents",
+          "bought",
+          "two",
+          "translation",
+          "devices",
+          "trip"
+        ],
+        "references": [
+          "My parents bought two translation devices for the trip."
+        ],
+        "questionStartSec": 411.44,
+        "questionEndSec": 416.44
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "What impressed Lucy most at the wedding?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "impressed",
+          "lucy",
+          "most",
+          "grand",
+          "wedding",
+          "dinner"
+        ],
+        "references": [
+          "What did impressed Lucy most was the grand wedding dinner."
+        ],
+        "questionStartSec": 437.99,
+        "questionEndSec": 443.41
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Mary book in one of the tea gardens?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "booked",
+          "two",
+          "hour",
+          "tea",
+          "tasting",
+          "session"
+        ],
+        "references": [
+          "She booked an two-hour tea tasting session."
+        ],
+        "questionStartSec": 464.89,
+        "questionEndSec": 470.93
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary因火车上小孩喧哗，倍感受扰，后收到其感谢便条，反被逗乐。",
+    "keywords": [
+      {
+        "en": "sleep",
+        "zh": "睡觉"
+      },
+      {
+        "en": "noise",
+        "zh": "嘈杂声"
+      },
+      {
+        "en": "disturbed",
+        "zh": "被扰"
+      },
+      {
+        "en": "note",
+        "zh": "便条"
+      },
+      {
+        "en": "smile",
+        "zh": "微笑"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-D/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2026-D/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 108.24,
+    "secondPlayStartSec": 110.44,
+    "secondPlayEndSec": 213.31,
+    "storyTranscript": "Mary lived far from her workplace. Each day she got up early and went to work by train. One day, she got on the train. As usual, she closed her eyes and tried to get some sleep. When she was almost asleep, she had some noise coming nearer and nearer. It was from a boy who was talking loudly to his mom. Clearly, they just got on board. Then Mary had them take their seats right behind her. The boy kept talking in a loud voice. Mary felt a bit disturbed. She turned around, gave some candies to the boy and asked him to lower his voice. Immediately he stopped talking. Mary tried again to get some sleep. Minutes later, she heard the boy asking his mom how to write a thank-you note in a lower voice. Mary realized that it was impossible to get any sleep, so she took out her notebook and started working. While she was busy with her work, a note was handed to her. It was from the boy behind. The note read, \"Thank you for your kindness!\" Mary was amused. She turned around, this time with a smile. She said to the boy, \"Thank you for your thank-you note.\"",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "Mary lived far from her workplace. Each day she got up early and went to work by train. One day, she got on the train.",
+      "As usual, she closed her eyes and tried to get some sleep. When she was almost asleep, she had some noise coming nearer and nearer. It was from a boy who was talking loudly to his mom.",
+      "Clearly, they just got on board. Then Mary had them take their seats right behind her. The boy kept talking in a loud voice.",
+      "Mary felt a bit disturbed. She turned around, gave some candies to the boy and asked him to lower his voice. Immediately he stopped talking.",
+      "Mary tried again to get some sleep. Minutes later, she heard the boy asking his mom how to write a thank-you note in a lower voice. Mary realized that it was impossible to get any sleep, so she took out her notebook and started working.",
+      "While she was busy with her work, a note was handed to her. It was from the boy behind. The note read, \"Thank you for your kindness!\" Mary was amused.",
+      "She turned around, this time with a smile. She said to the boy, \"Thank you for your thank-you note.\""
+    ],
+    "sampleAnswer": "Mary lived far from her workplace, so she got up early each day and took the train to work. One day, as usual, she got on the train, closed her eyes and tried to get some sleep. When she was almost asleep, she heard some noise coming nearer and nearer. It was from a boy who was talking loudly to his mom. They had just got on board. Then Mary had them take their seats right behind her. The boy kept talking in a loud voice, and Mary felt a bit disturbed. So she turned around, gave the boy some candies and asked him to lower his voice. He stopped talking immediately. Mary tried again to sleep, but minutes later, she heard the boy asking his mom, in a lower voice, how to write a thank-you note. Mary realized that she couldn't get any sleep, so she took out her notebook and started working. While she was working, a note was handed to her. It was from the boy behind, and it read, \"Thank you for your kindness!\" Mary was amused. She turned around, this time with a smile, and said to the boy, \"Thank you for your thank-you note.\""
+  }
+}

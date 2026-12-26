@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2016/2016-C_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518973308,
-    "biliPage": 42,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2016-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 14.5,
-    "listenEndSec": 72.6,
-    "recStartSec": 212.0,
-    "recEndSec": 270.1,
+    "listenStartSec": 0.0,
+    "listenEndSec": 56.0,
+    "recStartSec": 56.0,
+    "recEndSec": 111.63,
     "videoTimeline": {
-      "listenStartSec": 14.5,
-      "listenEndSec": 72.6,
-      "recStartSec": 212.0,
-      "recEndSec": 270.1
+      "listenStartSec": 0.0,
+      "listenEndSec": 56.0,
+      "recStartSec": 56.0,
+      "recEndSec": 111.63
     },
     "text": "I bet you can'tguess what this is.It looks strange. It could be a piece of art or, perhaps, a dead tree that's fallen over,but this used to be underground. It might be hard to imagine, but this used to be a rabbits'home,a warren.And these are tunnels and rooms which we call chambers.We poured concrete into an old warren. Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
     "highlightSentence": "Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 58,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 42,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=42",
-    "sourceCid": 518973308,
+    "recordSec": 56,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 42,
-      "cacheKey": "bili_BV1MS4y1673R_518973308",
+      "url": "https://api.opencelst.cv/media/papers/2016-C/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2016-C/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2016-C_partA",
+      "durationMs": 111630,
       "window": {
-        "listenStartMs": 14500,
-        "listenEndMs": 72600,
-        "recordStartMs": 212000,
-        "recordEndMs": 270100
-      },
-      "cid": 518973308,
-      "durationMs": 270100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2016/2016-C_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 56000,
+        "recordStartMs": 56000,
+        "recordEndMs": 111630
+      }
     }
   },
   "partB": {

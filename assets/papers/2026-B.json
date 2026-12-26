@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 2,
+  "id": "2026-B",
+  "title": "2026年广东高考英语听说考试 B卷",
+  "description": "广东高考英语听说真题（2026年 B卷 · 话题：演奏二胡）",
+  "partA": {
+    "title": "Part A Reading Aloud（模仿朗读）",
+    "fullScore": 20,
+    "modelAudio": "audio/partA.mp3",
+    "videoUrl": "https://api.opencelst.cv/media/papers/2026-B/partA.mp4",
+    "burnedInSubtitles": true,
+    "listenStartSec": 0.0,
+    "listenEndSec": 66.0,
+    "recStartSec": 66.0,
+    "recEndSec": 130.9,
+    "videoTimeline": {
+      "listenStartSec": 0.0,
+      "listenEndSec": 66.0,
+      "recStartSec": 66.0,
+      "recEndSec": 130.9
+    },
+    "text": "The universe is not as supernatural or mysterious as it seems. In about three hundred B.C., a philosopher was fascinated by eclipses. He studied the heavens carefully. He realized the eclipse was actually the shadow of the Earth passing over the Moon. He was able to work out what was really going on above his head and draw diagrams that showed the true relationship of the Sun, the Earth and the Moon. It turns out that the universe is a machine governed by principles or laws, laws that can be understood by the human mind.",
+    "highlightSentence": "He was able to work out what was really going on above his head and draw diagrams that showed the true relationship of the Sun, the Earth and the Moon.",
+    "speakerHint": "原真题视频 · 95 词",
+    "prepareSec": 60,
+    "recordSec": 65,
+    "videoSource": {
+      "provider": "direct_url",
+      "mode": "single_stream",
+      "hasAudioTrack": true,
+      "url": "https://api.opencelst.cv/media/papers/2026-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2026-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2026-B_partA",
+      "durationMs": 130900,
+      "window": {
+        "listenStartMs": 0,
+        "listenEndMs": 66000,
+        "recordStartMs": 66000,
+        "recordEndMs": 130900
+      }
+    }
+  },
+  "partB": {
+    "title": "Part B Role Play（角色扮演）",
+    "fullScore": 16,
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1) 与外国朋友Mary谈论演奏二胡的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
+    "vocabHints": [],
+    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-B/partB.m4a",
+      "https://app.opencelst.cv/media/papers/2026-B/partB.m4a"
+    ],
+    "dialoguePlayCount": 1,
+    "dialogueStartSec": 0.0,
+    "dialogueEndSec": 65.04,
+    "dialogueTranscript": "M: Hi, Mary! I watched your erhu performance at the school concert last night. It was wonderful.\nW: Thanks. I'm glad you like it.\nM: I never knew that a foreigner could play the erhu so well. I was impressed.\nW: It's very kind of you to say so.\nM: Your music sounded a bit different.\nW: Indeed, I added some modern elements to my erhu music.\nM: I see. That's what makes your erhu performance so special.\nW: I guess so. I'm often invited to perform in universities. This year, about 5,000 students watched my erhu performances. Maybe they love the erhu as much as I do now.",
+    "threeQuestions": [
+      {
+        "promptZh": "什么让你爱上了二胡？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "made",
+          "fall",
+          "love",
+          "erhu",
+          "caused"
+        ],
+        "references": [
+          "What made you fall in love with the erhu?",
+          "What caused you to love the erhu?",
+          "What was it that made you fall in love with the erhu?"
+        ],
+        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyTranscript": "It's the unique sound of the erhu. I first heard the sound in the movie and fell in love with it. Later, I got to know that it came from the erhu, a musical instrument from China. Then I decided to learn to play the erhu. The learning process was not easy. The first challenge was to find a professional teacher, since there were not many in my country.",
+        "replyStartSec": 100.14,
+        "replyEndSec": 160.85
+      },
+      {
+        "promptZh": "你是怎么应对这个挑战的？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "deal",
+          "challenge",
+          "cope"
+        ],
+        "references": [
+          "How did you deal with this challenge?",
+          "How did you cope with this challenge?"
+        ],
+        "computerReplyAudio": "audio/partB_reply2.mp3",
+        "computerReplyTranscript": "I learned by myself since I couldn't find an erhu teacher. I watched videos and followed the erhu artists in those videos. I practiced very hard. Then I began to give erhu performances in my home country. My early performances were important because they helped me build up confidence. Two years ago, I got a chance to perform at the music festival in China. That trip was unforgettable.",
+        "replyStartSec": 194.81,
+        "replyEndSec": 263.75
+      },
+      {
+        "promptZh": "为什么那次中国之行很难忘？",
+        "prepareSec": 20,
+        "recordSec": 10,
+        "keyPoints": [
+          "trip",
+          "china",
+          "unforgettable",
+          "hard",
+          "forget",
+          "visit",
+          "difficult"
+        ],
+        "references": [
+          "Why was that trip to China unforgettable?",
+          "Why was that China trip hard to forget?",
+          "Why was that visit to China so difficult to forget?"
+        ],
+        "computerReplyAudio": "audio/partB_reply3.mp3",
+        "computerReplyTranscript": "Because it gave me an opportunity to communicate face to face with the Chinese erhu master. He taught me some important skills in erhu playing and shared his understanding of the erhu music. I learned a lot from him. After I returned to my home country, I invited the erhu master over to perform at my concert. The concert was a great success.",
+        "replyStartSec": 297.81,
+        "replyEndSec": 355.81
+      }
+    ],
+    "fiveAnswers": [
+      {
+        "questionAudio": "audio/partB_q1.mp3",
+        "questionEn": "What did Mary add to her erhu music?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "added",
+          "modern",
+          "elements",
+          "erhu",
+          "music"
+        ],
+        "references": [
+          "She added some modern elements to her erhu music."
+        ],
+        "questionStartSec": 372.76,
+        "questionEndSec": 375.36
+      },
+      {
+        "questionAudio": "audio/partB_q2.mp3",
+        "questionEn": "How many students watch Mary's erhu performances this year?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "000",
+          "students"
+        ],
+        "references": [
+          "About 5,000 students."
+        ],
+        "questionStartSec": 397.04,
+        "questionEndSec": 406.3
+      },
+      {
+        "questionAudio": "audio/partB_q3.mp3",
+        "questionEn": "What was the first challenge in Mary's learning process?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "first",
+          "challenge",
+          "find",
+          "professional",
+          "teacher"
+        ],
+        "references": [
+          "The first challenge was to find a professional teacher."
+        ],
+        "questionStartSec": 428.05,
+        "questionEndSec": 435.96
+      },
+      {
+        "questionAudio": "audio/partB_q4.mp3",
+        "questionEn": "Why were Mary's early performances important?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "because",
+          "helped",
+          "build",
+          "confidence"
+        ],
+        "references": [
+          "Because they helped her build up confidence."
+        ],
+        "questionStartSec": 457.62,
+        "questionEndSec": 464.98
+      },
+      {
+        "questionAudio": "audio/partB_q5.mp3",
+        "questionEn": "What did Mary do after she returned to her home country?",
+        "prepareSec": 10,
+        "recordSec": 10,
+        "keyPoints": [
+          "invited",
+          "erhu",
+          "master",
+          "perform",
+          "concert"
+        ],
+        "references": [
+          "She invited the erhu master over to perform at her concert."
+        ],
+        "questionStartSec": 486.78,
+        "questionEndSec": 495.15
+      }
+    ]
+  },
+  "partC": {
+    "title": "Part C Retelling（故事复述）",
+    "fullScore": 24,
+    "storyHintZh": "梗概：Mary雨天驾车上班，遇路人拦车，她伸出援手，结果助己助人。",
+    "keywords": [
+      {
+        "en": "late",
+        "zh": "晚了"
+      },
+      {
+        "en": "waving",
+        "zh": "招手"
+      },
+      {
+        "en": "hesitated",
+        "zh": "犹豫"
+      },
+      {
+        "en": "warning",
+        "zh": "警告"
+      },
+      {
+        "en": "decision",
+        "zh": "决定"
+      }
+    ],
+    "storyAudio": "audio/partC_story.mp3",
+    "audioUrls": [
+      "https://api.opencelst.cv/media/papers/2026-B/partC.m4a",
+      "https://app.opencelst.cv/media/papers/2026-B/partC.m4a"
+    ],
+    "firstPlayStartSec": 0.0,
+    "firstPlayEndSec": 102.68,
+    "secondPlayStartSec": 104.8,
+    "secondPlayEndSec": 201.95,
+    "storyTranscript": "One morning, Mary got up late. Thinking that she might be late for work, she hurried into her car. It was raining so hard that she had to drive very slowly. As Mary was driving, she noticed a man waving hard at her by the roadside. It seemed that the man needed some help. She knew she should do something, but she would definitely be late for work if she stopped to lend a hand. Mary hesitated, but when she drove closer to the man and saw his anxious face in the heavy rain, she stopped her car. She lowered the car window and asked what she could do to help. The man said, \"Don't go any further. Rocks are falling onto the road ahead. A wide rock just hit my car.\" At that moment, a big rock crashed onto the ground a few steps away. Mary realized that the man was actually warning her of danger. She thanked him and joined him in warn off other coming cars. Together, they managed to stop several cars before the rescue team arrived. Looking back, Mary was happy that her decision to help the man turned out to have helped herself and many others.",
+    "playCount": 2,
+    "prepareSec": 60,
+    "recordSec": 120,
+    "keyPoints": [
+      "One morning, Mary got up late. Thinking that she might be late for work, she hurried into her car.",
+      "It was raining so hard that she had to drive very slowly. As Mary was driving, she noticed a man waving hard at her by the roadside.",
+      "It seemed that the man needed some help. She knew she should do something, but she would definitely be late for work if she stopped to lend a hand.",
+      "Mary hesitated, but when she drove closer to the man and saw his anxious face in the heavy rain, she stopped her car. She lowered the car window and asked what she could do to help.",
+      "The man said, \"Don't go any further. Rocks are falling onto the road ahead.",
+      "A wide rock just hit my car.\" At that moment, a big rock crashed onto the ground a few steps away. Mary realized that the man was actually warning her of danger.",
+      "She thanked him and joined him in warn off other coming cars. Together, they managed to stop several cars before the rescue team arrived.",
+      "Looking back, Mary was happy that her decision to help the man turned out to have helped herself and many others."
+    ],
+    "sampleAnswer": "One morning, Mary got up late. She thought she might be late for work, so she hurried into her car. It was raining so hard that she had to drive very slowly. While she was driving, she noticed a man waving hard at her by the roadside. It seemed that he needed some help. She knew she should do something, but she would be late for work if she stopped to help. She hesitated. But when she drove closer and saw his anxious face in the heavy rain, she stopped her car. She lowered the car window and asked what she could do. The man said, \"Don't go any further. Rocks are falling onto the road ahead. A wide rock just hit my car.\" At that moment, a big rock crashed onto the ground just a few steps away. Mary realized that the man was actually warning her of danger. She thanked him and joined him to warn off other coming cars. Together, they managed to stop several cars before the rescue team arrived. Looking back, Mary was happy that her decision to help the man turned out to have helped herself and many others."
+  }
+}

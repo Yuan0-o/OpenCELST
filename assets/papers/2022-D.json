@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2022/2022-D_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409251,
-    "biliPage": 15,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2022-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 3.7,
-    "listenEndSec": 67.7,
-    "recStartSec": 215.0,
-    "recEndSec": 279.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 65.0,
+    "recStartSec": 65.0,
+    "recEndSec": 130.47,
     "videoTimeline": {
-      "listenStartSec": 3.7,
-      "listenEndSec": 67.7,
-      "recStartSec": 215.0,
-      "recEndSec": 279.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 65.0,
+      "recStartSec": 65.0,
+      "recEndSec": 130.47
     },
     "text": "Do you ever wake up and think, is today going to be a good day or a bad day? Well, the ancient Maya believed they could answer that question. The Maya lived here, in parts of Mexico and Central America. They are famous for their complex calendars. In Mayan cities, they closely watched the movement of the sun, moon, stars, and planets. They built their king's tombs under rays of sunlight. And they waited for the moon to pass here above the palace before they got the crops out of the fields. Their knowledge of the sun and moon helped them make their calendar.",
     "highlightSentence": "And they waited for the moon to pass here above the palace before they got the crops out of the fields.",
     "speakerHint": "原真题视频 · 105 词",
     "prepareSec": 60,
-    "recordSec": 64,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 15,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=15",
-    "sourceCid": 28223409251,
+    "recordSec": 65,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 15,
-      "cacheKey": "bili_BV1MS4y1673R_28223409251",
+      "url": "https://api.opencelst.cv/media/papers/2022-D/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2022-D/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2022-D_partA",
+      "durationMs": 130470,
       "window": {
-        "listenStartMs": 3700,
-        "listenEndMs": 67700,
-        "recordStartMs": 215000,
-        "recordEndMs": 279000
-      },
-      "cid": 28223409251,
-      "durationMs": 280100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2022/2022-D_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 65000,
+        "recordStartMs": 65000,
+        "recordEndMs": 130470
+      }
     }
   },
   "partB": {

@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2025/2025-E_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 32035898504,
-    "biliPage": 5,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2025-E/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 17.1,
-    "listenEndSec": 82.1,
-    "recStartSec": 231.0,
-    "recEndSec": 296.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 67.88,
+    "recStartSec": 67.88,
+    "recEndSec": 135.8,
     "videoTimeline": {
-      "listenStartSec": 17.1,
-      "listenEndSec": 82.1,
-      "recStartSec": 231.0,
-      "recEndSec": 296.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 67.88,
+      "recStartSec": 67.88,
+      "recEndSec": 135.8
     },
     "text": "Heroes come in all shapes and sizes. A red squirrel. He's collecting pine cone seeds to help feed him through the long winter ahead. He's been hard at work for two months. With all those savings in the bank, you might think he could rest easy. But life's not that simple. Morning brings a scene of carnage. All appears lost. But here's why this squirrel's a hero. Up in a treetop, he's been gathering a secret supply that the big guys didn't find. He didn't put all his eggs in one basket. Smart thinking. Just what you need to make it.",
     "highlightSentence": "Up in a treetop, he's been gathering a secret supply that the big guys didn't find.",
     "speakerHint": "原真题视频 · 109 词",
     "prepareSec": 60,
-    "recordSec": 65,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 5,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=5",
-    "sourceCid": 32035898504,
+    "recordSec": 68,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 5,
-      "cacheKey": "bili_BV1MS4y1673R_32035898504",
+      "url": "https://api.opencelst.cv/media/papers/2025-E/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2025-E/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2025-E_partA",
+      "durationMs": 135800,
       "window": {
-        "listenStartMs": 17100,
-        "listenEndMs": 82100,
-        "recordStartMs": 231000,
-        "recordEndMs": 296000
-      },
-      "cid": 32035898504,
-      "durationMs": 296500,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2025/2025-E_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 67880,
+        "recordStartMs": 67880,
+        "recordEndMs": 135800
+      }
     }
   },
   "partB": {

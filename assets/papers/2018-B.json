@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2018/2018-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 518969712,
-    "biliPage": 30,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2018-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 15.6,
-    "listenEndSec": 83.3,
-    "recStartSec": 232.4,
-    "recEndSec": 300.1,
+    "listenStartSec": 0.0,
+    "listenEndSec": 71.0,
+    "recStartSec": 71.0,
+    "recEndSec": 140.1,
     "videoTimeline": {
-      "listenStartSec": 15.6,
-      "listenEndSec": 83.3,
-      "recStartSec": 232.4,
-      "recEndSec": 300.1
+      "listenStartSec": 0.0,
+      "listenEndSec": 71.0,
+      "recStartSec": 71.0,
+      "recEndSec": 140.1
     },
     "text": "Even though the polar bears can cope with the cold they just hate falling through the ice. They pick their way very carefully indeed. He spreads his legs to distribute his weight and progresses carefully. But it's not enough. For a hunting bear, it doesn't get much worse than this. The disappearing ice is also troubling the family. The ice is now so thin. It only supports the weight of the lighter cubs, leaving the mother struggling. On the way, she taught her cub the survival skills for what could be an ice-free future. More than anything, the cub learnt that curiosity is the key to survival.",
     "highlightSentence": "Even though the polar bears can cope with the cold they just hate falling through the ice.",
     "speakerHint": "原真题视频 · 109 词",
     "prepareSec": 60,
-    "recordSec": 68,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 30,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=30",
-    "sourceCid": 518969712,
+    "recordSec": 69,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 30,
-      "cacheKey": "bili_BV1MS4y1673R_518969712",
+      "url": "https://api.opencelst.cv/media/papers/2018-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2018-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2018-B_partA",
+      "durationMs": 140100,
       "window": {
-        "listenStartMs": 15600,
-        "listenEndMs": 83300,
-        "recordStartMs": 232400,
-        "recordEndMs": 300100
-      },
-      "cid": 518969712,
-      "durationMs": 300100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2018/2018-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 71000,
+        "recordStartMs": 71000,
+        "recordEndMs": 140100
+      }
     }
   },
   "partB": {

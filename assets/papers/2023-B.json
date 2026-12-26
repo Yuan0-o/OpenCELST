@@ -7,46 +7,39 @@
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "audio/partA.mp3",
-    "videoUrl": "https://github.com/caijizy2/celst/releases/download/v2023/2023-B_partA.mp4",
-    "bvid": "BV1MS4y1673R",
-    "cid": 28223409269,
-    "biliPage": 10,
+    "videoUrl": "https://api.opencelst.cv/media/papers/2023-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 4.4,
-    "listenEndSec": 64.4,
-    "recStartSec": 208.0,
-    "recEndSec": 268.0,
+    "listenStartSec": 0.0,
+    "listenEndSec": 64.0,
+    "recStartSec": 64.0,
+    "recEndSec": 125.8,
     "videoTimeline": {
-      "listenStartSec": 4.4,
-      "listenEndSec": 64.4,
-      "recStartSec": 208.0,
-      "recEndSec": 268.0
+      "listenStartSec": 0.0,
+      "listenEndSec": 64.0,
+      "recStartSec": 64.0,
+      "recEndSec": 125.8
     },
     "text": "Music. It's the universal language we all know, we all feel. It holds the remarkable power to bring us together in moments both big and small. A single lyric can sweep you up and pull you back to a treasured moment lost in time. It sees no lines of race or nationality. It's universal, generational, multicultural. It gives us hope, joy, harmony, harmony within ourselves and with one another. The great power of music binds us all together, especially when we need it most, when the world seems to need it most. Music is harmonious . And the world can be, too.",
     "highlightSentence": "The great power of music binds us all together, especially when we need it most, when the world seems to need it most.",
     "speakerHint": "原真题视频 · 103 词",
     "prepareSec": 60,
-    "recordSec": 60,
-    "sourceBvid": "BV1MS4y1673R",
-    "sourcePage": 10,
-    "sourceUrl": "https://www.bilibili.com/video/BV1MS4y1673R?p=10",
-    "sourceCid": 28223409269,
+    "recordSec": 62,
     "videoSource": {
-      "provider": "bilibili",
+      "provider": "direct_url",
       "mode": "single_stream",
       "hasAudioTrack": true,
-      "bvid": "BV1MS4y1673R",
-      "page": 10,
-      "cacheKey": "bili_BV1MS4y1673R_28223409269",
+      "url": "https://api.opencelst.cv/media/papers/2023-B/partA.mp4",
+      "backupUrls": [
+        "https://app.opencelst.cv/media/papers/2023-B/partA.mp4"
+      ],
+      "cacheKey": "vps_720p_2023-B_partA",
+      "durationMs": 125800,
       "window": {
-        "listenStartMs": 4400,
-        "listenEndMs": 64400,
-        "recordStartMs": 208000,
-        "recordEndMs": 268000
-      },
-      "cid": 28223409269,
-      "durationMs": 269100,
-      "url": "https://github.com/caijizy2/celst/releases/download/v2023/2023-B_partA.mp4"
+        "listenStartMs": 0,
+        "listenEndMs": 64000,
+        "recordStartMs": 64000,
+        "recordEndMs": 125800
+      }
     }
   },
   "partB": {
