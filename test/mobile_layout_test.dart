@@ -1190,6 +1190,7 @@ void main() {
     );
     await tester.tap(find.text('我知道了'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(AlertDialog), findsNothing);
   });
 
@@ -1210,6 +1211,7 @@ void main() {
         MaterialApp(
           theme: CelstColors.theme(),
           home: ExamFlowScreen(
+            key: ValueKey(sz),
             config: cfg,
             evaluator: CelstEvaluator(XfKeyPool()),
             onFinished: (_) {},
