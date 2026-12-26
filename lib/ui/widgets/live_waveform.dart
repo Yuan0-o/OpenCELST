@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/celst_theme.dart';
 
-/// Responsive multi-bar real-time audio level meter using LayoutBuilder so it always has
-/// explicit non-zero size on both narrow mobile screens and wide desktops.
+/// Responsive multi-bar real-time audio level meter safe inside IntrinsicHeight and Flex layouts.
 class LiveWaveform extends StatelessWidget {
   final List<double> levels;
   final int barCount;
@@ -20,24 +19,16 @@ class LiveWaveform extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.hasBoundedWidth && constraints.maxWidth > 20
-            ? constraints.maxWidth
-            : 140.0;
-        return SizedBox(
-          width: w,
-          height: height,
-          child: CustomPaint(
-            size: Size(w, height),
-            painter: _WaveformPainter(
-              levels: levels,
-              barCount: barCount,
-              active: active,
-            ),
-          ),
-        );
-      },
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: CustomPaint(
+        painter: _WaveformPainter(
+          levels: levels,
+          barCount: barCount,
+          active: active,
+        ),
+      ),
     );
   }
 }
@@ -55,6 +46,7 @@ class _WaveformPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
     final safeBars = barCount < 6 ? 6 : barCount;
     final step = size.width / safeBars;
     final bw = (step * 0.58).clamp(2.0, 6.0);
