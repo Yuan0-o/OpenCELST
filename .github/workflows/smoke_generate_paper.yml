@@ -1,0 +1,218 @@
+name: Smoke Test Live AI Paper Generation
+
+on:
+  workflow_dispatch:
+    inputs:
+      difficulty:
+        description: "难度档位（basic / standard / advanced / challenge）"
+        required: false
+        default: "standard"
+        type: choice
+        options:
+          - basic
+          - standard
+          - advanced
+          - challenge
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-generate:
+    name: Live E2E Paper Generation (Spark Primary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify live Spark-X2.6-4B paper generation end-to-end
+        env:
+          AI_API_BASE_URL: ${{ secrets.AI_API_BASE_URL }}
+          AI_API_TOKEN: ${{ secrets.AI_API_TOKEN }}
+          INPUT_DIFFICULTY: ${{ inputs.difficulty }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          import zipfile
+          from pathlib import Path
+
+          base = (os.environ.get("AI_API_BASE_URL") or "https://api.opencelst.cv").strip().rstrip("/")
+          token = (os.environ.get("AI_API_TOKEN") or "").strip()
+          difficulty = (os.environ.get("INPUT_DIFFICULTY") or "standard").strip() or "standard"
+
+          def redact(text: str) -> str:
+              out = str(text or "")
+              if token:
+                  out = out.replace(token, "***")
+              return out
+
+          def req_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
+              hdrs = {"User-Agent": "OpenCELST-SmokeTest/1.0"}
+              if token:
+                  hdrs["X-Access-Token"] = token
+              if extra:
+                  hdrs.update(extra)
+              return hdrs
+
+          def http_get(url: str, timeout: int = 30) -> tuple[int, dict[str, str], bytes]:
+              req = urllib.request.Request(url, headers=req_headers(), method="GET")
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
+
+          def http_post_json(url: str, payload: dict, timeout: int = 30) -> tuple[int, dict[str, str], bytes]:
+              body = json.dumps(payload).encode("utf-8")
+              req = urllib.request.Request(
+                  url,
+                  data=body,
+                  headers=req_headers({"Content-Type": "application/json"}),
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as resp:
+                      return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
+
+          # 1. Verify /health
+          st, _hdr, body = http_get(f"{base}/health", timeout=15)
+          assert st == 200, f"/health returned HTTP {st}: {redact(body.decode('utf-8', 'replace'))}"
+          health = json.loads(body.decode("utf-8"))
+          print("[health]", json.dumps({
+              "status": health.get("status"),
+              "providers": health.get("providers"),
+              "generation_strategy": health.get("generation_strategy"),
+              "grading_strategy": health.get("grading_strategy"),
+          }, ensure_ascii=False))
+          assert health.get("status") == "ok", f"unhealthy status: {health.get('status')}"
+          gen_strategy = str(health.get("generation_strategy") or "")
+          assert gen_strategy.startswith("spark("), f"unexpected generation_strategy: {gen_strategy!r}"
+          providers = list(health.get("providers") or [])
+          assert providers and str(providers[0]).startswith("spark ("), f"spark not first in providers: {providers}"
+
+          # 2. Create async generation job
+          st, _hdr, body = http_post_json(
+              f"{base}/api/generate-paper/jobs",
+              {"difficulty": difficulty},
+              timeout=30,
+          )
+          raw_create = redact(body.decode("utf-8", "replace"))
+          assert st == 202, f"POST /api/generate-paper/jobs returned HTTP {st}: {raw_create}"
+          created = json.loads(body.decode("utf-8"))
+          job_id = str(created.get("job_id") or "").strip()
+          paper_id = str(created.get("paper_id") or "").strip()
+          assert job_id and paper_id, f"missing job_id/paper_id: {raw_create}"
+          print(f"[job created] job_id={job_id} paper_id={paper_id} difficulty={difficulty}")
+
+          # 3. Poll job status until terminal state
+          deadline = time.monotonic() + 180
+          last_summary = None
+          final_job = None
+          while time.monotonic() < deadline:
+              st, _hdr, body = http_get(f"{base}/api/generate-paper/jobs/{job_id}", timeout=30)
+              raw_poll = redact(body.decode("utf-8", "replace"))
+              assert st == 200, f"GET job returned HTTP {st}: {raw_poll}"
+              snap = json.loads(body.decode("utf-8"))
+              steps = snap.get("steps") or []
+              llm_step = next((s for s in steps if s.get("key") == "llm_script"), None)
+              summary = {
+                  "status": snap.get("status"),
+                  "progress": snap.get("progress"),
+                  "current_step": snap.get("current_step"),
+                  "elapsed_sec": snap.get("elapsed_sec"),
+                  "llm_script": llm_step,
+                  "error": redact(snap.get("error") or ""),
+              }
+              if summary != last_summary:
+                  print("[poll]", json.dumps(summary, ensure_ascii=False), flush=True)
+                  last_summary = summary
+              if snap.get("status") in ("succeeded", "failed"):
+                  final_job = snap
+                  break
+              time.sleep(2)
+
+          assert final_job is not None, "job polling timed out after 180s"
+          assert final_job.get("status") == "succeeded", (
+              f"job failed: {redact(final_job.get('error') or '')}"
+          )
+          llm_step = next((s for s in (final_job.get("steps") or []) if s.get("key") == "llm_script"), {})
+          llm_detail = str(llm_step.get("detail") or "")
+          assert "spark:" in llm_detail, f"expected spark: in llm_script detail, got {llm_detail!r}"
+          assert "自动切换" not in llm_detail, f"unexpected fallback in llm_script detail: {llm_detail!r}"
+
+          # 4. Download generated zip and verify headers
+          st, dl_hdr, dl_bytes = http_get(f"{base}/api/generate-paper/jobs/{job_id}/download", timeout=60)
+          assert st == 200, f"download returned HTTP {st}: {redact(dl_bytes.decode('utf-8', 'replace'))}"
+          meta = {
+              "byte_length": len(dl_bytes),
+              "x-paper-id": dl_hdr.get("x-paper-id"),
+              "x-llm-provider": dl_hdr.get("x-llm-provider"),
+              "x-llm-fallback-from": dl_hdr.get("x-llm-fallback-from"),
+              "x-llm-fallback-reason": dl_hdr.get("x-llm-fallback-reason"),
+              "x-paper-difficulty": dl_hdr.get("x-paper-difficulty"),
+              "x-parta-words": dl_hdr.get("x-parta-words"),
+              "x-parta-voice": dl_hdr.get("x-parta-voice"),
+              "x-parta-video-source": dl_hdr.get("x-parta-video-source"),
+          }
+          print("[download]", json.dumps(meta, ensure_ascii=False))
+          assert str(meta["x-llm-provider"] or "").startswith("spark:"), (
+              f"expected x-llm-provider to start with spark:, got {meta['x-llm-provider']!r}"
+          )
+          assert not meta["x-llm-fallback-from"], (
+              f"unexpected fallback header: {meta['x-llm-fallback-from']!r}"
+          )
+
+          # 5. Validate pack & summarize manifest
+          zip_path = Path(f"/tmp/{paper_id}.zip")
+          zip_path.write_bytes(dl_bytes)
+          proc = subprocess.run(
+              [sys.executable, "tools/validate_pack.py", str(zip_path)],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          print("[validate_pack rc]", proc.returncode, (proc.stdout + proc.stderr).strip())
+          assert proc.returncode == 0, f"validate_pack.py failed: {proc.stdout} {proc.stderr}"
+
+          def count_words(text: str) -> int:
+              return len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", text or ""))
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              names = zf.namelist()
+              mp3_files = sorted(n for n in names if n.startswith("audio/") and n.endswith(".mp3"))
+              manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+              part_a = manifest.get("partA") or {}
+              part_c = manifest.get("partC") or {}
+              vs = part_a.get("videoSource") or {}
+              print("[manifest summary]", json.dumps({
+                  "id": manifest.get("id"),
+                  "title": manifest.get("title"),
+                  "partA_words": count_words(part_a.get("text", "")),
+                  "partA_subtitles": len(part_a.get("subtitles") or []),
+                  "videoSource_mode": vs.get("mode"),
+                  "videoSource_clips": len(vs.get("clips") or []),
+                  "partC_words": count_words(part_c.get("storyTranscript", "")),
+                  "partC_recordSec": part_c.get("recordSec"),
+                  "mp3_count": len(mp3_files),
+              }, ensure_ascii=False))
+
+          # 6. Confirm paper is listed in /papers/index.json
+          st, _hdr, idx_bytes = http_get(f"{base}/papers/index.json", timeout=15)
+          assert st == 200, f"/papers/index.json returned HTTP {st}"
+          idx = json.loads(idx_bytes.decode("utf-8"))
+          assert any(item.get("id") == paper_id for item in idx), f"{paper_id} missing from /papers/index.json"
+          print(f"[SMOKE OK] paper_id={paper_id} generated by {meta['x-llm-provider']} and listed in /papers/index.json")
+          PY
