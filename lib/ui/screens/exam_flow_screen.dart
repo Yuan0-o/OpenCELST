@@ -248,7 +248,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 47);
+        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 51);
       case _Stage.aIntro:
         await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
