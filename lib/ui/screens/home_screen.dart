@@ -419,7 +419,11 @@ class _HomeScreenState extends State<HomeScreen> {
             onVolumeChanged: (v) => setState(() => _volume = v),
           ),
           Expanded(
-            child: desktop ? _buildDesktopBody() : _buildMobileBody(),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: desktop ? _buildDesktopBody() : _buildMobileBody(),
+            ),
           ),
           desktop ? _buildDesktopBottomBar() : _buildMobileBottomCta(),
         ],
@@ -843,47 +847,53 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildDesktopBottomBar() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      width: double.infinity,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-          child: Row(
-            children: [
-              const Icon(Icons.assignment_outlined, size: 18, color: CelstColors.textMuted),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: CelstColors.textBody,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+              child: Row(
+                children: [
+                  const Icon(Icons.assignment_outlined, size: 18, color: CelstColors.textMuted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CelstColors.textBody,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 200,
-                height: 46,
-                child: ElevatedButton.icon(
-                  onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: CelstColors.bluePrimary,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  const SizedBox(width: 16),
+                  SizedBox(
+                    width: 200,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: CelstColors.bluePrimary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      icon: const Icon(Icons.mic_none_rounded, size: 20),
+                      label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
                   ),
-                  icon: const Icon(Icons.mic_none_rounded, size: 20),
-                  label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1136,24 +1146,30 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildMobileBottomCta() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      width: double.infinity,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
       ),
-      child: SizedBox(
-        width: double.infinity,
-        height: 48,
-        child: ElevatedButton.icon(
-          onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: CelstColors.bluePrimary,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CelstColors.bluePrimary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: const Icon(Icons.mic_none_rounded, size: 20),
+              label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ),
           ),
-          icon: const Icon(Icons.mic_none_rounded, size: 20),
-          label: const Text('开始试音', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         ),
       ),
     );

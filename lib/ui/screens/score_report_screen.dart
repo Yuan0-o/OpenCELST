@@ -202,32 +202,36 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             },
           ),
           Expanded(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.all(compact ? 12 : 24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildHeroBanner(rec, compact),
-                      const SizedBox(height: 12),
-                      _buildTabs(compact),
-                      const SizedBox(height: 10),
-                      if (_toast != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            _toast!,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.blueDark),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(compact ? 12 : 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildHeroBanner(rec, compact),
+                        const SizedBox(height: 12),
+                        _buildTabs(compact),
+                        const SizedBox(height: 10),
+                        if (_toast != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              _toast!,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.blueDark),
+                            ),
                           ),
-                        ),
-                      switch (_tabIndex) {
-                        0 => _buildPartATab(compact),
-                        1 => _buildPartBTab(),
-                        _ => _buildPartCTab(),
-                      },
-                    ],
+                        switch (_tabIndex) {
+                          0 => _buildPartATab(compact),
+                          1 => _buildPartBTab(),
+                          _ => _buildPartCTab(),
+                        },
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -728,77 +732,83 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   Widget _buildCompareFooter(bool compact) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
+      width: double.infinity,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.stepBarBorder, width: 1.5)),
       ),
-      child: compact
-          ? Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Wrap(
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
+          child: compact
+              ? Wrap(
                   spacing: 8,
                   runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    ElevatedButton.icon(
-                      onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
-                      style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
-                      icon: const Icon(Icons.play_arrow, size: 18),
-                      label: const Text('我的录音', style: TextStyle(fontSize: 13)),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _playModelAudio,
-                      icon: const Icon(Icons.volume_up, size: 17),
-                      label: const Text('原音', style: TextStyle(fontSize: 13)),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
-                    OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
-                  ],
-                ),
-              ],
-            )
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         ElevatedButton.icon(
                           onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
                           style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
                           icon: const Icon(Icons.play_arrow, size: 18),
-                          label: const Text('播放我的整段录音', style: TextStyle(fontSize: 13.5)),
+                          label: const Text('我的录音', style: TextStyle(fontSize: 13)),
                         ),
-                        const SizedBox(width: 10),
                         OutlinedButton.icon(
                           onPressed: _playModelAudio,
                           icon: const Icon(Icons.volume_up, size: 17),
-                          label: const Text('标准原音对比', style: TextStyle(fontSize: 13.5)),
+                          label: const Text('原音', style: TextStyle(fontSize: 13)),
                         ),
                       ],
                     ),
-                    Row(
+                    Wrap(
+                      spacing: 8,
                       children: [
-                        OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13.5))),
-                        const SizedBox(width: 10),
-                        OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
+                        OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13))),
+                        OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13))),
                       ],
                     ),
                   ],
+                )
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: () => _playBytes(widget.record.partA.recordingWav, 'audio/wav', '我的整段录音'),
+                              style: ElevatedButton.styleFrom(backgroundColor: CelstColors.bluePrimary, foregroundColor: Colors.white),
+                              icon: const Icon(Icons.play_arrow, size: 18),
+                              label: const Text('播放我的整段录音', style: TextStyle(fontSize: 13.5)),
+                            ),
+                            const SizedBox(width: 10),
+                            OutlinedButton.icon(
+                              onPressed: _playModelAudio,
+                              icon: const Icon(Icons.volume_up, size: 17),
+                              label: const Text('标准原音对比', style: TextStyle(fontSize: 13.5)),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            OutlinedButton(onPressed: widget.onRetry, child: const Text('重考', style: TextStyle(fontSize: 13.5))),
+                            const SizedBox(width: 10),
+                            OutlinedButton(onPressed: widget.onHome, child: const Text('首页', style: TextStyle(fontSize: 13.5))),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
+        ),
+      ),
     );
   }
 }

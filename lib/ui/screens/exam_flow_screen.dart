@@ -758,6 +758,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final (fState, fTitle, fStageText) = _footerMeta();
     final elapsed = _totalSec - _remainSec;
     final pct = _totalSec > 0 ? elapsed / _totalSec : 0.0;
+    final showFooter = _stage != _Stage.grading && _stage != _Stage.examIntro;
 
     return Scaffold(
       body: Column(
@@ -775,48 +776,52 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             },
           ),
           Expanded(
-            child: switch (_stage) {
-              _Stage.grading => _buildGradingView(),
-              _Stage.examIntro => _buildIntroView(desktop),
-              _Stage.aIntro => _buildPartIntroView(
-                  desktop,
-                  'Part A: Reading Aloud',
-                  'In this part, you are required to watch a video clip and read after the speaker in the video.',
-                ),
-              _Stage.bIntro => _buildPartIntroView(
-                  desktop,
-                  'Part B: Role Play',
-                  'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
-                ),
-              _Stage.cIntro => _buildPartIntroView(
-                  desktop,
-                  'Part C: Retelling',
-                  'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
-                ),
-              _ => _partNumber == 3
-                  ? Padding(
-                      padding: EdgeInsets.all(desktop ? 24 : 10),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
-                          child: _buildPartCView(desktop),
+            child: SafeArea(
+              top: false,
+              bottom: !showFooter,
+              child: switch (_stage) {
+                _Stage.grading => _buildGradingView(),
+                _Stage.examIntro => _buildIntroView(desktop),
+                _Stage.aIntro => _buildPartIntroView(
+                    desktop,
+                    'Part A: Reading Aloud',
+                    'In this part, you are required to watch a video clip and read after the speaker in the video.',
+                  ),
+                _Stage.bIntro => _buildPartIntroView(
+                    desktop,
+                    'Part B: Role Play',
+                    'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+                  ),
+                _Stage.cIntro => _buildPartIntroView(
+                    desktop,
+                    'Part C: Retelling',
+                    'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+                  ),
+                _ => _partNumber == 3
+                    ? Padding(
+                        padding: EdgeInsets.all(desktop ? 24 : 10),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
+                            child: _buildPartCView(desktop),
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        padding: EdgeInsets.all(desktop ? 28 : 14),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
+                            child: _partNumber == 1
+                                ? _buildPartAView(desktop)
+                                : _buildPartBView(desktop),
+                          ),
                         ),
                       ),
-                    )
-                  : SingleChildScrollView(
-                      padding: EdgeInsets.all(desktop ? 28 : 14),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
-                          child: _partNumber == 1
-                              ? _buildPartAView(desktop)
-                              : _buildPartBView(desktop),
-                        ),
-                      ),
-                    ),
-            },
+              },
+            ),
           ),
-          if (_stage != _Stage.grading && _stage != _Stage.examIntro)
+          if (showFooter)
             CelstExamFooter(
               state: fState,
               statusTitle: fTitle,

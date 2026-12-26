@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
@@ -18,6 +19,9 @@ import 'ui/theme/celst_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    SystemChrome.setSystemUIOverlayStyle(kCelstSystemUiOverlayStyle);
+  } catch (_) {}
   try {
     configureGlobalAudioContext();
   } catch (_) {}

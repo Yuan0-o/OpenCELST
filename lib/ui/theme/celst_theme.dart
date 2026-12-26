@@ -1,7 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Unified maximum content width for desktop widescreen layouts.
 const double kDesktopMaxWidth = 1140.0;
+
+/// System bar styling matching the dark-blue [CelstTopBar] and white bottom bars
+/// across Android (including API 35+ edge-to-edge) and iOS.
+const SystemUiOverlayStyle kCelstSystemUiOverlayStyle = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemStatusBarContrastEnforced: false,
+  systemNavigationBarColor: Colors.white,
+  systemNavigationBarIconBrightness: Brightness.dark,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarContrastEnforced: false,
+);
 
 /// True when running on a desktop/landscape wide screen; false for portrait/mobile screens.
 bool isDesktopLandscape(BuildContext context) {

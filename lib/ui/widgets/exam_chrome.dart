@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/celst_theme.dart';
 import 'live_waveform.dart';
@@ -229,22 +230,31 @@ class CelstTopBar extends StatelessWidget {
       ],
     );
 
-    return Container(
-      height: desktop ? 56 : 48,
-      padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [CelstColors.blueDark, CelstColors.bluePrimary],
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kCelstSystemUiOverlayStyle,
+      child: Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [CelstColors.blueDark, CelstColors.bluePrimary],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Container(
+            height: desktop ? 56 : 48,
+            padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 12),
+            child: desktop
+                ? Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                      child: row,
+                    ),
+                  )
+                : row,
+          ),
         ),
       ),
-      child: desktop
-          ? Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                child: row,
-              ),
-            )
-          : row,
     );
   }
 
@@ -385,166 +395,178 @@ class CelstExamFooter extends StatelessWidget {
 
     if (!desktop) {
       return Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        width: double.infinity,
         decoration: const BoxDecoration(
           color: Colors.white,
           border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                statusPill,
-                const SizedBox(width: 8),
-                Expanded(
-                  child: state == ExamFooterState.record
-                      ? Container(
-                          height: 30,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: CelstColors.greenBorder),
-                          ),
-                          child: LiveWaveform(
-                            levels: waveLevels,
-                            barCount: 18,
-                            height: 22,
-                            active: true,
-                          ),
-                        )
-                      : Text(
-                          stageText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: CelstColors.textMuted,
-                          ),
-                        ),
+                Row(
+                  children: [
+                    statusPill,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: state == ExamFooterState.record
+                          ? Container(
+                              height: 30,
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: CelstColors.greenBorder),
+                              ),
+                              child: LiveWaveform(
+                                levels: waveLevels,
+                                barCount: 18,
+                                height: 22,
+                                active: true,
+                              ),
+                            )
+                          : Text(
+                              stageText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: CelstColors.textMuted,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 10),
+                    timerWidget,
+                  ],
                 ),
-                const SizedBox(width: 10),
-                timerWidget,
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progressPct.clamp(0.0, 1.0),
+                    minHeight: 5,
+                    backgroundColor: const Color(0xFFE2E8F0),
+                    valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 7),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: progressPct.clamp(0.0, 1.0),
-                minHeight: 5,
-                backgroundColor: const Color(0xFFE2E8F0),
-                valueColor: AlwaysStoppedAnimation<Color>(barColor),
-              ),
-            ),
-          ],
+          ),
         ),
       );
     }
 
     return Container(
-      height: 74,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
+      width: double.infinity,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: CelstColors.cardBorder, width: 1.5)),
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
-          child: Row(
-            children: [
-              statusPill,
-              const SizedBox(width: 18),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Row(
+      child: SafeArea(
+        top: false,
+        child: Container(
+          height: 74,
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+              child: Row(
+                children: [
+                  statusPill,
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Expanded(
-                          child: Text(
-                            stageText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: CelstColors.textBody,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                stageText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: CelstColors.textBody,
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Text(
+                              progressRight,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          progressRight,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: barColor),
+                        const SizedBox(height: 7),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: progressPct.clamp(0.0, 1.0),
+                            minHeight: 7,
+                            backgroundColor: const Color(0xFFE2E8F0),
+                            valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 7),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: progressPct.clamp(0.0, 1.0),
-                        minHeight: 7,
-                        backgroundColor: const Color(0xFFE2E8F0),
-                        valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                  ),
+                  const SizedBox(width: 18),
+                  Container(
+                    width: 220,
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: state == ExamFooterState.record
+                            ? CelstColors.greenBorder
+                            : CelstColors.cardBorder,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 18),
-              Container(
-                width: 220,
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: state == ExamFooterState.record
-                        ? CelstColors.greenBorder
-                        : CelstColors.cardBorder,
-                  ),
-                ),
-                child: state == ExamFooterState.record
-                    ? Row(
-                        children: [
-                          const Icon(Icons.mic, size: 15, color: CelstColors.green),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: LiveWaveform(
-                              levels: waveLevels,
-                              barCount: 24,
-                              height: 26,
-                              active: true,
+                    child: state == ExamFooterState.record
+                        ? Row(
+                            children: [
+                              const Icon(Icons.mic, size: 15, color: CelstColors.green),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: LiveWaveform(
+                                  levels: waveLevels,
+                                  barCount: 24,
+                                  height: 26,
+                                  active: true,
+                                ),
+                              ),
+                            ],
+                          )
+                        : const Center(
+                            child: Text(
+                              '麦克风待机',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: CelstColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ],
-                      )
-                    : const Center(
-                        child: Text(
-                          '麦克风待机',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: CelstColors.textMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
+                  ),
+                  const SizedBox(width: 18),
+                  SizedBox(
+                    width: 86,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: timerWidget,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 18),
-              SizedBox(
-                width: 86,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: timerWidget,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

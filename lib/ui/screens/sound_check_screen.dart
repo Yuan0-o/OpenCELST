@@ -269,12 +269,15 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             },
           ),
           Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.all(desktop ? 28 : 16),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
-                  child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
+            child: SafeArea(
+              top: false,
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.all(desktop ? 28 : 16),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
+                    child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
+                  ),
                 ),
               ),
             ),

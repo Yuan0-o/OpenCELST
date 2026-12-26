@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
@@ -15,6 +16,7 @@ import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/score_report_screen.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/widgets/exam_chrome.dart';
 
 import 'test_fixtures.dart';
 
@@ -818,5 +820,282 @@ void main() {
         });
       }
     }
+  });
+
+  Widget wrapWithSafeArea(Widget home, EdgeInsets padding) {
+    return MaterialApp(
+      theme: CelstColors.theme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          padding: padding,
+          viewPadding: padding,
+        ),
+        child: child!,
+      ),
+      home: home,
+    );
+  }
+
+  testWidgets('Portrait phone safe area keeps top/bottom chrome clear of system bars',
+      (tester) async {
+    const padding = EdgeInsets.only(top: 48, bottom: 34);
+    await setViewport(tester, const Size(390, 844));
+
+    // HomeScreen
+    await tester.pumpWidget(
+      wrapWithSafeArea(
+        HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onEnterSoundCheck: (_) {},
+        ),
+        padding,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final homeTopBar = tester.getRect(find.byType(CelstTopBar));
+    expect(homeTopBar.top, 0);
+    expect(homeTopBar.height, 96);
+    expect(
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byType(CelstTopBar),
+              matching: find.text('OpenCELST'),
+            ),
+          )
+          .top,
+      greaterThanOrEqualTo(48),
+    );
+    expect(
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byType(CelstTopBar),
+              matching: find.text('v0.0.1'),
+            ),
+          )
+          .top,
+      greaterThanOrEqualTo(48),
+    );
+    expect(tester.getRect(find.text('开始试音')).bottom, lessThanOrEqualTo(844 - 34));
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.descendant(
+        of: find.byType(CelstTopBar),
+        matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+      ),
+    );
+    expect(region.value.statusBarColor, Colors.transparent);
+    expect(region.value.statusBarIconBrightness, Brightness.light);
+    expect(region.value.statusBarBrightness, Brightness.dark);
+
+    // SoundCheckScreen
+    await tester.pumpWidget(
+      wrapWithSafeArea(
+        SoundCheckScreen(
+          onConfirmed: (_, __) {},
+          onBack: () {},
+        ),
+        padding,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byType(CelstTopBar),
+              matching: find.text('试音'),
+            ),
+          )
+          .top,
+      greaterThanOrEqualTo(48),
+    );
+    await tester.pump(const Duration(milliseconds: 1600));
+
+    // ExamFlowScreen (partA, partC, intro)
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    for (final spec in const [
+      (ExamInitialStage.partA, 'Part A 模仿朗读', '听原音'),
+      (ExamInitialStage.partC, 'Part C 故事复述', '听故事'),
+      (ExamInitialStage.intro, '英语听说考试', null),
+    ]) {
+      await tester.pumpWidget(
+        wrapWithSafeArea(
+          ExamFlowScreen(
+            key: ValueKey('safe-portrait-${spec.$1}'),
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: spec.$1,
+          ),
+          padding,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getRect(
+              find.descendant(
+                of: find.byType(CelstTopBar),
+                matching: find.text(spec.$2),
+              ),
+            )
+            .top,
+        greaterThanOrEqualTo(48),
+      );
+      final footerLabel = spec.$3;
+      if (footerLabel != null) {
+        expect(
+          tester
+              .getRect(
+                find.descendant(
+                  of: find.byType(CelstExamFooter),
+                  matching: find.text(footerLabel),
+                ),
+              )
+              .bottom,
+          lessThanOrEqualTo(844 - 34),
+        );
+      } else {
+        expect(find.byType(CelstExamFooter), findsNothing);
+      }
+    }
+
+    // ScoreReportScreen
+    final record = ExamRecord(
+      id: 'rec-safe-1',
+      paperId: paper.id,
+      paperTitle: paper.title,
+      candidateNo: '20260001',
+      finishedAt: DateTime.now(),
+      partA: const PartAResult(
+        score20: 18,
+        accuracy: 90,
+        fluency: 90,
+        integrity: 90,
+      ),
+      partBQuestions: const [],
+      partC: const OpenQuestionResult(
+        label: 'Part C 故事复述',
+        prompt: '故事梗概',
+        transcript: 'Tom joined the club.',
+        score: 20,
+        fullScore: 24,
+      ),
+    );
+    await tester.pumpWidget(
+      wrapWithSafeArea(
+        ScoreReportScreen(
+          paper: paper,
+          record: record,
+          volume: 1.0,
+          onRetry: () {},
+          onHome: () {},
+        ),
+        padding,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byType(CelstTopBar),
+              matching: find.text('模考诊断成绩单'),
+            ),
+          )
+          .top,
+      greaterThanOrEqualTo(48),
+    );
+    expect(tester.getRect(find.text('我的录音')).bottom, lessThanOrEqualTo(844 - 34));
+  });
+
+  testWidgets('Landscape notched device keeps top/bottom chrome clear of cutouts',
+      (tester) async {
+    const padding = EdgeInsets.fromLTRB(48, 24, 48, 21);
+    await setViewport(tester, const Size(1024, 500));
+
+    // HomeScreen
+    await tester.pumpWidget(
+      wrapWithSafeArea(
+        HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onEnterSoundCheck: (_) {},
+        ),
+        padding,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final homeTopBar = tester.getRect(find.byType(CelstTopBar));
+    expect(homeTopBar.top, 0);
+    expect(homeTopBar.height, 80);
+    final homeTitleRect = tester.getRect(
+      find.descendant(
+        of: find.byType(CelstTopBar),
+        matching: find.text('OpenCELST'),
+      ),
+    );
+    expect(homeTitleRect.top, greaterThanOrEqualTo(24));
+    expect(homeTitleRect.left, greaterThanOrEqualTo(48));
+    final startBtnRect = tester.getRect(find.text('开始试音'));
+    expect(startBtnRect.bottom, lessThanOrEqualTo(500 - 21));
+    expect(startBtnRect.right, lessThanOrEqualTo(1024 - 48));
+
+    // ExamFlowScreen (partA)
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      wrapWithSafeArea(
+        ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+        padding,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final examTitleRect = tester.getRect(
+      find.descendant(
+        of: find.byType(CelstTopBar),
+        matching: find.text('Part A 模仿朗读'),
+      ),
+    );
+    expect(examTitleRect.top, greaterThanOrEqualTo(24));
+    expect(examTitleRect.left, greaterThanOrEqualTo(48));
+    final footerStatusRect = tester.getRect(
+      find.descendant(
+        of: find.byType(CelstExamFooter),
+        matching: find.text('听原音'),
+      ),
+    );
+    expect(footerStatusRect.bottom, lessThanOrEqualTo(500 - 21));
+    expect(footerStatusRect.left, greaterThanOrEqualTo(48));
   });
 }
