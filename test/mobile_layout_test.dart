@@ -1491,14 +1491,39 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(HistoryScoresPlaceholderView), findsOneWidget);
-      expect(find.text('模考成绩档案'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HistoryScoresPlaceholderView),
+          matching: find.text('功能开发中，敬请期待'),
+        ),
+        findsOneWidget,
+      );
+      for (final removed in const ['模考成绩档案', '分项能力趋势', '录音与诊断回放']) {
+        expect(find.text(removed), findsNothing);
+      }
 
       // Switch to 账号
       await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(AccountPlaceholderView), findsOneWidget);
-      expect(find.text('云端数据同步'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AccountPlaceholderView),
+          matching: find.text('功能开发中，敬请期待'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AccountPlaceholderView),
+          matching: find.text('外观主题'),
+        ),
+        findsOneWidget,
+      );
+      for (final removed in const ['云端数据同步', '个性化学习偏好', '关于 OpenCELST']) {
+        expect(find.text(removed), findsNothing);
+      }
 
       // Switch back to 首页
       await tester.tap(find.descendant(of: nav, matching: find.text('首页')));

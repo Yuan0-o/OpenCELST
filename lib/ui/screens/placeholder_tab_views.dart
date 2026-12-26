@@ -44,24 +44,7 @@ class HistoryScoresPlaceholderView extends StatelessWidget {
       icon: Icons.bar_chart_rounded,
       title: '历史成绩',
       badge: '即将上线',
-      subtitle: '完整记录历次模考成绩与发音成长曲线',
-      features: [
-        _PlaceholderFeature(
-          icon: Icons.history_edu_rounded,
-          title: '模考成绩档案',
-          description: '按时间与试卷回看卷面分与高考折算分',
-        ),
-        _PlaceholderFeature(
-          icon: Icons.show_chart_rounded,
-          title: '分项能力趋势',
-          description: '追踪 Part A / B / C 得分变化与薄弱点',
-        ),
-        _PlaceholderFeature(
-          icon: Icons.graphic_eq_rounded,
-          title: '录音与诊断回放',
-          description: '随时复听历史作答录音与逐词纠音报告',
-        ),
-      ],
+      subtitle: '功能开发中，敬请期待',
     );
   }
 }
@@ -75,25 +58,8 @@ class AccountPlaceholderView extends StatelessWidget {
       icon: Icons.person_rounded,
       title: '账号',
       badge: '即将上线',
-      subtitle: '登录同步学习进度、历史成绩与跨设备偏好设置',
+      subtitle: '功能开发中，敬请期待',
       headerExtra: _ThemePreferenceCard(),
-      features: [
-        _PlaceholderFeature(
-          icon: Icons.cloud_sync_rounded,
-          title: '云端数据同步',
-          description: '手机、平板与电脑端自动同步模考记录',
-        ),
-        _PlaceholderFeature(
-          icon: Icons.tune_rounded,
-          title: '个性化学习偏好',
-          description: '保存放音/录音音量、目标分数与训练计划',
-        ),
-        _PlaceholderFeature(
-          icon: Icons.info_outline_rounded,
-          title: '关于 OpenCELST',
-          description: '开源广东高考英语听说模拟训练系统',
-        ),
-      ],
     );
   }
 }
@@ -115,7 +81,6 @@ class _ThemePreferenceCard extends StatelessWidget {
     ];
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: p.surface,
@@ -239,7 +204,7 @@ class _PlaceholderTabBody extends StatelessWidget {
     required this.badge,
     required this.subtitle,
     this.headerExtra,
-    required this.features,
+    this.features = const [],
   });
 
   @override
@@ -349,76 +314,81 @@ class _PlaceholderTabBody extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              if (headerExtra != null) headerExtra!,
-              Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: desktop ? 22 : 16,
-                  vertical: desktop ? 10 : 6,
-                ),
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: p.border),
-                ),
-                child: Column(
-                  children: List.generate(features.length, (i) {
-                    final feat = features[i];
-                    return Column(
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.symmetric(vertical: desktop ? 14 : 12),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: p.infoBg,
-                                  borderRadius: BorderRadius.circular(9),
+              if (headerExtra != null) ...[
+                const SizedBox(height: 14),
+                headerExtra!,
+              ],
+              if (features.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: desktop ? 22 : 16,
+                    vertical: desktop ? 10 : 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Column(
+                    children: List.generate(features.length, (i) {
+                      final feat = features[i];
+                      return Column(
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.symmetric(vertical: desktop ? 14 : 12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: p.infoBg,
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: Icon(
+                                    feat.icon,
+                                    size: 20,
+                                    color: p.accentDark,
+                                  ),
                                 ),
-                                child: Icon(
-                                  feat.icon,
-                                  size: 20,
-                                  color: p.accentDark,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      feat.title,
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: p.textPrimary,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        feat.title,
+                                        style: TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: p.textPrimary,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      feat.description,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        height: 1.4,
-                                        color: p.textMuted,
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        feat.description,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.4,
+                                          color: p.textMuted,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        if (i < features.length - 1)
-                          Divider(height: 1, color: p.divider),
-                      ],
-                    );
-                  }),
+                          if (i < features.length - 1)
+                            Divider(height: 1, color: p.divider),
+                        ],
+                      );
+                    }),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
