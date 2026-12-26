@@ -382,8 +382,7 @@ jobs:
             ffmpeg \
             patchelf \
             file \
-            desktop-file-utils \
-            python3-pil
+            desktop-file-utils
       - name: Generate Linux platform files
         run: |
           flutter create --platforms=linux --org cv.opencelst --project-name opencelst .

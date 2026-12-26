@@ -24,6 +24,8 @@ from typing import Iterable
 
 from PIL import Image, ImageDraw, ImageFont
 
+LANCZOS = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
+
 APP_TITLE = "OpenCELST · 广东省普通高考英语听说模拟考试"
 APP_SHORT_NAME = "OpenCELST"
 APP_DESCRIPTION = "开源版广东高考英语听说（CELST）全真模拟与训练系统"
@@ -204,7 +206,7 @@ def extract_transparent_logo(source_path: Path, target_size: int = 1024) -> Imag
         if min(r, g, b) > 170 and (max(r, g, b) - min(r, g, b)) < 90:
             defringe_pixel(x, y, soft_max_alpha=1.0)
 
-    return rgba.resize((target_size, target_size), Image.Resampling.LANCZOS)
+    return rgba.resize((target_size, target_size), LANCZOS)
 
 
 def trim_transparent(img: Image.Image, pad_px: int = 0) -> Image.Image:
@@ -231,7 +233,7 @@ def fit_centered(
     scale = min(max_dim / work.width, max_dim / work.height)
     nw = max(1, int(round(work.width * scale)))
     nh = max(1, int(round(work.height * scale)))
-    resized = work.resize((nw, nh), Image.Resampling.LANCZOS)
+    resized = work.resize((nw, nh), LANCZOS)
     canvas = Image.new("RGBA", (canvas_size, canvas_size), bg_rgba)
     ox = (canvas_size - nw) // 2
     oy = (canvas_size - nh) // 2
@@ -582,7 +584,7 @@ def _circle_mask(img_rgba: Image.Image) -> Image.Image:
     size = img_rgba.width
     mask = Image.new("L", (size * 2, size * 2), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, size * 2 - 1, size * 2 - 1), fill=255)
-    mask = mask.resize((size, size), Image.Resampling.LANCZOS)
+    mask = mask.resize((size, size), LANCZOS)
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     out.paste(img_rgba, (0, 0), mask)
     return out
@@ -717,7 +719,7 @@ def _render_macos_squircle_icon(logo_rgba: Image.Image, px_size: int) -> Image.I
     inner = fit_centered(logo_rgba, tile_size, 0.82, (0, 0, 0, 0), trim=True)
     canvas.alpha_composite(inner, (margin, margin))
     if canvas.size != (px_size, px_size):
-        canvas = canvas.resize((px_size, px_size), Image.Resampling.LANCZOS)
+        canvas = canvas.resize((px_size, px_size), LANCZOS)
     return canvas
 
 
