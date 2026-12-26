@@ -508,7 +508,7 @@ async def create_feedback(request: Request):
     if not await _turnstile_ok(str(payload.get("turnstile") or ""), ip):
         return _err("人机验证失败，请刷新后重试", 403)
     if not clean["device"]:
-        clean["device"] = core.summarize_user_agent(request.headers.get("user-agent", "")) if payload.get(
+        clean["device"] = core.summarize_user_agent(request.headers.get("user-agent", ""), request.headers) if payload.get(
             "include_device", True
         ) else ""
     ticket = core.new_ticket_id()

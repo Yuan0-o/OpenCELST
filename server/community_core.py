@@ -18,7 +18,7 @@ import re
 import secrets
 import time
 from collections import deque
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 SHANGHAI_TZ = _dt.timezone(_dt.timedelta(hours=8))
 
@@ -464,21 +464,52 @@ def verify_github_signature(secret: str, body: bytes, header: str) -> bool:
     return hmac.compare_digest("sha256=" + mac, header)
 
 
-def summarize_user_agent(ua: str) -> str:
-    """把 UA 压成「Android 15 · Chrome 131」这类短文本。"""
+def _ch_value(hints: Mapping[str, str] | None, name: str) -> str:
+    """读取 UA Client Hints 头（结构化字段，字符串值带双引号）。"""
+    if not hints:
+        return ""
+    raw = hints.get(name) or hints.get(name.lower()) or ""
+    return str(raw).strip().strip('"').strip()
+
+
+def _major(v: str) -> int | None:
+    m = re.match(r"\s*(\d+)", v or "")
+    return int(m.group(1)) if m else None
+
+
+def summarize_user_agent(ua: str, hints: Mapping[str, str] | None = None) -> str:
+    """把 UA（+ 可选的 Sec-CH-UA-* 头）压成「Android 17 · Chrome 159」这类短文本。
+
+    Chrome 系 UA 精简后系统版本被冻结（Android 恒为 ``Android 10; K``，Windows 恒为
+    ``Windows NT 10.0``），因此优先采用 ``Sec-CH-UA-Platform-Version``，没有时对冻结值
+    不再给出具体版本，避免把 Android 17 误报成 Android 10。
+    """
     ua = ua or ""
+    plat = _ch_value(hints, "sec-ch-ua-platform")
+    pv = _major(_ch_value(hints, "sec-ch-ua-platform-version"))
+    model = _ch_value(hints, "sec-ch-ua-model")
     os_name = ""
     m = re.search(r"Android (\d+)", ua)
-    if m:
-        os_name = f"Android {m.group(1)}"
+    if plat == "Android" or "Android" in ua:
+        frozen = bool(re.search(r"Android 10; K[;)]", ua))
+        if pv:
+            os_name = f"Android {pv}"
+        elif m and not frozen:
+            os_name = f"Android {m.group(1)}"
+        else:
+            os_name = "Android 10+" if frozen else "Android"
+        if model and model != "K":
+            os_name += f" ({model[:40]})"
     elif re.search(r"iPhone|iPad|iPod", ua):
         m = re.search(r"OS (\d+)[_.]?(\d+)?", ua)
         os_name = f"iOS {m.group(1)}" if m else "iOS"
-    elif "Windows" in ua:
-        os_name = "Windows"
-    elif "Mac OS X" in ua or "Macintosh" in ua:
-        os_name = "macOS"
-    elif "Linux" in ua:
+    elif plat == "Windows" or "Windows" in ua:
+        os_name = "Windows" + (" 11" if pv and pv >= 13 else " 10" if pv else "")
+    elif plat == "macOS" or "Mac OS X" in ua or "Macintosh" in ua:
+        os_name = "macOS" + (f" {pv}" if pv and pv != 10 else "")
+    elif plat == "Chrome OS" or "CrOS" in ua:
+        os_name = "ChromeOS"
+    elif plat == "Linux" or "Linux" in ua:
         os_name = "Linux"
     browser = ""
     for name, pat in (

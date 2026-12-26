@@ -277,6 +277,15 @@ class UtilTests(unittest.TestCase):
         ua = "Mozilla/5.0 (Linux; Android 15; Pixel) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
         self.assertEqual(core.summarize_user_agent(ua), "Android 15 · Chrome 131")
         self.assertEqual(core.summarize_user_agent(""), "")
+        # Chrome UA 精简：Android 版本冻结为 10，必须以 Client Hints 为准
+        reduced = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
+        self.assertEqual(core.summarize_user_agent(reduced), "Android 10+ · Chrome 159")
+        hints = {"sec-ch-ua-platform": '"Android"', "sec-ch-ua-platform-version": '"17.0.0"', "sec-ch-ua-model": '"Pixel 11"'}
+        self.assertEqual(core.summarize_user_agent(reduced, hints), "Android 17 (Pixel 11) · Chrome 159")
+        win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+        self.assertEqual(core.summarize_user_agent(win), "Windows · Chrome 159")
+        self.assertEqual(core.summarize_user_agent(win, {"sec-ch-ua-platform-version": '"15.0.0"'}), "Windows 11 · Chrome 159")
+        self.assertEqual(core.summarize_user_agent(win, {"sec-ch-ua-platform-version": '"10.0.0"'}), "Windows 10 · Chrome 159")
         self.assertNotEqual(core.hash_ip("1.1.1.1", "a"), core.hash_ip("1.1.1.1", "b"))
 
 

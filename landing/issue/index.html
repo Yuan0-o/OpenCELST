@@ -549,17 +549,66 @@ function cat(){ var c = form.querySelector('input[name=category]:checked'); retu
 function syncCat(){ $('body').placeholder = CAT_PH[cat()]; $('paperRow').hidden = cat() !== 'paper'; }
 form.addEventListener('change', function(e){ if (e.target.name === 'category') syncCat(); });
 $('body').addEventListener('input', function(){ $('cnt').textContent = $('body').value.length; });
-function deviceText(){
-  var ua = navigator.userAgent, os = '', br = '', m;
-  if ((m = ua.match(/Android (\d+)/))) os = 'Android ' + m[1];
-  else if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) { m = ua.match(/OS (\d+)[_.]/); os = 'iOS' + (m ? ' ' + m[1] : ''); }
-  else if (/Windows/.test(ua)) os = 'Windows'; else if (/Mac OS X/.test(ua)) os = 'macOS'; else if (/Linux/.test(ua)) os = 'Linux';
-  var B = [['Edge', /Edg\/(\d+)/], ['微信', /MicroMessenger\/(\d+)/], ['QQ', /QQ\/(\d+)/], ['Firefox', /Firefox\/(\d+)/], ['Chrome', /Chrome\/(\d+)/], ['Safari', /Version\/(\d+).*Safari/]];
-  for (var i = 0; i < B.length; i++) { if ((m = ua.match(B[i][1]))) { br = B[i][0] + ' ' + m[1]; break; } }
+// Chrome 系浏览器启用 UA 精简（UA Reduction）后，UA 里的系统版本被冻结：
+// Android 恒为 "Android 10; K"，Windows 恒为 "Windows NT 10.0"，macOS 恒为 "10_15_7"。
+// 真实版本 / 机型只能从 UA Client Hints 高熵值（platformVersion / model / fullVersionList）拿到。
+function majorOf(v){ var n = parseInt(String(v == null ? '' : v).split('.')[0], 10); return isNaN(n) ? '' : String(n); }
+function parseDevice(ua, ch, w, h){
+  ua = String(ua || ''); ch = ch || {};
+  var os = '', br = '', m, i;
+  var plat = String(ch.platform || ''), pv = majorOf(ch.platformVersion);
+  var model = String(ch.model || '').trim();
+  if (plat === 'Android' || /Android/.test(ua)) {
+    var frozen = /Android 10; K[;)]/.test(ua);
+    m = ua.match(/Android (\d+)/);
+    var av = pv && pv !== '0' ? pv : (m && !frozen ? m[1] : '');
+    os = 'Android' + (av ? ' ' + av : (frozen ? ' 10+' : ''));
+    if (model && model !== 'K') os += ' (' + model.slice(0, 40) + ')';
+  } else if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) {
+    m = ua.match(/OS (\d+)[_.]/); os = 'iOS' + (m ? ' ' + m[1] : '');
+  } else if (plat === 'Windows' || /Windows/.test(ua)) {
+    // platformVersion: 0 = Win7/8/8.1，1~10 = Win10，>=13 = Win11
+    var wv = pv === '' ? 0 : +pv;
+    os = 'Windows' + (wv >= 13 ? ' 11' : wv >= 1 ? ' 10' : '');
+  } else if (plat === 'macOS' || /Mac OS X/.test(ua)) {
+    os = 'macOS' + (pv && pv !== '10' ? ' ' + pv : '');
+  } else if (plat === 'Chrome OS' || /CrOS/.test(ua)) os = 'ChromeOS';
+  else if (plat === 'Linux' || /Linux/.test(ua)) os = 'Linux';
+  // 内嵌 WebView（微信 / QQ）优先，其次 UA-CH 品牌，最后回落到 UA 正则
+  var INAPP = [['微信', /MicroMessenger\/(\d+)/], ['QQ', /QQ\/(\d+)/]];
+  for (i = 0; i < INAPP.length && !br; i++) { if ((m = ua.match(INAPP[i][1]))) br = INAPP[i][0] + ' ' + m[1]; }
+  var brands = ch.fullVersionList || ch.brands;
+  if (!br && brands && brands.length) {
+    var NAMES = { 'Google Chrome':'Chrome', 'Microsoft Edge':'Edge', 'Opera':'Opera', 'Samsung Internet':'Samsung', 'Brave':'Brave', 'Chromium':'Chromium' };
+    var pick = null;
+    for (i = 0; i < brands.length; i++) {
+      var b = brands[i] || {};
+      if (!b.brand || /not.?a.?brand/i.test(b.brand) || b.brand === 'Chromium') continue;
+      pick = b; break;
+    }
+    if (!pick) for (i = 0; i < brands.length; i++) { if (brands[i] && brands[i].brand === 'Chromium') { pick = brands[i]; break; } }
+    if (pick && majorOf(pick.version)) br = (NAMES[pick.brand] || pick.brand) + ' ' + majorOf(pick.version);
+  }
+  if (!br) {
+    var B = [['Edge', /Edg\/(\d+)/], ['Firefox', /Firefox\/(\d+)/], ['Chrome', /Chrome\/(\d+)/], ['Safari', /Version\/(\d+).*Safari/]];
+    for (i = 0; i < B.length; i++) { if ((m = ua.match(B[i][1]))) { br = B[i][0] + ' ' + m[1]; break; } }
+  }
   var s = [os, br].filter(Boolean).join(' · ');
-  return (s + (s ? ' · ' : '') + screen.width + '×' + screen.height).slice(0, 200);
+  return (s + (s ? ' · ' : '') + w + '×' + h).slice(0, 200);
 }
+var devCH = null;
+function deviceText(){ return parseDevice(navigator.userAgent, devCH, screen.width, screen.height); }
 $('devPrev').textContent = deviceText();
+var devReady = (function(){
+  var d = navigator.userAgentData;
+  if (!d) return Promise.resolve();
+  var base = { platform: d.platform, mobile: d.mobile, brands: d.brands };
+  devCH = base; $('devPrev').textContent = deviceText();
+  if (typeof d.getHighEntropyValues !== 'function') return Promise.resolve();
+  return d.getHighEntropyValues(['platformVersion', 'model', 'fullVersionList']).then(function(v){
+    devCH = Object.assign({}, base, v || {}); $('devPrev').textContent = deviceText();
+  }).catch(function(){});
+})();
 function source(){
   try { if (document.referrer) { var u = new URL(document.referrer); if (/(^|\.)opencelst\.cv$/i.test(u.hostname)) return u.hostname; } } catch (e) {}
   return '';
@@ -588,6 +637,7 @@ form.addEventListener('submit', async function(e){
   if (cfg.turnstile_enabled && !tsToken) { err.textContent = '请先完成人机验证'; return; }
   var btn = $('submit'); btn.disabled = true; btn.textContent = '提交中…';
   try {
+    if ($('dev').checked) await Promise.race([devReady, new Promise(function(r){ setTimeout(r, 800); })]);
     var payload = {
       category: cat(), title: title, body: body, paper: cat() === 'paper' ? $('paper').value.trim() : '',
       nickname: $('nickname').value.trim(), contact: $('contact').value.trim(),
