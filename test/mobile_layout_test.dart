@@ -103,7 +103,11 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       expect(
-        find.text('Welcome to the English Listening and Speaking Test.'),
+        find.text('Welcome to Computer-based English Listening and Speaking Test.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('National Matriculation English Test (Guangdong Version)'),
         findsOneWidget,
       );
       // Recording volume is locked & hidden after sound check.

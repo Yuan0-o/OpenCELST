@@ -175,7 +175,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       await _player.stop();
       await _player.play(BytesSource(bytes, mimeType: 'audio/mpeg'));
       final dur = await _player.getDuration();
-      final sec = (dur?.inSeconds ?? fallbackSec).clamp(4, 40);
+      final sec = (dur?.inSeconds ?? fallbackSec).clamp(4, 90);
       if (!mounted || _stage != expectedStage) return;
       _startCountdown(sec);
     } catch (_) {
@@ -248,7 +248,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 12);
+        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 47);
       case _Stage.aIntro:
         await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
@@ -656,20 +656,29 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Widget _buildIntroView(bool desktop) {
     const parts = [
-      ('Part A', '模仿朗读', '20分'),
-      ('Part B', '角色扮演', '16分'),
-      ('Part C', '故事复述', '24分'),
+      (
+        'Part A · Reading Aloud',
+        'In this part, you are required to watch a video clip and read after the speaker in the video.',
+      ),
+      (
+        'Part B · Role Play',
+        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+      ),
+      (
+        'Part C · Retelling',
+        'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+      ),
     ];
 
     return Center(
       child: SingleChildScrollView(
-        padding: EdgeInsets.all(desktop ? 32 : 20),
+        padding: EdgeInsets.all(desktop ? 28 : 16),
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: desktop ? 860 : 480),
+          constraints: BoxConstraints(maxWidth: desktop ? 980 : 520),
           child: Container(
             padding: EdgeInsets.symmetric(
-              horizontal: desktop ? 44 : 24,
-              vertical: desktop ? 48 : 34,
+              horizontal: desktop ? 40 : 20,
+              vertical: desktop ? 36 : 24,
             ),
             decoration: BoxDecoration(
               color: Colors.white,
@@ -680,69 +689,73 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 56,
-                  height: 56,
+                  width: desktop ? 56 : 48,
+                  height: desktop ? 56 : 48,
                   decoration: const BoxDecoration(
                     color: CelstColors.infoBg,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.volume_up_rounded,
-                    size: 30,
+                    size: desktop ? 30 : 26,
                     color: CelstColors.bluePrimary,
                   ),
                 ),
-                const SizedBox(height: 20),
+                SizedBox(height: desktop ? 18 : 14),
                 Text(
-                  'Welcome to the English Listening and Speaking Test.',
+                  'Welcome to Computer-based English Listening and Speaking Test.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: desktop ? 24 : 19,
-                    height: 1.4,
+                    fontSize: desktop ? 23 : 18,
+                    height: 1.35,
                     fontWeight: FontWeight.w800,
                     color: CelstColors.blueDark,
                   ),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 10),
+                Text(
+                  'CELST is a module of National Matriculation English Test (Guangdong Version), consisting of three parts.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 15 : 13.5,
+                    height: 1.5,
+                    fontWeight: FontWeight.w500,
+                    color: CelstColors.textBody,
+                  ),
+                ),
+                SizedBox(height: desktop ? 24 : 16),
                 if (desktop)
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: List.generate(parts.length, (i) {
-                      final (code, name, score) = parts[i];
+                      final (title, desc) = parts[i];
                       return Expanded(
                         child: Container(
                           margin: EdgeInsets.only(right: i < 2 ? 14 : 0),
-                          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF8FAFC),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: CelstColors.cardBorder),
                           ),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                code,
+                                title,
                                 style: const TextStyle(
-                                  fontSize: 13,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w700,
-                                  color: CelstColors.bluePrimary,
+                                  color: CelstColors.blueDark,
                                 ),
                               ),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 8),
                               Text(
-                                name,
+                                desc,
                                 style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                  height: 1.5,
                                   color: CelstColors.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                score,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: CelstColors.textMuted,
                                 ),
                               ),
                             ],
@@ -754,42 +767,34 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 else
                   Column(
                     children: List.generate(parts.length, (i) {
-                      final (code, name, score) = parts[i];
+                      final (title, desc) = parts[i];
                       return Container(
+                        width: double.infinity,
                         margin: EdgeInsets.only(bottom: i < 2 ? 10 : 0),
-                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                        padding: const EdgeInsets.all(13),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: CelstColors.cardBorder),
                         ),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              code,
+                              title,
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
-                                color: CelstColors.bluePrimary,
+                                color: CelstColors.blueDark,
                               ),
                             ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                name,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: CelstColors.textPrimary,
-                                ),
-                              ),
-                            ),
+                            const SizedBox(height: 4),
                             Text(
-                              score,
+                              desc,
                               style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: CelstColors.textMuted,
+                                fontSize: 12.5,
+                                height: 1.45,
+                                color: CelstColors.textPrimary,
                               ),
                             ),
                           ],
