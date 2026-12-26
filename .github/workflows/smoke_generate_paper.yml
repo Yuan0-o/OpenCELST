@@ -117,14 +117,23 @@ jobs:
           assert job_id and paper_id, f"missing job_id/paper_id: {raw_create}"
           print(f"[job created] job_id={job_id} paper_id={paper_id} difficulty={difficulty}")
 
-          # 3. Poll job status until terminal state
-          deadline = time.monotonic() + 180
+          # 3. Poll job status until terminal state (retry transient 429/502/503/504 like the app client)
+          deadline = time.monotonic() + 240
           last_summary = None
           final_job = None
+          transient_errors = 0
+          max_transient = 10
           while time.monotonic() < deadline:
               st, _hdr, body = http_get(f"{base}/api/generate-paper/jobs/{job_id}", timeout=30)
               raw_poll = redact(body.decode("utf-8", "replace"))
+              if st in (429, 502, 503, 504):
+                  transient_errors += 1
+                  print(f"[poll transient] HTTP {st} ({transient_errors}/{max_transient})", flush=True)
+                  assert transient_errors <= max_transient, f"too many transient poll errors: last HTTP {st}"
+                  time.sleep(min(6, 2 * transient_errors))
+                  continue
               assert st == 200, f"GET job returned HTTP {st}: {raw_poll}"
+              transient_errors = 0
               snap = json.loads(body.decode("utf-8"))
               steps = snap.get("steps") or []
               llm_step = next((s for s in steps if s.get("key") == "llm_script"), None)
@@ -142,9 +151,9 @@ jobs:
               if snap.get("status") in ("succeeded", "failed"):
                   final_job = snap
                   break
-              time.sleep(2)
+              time.sleep(3)
 
-          assert final_job is not None, "job polling timed out after 180s"
+          assert final_job is not None, "job polling timed out after 240s"
           assert final_job.get("status") == "succeeded", (
               f"job failed: {redact(final_job.get('error') or '')}"
           )
@@ -154,7 +163,15 @@ jobs:
           assert "自动切换" not in llm_detail, f"unexpected fallback in llm_script detail: {llm_detail!r}"
 
           # 4. Download generated zip and verify headers
-          st, dl_hdr, dl_bytes = http_get(f"{base}/api/generate-paper/jobs/{job_id}/download", timeout=60)
+          dl_res = None
+          for attempt in range(1, 5):
+              st, dl_hdr, dl_bytes = http_get(f"{base}/api/generate-paper/jobs/{job_id}/download", timeout=60)
+              if st == 200 or st not in (429, 502, 503, 504):
+                  dl_res = (st, dl_hdr, dl_bytes)
+                  break
+              print(f"[download transient] HTTP {st} (attempt {attempt}/4)", flush=True)
+              time.sleep(2 * attempt)
+          st, dl_hdr, dl_bytes = dl_res
           assert st == 200, f"download returned HTTP {st}: {redact(dl_bytes.decode('utf-8', 'replace'))}"
           meta = {
               "byte_length": len(dl_bytes),
