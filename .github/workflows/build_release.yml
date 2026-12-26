@@ -14,6 +14,9 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  APP_ID: cv.opencelst.app
+
 jobs:
   lint-and-test:
     name: 1. Lint & Unit Tests
@@ -26,7 +29,7 @@ jobs:
           cache: true
       - name: Generate platform scaffolding (temp check)
         run: |
-          flutter create --platforms=web --org org.opencelst --project-name opencelst .
+          flutter create --platforms=web --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
@@ -47,7 +50,7 @@ jobs:
           cache: true
       - name: Generate Web platform files
         run: |
-          flutter create --platforms=web --org org.opencelst --project-name opencelst .
+          flutter create --platforms=web --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
           sed -i 's|<title>opencelst</title>|<title>OpenCELST · 广东省普通高考英语听说模拟考试</title>|g' web/index.html || true
       - run: flutter pub get
@@ -113,17 +116,9 @@ jobs:
           cache: true
       - name: Generate Android files & inject permissions
         run: |
-          flutter create --platforms=android --org org.opencelst --project-name opencelst .
+          flutter create --platforms=android --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
-          python3 -c '
-          from pathlib import Path
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          txt = p.read_text(encoding="utf-8")
-          perms = "    <uses-permission android:name=\"android.permission.INTERNET\"/>\n    <uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>\n"
-          if "RECORD_AUDIO" not in txt:
-              txt = txt.replace("<application", perms + "    <application", 1)
-              p.write_text(txt, encoding="utf-8")
-          '
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
       - run: flutter pub get
       - name: Build Release APK
         run: |
@@ -154,7 +149,7 @@ jobs:
           cache: true
       - name: Generate Windows platform files
         run: |
-          flutter create --platforms=windows --org org.opencelst --project-name opencelst .
+          flutter create --platforms=windows --org cv.opencelst --project-name opencelst .
           Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
       - run: flutter pub get
       - name: Build Windows Release EXE
@@ -169,10 +164,38 @@ jobs:
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" `
             --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" `
             --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+      - name: Build single-file Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
+          New-Item -ItemType Directory -Force -Path build/windows/installer | Out-Null
+          $src = (Resolve-Path "build/windows/x64/runner/Release").Path
+          $out = (Resolve-Path "build/windows/installer").Path
+          & $iscc "/DSourceDir=$src" "/DOutputDir=$out" "tools\OpenCELST.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+          Get-Item "build/windows/installer/OpenCELST-Setup-x64.exe" | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenCELST-Windows-x64
-          path: build/windows/x64/runner/Release/
+          name: OpenCELST-Windows-Installer
+          path: build/windows/installer/OpenCELST-Setup-x64.exe
 
   publish-release:
     name: 5. Publish Native Release
@@ -185,13 +208,13 @@ jobs:
           path: dist/apk
       - uses: actions/download-artifact@v4
         with:
-          name: OpenCELST-Windows-x64
+          name: OpenCELST-Windows-Installer
           path: dist/windows
-      - name: Package Windows native archive
+      - name: Stage native release artifacts
         run: |
           mkdir -p dist/out
           cp dist/apk/*.apk dist/out/
-          (cd dist/windows && zip -qr ../out/OpenCELST-Windows-x64.zip .)
+          cp dist/windows/OpenCELST-Setup-x64.exe dist/out/
           ls -lh dist/out/
       - name: Create or update rolling latest release
         env:
@@ -200,9 +223,10 @@ jobs:
         run: |
           if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
             gh release upload latest dist/out/* --clobber --repo "$REPO"
+            gh release delete-asset latest OpenCELST-Windows-x64.zip --yes --repo "$REPO" 2>/dev/null || true
           else
             gh release create latest dist/out/* \
               --repo "$REPO" \
               --title "OpenCELST 最新原生客户端 (Android APK / Windows EXE)" \
-              --notes "由 Flutter 编译生成的原生 Android APK 与原生 Windows x64 EXE（非网页套壳）。下载对应安装包后可直接运行。"
+              --notes "由 Flutter 编译生成的原生 Android APK 与单文件 Windows x64 安装包 OpenCELST-Setup-x64.exe（非网页套壳）。下载后直接安装运行。"
           fi

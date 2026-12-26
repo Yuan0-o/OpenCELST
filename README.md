@@ -120,20 +120,22 @@ OpenCELST/
 
 - **语法检查与测试**：`flutter analyze --no-fatal-infos` 与 `flutter test`。
 - **Web 版部署**：打包 `build/web`（启用 `--no-web-resources-cdn` 与拷贝 `papers/`），发布至 GitHub Pages；若已配置 `CF_API_TOKEN` 与 `CF_ACCOUNT_ID`，还会同步部署至 Cloudflare Pages（`--base-href="/"`）。
-- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK` 与 `OpenCELST-Windows-x64`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含分 ABI APK 与 `OpenCELST-Windows-x64.zip`）。
+- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK` 与 `OpenCELST-Windows-Installer`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含分 ABI APK 与单文件 Windows 安装包 `OpenCELST-Setup-x64.exe`）。
 
 ### 3. 本地开发与测试
 
 因仓库不含平台脚手架，首次本地运行前需先生成目标平台目录（以 Web 为例）：
 
 ```bash
-flutter create --platforms=web --org org.opencelst --project-name opencelst .
+flutter create --platforms=web --org cv.opencelst --project-name opencelst .
 rm -f test/widget_test.dart
 flutter pub get
 flutter analyze --no-fatal-infos
 flutter test
 flutter run -d chrome
 ```
+
+> 注：Android 包名与 iOS Bundle ID 统一为 **`cv.opencelst.app`**。生成 `android` / `ios` 平台脚手架后运行 `python3 tools/configure_app_id.py --id cv.opencelst.app` 即可自动同步。
 
 如需在本地调试时启用真实接口或指定原生端在线题库地址，可在 `flutter run` / `flutter build` 中附加 `--dart-define`：
 
