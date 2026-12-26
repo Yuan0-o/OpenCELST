@@ -628,7 +628,7 @@ class CelstEvaluator {
       }
     }
 
-    final finalTranscript = transcript ?? '';
+    final finalTranscript = transcript;
     if (!hasMeaningfulTranscript(finalTranscript)) {
       return OpenQuestionResult(
         label: label,
