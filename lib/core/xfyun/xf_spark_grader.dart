@@ -1,10 +1,6 @@
-import 'dart:async';
 import 'dart:convert';
 
-import 'package:web_socket_channel/web_socket_channel.dart';
-
-import '../auth/xf_key_pool.dart';
-import 'xf_signer.dart';
+import 'package:http/http.dart' as http;
 
 class SparkGradeResult {
   final double score;
@@ -20,31 +16,73 @@ class SparkGradeResult {
   });
 }
 
-String buildSparkLiteGradePayload({
-  required String appId,
-  required String rubricPrompt,
+/// Normalizes an `ak-...` API key for `Authorization: Bearer ...` headers,
+/// stripping whitespace and any accidental leading `Bearer ` prefix.
+String normalizeSparkBearerToken(String rawKey) {
+  var token = rawKey.trim();
+  if (token.toLowerCase().startsWith('bearer ')) {
+    token = token.substring(7).trim();
+  }
+  return token;
+}
+
+/// Removes `<think>...</think>` blocks (and any stray unclosed leading `<think>`)
+/// before extracting JSON from reasoning-capable model outputs.
+String stripThinkingTags(String raw) {
+  return raw
+      .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+      .replaceAll(RegExp(r'<think>[\s\S]*?(?=\{)', caseSensitive: false), '')
+      .trim();
+}
+
+/// Parses a grading JSON payload returned by Spark-X2.6-4B, Gemini, or
+/// OpenAI-compatible models, stripping `<think>` blocks and markdown fences.
+SparkGradeResult parseSparkGradeJson(
+  String raw, {
+  required double fullScore,
+  required List<String> keyPoints,
+  bool throwOnInvalid = false,
 }) {
-  return jsonEncode({
-    'header': {'app_id': appId},
-    'parameter': {
-      'chat': {
-        'domain': 'lite',
-        'temperature': 0.1,
-        'max_tokens': 512,
-      },
-    },
-    'payload': {
-      'message': {
-        'text': [
-          {'role': 'user', 'content': rubricPrompt},
-        ],
-      },
-    },
-  });
+  var cleaned = stripThinkingTags(raw);
+  cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '');
+  cleaned = cleaned.replaceAll(RegExp(r'\s*```$'), '');
+
+  final start = cleaned.indexOf('{');
+  final end = cleaned.lastIndexOf('}');
+  if (start != -1 && end > start) {
+    try {
+      final obj = jsonDecode(cleaned.substring(start, end + 1)) as Map<String, dynamic>;
+      final rawScore = (obj['score'] as num?)?.toDouble() ?? 0;
+      final clamped = ((rawScore.clamp(0.0, fullScore)) * 2).round() / 2.0;
+      return SparkGradeResult(
+        score: clamped,
+        keyPointsHit: (obj['hit'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
+        keyPointsMissed: (obj['missed'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
+        feedback: obj['feedback']?.toString() ?? '已按要点完成评估',
+      );
+    } catch (_) {
+      if (throwOnInvalid) {
+        throw StateError('大模型判分返回格式异常');
+      }
+    }
+  }
+  if (throwOnInvalid) {
+    throw StateError('大模型判分返回格式异常');
+  }
+  return SparkGradeResult(
+    score: 0,
+    keyPointsHit: const [],
+    keyPointsMissed: keyPoints,
+    feedback: '模型返回格式异常：$raw',
+  );
 }
 
 /// Builds a unified CELST rubric prompt for open-ended grading across
-/// Spark Lite, Gemini, and OpenAI-compatible models.
+/// Spark-X2.6-4B, Gemini, and OpenAI-compatible models.
 String buildCelstOpenRubricPrompt({
   required String taskType,
   required String prompt,
@@ -104,10 +142,129 @@ $taskRule
 ''';
 }
 
-/// Grades open-ended CELST responses (Part B role play & Part C retelling) via Spark Lite WSS.
+/// Calls iFlytek Xingchen MaaS OpenAI-compatible HTTP endpoint for Spark-X2.6-4B
+/// using an `ak-` API key injected via Secrets (`--dart-define`) or runtime config.
 class XfSparkGrader {
+  static const String defaultBaseUrl = 'https://maas-api.cn-huabei-1.xf-yun.com/v2';
+  static const String defaultModel = 'Spark-X2.6-4B';
+
+  static const String _envApiKey = String.fromEnvironment('SPARK_API_KEY');
+  static const String _envBaseUrl = String.fromEnvironment('SPARK_BASE_URL');
+  static const String _envModel = String.fromEnvironment('SPARK_MODEL');
+
+  static String get envApiKey => normalizeSparkBearerToken(_envApiKey);
+  static String get envBaseUrl =>
+      _envBaseUrl.trim().isEmpty ? defaultBaseUrl : _envBaseUrl.trim();
+  static String get envModel =>
+      _envModel.trim().isEmpty ? defaultModel : _envModel.trim();
+
+  final String apiKey;
+  final String baseUrl;
+  final String model;
+  final http.Client? httpClient;
+
+  XfSparkGrader({
+    String? apiKey,
+    String? baseUrl,
+    String? model,
+    this.httpClient,
+  })  : apiKey = normalizeSparkBearerToken(apiKey ?? envApiKey),
+        baseUrl = (baseUrl == null || baseUrl.trim().isEmpty)
+            ? envBaseUrl
+            : baseUrl.trim(),
+        model = (model == null || model.trim().isEmpty)
+            ? envModel
+            : model.trim();
+
+  bool get isConfigured => apiKey.isNotEmpty;
+
+  Uri buildEndpointUri() {
+    var normalized = baseUrl.trim();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    if (!normalized.endsWith('/chat/completions')) {
+      normalized = '$normalized/chat/completions';
+    }
+    return Uri.parse(normalized);
+  }
+
+  Map<String, dynamic> buildRequestPayload({
+    required String prompt,
+    String? systemInstruction,
+    double temperature = 0.1,
+    int maxTokens = 1024,
+  }) {
+    return {
+      'model': model,
+      'messages': [
+        if (systemInstruction != null && systemInstruction.isNotEmpty)
+          {'role': 'system', 'content': systemInstruction},
+        {'role': 'user', 'content': prompt},
+      ],
+      'temperature': temperature,
+      'max_tokens': maxTokens,
+      'stream': false,
+    };
+  }
+
+  Future<String> generateJsonText({
+    required String prompt,
+    String? systemInstruction,
+    double temperature = 0.7,
+    int maxTokens = 4096,
+    Duration timeout = const Duration(seconds: 95),
+  }) async {
+    if (!isConfigured) {
+      throw StateError(
+        '未配置 Spark-X2.6-4B 密钥（请通过 Secrets / --dart-define 注入 SPARK_API_KEY）',
+      );
+    }
+
+    final uri = buildEndpointUri();
+    final payload = buildRequestPayload(
+      prompt: prompt,
+      systemInstruction: systemInstruction,
+      temperature: temperature,
+      maxTokens: maxTokens,
+    );
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ${normalizeSparkBearerToken(apiKey)}',
+    };
+
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    try {
+      final resp = await client
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(timeout);
+
+      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      if (resp.statusCode != 200) {
+        throw StateError('Spark-X2.6-4B 接口错误 (${resp.statusCode}): $bodyText');
+      }
+
+      final data = jsonDecode(bodyText) as Map<String, dynamic>;
+      final choices = data['choices'] as List<dynamic>? ?? const [];
+      if (choices.isEmpty) {
+        throw StateError('Spark-X2.6-4B 未返回候选内容');
+      }
+      final message = (choices.first as Map<String, dynamic>)['message']
+          as Map<String, dynamic>?;
+      final content = message?['content']?.toString() ?? '';
+      if (content.trim().isEmpty) {
+        throw StateError('Spark-X2.6-4B 返回内容为空');
+      }
+      return content;
+    } finally {
+      if (ownedClient) {
+        client.close();
+      }
+    }
+  }
+
   Future<SparkGradeResult> gradeOpenAnswer({
-    required XfCredential cred,
     required String taskType,
     required String prompt,
     required String studentTranscript,
@@ -132,96 +289,17 @@ class XfSparkGrader {
       referenceAnswer: referenceAnswer,
     );
 
-    final uri = buildXfSignedUri(
-      host: 'spark-api.xf-yun.com',
-      path: '/v1.1/chat',
-      apiKey: cred.apiKey,
-      apiSecret: cred.apiSecret,
+    final raw = await generateJsonText(
+      prompt: rubric,
+      temperature: 0.1,
+      maxTokens: 1024,
+      timeout: const Duration(seconds: 35),
     );
-    final channel = WebSocketChannel.connect(uri);
-    await channel.ready;
-
-    final completer = Completer<String>();
-    final buf = StringBuffer();
-
-    final sub = channel.stream.listen(
-      (event) {
-        try {
-          final json = jsonDecode(event.toString()) as Map<String, dynamic>;
-          final header = json['header'] as Map<String, dynamic>? ?? const {};
-          final code = (header['code'] as num?)?.toInt() ?? 0;
-          if (code != 0) {
-            if (!completer.isCompleted) {
-              completer.completeError(
-                XfApiException(code, header['message']?.toString() ?? 'Spark error', cred.name),
-              );
-            }
-            return;
-          }
-          final payload = json['payload'] as Map<String, dynamic>?;
-          final choices = payload?['choices'] as Map<String, dynamic>?;
-          final textList = choices?['text'] as List<dynamic>? ?? const [];
-          for (final t in textList) {
-            buf.write((t as Map<String, dynamic>)['content']?.toString() ?? '');
-          }
-          final status = (header['status'] as num?)?.toInt() ?? 0;
-          if (status == 2 && !completer.isCompleted) {
-            completer.complete(buf.toString().trim());
-          }
-        } catch (e) {
-          if (!completer.isCompleted) completer.completeError(e);
-        }
-      },
-      onError: (Object e) {
-        if (!completer.isCompleted) completer.completeError(e);
-      },
-      onDone: () {
-        if (!completer.isCompleted) completer.complete(buf.toString().trim());
-      },
-    );
-
-    try {
-      channel.sink.add(buildSparkLiteGradePayload(
-        appId: cred.appId,
-        rubricPrompt: rubric,
-      ));
-      final raw = await completer.future.timeout(const Duration(seconds: 25));
-      return _parseGradeJson(raw, fullScore: fullScore, keyPoints: keyPoints);
-    } finally {
-      await sub.cancel();
-      await channel.sink.close(1000);
-    }
-  }
-
-  SparkGradeResult _parseGradeJson(
-    String raw, {
-    required double fullScore,
-    required List<String> keyPoints,
-  }) {
-    final start = raw.indexOf('{');
-    final end = raw.lastIndexOf('}');
-    if (start != -1 && end > start) {
-      try {
-        final obj = jsonDecode(raw.substring(start, end + 1)) as Map<String, dynamic>;
-        final rawScore = (obj['score'] as num?)?.toDouble() ?? 0;
-        final clamped = ((rawScore.clamp(0.0, fullScore)) * 2).round() / 2.0;
-        return SparkGradeResult(
-          score: clamped,
-          keyPointsHit: (obj['hit'] as List<dynamic>? ?? [])
-              .map((e) => e.toString())
-              .toList(),
-          keyPointsMissed: (obj['missed'] as List<dynamic>? ?? [])
-              .map((e) => e.toString())
-              .toList(),
-          feedback: obj['feedback']?.toString() ?? '已按要点完成评估',
-        );
-      } catch (_) {}
-    }
-    return SparkGradeResult(
-      score: 0,
-      keyPointsHit: const [],
-      keyPointsMissed: keyPoints,
-      feedback: '模型返回格式异常：$raw',
+    return parseSparkGradeJson(
+      raw,
+      fullScore: fullScore,
+      keyPoints: keyPoints,
+      throwOnInvalid: true,
     );
   }
 }

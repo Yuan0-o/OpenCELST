@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Pure stdlib contract tests for Spark-X2.6-4B migration & secret hygiene."""
+from __future__ import annotations
+
+import ast
+import os
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_spark_symbols() -> tuple[str, str, object, object]:
+    app_path = ROOT_DIR / "server" / "app.py"
+    source = app_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(app_path))
+
+    wanted_consts = {"DEFAULT_SPARK_BASE_URL", "DEFAULT_SPARK_MODEL"}
+    wanted_funcs = {"_spark_config", "_active_providers"}
+    snippets: list[ast.stmt] = []
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in wanted_consts:
+                    snippets.append(node)
+        elif isinstance(node, ast.FunctionDef) and node.name in wanted_funcs:
+            snippets.append(node)
+
+    ns: dict = {"os": os}
+    mod = ast.Module(body=snippets, type_ignores=[])
+    exec(compile(mod, filename=str(app_path), mode="exec"), ns)
+    return (
+        ns["DEFAULT_SPARK_BASE_URL"],
+        ns["DEFAULT_SPARK_MODEL"],
+        ns["_spark_config"],
+        ns["_active_providers"],
+    )
+
+
+class SparkConfigTests(unittest.TestCase):
+    def test_backend_spark_defaults_and_active_providers(self) -> None:
+        base_url, model, spark_config, active_providers = _load_spark_symbols()
+        self.assertEqual(base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
+        self.assertEqual(model, "Spark-X2.6-4B")
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(spark_config(), ("", base_url, model))
+            self.assertEqual(active_providers(), [])
+
+        with mock.patch.dict(os.environ, {"SPARK_API_KEY": "ak-test-key"}, clear=True):
+            self.assertEqual(spark_config(), ("ak-test-key", base_url, model))
+            self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B)"])
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SPARK_API_KEY": "ak-custom",
+                "SPARK_BASE_URL": "https://example.com/v2",
+                "SPARK_MODEL": "Spark-X2.6-4B-Custom",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                spark_config(),
+                ("ak-custom", "https://example.com/v2", "Spark-X2.6-4B-Custom"),
+            )
+            self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B-Custom)"])
+
+    def test_backend_has_no_spark_lite_remnants(self) -> None:
+        app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        self.assertNotIn("spark_lite", app_src)
+        self.assertNotIn('"lite"', app_src)
+        self.assertNotIn("spark-api-open.xf-yun.com", app_src)
+
+    def test_ci_workflow_injects_spark_secrets_in_all_builds(self) -> None:
+        wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(
+            encoding="utf-8"
+        )
+        build_count = len(re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src))
+        self.assertEqual(build_count, 7)
+        for secret_name in ("SPARK_API_KEY", "SPARK_BASE_URL", "SPARK_MODEL"):
+            matches = re.findall(
+                rf"--dart-define={secret_name}=\"\$\{{\{{\s*secrets\.{secret_name}\s*\}}\}}\"",
+                wf_src,
+            )
+            self.assertEqual(
+                len(matches),
+                7,
+                f"Expected {secret_name} in all 7 flutter build commands, got {len(matches)}",
+            )
+        self.assertIsNone(re.search(r"ak-[A-Za-z0-9]{12,}", wf_src))
+
+    def test_dart_sources_migrated_to_spark_x26_4b(self) -> None:
+        grader_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "xf_spark_grader.dart").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("https://maas-api.cn-huabei-1.xf-yun.com/v2", grader_src)
+        self.assertIn("'Spark-X2.6-4B'", grader_src)
+        self.assertIn("Authorization", grader_src)
+        self.assertIn("Bearer", grader_src)
+
+        for dart_path in (ROOT_DIR / "lib").rglob("*.dart"):
+            text = dart_path.read_text(encoding="utf-8")
+            self.assertIsNone(
+                re.search(r"domain['\"]\s*:\s*['\"]lite", text),
+                f"Found retired domain:lite in {dart_path}",
+            )
+            self.assertNotIn(
+                "spark-api.xf-yun.com",
+                text,
+                f"Found retired Spark WSS host in {dart_path}",
+            )
+
+    def test_backend_parse_grade_payload_strips_think_and_clamps(self) -> None:
+        app_path = ROOT_DIR / "server" / "app.py"
+        source = app_path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(app_path))
+        fn_node = next(
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_parse_grade_payload"
+        )
+        import sys
+        sys.path.insert(0, str(ROOT_DIR / "tools"))
+        import ai_paper_generator as apg  # noqa: E402
+        ns: dict = {"apg": apg}
+        exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(app_path), "exec"), ns)
+        parse_fn = ns["_parse_grade_payload"]
+
+        parsed = parse_fn(
+            '<think>{"score": 0}</think>\n```json\n{"score": 18.7, "hit": ["k1"], "missed": ["k2"], "feedback": "不错"}\n```',
+            24.0,
+            ["k1", "k2"],
+        )
+        self.assertEqual(parsed["score"], 18.5)
+        self.assertEqual(parsed["hit"], ["k1"])
+        self.assertEqual(parsed["missed"], ["k2"])
+        self.assertEqual(parsed["feedback"], "不错")
+
+        over = parse_fn('{"score": 99, "hit": ["a"], "missed": []}', 2.0, ["a"])
+        self.assertEqual(over["score"], 2.0)
+
+        under = parse_fn('{"score": -3}', 2.0, ["a"])
+        self.assertEqual(under["score"], 0.0)
+        self.assertEqual(under["missed"], ["a"])
+
+    def test_evaluator_prioritizes_gemini_before_spark_and_no_plaintext_ak(self) -> None:
+        eval_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "celst_evaluator.dart").read_text(
+            encoding="utf-8"
+        )
+        gem_idx = eval_src.index("geminiClientFactory")
+        openai_idx = eval_src.index("openAiClientProvider", gem_idx)
+        spark_idx = eval_src.index("sparkGraderProvider", openai_idx)
+        self.assertLess(gem_idx, openai_idx)
+        self.assertLess(openai_idx, spark_idx)
+
+        secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}")
+        for rel in ("lib", "server", "tools", ".github", "test", "README.md"):
+            target = ROOT_DIR / rel
+            files = [target] if target.is_file() else list(target.rglob("*"))
+            for f in files:
+                if not f.is_file() or "__pycache__" in f.parts or f.suffix in (".png", ".jpg", ".ico", ".mp3", ".otf", ".zip"):
+                    continue
+                content = f.read_text(encoding="utf-8", errors="ignore")
+                self.assertIsNone(secret_re.search(content), f"Plaintext ak- secret found in {f}")
+
+
+if __name__ == "__main__":
+    unittest.main()

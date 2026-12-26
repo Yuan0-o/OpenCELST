@@ -18,11 +18,13 @@ class OpenAiCompatClient {
   final String baseUrl;
   final String apiKey;
   final String model;
+  final http.Client? httpClient;
 
   const OpenAiCompatClient({
     required this.baseUrl,
     required this.apiKey,
     this.model = '',
+    this.httpClient,
   });
 
   String get effectiveModel =>
@@ -55,38 +57,46 @@ class OpenAiCompatClient {
       {'role': 'user', 'content': prompt},
     ];
 
-    final resp = await http
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${apiKey.trim()}',
-          },
-          body: jsonEncode({
-            'model': effectiveModel,
-            'messages': messages,
-            'temperature': temperature,
-          }),
-        )
-        .timeout(timeout);
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    try {
+      final resp = await client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${apiKey.trim()}',
+            },
+            body: jsonEncode({
+              'model': effectiveModel,
+              'messages': messages,
+              'temperature': temperature,
+            }),
+          )
+          .timeout(timeout);
 
-    final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
-    if (resp.statusCode != 200) {
-      throw StateError('大模型接口错误 (${resp.statusCode}): $bodyText');
-    }
+      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      if (resp.statusCode != 200) {
+        throw StateError('大模型接口错误 (${resp.statusCode}): $bodyText');
+      }
 
-    final data = jsonDecode(bodyText) as Map<String, dynamic>;
-    final choices = data['choices'] as List<dynamic>? ?? const [];
-    if (choices.isEmpty) {
-      throw StateError('大模型未返回候选内容');
+      final data = jsonDecode(bodyText) as Map<String, dynamic>;
+      final choices = data['choices'] as List<dynamic>? ?? const [];
+      if (choices.isEmpty) {
+        throw StateError('大模型未返回候选内容');
+      }
+      final message = (choices.first as Map<String, dynamic>)['message']
+          as Map<String, dynamic>?;
+      final content = message?['content']?.toString() ?? '';
+      if (content.trim().isEmpty) {
+        throw StateError('大模型返回内容为空');
+      }
+      return content;
+    } finally {
+      if (ownedClient) {
+        client.close();
+      }
     }
-    final message = (choices.first as Map<String, dynamic>)['message']
-        as Map<String, dynamic>?;
-    final content = message?['content']?.toString() ?? '';
-    if (content.trim().isEmpty) {
-      throw StateError('大模型返回内容为空');
-    }
-    return content;
   }
 
   Future<SparkGradeResult> gradeOpenAnswer({
@@ -119,24 +129,11 @@ class OpenAiCompatClient {
       temperature: 0.1,
       timeout: const Duration(seconds: 35),
     );
-    final start = raw.indexOf('{');
-    final end = raw.lastIndexOf('}');
-    if (start != -1 && end > start) {
-      final obj =
-          jsonDecode(raw.substring(start, end + 1)) as Map<String, dynamic>;
-      final rawScore = (obj['score'] as num?)?.toDouble() ?? 0;
-      final clamped = ((rawScore.clamp(0.0, fullScore)) * 2).round() / 2.0;
-      return SparkGradeResult(
-        score: clamped,
-        keyPointsHit: (obj['hit'] as List<dynamic>? ?? [])
-            .map((e) => e.toString())
-            .toList(),
-        keyPointsMissed: (obj['missed'] as List<dynamic>? ?? [])
-            .map((e) => e.toString())
-            .toList(),
-        feedback: obj['feedback']?.toString() ?? '已完成要点评估',
-      );
-    }
-    throw StateError('大模型判分返回格式异常');
+    return parseSparkGradeJson(
+      raw,
+      fullScore: fullScore,
+      keyPoints: keyPoints,
+      throwOnInvalid: true,
+    );
   }
 }

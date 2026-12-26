@@ -2,7 +2,7 @@
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
 功能：
-  1. 多大模型自动容灾出卷：Gemini -> OpenAI 兼容接口（DeepSeek/GLM 等）-> 讯飞星火 Lite
+  1. 多大模型自动容灾出卷：Gemini -> OpenAI 兼容接口（DeepSeek/GLM 等）-> 讯飞星火 Spark-X2.6-4B
   2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .celst.zip 二进制包
   3. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
@@ -43,6 +43,7 @@ load_dotenv(ROOT_DIR / ".env")
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
+from server import llm_failover  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
 
@@ -58,6 +59,8 @@ app.add_middleware(
         "X-Paper-Id",
         "X-Paper-Title",
         "X-LLM-Provider",
+        "X-LLM-Fallback-From",
+        "X-LLM-Fallback-Reason",
         "X-Paper-Difficulty",
         "X-PartA-Words",
         "X-PartA-Voice",
@@ -108,10 +111,99 @@ class GenerateRequest(BaseModel):
     difficulty: str = "standard"
 
 
+class GradeOpenRequest(BaseModel):
+    task_type: str
+    prompt: str
+    student_transcript: str
+    key_points: list[str] = []
+    full_score: float = 2.0
+    reference_answer: str = ""
+
+
+def _build_open_grade_prompt(req: GradeOpenRequest) -> str:
+    sample_score = "2.0" if req.full_score <= 2.5 else "18.5"
+    transcript_text = req.student_transcript.strip() or "(空，未检测到作答)"
+    if "提问" in req.task_type:
+        task_rule = (
+            f"评分细则（Part B 角色扮演-三问，满分 {req.full_score}）：\n"
+            f"- 语义准确表达中文提问意图且语法基本正确，即给满分 {req.full_score}；\n"
+            "- 有轻微语法瑕疵但不影响理解，给 1.5；\n"
+            "- 仅表达部分信息或语法错误明显但勉强可懂，给 0.5~1.0；\n"
+            "- 答非所问、未作答或完全无法理解，给 0.0；\n"
+            "- 参考答案中以 \" / \" 分隔的多个句子为等价问法，命中任一或语义等价即可；\n"
+            "- 下方「参考关键词」仅是多个等价表达的词池，绝不要求全部命中；\n"
+            "- 考生转写来自语音识别（ASR），请容忍标点缺失、大小写、数字/英文拼写差异（如 2 与 two）及轻微同音误差。"
+        )
+    elif "回答" in req.task_type:
+        task_rule = (
+            f"评分细则（Part B 角色扮演-五答，满分 {req.full_score}）：\n"
+            f"- 准确答出问题所需的核心信息即给满分 {req.full_score}；简短回答（如 \"For two years.\" / \"A friend.\"）同样满分，不要求完整长句；\n"
+            "- 信息基本正确但有轻微语法或表达瑕疵，给 1.5；\n"
+            "- 仅答出部分关键信息，给 0.5~1.0；\n"
+            "- 答非所问、未作答或核心信息错误，给 0.0；\n"
+            "- 参考答案中以 \" / \" 分隔的多个句子为等价表达，命中任一或语义等价即可；\n"
+            "- 下方「参考关键词」仅是多个等价表达的词池，绝不要求全部命中；\n"
+            "- 考生转写来自语音识别（ASR），请容忍标点缺失、大小写、数字/英文拼写差异（如 2 与 two）及轻微同音误差。"
+        )
+    else:
+        task_rule = (
+            f"评分细则（{req.task_type}，满分 {req.full_score}）：\n"
+            "- 按要点覆盖（约 60%）与语言表达/连贯性（约 40%）综合给分，最小计分刻度 0.5；\n"
+            "- 考生转写来自语音识别（ASR），请容忍标点缺失、大小写、数字/英文拼写差异（如 2 与 two）及轻微同音误差；\n"
+            "- 若核心情节与参考答案一致，即使换用同义表达也应正常给分。"
+        )
+    return (
+        "你是广东高考英语听说考试（CELST）阅卷老师。请按以下评分标准为考生转写回答打分，并只输出一个合法 JSON 对象（不要包含 Markdown 代码块或多余说明）。\n"
+        f"题型: {req.task_type}\n"
+        f"题目要求: {req.prompt}\n"
+        f"满分: {req.full_score}\n"
+        f"参考答案（等价表达以 \" / \" 分隔）: {req.reference_answer}\n"
+        f"参考关键词（仅作词池参考，勿机械要求全部命中）: {json.dumps(req.key_points, ensure_ascii=False)}\n"
+        f"考生语音转写: {transcript_text}\n\n"
+        "评分铁律：若考生语音转写为空、仅含无意义噪音/标点或未作答，必须严格给 0.0 分（score 必须为 0，hit 必须为空数组）。\n\n"
+        f"{task_rule}\n\n"
+        "输出格式（严格 JSON，分值按 0.5 刻度）:\n"
+        f"{{\"score\": {sample_score}, \"hit\": [\"命中的要点\"], \"missed\": [\"遗漏的要点\"], \"feedback\": \"一句简短中文语法与改进建议\"}}\n"
+    )
+
+
+def _parse_grade_payload(raw: str, full_score: float, key_points: list[str]) -> dict:
+    obj = apg.extract_json(raw)
+    raw_score = obj.get("score", 0)
+    try:
+        numeric_score = float(raw_score)
+    except (TypeError, ValueError):
+        numeric_score = 0.0
+    max_score = max(0.0, float(full_score))
+    clamped = round(min(max(numeric_score, 0.0), max_score) * 2.0) / 2.0
+    hit_raw = obj.get("hit") if isinstance(obj.get("hit"), list) else []
+    missed_raw = obj.get("missed") if isinstance(obj.get("missed"), list) else []
+    return {
+        "score": clamped,
+        "hit": [str(e) for e in hit_raw],
+        "missed": [str(e) for e in missed_raw] if missed_raw else (list(key_points) if not hit_raw and clamped == 0.0 else []),
+        "feedback": str(obj.get("feedback") or "已按要点完成评估"),
+    }
+
+
 def _check_token(x_access_token: Optional[str]) -> None:
     expected = os.environ.get("ACCESS_TOKEN", "").strip()
     if expected and (x_access_token or "").strip() != expected:
         raise HTTPException(status_code=401, detail="访问口令无效或缺失（X-Access-Token）")
+
+
+DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
+DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
+
+
+def _spark_config() -> tuple[str, str, str]:
+    api_key = (
+        os.environ.get("SPARK_API_KEY", "").strip()
+        or os.environ.get("SPARK_API_PASSWORD", "").strip()
+    )
+    base_url = os.environ.get("SPARK_BASE_URL", "").strip() or DEFAULT_SPARK_BASE_URL
+    model = os.environ.get("SPARK_MODEL", "").strip() or DEFAULT_SPARK_MODEL
+    return api_key, base_url, model
 
 
 def _active_providers() -> list[str]:
@@ -120,8 +212,9 @@ def _active_providers() -> list[str]:
         out.append(f"gemini ({os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash').strip()})")
     if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
         out.append(f"openai_compat ({os.environ.get('LLM_MODEL', 'deepseek-chat').strip()})")
-    if os.environ.get("SPARK_API_PASSWORD", "").strip():
-        out.append("spark_lite")
+    spark_key, _, spark_model = _spark_config()
+    if spark_key:
+        out.append(f"spark ({spark_model})")
     return out
 
 
@@ -164,63 +257,57 @@ def _build_user_prompt(topic: str, paper_id: str, difficulty: str, prefetched: O
     )
 
 
-async def _call_gemini(
+def _parse_paper_response(raw: str) -> tuple[dict, list]:
+    """解析并校验大模型返回的试卷结构（词数留给后续自动改写环节修正）。"""
+    parsed = apg.extract_json(raw)
+    manifest = parsed.get("manifest")
+    dialogue_lines = parsed.get("dialogueLines")
+    if not isinstance(manifest, dict):
+        raise ValueError("缺少 manifest 对象")
+    if not isinstance(dialogue_lines, list) or not dialogue_lines:
+        raise ValueError("缺少有效的 dialogueLines 数组")
+    part_a = manifest.get("partA")
+    part_b = manifest.get("partB")
+    part_c = manifest.get("partC")
+    if not isinstance(part_a, dict) or not isinstance(part_b, dict) or not isinstance(part_c, dict):
+        raise ValueError("manifest 缺少 partA/partB/partC 对象")
+    if not str(part_a.get("text") or "").strip():
+        raise ValueError("partA.text 为空")
+    if len(part_b.get("threeQuestions") or []) != 3:
+        raise ValueError("partB.threeQuestions 必须正好 3 题")
+    if len(part_b.get("fiveAnswers") or []) != 5:
+        raise ValueError("partB.fiveAnswers 必须正好 5 题")
+    if not str(part_c.get("storyTranscript") or "").strip():
+        raise ValueError("partC.storyTranscript 为空")
+    if len(part_c.get("keywords") or []) != 5:
+        raise ValueError("partC.keywords 必须正好 5 个")
+    return manifest, dialogue_lines
+
+
+async def _generate_with_failover(
     topic: str,
     paper_id: str,
     difficulty: str,
     prefetched: Optional[dict] = None,
     override_prompt: Optional[str] = None,
     system_text: Optional[str] = None,
-) -> str:
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    parse_fn=None,
+) -> llm_failover.FailoverResult:
     prompt_text = override_prompt or _build_user_prompt(topic, paper_id, difficulty, prefetched)
-    parts: list[dict] = [{"text": prompt_text}]
+    keyframes_b64 = None
     if prefetched and not override_prompt:
-        for kf in (prefetched.get("keyframes_b64") or [])[:4]:
-            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": kf}})
-    payload = {
-        "system_instruction": {"parts": [{"text": system_text or apg.SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-    }
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        r = await client.post(url, json=payload)
-        r.raise_for_status()
-        data = r.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"]
-
-
-async def _call_openai_compat(
-    base_url: str,
-    api_key: str,
-    model: str,
-    topic: str,
-    paper_id: str,
-    difficulty: str,
-    prefetched: Optional[dict] = None,
-    override_prompt: Optional[str] = None,
-    system_text: Optional[str] = None,
-) -> str:
-    url = base_url.rstrip("/")
-    if not url.endswith("/chat/completions"):
-        url += "/chat/completions"
-    prompt_text = override_prompt or _build_user_prompt(topic, paper_id, difficulty, prefetched)
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_text or apg.SYSTEM_PROMPT},
-            {"role": "user", "content": prompt_text},
-        ],
-        "temperature": 0.7,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=150.0) as client:
-        r = await client.post(url, json=payload, headers=headers)
-        r.raise_for_status()
-        data = r.json()
-    return data["choices"][0]["message"]["content"]
+        keyframes_b64 = (prefetched.get("keyframes_b64") or [])[:4]
+    try:
+        return await llm_failover.generate_with_failover(
+            prompt_text=prompt_text,
+            system_text=system_text or apg.SYSTEM_PROMPT,
+            keyframes_b64=keyframes_b64,
+            parse_fn=parse_fn,
+        )
+    except llm_failover.NoProvidersConfiguredError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except llm_failover.AllProvidersFailedError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 async def _generate_raw_with_failover(
@@ -231,44 +318,10 @@ async def _generate_raw_with_failover(
     override_prompt: Optional[str] = None,
     system_text: Optional[str] = None,
 ) -> tuple[str, str]:
-    errors = []
-
-    if os.environ.get("GEMINI_API_KEY", "").strip():
-        try:
-            return await _call_gemini(topic, paper_id, difficulty, prefetched, override_prompt, system_text), "gemini"
-        except Exception as e:
-            errors.append(f"gemini: {e}")
-
-    llm_base = os.environ.get("LLM_BASE_URL", "").strip()
-    llm_key = os.environ.get("LLM_API_KEY", "").strip()
-    llm_model = os.environ.get("LLM_MODEL", "deepseek-chat").strip()
-    if llm_base and llm_key:
-        try:
-            return (
-                await _call_openai_compat(llm_base, llm_key, llm_model, topic, paper_id, difficulty, prefetched, override_prompt, system_text),
-                f"openai:{llm_model}",
-            )
-        except Exception as e:
-            errors.append(f"openai_compat: {e}")
-
-    spark_pw = os.environ.get("SPARK_API_PASSWORD", "").strip()
-    if spark_pw:
-        try:
-            return (
-                await _call_openai_compat(
-                    "https://spark-api-open.xf-yun.com/v1", spark_pw, "lite", topic, paper_id, difficulty, prefetched, override_prompt, system_text
-                ),
-                "spark_lite",
-            )
-        except Exception as e:
-            errors.append(f"spark_lite: {e}")
-
-    if not errors:
-        raise HTTPException(
-            status_code=503,
-            detail="服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 GEMINI_API_KEY / LLM_API_KEY / SPARK_API_PASSWORD",
-        )
-    raise HTTPException(status_code=502, detail="所有大模型调用失败：" + " | ".join(errors))
+    result = await _generate_with_failover(
+        topic, paper_id, difficulty, prefetched, override_prompt, system_text
+    )
+    return result.raw_text, result.provider
 
 
 async def _adjust_part_a_text_length(
@@ -287,16 +340,24 @@ async def _adjust_part_a_text_length(
         f"保留视频画面信息，严禁出现任何括号或方括号。只输出 JSON：{{\"text\": \"...\"}}。\n\n"
         f"当前词数：{wc}\n视频素材：\n{_format_clip_descriptions(prefetched)}\n\n原稿：{text}"
     )
+
+    def _parse_adjusted_text(raw_text: str) -> str:
+        obj = apg.extract_json(raw_text)
+        cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(obj.get("text", "")))).strip()
+        if not cleaned:
+            raise ValueError("改写结果缺少 text")
+        return cleaned
+
     try:
-        raw, _ = await _generate_raw_with_failover(
+        res = await _generate_with_failover(
             topic,
             paper_id,
             difficulty,
             override_prompt=prompt,
             system_text="You are an expert English editor. Output only valid JSON with key \"text\".",
+            parse_fn=_parse_adjusted_text,
         )
-        obj = apg.extract_json(raw)
-        candidate = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(obj.get("text", "")))).strip()
+        candidate = res.parsed
         if candidate and 95 <= count_english_words(candidate) <= 115:
             return candidate
     except Exception:
@@ -400,6 +461,32 @@ def get_paper_file(filename: str):
     return FileResponse(target, media_type="application/zip", filename=filename)
 
 
+@app.post("/api/grade-open")
+async def grade_open(
+    req: GradeOpenRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    if not re.search(r"[A-Za-z0-9]", req.student_transcript or ""):
+        return JSONResponse({
+            "score": 0.0,
+            "hit": [],
+            "missed": list(req.key_points),
+            "feedback": "未检测到朗读或有效语音，本题计 0 分",
+            "provider": "local",
+        })
+
+    llm_result = await _generate_with_failover(
+        topic="grade",
+        paper_id="grade",
+        difficulty="standard",
+        override_prompt=_build_open_grade_prompt(req),
+        system_text="你是广东高考英语听说考试（CELST）阅卷老师。只输出一个合法 JSON 对象，不要包含 Markdown 代码块或多余说明。",
+        parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
+    )
+    return JSONResponse({**llm_result.parsed, "provider": llm_result.provider})
+
+
 @app.post("/api/generate-paper")
 async def generate_paper(
     req: GenerateRequest,
@@ -419,13 +506,15 @@ async def generate_paper(
         try:
             prefetched = await part_a_video.prefetch_random_part_a_clips(clip_count=5)
 
-            raw, provider = await _generate_raw_with_failover(topic, paper_id, difficulty, prefetched=prefetched)
-            try:
-                parsed = apg.extract_json(raw)
-                manifest = parsed["manifest"]
-                dialogue_lines = parsed["dialogueLines"]
-            except Exception as e:
-                raise HTTPException(status_code=502, detail=f"大模型返回 JSON 解析失败 ({provider}): {e}")
+            llm_result = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                prefetched=prefetched,
+                parse_fn=_parse_paper_response,
+            )
+            provider = llm_result.provider
+            manifest, dialogue_lines = llm_result.parsed
 
             # Normalize paths, title, Part C 2min record time & sanitize forbidden brackets
             manifest["id"] = paper_id
@@ -535,6 +624,9 @@ async def generate_paper(
                 "X-Paper-Difficulty": difficulty,
                 "X-PartA-Words": str(count_english_words(manifest["partA"]["text"])),
             }
+            if llm_result.fallback_from:
+                resp_headers["X-LLM-Fallback-From"] = llm_result.fallback_from
+                resp_headers["X-LLM-Fallback-Reason"] = llm_result.fallback_reason or "provider_error"
             if video_meta:
                 resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
                 resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source_name", ""))

@@ -38,7 +38,7 @@ python3 -m venv "$VENV_DIR"
 echo "=== 3/5 初始化 .env ==="
 if [ ! -f "$SERVER_DIR/.env" ]; then
   cp "$SERVER_DIR/.env.example" "$SERVER_DIR/.env"
-  echo ">>> 已生成 $SERVER_DIR/.env，请稍后填入 GEMINI_API_KEY 或 LLM_API_KEY / SPARK_API_PASSWORD！"
+  echo ">>> 已生成 $SERVER_DIR/.env，请稍后填入 GEMINI_API_KEY 或 LLM_API_KEY / SPARK_API_KEY！"
 fi
 
 echo "=== 4/5 注册 systemd 常驻服务 ($SERVICE_NAME) ==="

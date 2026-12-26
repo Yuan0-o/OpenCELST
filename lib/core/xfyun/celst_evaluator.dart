@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
 import '../ai/gemini_client.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
@@ -11,7 +15,7 @@ import 'xf_spark_grader.dart';
 
 /// Unified evaluator that:
 /// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
-/// 2) Uses iFlytek ISE/IAT + Gemini/OpenAI-compat/Spark Lite grading with XfKeyPool automatic failover
+/// 2) Uses iFlytek ISE/IAT + Gemini/OpenAI-compat/Spark-X2.6-4B grading with XfKeyPool automatic failover
 /// 3) Falls back cleanly to local demo scoring when no keys are configured
 class CelstEvaluator {
   static const String noSpeechOpenFeedback =
@@ -22,7 +26,12 @@ class CelstEvaluator {
 
   final XfKeyPool keyPool;
   final String Function()? geminiKeyProvider;
+  final GeminiClient Function(String apiKey)? geminiClientFactory;
   final OpenAiCompatClient? Function()? openAiClientProvider;
+  final XfSparkGrader? Function()? sparkGraderProvider;
+  final String Function()? backendBaseUrlProvider;
+  final String Function()? backendTokenProvider;
+  final http.Client? httpClient;
   final XfIseClient _ise = XfIseClient();
   final XfIatClient _iat = XfIatClient();
   final XfSparkGrader _spark = XfSparkGrader();
@@ -30,7 +39,12 @@ class CelstEvaluator {
   CelstEvaluator(
     this.keyPool, {
     this.geminiKeyProvider,
+    this.geminiClientFactory,
     this.openAiClientProvider,
+    this.sparkGraderProvider,
+    this.backendBaseUrlProvider,
+    this.backendTokenProvider,
+    this.httpClient,
   });
 
   /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting.
@@ -183,6 +197,173 @@ class CelstEvaluator {
     }
   }
 
+  /// Grades an open-ended transcript with strict failover priority:
+  /// 1) Gemini (`GeminiClient`)
+  /// 2) Optional OpenAI-compatible model (`OpenAiCompatClient`)
+  /// 3) iFlytek Xingchen MaaS `Spark-X2.6-4B` HTTP (`XfSparkGrader`)
+  /// 4) Optional backend proxy `POST <backendBaseUrl>/api/grade-open` (CORS-free fallback for Web)
+  Future<SparkGradeResult> gradeOpenTranscript({
+    required String taskType,
+    required String prompt,
+    required String studentTranscript,
+    required List<String> keyPoints,
+    required double fullScore,
+    String referenceAnswer = '',
+  }) async {
+    if (!hasMeaningfulTranscript(studentTranscript)) {
+      return SparkGradeResult(
+        score: 0.0,
+        keyPointsHit: const [],
+        keyPointsMissed: keyPoints,
+        feedback: '未检测到朗读或有效语音，本题计 0 分',
+      );
+    }
+
+    SparkGradeResult? grade;
+    final gradeErrors = <String>[];
+
+    // 1) Gemini first
+    final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
+    if (gemKey.isNotEmpty) {
+      try {
+        final gemClient =
+            geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
+        grade = await gemClient.gradeOpenAnswer(
+          taskType: taskType,
+          prompt: prompt,
+          studentTranscript: studentTranscript,
+          keyPoints: keyPoints,
+          fullScore: fullScore,
+          referenceAnswer: referenceAnswer,
+        );
+      } catch (e) {
+        gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
+        // Fall through smoothly to OpenAI-compat / Spark-X2.6-4B / backend proxy.
+      }
+    }
+
+    // 2) Optional OpenAI-compatible model
+    if (grade == null) {
+      final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
+          ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
+                  OpenAiCompatClient.envApiKey.isNotEmpty)
+              ? OpenAiCompatClient(
+                  baseUrl: OpenAiCompatClient.envBaseUrl,
+                  apiKey: OpenAiCompatClient.envApiKey,
+                  model: OpenAiCompatClient.envModel,
+                )
+              : null);
+      if (llmClient != null && llmClient.isConfigured) {
+        try {
+          grade = await llmClient.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (e) {
+          gradeErrors.add(
+            '${llmClient.effectiveModel}: ${_sanitizeGradeError(e, llmClient.apiKey)}',
+          );
+          // Fall through smoothly to Spark-X2.6-4B / backend proxy.
+        }
+      }
+    }
+
+    // 3) iFlytek Xingchen MaaS Spark-X2.6-4B HTTP OpenAI-compatible fallback
+    if (grade == null) {
+      final XfSparkGrader sparkGrader = sparkGraderProvider?.call() ?? _spark;
+      if (sparkGrader.isConfigured) {
+        try {
+          grade = await sparkGrader.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (e) {
+          gradeErrors.add(
+            '星火 ${sparkGrader.model}: ${_sanitizeGradeError(e, sparkGrader.apiKey)}',
+          );
+        }
+      }
+    }
+
+    // 4) Optional backend proxy fallback (avoids browser CORS issues against MaaS)
+    if (grade == null) {
+      final rawBase = (backendBaseUrlProvider?.call() ??
+              const String.fromEnvironment('AI_API_BASE_URL'))
+          .trim();
+      if (rawBase.isNotEmpty) {
+        final token = (backendTokenProvider?.call() ??
+                const String.fromEnvironment('AI_API_TOKEN'))
+            .trim();
+        final normalizedBase = rawBase.replaceAll(RegExp(r'/+$'), '');
+        final uri = Uri.parse('$normalizedBase/api/grade-open');
+        final ownedClient = httpClient == null;
+        final client = httpClient ?? http.Client();
+        try {
+          final resp = await client
+              .post(
+                uri,
+                headers: {
+                  'Content-Type': 'application/json',
+                  if (token.isNotEmpty) 'X-Access-Token': token,
+                },
+                body: jsonEncode({
+                  'task_type': taskType,
+                  'prompt': prompt,
+                  'student_transcript': studentTranscript,
+                  'key_points': keyPoints,
+                  'full_score': fullScore,
+                  'reference_answer': referenceAnswer,
+                }),
+              )
+              .timeout(const Duration(seconds: 40));
+          final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+          if (resp.statusCode != 200) {
+            throw StateError('HTTP ${resp.statusCode}: $bodyText');
+          }
+          grade = parseSparkGradeJson(
+            bodyText,
+            fullScore: fullScore,
+            keyPoints: keyPoints,
+            throwOnInvalid: true,
+          );
+        } catch (e) {
+          gradeErrors.add('判分后端: ${_sanitizeGradeError(e, token)}');
+        } finally {
+          if (ownedClient) {
+            client.close();
+          }
+        }
+      }
+    }
+
+    if (grade == null) {
+      if (gradeErrors.isEmpty) {
+        throw StateError(
+          '未配置开放题判分大模型密钥（SPARK_API_KEY / GEMINI_API_KEY / LLM_API_KEY）',
+        );
+      }
+      throw StateError(gradeErrors.join('；'));
+    }
+    return grade;
+  }
+
+  String _sanitizeGradeError(Object error, String secret) {
+    var msg = error.toString();
+    final trimmed = secret.trim();
+    if (trimmed.isNotEmpty) {
+      msg = msg.replaceAll(trimmed, '***');
+    }
+    return msg;
+  }
+
   Future<OpenQuestionResult> evaluateOpenQuestion({
     required String label,
     required String taskType,
@@ -218,7 +399,7 @@ class CelstEvaluator {
         fullScore: fullScore,
         referenceAnswer: referenceAnswer,
         audio: audio,
-        note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Lite / Gemini 判分',
+        note: '演示评分模式：填入讯飞 Key 后自动启用语音听写与星火 Spark-X2.6-4B / Gemini 判分',
         hasError: false,
       );
     }
@@ -272,59 +453,14 @@ class CelstEvaluator {
     }
 
     try {
-      SparkGradeResult? grade;
-      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
-      if (gemKey.isNotEmpty) {
-        try {
-          grade = await GeminiClient(apiKey: gemKey).gradeOpenAnswer(
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: transcript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          );
-        } catch (_) {
-          // Fall through smoothly to OpenAI-compat / Spark Lite WSS.
-        }
-      }
-      if (grade == null) {
-        final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
-            ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
-                    OpenAiCompatClient.envApiKey.isNotEmpty)
-                ? OpenAiCompatClient(
-                    baseUrl: OpenAiCompatClient.envBaseUrl,
-                    apiKey: OpenAiCompatClient.envApiKey,
-                    model: OpenAiCompatClient.envModel,
-                  )
-                : null);
-        if (llmClient != null && llmClient.isConfigured) {
-          try {
-            grade = await llmClient.gradeOpenAnswer(
-              taskType: taskType,
-              prompt: prompt,
-              studentTranscript: transcript,
-              keyPoints: keyPoints,
-              fullScore: fullScore,
-              referenceAnswer: referenceAnswer,
-            );
-          } catch (_) {
-            // Fall through smoothly to Spark Lite WSS.
-          }
-        }
-      }
-      final SparkGradeResult finalGrade = grade ??
-          await keyPool.runWithFailover<SparkGradeResult>(
-            (cred) => _spark.gradeOpenAnswer(
-              cred: cred,
-              taskType: taskType,
-              prompt: prompt,
-              studentTranscript: transcript,
-              keyPoints: keyPoints,
-              fullScore: fullScore,
-              referenceAnswer: referenceAnswer,
-            ),
-          );
+      final finalGrade = await gradeOpenTranscript(
+        taskType: taskType,
+        prompt: prompt,
+        studentTranscript: transcript,
+        keyPoints: keyPoints,
+        fullScore: fullScore,
+        referenceAnswer: referenceAnswer,
+      );
 
       return OpenQuestionResult(
         label: label,

@@ -37,7 +37,7 @@
 - **多账号密钥池与多引擎自动容灾**
   - 源码仓库 **0 明文密钥**，所有凭证在构建阶段通过 **GitHub Secrets / `--dart-define`** 注入。
   - `XfKeyPool` 支持讯飞多账号轮询：遇到 `11200`（总额度耗尽/未授权）、`11201`（当日上限）或 `10114` / `11202` / `11203`（并发或 QPS 限流）时自动冷却并切换下一可用账号，无缝重推内存音频。
-  - 开放题判分按 **Gemini → OpenAI 兼容接口 → 讯飞星火 Lite** 顺序自动回退。
+  - 开放题判分按 **Gemini → OpenAI 兼容接口 → 讯飞星火 Spark-X2.6-4B** 顺序自动回退。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
 - **标准化题库包 `.celst.zip` 与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `audio/*.mp3`），三端内存中直接解压导入。
@@ -93,7 +93,7 @@ OpenCELST/
 
 - **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，内置 `NotoSansSC` 字体与考场引导音频
 - **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
-- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星火 Lite（`/v1.1/chat`），以及 Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
+- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **Spark-X2.6-4B**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），以及 Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
 - **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`
 - **出卷与配音工具链**：Python 3.12+、`edge-tts`（`en-GB-SoniaNeural` / `en-GB-RyanNeural` 英音男女双音色）+ `ffmpeg`（64kbps 单声道压制）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
 - **CI/CD 与托管**：GitHub Actions、GitHub Pages / Cloudflare Pages、GitHub Releases
@@ -108,7 +108,9 @@ OpenCELST/
 
 | Secret 名称 | 用途 |
 | --- | --- |
-| `XF_KEY_POOL_B64` | 讯飞多账号密钥池 Base64（启用真实 ISE 朗读评测、IAT 听写与星火 Lite 判分/出卷） |
+| `XF_KEY_POOL_B64` | 讯飞多账号密钥池 Base64（启用真实 ISE 朗读评测与 IAT 听写） |
+| `SPARK_API_KEY` | 讯飞星辰 MaaS `ak-` 开头 API Key（启用 **Spark-X2.6-4B** 开放题判分与客户端兜底出卷，限时免费） |
+| `SPARK_BASE_URL` / `SPARK_MODEL` | 可选，默认 `https://maas-api.cn-huabei-1.xf-yun.com/v2` 与 `Spark-X2.6-4B` |
 | `GEMINI_API_KEY` | Google Gemini API Key（开放题判分与客户端实时出卷） |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | OpenAI 兼容接口（如 DeepSeek、智谱 GLM，用于开放题判分、客户端实时出卷及 `generate_paper.yml` 工作流） |
 | `AI_API_BASE_URL` / `AI_API_TOKEN` | 可选，自建实时配音出卷后端地址（如 `https://api.opencelst.cv`）与访问口令 |
@@ -116,7 +118,7 @@ OpenCELST/
 
 生成 `XF_KEY_POOL_B64` 的步骤：
 
-1. 在讯飞开放平台创建应用，开通 **语音评测（流式版）**、**语音听写（流式版）** 与 **Spark Lite**，并关闭 IP 白名单。
+1. 在讯飞开放平台创建应用，开通 **语音评测（流式版）** 与 **语音听写（流式版）**，并关闭 IP 白名单；在星辰 MaaS 平台获取 `ak-` 开头密钥填入 GitHub Secret `SPARK_API_KEY`（默认调用 **Spark-X2.6-4B**）。
 2. 在本地准备 `keys.json`（**切勿提交到仓库**）：
    ```json
    [
@@ -169,6 +171,9 @@ flutter run -d chrome
 ```bash
 flutter run -d chrome \
   --dart-define=XF_KEY_POOL_B64="..." \
+  --dart-define=SPARK_API_KEY="ak-..." \
+  --dart-define=SPARK_BASE_URL="https://maas-api.cn-huabei-1.xf-yun.com/v2" \
+  --dart-define=SPARK_MODEL="Spark-X2.6-4B" \
   --dart-define=GEMINI_API_KEY="..." \
   --dart-define=LLM_BASE_URL="..." \
   --dart-define=LLM_API_KEY="..." \
@@ -315,7 +320,7 @@ python tools/validate_pack.py my-paper.celst.zip
 
 项目提供三种出卷与配音方式：
 
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Lite** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
+1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Spark-X2.6-4B** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
 2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
 3. **本地命令行 / 自建配音服务**：
    - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`
@@ -333,7 +338,7 @@ python tools/validate_pack.py my-paper.celst.zip
 
 - [x] **全平台（6 端）自动化构建与滚动发布**：Web（GitHub Pages / 可选 Cloudflare Pages）、Android APK、iOS 未签名 IPA、Windows x64 EXE、macOS Universal DMG、Linux x86_64 AppImage
 - [x] **全真机考流程与极简响应式 UI**：桌面横屏与手机竖屏适配、试音与开场引导音频、Part B 逐题作答/盲听、Part C 梗概与关键词常驻
-- [x] **考后批量评分与诊断成绩单**：讯飞 ISE/IAT 与 Gemini / OpenAI 兼容 / 星火 Lite 多引擎回退、错词回放、失败单项重试
+- [x] **考后批量评分与诊断成绩单**：讯飞 ISE/IAT 与 Gemini / OpenAI 兼容 / 星火 Spark-X2.6-4B 多引擎回退、错词回放、失败单项重试
 - [x] **多账号密钥池与自动切换**：支持 `11200` / `11201` / 并发限流自动冷却重推与本地演示模式兜底
 - [x] **AI 出卷工具链与内置题库**：完成本地脚本、CI 工作流、可选 FastAPI 实时配音服务，内置 40 套 2016–2025 广东高考真题（见 [papers/index.json](papers/index.json) 与 `assets/papers/`）
 - [ ] **轻量账号系统与跨端同步**：成绩记录与错词本跨设备同步（控制流与音频流分离）

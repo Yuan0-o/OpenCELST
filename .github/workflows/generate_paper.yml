@@ -1,8 +1,10 @@
 name: Generate CELST Paper（AI 一键出卷）
 
 # 手动触发：在 GitHub 网页 Actions 页填主题和试卷 ID，即可生成一套带配音的模拟卷
-# 并自动提交到 papers/。需要在仓库 Settings → Secrets and variables → Actions 配置：
-#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（OpenAI 兼容接口，如 DeepSeek、智谱）
+# 并自动提交到 papers/。需要在仓库 Settings → Secrets and variables → Actions 至少配置 1 组：
+#   GEMINI_API_KEY（推荐，优先使用；可选 GEMINI_MODEL）
+#   SPARK_API_KEY（Gemini 失败/额度上限时自动 fallback 到讯飞星火 Spark-X2.6-4B；可选 SPARK_BASE_URL / SPARK_MODEL）
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（可选 OpenAI 兼容接口，如 DeepSeek、智谱）
 
 on:
   workflow_dispatch:
@@ -43,9 +45,14 @@ jobs:
 
       - name: AI 出卷（生成 manifest 与对话稿）
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          SPARK_API_KEY: ${{ secrets.SPARK_API_KEY }}
+          SPARK_BASE_URL: ${{ secrets.SPARK_BASE_URL }}
+          SPARK_MODEL: ${{ secrets.SPARK_MODEL }}
           INPUT_TOPIC: ${{ inputs.topic }}
           INPUT_PAPER_ID: ${{ inputs.paper_id }}
         run: |

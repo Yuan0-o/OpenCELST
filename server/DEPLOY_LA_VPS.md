@@ -42,7 +42,7 @@ nano server/.env
 按你手头有的 Key 至少填 1 项（**洛杉矶直连 Google Gemini 速度最快**，支持多填自动容灾切换）：
 - `GEMINI_API_KEY=...`（强烈推荐）
 - 或 `LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（DeepSeek / 智谱 GLM-4-Flash 等）
-- 或 `SPARK_API_PASSWORD=...`（讯飞星火 Lite 免费）
+- 或 `SPARK_API_KEY=ak-...`（**Gemini 失败或达到额度上限时自动 fallback** 到讯飞星辰 MaaS `Spark-X2.6-4B`，限时免费，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=Spark-X2.6-4B`；密钥仅留本地 `server/.env` / GitHub Secrets，严禁明文提交）
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`（**首选**，免费 Demo 档 50 次/小时，下载后自动回传 `stats/downloads`）
 - （可选）`PIXABAY_API_KEY=...`（备选空镜库；都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）

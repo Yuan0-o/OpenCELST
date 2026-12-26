@@ -1,16 +1,14 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../auth/xf_key_pool.dart';
 import '../models/celst_paper.dart';
 import '../papers/paper_repository.dart';
-import '../xfyun/xf_signer.dart';
+import '../xfyun/xf_spark_grader.dart';
 import 'azure_tts_client.dart';
 import 'gemini_client.dart';
 import 'openai_compat_client.dart';
@@ -62,6 +60,9 @@ class AiPaperConfig {
   final String llmBaseUrl;
   final String llmApiKey;
   final String llmModel;
+  final String sparkApiKey;
+  final String sparkBaseUrl;
+  final String sparkModel;
   final String azureSpeechKey;
   final String azureSpeechRegion;
 
@@ -72,6 +73,9 @@ class AiPaperConfig {
     this.llmBaseUrl = '',
     this.llmApiKey = '',
     this.llmModel = '',
+    this.sparkApiKey = '',
+    this.sparkBaseUrl = '',
+    this.sparkModel = '',
     this.azureSpeechKey = '',
     this.azureSpeechRegion = '',
   });
@@ -80,9 +84,15 @@ class AiPaperConfig {
   bool get hasGemini => geminiApiKey.trim().isNotEmpty;
   bool get hasOpenAiCompat =>
       llmBaseUrl.trim().isNotEmpty && llmApiKey.trim().isNotEmpty;
+  bool get hasSpark => sparkApiKey.trim().isNotEmpty;
   bool get hasAzureTts => azureSpeechKey.trim().isNotEmpty;
   String get effectiveLlmModel =>
       llmModel.trim().isEmpty ? 'deepseek-chat' : llmModel.trim();
+  String get effectiveSparkBaseUrl => sparkBaseUrl.trim().isEmpty
+      ? XfSparkGrader.defaultBaseUrl
+      : sparkBaseUrl.trim();
+  String get effectiveSparkModel =>
+      sparkModel.trim().isEmpty ? XfSparkGrader.defaultModel : sparkModel.trim();
   String get effectiveAzureRegion =>
       azureSpeechRegion.trim().isEmpty ? 'eastasia' : azureSpeechRegion.trim();
 }
@@ -91,7 +101,7 @@ class AiPaperConfig {
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .celst.zip with 11 real edge-tts MP3s
 /// 2) Embedded Google Gemini REST API (JSON paper)
 /// 3) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
-/// 4) Embedded iFlytek Spark Lite WebSocket (JSON paper, zero CORS, uses XfKeyPool failover)
+/// 4) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
 class AiPaperService {
   static const String _envBaseUrl = String.fromEnvironment('AI_API_BASE_URL');
   static const String _envToken = String.fromEnvironment('AI_API_TOKEN');
@@ -107,6 +117,9 @@ class AiPaperService {
     llmBaseUrl: OpenAiCompatClient.envBaseUrl,
     llmApiKey: OpenAiCompatClient.envApiKey,
     llmModel: OpenAiCompatClient.envModel,
+    sparkApiKey: XfSparkGrader.envApiKey,
+    sparkBaseUrl: XfSparkGrader.envBaseUrl,
+    sparkModel: XfSparkGrader.envModel,
     azureSpeechKey: AzureTtsClient.envKey.trim(),
     azureSpeechRegion: AzureTtsClient.envRegion.trim(),
   );
@@ -118,7 +131,7 @@ class AiPaperService {
       _config.hasBackendServer ||
       _config.hasGemini ||
       _config.hasOpenAiCompat ||
-      keyPool.hasKeys;
+      _config.hasSpark;
 
   String get activeEngineSummary {
     final parts = <String>[];
@@ -127,7 +140,7 @@ class AiPaperService {
     if (_config.hasOpenAiCompat) {
       parts.add('通用大模型 (${_config.effectiveLlmModel})');
     }
-    if (keyPool.hasKeys) parts.add('星火 Lite');
+    if (_config.hasSpark) parts.add('星火 (${_config.effectiveSparkModel})');
     return parts.isEmpty ? '未配置出卷引擎' : parts.join(' / ');
   }
 
@@ -146,6 +159,9 @@ class AiPaperService {
         llmBaseUrl: pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl),
         llmApiKey: pick('llmApiKey', OpenAiCompatClient.envApiKey),
         llmModel: pick('llmModel', OpenAiCompatClient.envModel),
+        sparkApiKey: pick('sparkApiKey', XfSparkGrader.envApiKey),
+        sparkBaseUrl: pick('sparkBaseUrl', XfSparkGrader.envBaseUrl),
+        sparkModel: pick('sparkModel', XfSparkGrader.envModel),
         azureSpeechKey: pick('azureSpeechKey', AzureTtsClient.envKey),
         azureSpeechRegion: pick('azureSpeechRegion', AzureTtsClient.envRegion),
       );
@@ -160,6 +176,9 @@ class AiPaperService {
       llmBaseUrl: next.llmBaseUrl.trim(),
       llmApiKey: next.llmApiKey.trim(),
       llmModel: next.llmModel.trim(),
+      sparkApiKey: next.sparkApiKey.trim(),
+      sparkBaseUrl: next.sparkBaseUrl.trim(),
+      sparkModel: next.sparkModel.trim(),
       azureSpeechKey: next.azureSpeechKey.trim(),
       azureSpeechRegion: next.azureSpeechRegion.trim(),
     );
@@ -174,6 +193,9 @@ class AiPaperService {
           'llmBaseUrl': _config.llmBaseUrl,
           'llmApiKey': _config.llmApiKey,
           'llmModel': _config.llmModel,
+          'sparkApiKey': _config.sparkApiKey,
+          'sparkBaseUrl': _config.sparkBaseUrl,
+          'sparkModel': _config.sparkModel,
           'azureSpeechKey': _config.azureSpeechKey,
           'azureSpeechRegion': _config.azureSpeechRegion,
         }),
@@ -284,7 +306,7 @@ class AiPaperService {
 ''';
 
   /// One-click generation with random topic & automatic fallback:
-  /// Backend (random video-first Part A + real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark Lite.
+  /// Backend (random video-first Part A + real MP3s) -> Gemini -> OpenAI-compatible LLM -> Spark-X2.6-4B.
   Future<CelstPaper> generatePaper({
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
@@ -361,12 +383,23 @@ class AiPaperService {
       }
     }
 
-    // 4. Embedded Spark Lite WSS fallback (zero CORS, uses XfKeyPool failover)
-    if (keyPool.hasKeys) {
+    // 4. Embedded Spark-X2.6-4B HTTP fallback (Xingchen MaaS, uses SPARK_API_KEY)
+    if (_config.hasSpark) {
       try {
-        onStatus?.call('正在调用讯飞星火 Lite 实时命制「${difficulty.label}」模拟卷...');
-        final raw = await keyPool.runWithFailover(
-          (cred) => _generateViaSparkLite(cred, effectiveTopic, paperId, difficulty),
+        onStatus?.call(
+          '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」模拟卷...',
+        );
+        final spark = XfSparkGrader(
+          apiKey: _config.sparkApiKey,
+          baseUrl: _config.effectiveSparkBaseUrl,
+          model: _config.effectiveSparkModel,
+        );
+        final raw = await spark.generateJsonText(
+          systemInstruction: paperSystemPrompt,
+          prompt: promptText,
+          temperature: 0.6,
+          maxTokens: 4096,
+          timeout: const Duration(seconds: 95),
         );
         final paper = parseAndValidateAiPaperJson(
           raw,
@@ -376,7 +409,7 @@ class AiPaperService {
         );
         return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
-        errors.add('星火 Lite: $e');
+        errors.add('星火 ${_config.effectiveSparkModel}: $e');
       }
     }
 
@@ -448,89 +481,6 @@ class AiPaperService {
     return paper;
   }
 
-  Future<String> _generateViaSparkLite(
-    XfCredential cred,
-    String topic,
-    String paperId,
-    ExamDifficulty difficulty,
-  ) async {
-    final uri = buildXfSignedUri(
-      host: 'spark-api.xf-yun.com',
-      path: '/v1.1/chat',
-      apiKey: cred.apiKey,
-      apiSecret: cred.apiSecret,
-    );
-    final channel = WebSocketChannel.connect(uri);
-    await channel.ready;
-
-    final completer = Completer<String>();
-    final buf = StringBuffer();
-    final sub = channel.stream.listen(
-      (event) {
-        try {
-          final json = jsonDecode(event.toString()) as Map<String, dynamic>;
-          final header = json['header'] as Map<String, dynamic>? ?? const {};
-          final code = (header['code'] as num?)?.toInt() ?? 0;
-          if (code != 0) {
-            if (!completer.isCompleted) {
-              completer.completeError(
-                XfApiException(code, header['message']?.toString() ?? 'Spark error', cred.name),
-              );
-            }
-            return;
-          }
-          final choices = (json['payload'] as Map<String, dynamic>?)?['choices']
-              as Map<String, dynamic>?;
-          final texts = choices?['text'] as List<dynamic>? ?? const [];
-          for (final t in texts) {
-            buf.write((t as Map<String, dynamic>)['content']?.toString() ?? '');
-          }
-          if ((header['status'] as num?)?.toInt() == 2 &&
-              !completer.isCompleted) {
-            completer.complete(buf.toString().trim());
-          }
-        } catch (e) {
-          if (!completer.isCompleted) completer.completeError(e);
-        }
-      },
-      onError: (Object e) {
-        if (!completer.isCompleted) completer.completeError(e);
-      },
-      onDone: () {
-        if (!completer.isCompleted) completer.complete(buf.toString().trim());
-      },
-    );
-
-    try {
-      channel.sink.add(jsonEncode({
-        'header': {'app_id': cred.appId},
-        'parameter': {
-          'chat': {
-            'domain': 'lite',
-            'temperature': 0.6,
-            'max_tokens': 4096,
-          },
-        },
-        'payload': {
-          'message': {
-            'text': [
-              {'role': 'system', 'content': paperSystemPrompt},
-              {
-                'role': 'user',
-                'content':
-                    '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n只输出合法 JSON 对象。',
-              },
-            ],
-          },
-        },
-      }));
-      return await completer.future.timeout(const Duration(seconds: 75));
-    } finally {
-      await sub.cancel();
-      await channel.sink.close(1000);
-    }
-  }
-
   Future<CelstPaper> _attachAzureAudioIfConfigured(
     CelstPaper paper,
     String rawJson,
@@ -570,7 +520,7 @@ class AiPaperService {
   /// Extracts optional `dialogueLines` / `dialogue_lines` array from raw LLM JSON when provided.
   static List<Map<String, String>> extractDialogueLines(String raw) {
     try {
-      var cleaned = raw.trim();
+      var cleaned = stripThinkingTags(raw);
       cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*'), '');
       cleaned = cleaned.replaceAll(RegExp(r'\s*```$'), '');
       final start = cleaned.indexOf('{');
@@ -624,7 +574,7 @@ class AiPaperService {
     required String topic,
     ExamDifficulty difficulty = ExamDifficulty.standard,
   }) {
-    var cleaned = raw.trim();
+    var cleaned = stripThinkingTags(raw);
     cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*'), '');
     cleaned = cleaned.replaceAll(RegExp(r'\s*```$'), '');
     final start = cleaned.indexOf('{');

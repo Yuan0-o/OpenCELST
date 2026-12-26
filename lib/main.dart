@@ -9,6 +9,7 @@ import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
+import 'core/xfyun/xf_spark_grader.dart';
 import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
@@ -51,6 +52,17 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         model: cfg.effectiveLlmModel,
       );
     },
+    sparkGraderProvider: () {
+      final cfg = _aiPaperService.config;
+      if (!cfg.hasSpark) return null;
+      return XfSparkGrader(
+        apiKey: cfg.sparkApiKey,
+        baseUrl: cfg.effectiveSparkBaseUrl,
+        model: cfg.effectiveSparkModel,
+      );
+    },
+    backendBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
+    backendTokenProvider: () => _aiPaperService.config.apiToken,
   );
 
   _AppRoute _route = _AppRoute.home;

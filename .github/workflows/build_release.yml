@@ -35,6 +35,7 @@ jobs:
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
           python3 tools/apply_brand_icons.py --root . --platforms web android ios macos windows linux --verify
       - run: python3 -m unittest discover -s tools -p "test_*.py" -v
+      - run: python3 -m unittest discover -s server -p "test_*.py" -v
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
@@ -67,6 +68,9 @@ jobs:
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
@@ -102,6 +106,9 @@ jobs:
           flutter build web --release --no-web-resources-cdn \
             --base-href="/" \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
@@ -235,6 +242,9 @@ jobs:
         run: |
           flutter build apk --release --split-per-abi \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
@@ -303,6 +313,9 @@ jobs:
         run: |
           flutter build windows --release `
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" `
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" `
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" `
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" `
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" `
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" `
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" `
@@ -402,6 +415,9 @@ jobs:
         run: |
           flutter build linux --release \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
@@ -451,6 +467,9 @@ jobs:
         run: |
           flutter build ios --release --no-codesign \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
@@ -525,6 +544,9 @@ jobs:
         run: |
           flutter build macos --release \
             --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=SPARK_API_KEY="${{ secrets.SPARK_API_KEY }}" \
+            --dart-define=SPARK_BASE_URL="${{ secrets.SPARK_BASE_URL }}" \
+            --dart-define=SPARK_MODEL="${{ secrets.SPARK_MODEL }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
             --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \

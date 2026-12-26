@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""AI 出卷：调用 OpenAI 兼容的大模型接口，生成一套 CELST 模拟卷。
+"""AI 出卷：调用 Gemini / OpenAI 兼容 / 讯飞星火 Spark-X2.6-4B，自动容灾生成一套 CELST 模拟卷。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
-凭证只从环境变量读取，绝不硬编码：
-  LLM_BASE_URL  例如 https://api.deepseek.com/v1 或 https://open.bigmodel.cn/api/paas/v4
-  LLM_API_KEY   你的 API Key
-  LLM_MODEL     例如 deepseek-chat 或 glm-4-flash
+凭证只从环境变量读取，绝不硬编码（按优先级自动 fallback）：
+  1. GEMINI_API_KEY（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
+  2. LLM_BASE_URL + LLM_API_KEY（可选 LLM_MODEL，如 deepseek-chat / glm-4-flash）
+  3. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
 
 用法：
   python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-001 --out work/celst-ai-001
@@ -18,7 +18,26 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
+
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_LLM_MODEL = "deepseek-chat"
+DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
+DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
+DEFAULT_SPARK_MAX_TOKENS = 8192
+
+_QUOTA_PATTERNS = (
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "too many requests",
+    "exceeded your current quota",
+    "limit exceeded",
+    "insufficient_quota",
+)
 
 SYSTEM_PROMPT = """你是一名资深广东省高考英语听说考试（CELST）命题专家。请严格参照 2016–2025 年 40 套广东高考真题的实测规律，按给定主题命制一套全真模拟卷，只输出一个合法 JSON 对象，不要输出任何解释文字或 Markdown 代码块标记。
 
@@ -99,22 +118,66 @@ JSON 结构（字段名必须完全一致）：
 """
 
 
-def call_llm(base_url, api_key, model, topic, paper_id):
+def is_quota_error(status_code, message):
+    if status_code == 429:
+        return True
+    lower = (message or "").lower()
+    return any(pat in lower for pat in _QUOTA_PATTERNS)
+
+
+def sanitize_error(text, secrets=()):
+    out = str(text or "")
+    for secret in secrets:
+        if secret:
+            out = out.replace(secret, "***")
+    out = re.sub(r"(?i)bearer\s+[^\s\"',;]+", "Bearer ***", out)
+    out = re.sub(
+        r"([?&](?:key|api_key|token|access_token)=)[^&\s\"']+",
+        r"\1***",
+        out,
+        flags=re.IGNORECASE,
+    )
+    out = re.sub(r"\s+", " ", out).strip()
+    if len(out) > 300:
+        out = out[:297] + "..."
+    return out
+
+
+def strip_thinking_tags(text):
+    return re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
+
+
+def normalize_bearer_token(raw):
+    token = str(raw or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token
+
+
+def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
     user_prompt = f"主题：{topic}\n试卷ID：{paper_id}\n请命制这套模拟卷，只输出 JSON。"
-    body = json.dumps({
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions"
+    payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.7,
-    }).encode("utf-8")
+        "stream": False,
+    }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    body = json.dumps(payload).encode("utf-8")
+    token = normalize_bearer_token(api_key)
     req = urllib.request.Request(
-        base_url.rstrip("/") + "/chat/completions",
+        url,
         data=body,
         headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {token}",
         },
         method="POST",
     )
@@ -123,8 +186,137 @@ def call_llm(base_url, api_key, model, topic, paper_id):
     return data["choices"][0]["message"]["content"]
 
 
+def call_gemini(api_key, model, topic, paper_id):
+    user_prompt = f"主题：{topic}\n试卷ID：{paper_id}\n请命制这套模拟卷，只输出 JSON。"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+    }
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise ValueError("Gemini 未返回候选内容")
+    parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
+    text = (parts[0] or {}).get("text") if parts else ""
+    if not text or not str(text).strip():
+        raise ValueError("Gemini 返回内容为空")
+    return str(text)
+
+
+def resolve_cli_providers(env=None):
+    source = os.environ if env is None else env
+    providers = []
+
+    gemini_key = source.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        gemini_model = source.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        providers.append({
+            "kind": "gemini",
+            "name": "gemini",
+            "model": gemini_model,
+            "api_key": gemini_key,
+            "base_url": "",
+            "max_tokens": None,
+        })
+
+    llm_base = source.get("LLM_BASE_URL", "").strip()
+    llm_key = source.get("LLM_API_KEY", "").strip()
+    if llm_base and llm_key:
+        llm_model = source.get("LLM_MODEL", "").strip() or DEFAULT_LLM_MODEL
+        providers.append({
+            "kind": "openai_compat",
+            "name": f"openai:{llm_model}",
+            "model": llm_model,
+            "api_key": llm_key,
+            "base_url": llm_base,
+            "max_tokens": None,
+        })
+
+    spark_key = normalize_bearer_token(
+        source.get("SPARK_API_KEY", "").strip()
+        or source.get("SPARK_API_PASSWORD", "").strip()
+    )
+    if spark_key:
+        spark_base = source.get("SPARK_BASE_URL", "").strip() or DEFAULT_SPARK_BASE_URL
+        spark_model = source.get("SPARK_MODEL", "").strip() or DEFAULT_SPARK_MODEL
+        providers.append({
+            "kind": "spark",
+            "name": f"spark:{spark_model}",
+            "model": spark_model,
+            "api_key": spark_key,
+            "base_url": spark_base,
+            "max_tokens": DEFAULT_SPARK_MAX_TOKENS,
+        })
+
+    return providers
+
+
+def generate_with_failover(topic, paper_id, env=None):
+    providers = resolve_cli_providers(env)
+    if not providers:
+        raise RuntimeError(
+            "缺少大模型环境变量，请至少配置 GEMINI_API_KEY / SPARK_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
+        )
+
+    all_secrets = [p["api_key"] for p in providers if p.get("api_key")]
+    errors = []
+    for p in providers:
+        name = p["name"]
+        try:
+            if p["kind"] == "gemini":
+                raw = call_gemini(p["api_key"], p["model"], topic, paper_id)
+            else:
+                raw = call_llm(
+                    p["base_url"],
+                    p["api_key"],
+                    p["model"],
+                    topic,
+                    paper_id,
+                    max_tokens=p.get("max_tokens"),
+                )
+            parsed = extract_json(raw)
+            if not isinstance(parsed.get("manifest"), dict):
+                raise ValueError("缺少 manifest 对象")
+            if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
+                raise ValueError("缺少有效的 dialogueLines 数组")
+            return parsed, name
+        except urllib.error.HTTPError as e:
+            body_text = ""
+            try:
+                body_text = e.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            detail = f"HTTP {e.code} {body_text}".strip()
+            quota = is_quota_error(e.code, detail)
+            reason = sanitize_error(detail, all_secrets)
+            tag = "额度上限/限流" if quota else "调用失败"
+            print(f"[ai_paper_generator] {name} {tag}：{reason}，尝试自动切换下一引擎……", file=sys.stderr)
+            errors.append(f"{name}: {reason}")
+        except Exception as e:
+            quota = is_quota_error(None, str(e))
+            reason = sanitize_error(str(e), all_secrets)
+            tag = "额度上限/限流" if quota else "调用失败"
+            print(f"[ai_paper_generator] {name} {tag}：{reason}，尝试自动切换下一引擎……", file=sys.stderr)
+            errors.append(f"{name}: {reason}")
+
+    raise RuntimeError("所有大模型调用失败：" + " | ".join(errors))
+
+
 def extract_json(text):
-    text = text.strip()
+    text = strip_thinking_tags(text).strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
     start, end = text.find("{"), text.rfind("}")
@@ -176,18 +368,21 @@ def main():
     ap.add_argument("--out", required=True, help="输出目录，例如 work/celst-ai-001")
     args = ap.parse_args()
 
-    base_url = os.environ.get("LLM_BASE_URL", "").strip()
-    api_key = os.environ.get("LLM_API_KEY", "").strip()
-    model = os.environ.get("LLM_MODEL", "").strip()
-    missing = [n for n, v in (("LLM_BASE_URL", base_url), ("LLM_API_KEY", api_key),
-                              ("LLM_MODEL", model)) if not v]
-    if missing:
-        print(f"错误：缺少环境变量 {', '.join(missing)}", file=sys.stderr)
+    providers = resolve_cli_providers()
+    if not providers:
+        print(
+            "错误：缺少大模型环境变量，请至少配置 GEMINI_API_KEY / SPARK_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一",
+            file=sys.stderr,
+        )
         return 2
 
-    print(f"正在调用 {model} 命制主题「{args.topic}」的模拟卷……")
-    raw = call_llm(base_url, api_key, model, args.topic, args.paper_id)
-    result = extract_json(raw)
+    print(f"正在命制主题「{args.topic}」的模拟卷（可用引擎：{' -> '.join(p['name'] for p in providers)}）……")
+    try:
+        result, provider = generate_with_failover(args.topic, args.paper_id)
+    except RuntimeError as e:
+        print(f"错误：{e}", file=sys.stderr)
+        return 1
+    print(f"已通过 {provider} 完成出卷 JSON 生成。")
     manifest = result["manifest"]
     dialogue_lines = result["dialogueLines"]
     manifest["id"] = args.paper_id

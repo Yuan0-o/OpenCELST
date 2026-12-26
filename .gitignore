@@ -1,4 +1,5 @@
 # Local secrets & keys (NEVER commit)
+.env
 keys.json
 *.jks
 *.keystore
