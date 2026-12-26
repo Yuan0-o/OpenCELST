@@ -1676,12 +1676,14 @@ Woman：Got it, thanks.
 </xml_result>'''
             }),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         if (req.url.path == '/api/xf/iat') {
           return http.Response(
             jsonEncode({'transcript': 'For two years.'}),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         if (req.url.path == '/api/grade-open') {
@@ -1694,6 +1696,7 @@ Woman：Got it, thanks.
               'provider': 'ensemble:gemini(55%)+spark(45%)',
             }),
             200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         return http.Response('unexpected', 404);
