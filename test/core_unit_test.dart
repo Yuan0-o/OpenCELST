@@ -1442,5 +1442,151 @@ Woman：Got it, thanks.
       expect(backendRes.keyPointsMissed, const ['k2']);
       expect(backendRes.feedback, '后端代理判分');
     });
+
+    test('AiPaperService prioritizes Gemini and falls back to Spark-X2.6-4B HTTP on 429 quota error', () async {
+      final paperJson = jsonEncode({
+        'schemaVersion': 1,
+        'id': 'paper-fixture-1',
+        'title': 'AI 模拟卷 · 测试主题',
+        'partA': {
+          'title': 'Part A Reading Aloud',
+          'fullScore': 20,
+          'modelAudio': 'audio/partA.mp3',
+          'text': 'Nature reveals quiet wisdom when we pause and observe closely.',
+          'prepareSec': 60,
+          'recordSec': 58,
+        },
+        'partB': {
+          'title': 'Part B Role Play',
+          'fullScore': 16,
+          'scenarioZh': '测试场景',
+          'dialogueAudio': 'audio/partB_dialogue.mp3',
+          'threeQuestions': List.generate(
+            3,
+            (i) => {
+              'promptZh': '问题${i + 1}',
+              'computerReplyAudio': 'audio/partB_reply${i + 1}.mp3',
+              'computerReplyTranscript': 'This is reply ${i + 1}.',
+            },
+          ),
+          'fiveAnswers': List.generate(
+            5,
+            (i) => {
+              'questionAudio': 'audio/partB_q${i + 1}.mp3',
+              'questionEn': 'Question ${i + 1}?',
+              'references': ['Answer ${i + 1}.'],
+            },
+          ),
+        },
+        'partC': {
+          'title': 'Part C Retelling',
+          'fullScore': 24,
+          'storyHintZh': '测试梗概',
+          'keywords': [
+            {'en': 'park', 'zh': '公园'},
+          ],
+          'storyAudio': 'audio/partC_story.mp3',
+          'storyTranscript': 'Tom visited a quiet park yesterday and helped a neighbor.',
+          'keyPoints': ['visited park'],
+          'recordSec': 120,
+        },
+      });
+
+      const cfg = AiPaperConfig(
+        geminiApiKey: 'gem-test-key',
+        sparkApiKey: 'ak-test-key',
+      );
+
+      // 1) Both Gemini and Spark configured -> Gemini succeeds, Spark is not called.
+      var sparkCalls = 0;
+      final gemOk = MockClient((req) async {
+        expect(req.url.host, 'generativelanguage.googleapis.com');
+        return http.Response(
+          jsonEncode({
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {'text': paperJson},
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final sparkUnused = MockClient((req) async {
+        sparkCalls += 1;
+        return http.Response('{}', 500);
+      });
+      final gemFirstSvc = AiPaperService(
+        XfKeyPool(),
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
+        sparkGraderFactory: (c) => XfSparkGrader(
+          apiKey: c.sparkApiKey,
+          baseUrl: c.effectiveSparkBaseUrl,
+          model: c.effectiveSparkModel,
+          httpClient: sparkUnused,
+        ),
+      );
+      await gemFirstSvc.saveConfig(cfg);
+      final gemPaper = await gemFirstSvc.generatePaper(topic: '测试主题');
+      expect(gemPaper.partB.threeQuestions.length, 3);
+      expect(gemPaper.partB.fiveAnswers.length, 5);
+      expect(sparkCalls, 0);
+
+      // 2) Gemini returns 429 quota error -> falls back to Spark-X2.6-4B HTTP (max_tokens: 8192).
+      late http.Request sparkReq;
+      final gem429 = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'error': {'status': 'RESOURCE_EXHAUSTED', 'message': 'quota exceeded'},
+          }),
+          429,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final sparkOk = MockClient((req) async {
+        sparkReq = req;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content': '<think>plan paper</think>\n```json\n$paperJson\n```',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final fallbackSvc = AiPaperService(
+        XfKeyPool(),
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gem429),
+        sparkGraderFactory: (c) => XfSparkGrader(
+          apiKey: c.sparkApiKey,
+          baseUrl: c.effectiveSparkBaseUrl,
+          model: c.effectiveSparkModel,
+          httpClient: sparkOk,
+        ),
+      );
+      await fallbackSvc.saveConfig(cfg);
+      final sparkPaper = await fallbackSvc.generatePaper(topic: '测试主题');
+      expect(
+        sparkReq.url.toString(),
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
+      );
+      expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
+      final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
+      expect(sparkBody['model'], 'Spark-X2.6-4B');
+      expect(sparkBody['max_tokens'], 8192);
+      expect(sparkPaper.partB.threeQuestions.length, 3);
+      expect(sparkPaper.partB.fiveAnswers.length, 5);
+      expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
+    });
   });
 }

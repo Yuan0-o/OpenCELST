@@ -360,7 +360,19 @@ class CelstEvaluator {
     final trimmed = secret.trim();
     if (trimmed.isNotEmpty) {
       msg = msg.replaceAll(trimmed, '***');
+      msg = msg.replaceAll(Uri.encodeQueryComponent(trimmed), '***');
     }
+    msg = msg.replaceAll(
+      RegExp(r'Bearer\s+\S+', caseSensitive: false),
+      'Bearer ***',
+    );
+    msg = msg.replaceAllMapped(
+      RegExp(
+        r'''([?&](?:key|api_key|token|access_token)=)[^&\s"']+''',
+        caseSensitive: false,
+      ),
+      (m) => '${m.group(1)}***',
+    );
     return msg;
   }
 

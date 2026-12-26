@@ -149,11 +149,34 @@ class SparkConfigTests(unittest.TestCase):
         eval_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "celst_evaluator.dart").read_text(
             encoding="utf-8"
         )
-        gem_idx = eval_src.index("geminiClientFactory")
-        openai_idx = eval_src.index("openAiClientProvider", gem_idx)
-        spark_idx = eval_src.index("sparkGraderProvider", openai_idx)
+        fn_start = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(")
+        fn_end = eval_src.index("Future<OpenQuestionResult> evaluateOpenQuestion(", fn_start)
+        fn_body = eval_src[fn_start:fn_end]
+        gem_idx = fn_body.index("gemClient.gradeOpenAnswer(")
+        openai_idx = fn_body.index("llmClient.gradeOpenAnswer(")
+        spark_idx = fn_body.index("sparkGrader.gradeOpenAnswer(")
         self.assertLess(gem_idx, openai_idx)
         self.assertLess(openai_idx, spark_idx)
+
+        app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        grade_start = app_src.index("async def grade_open(")
+        grade_end = app_src.index("async def generate_paper(", grade_start)
+        grade_body = app_src[grade_start:grade_end]
+        gen_body = app_src[grade_end:]
+        self.assertNotIn("prefer_spark=True", grade_body)
+        self.assertNotIn("prefer_spark=True", gen_body)
+
+        paper_svc_src = (ROOT_DIR / "lib" / "core" / "ai" / "ai_paper_service.dart").read_text(
+            encoding="utf-8"
+        )
+        ps_start = paper_svc_src.index("Future<CelstPaper> generatePaper(")
+        ps_end = paper_svc_src.index("String _sanitizeError(", ps_start)
+        ps_body = paper_svc_src[ps_start:ps_end]
+        ps_gem_idx = ps_body.index("gemini.generateJsonText(")
+        ps_spark_idx = ps_body.index("spark.generateJsonText(")
+        self.assertLess(ps_gem_idx, ps_spark_idx)
+        spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
+        self.assertIn("maxTokens: 8192", spark_call_slice)
 
         secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}")
         for rel in ("lib", "server", "tools", ".github", "test", "README.md"):

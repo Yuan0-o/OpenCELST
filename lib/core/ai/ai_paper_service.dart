@@ -110,6 +110,8 @@ class AiPaperService {
   static const String _prefsKey = 'opencelst_ai_paper_cfg_v1';
 
   final XfKeyPool keyPool;
+  final GeminiClient Function(String apiKey)? geminiClientFactory;
+  final XfSparkGrader Function(AiPaperConfig cfg)? sparkGraderFactory;
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
@@ -124,7 +126,11 @@ class AiPaperService {
     azureSpeechRegion: AzureTtsClient.envRegion.trim(),
   );
 
-  AiPaperService(this.keyPool);
+  AiPaperService(
+    this.keyPool, {
+    this.geminiClientFactory,
+    this.sparkGraderFactory,
+  });
 
   AiPaperConfig get config => _config;
   bool get hasAnyEngine =>
@@ -337,7 +343,8 @@ class AiPaperService {
     if (_config.hasGemini) {
       try {
         onStatus?.call('正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...');
-        final gemini = GeminiClient(apiKey: _config.geminiApiKey);
+        final gemini = geminiClientFactory?.call(_config.geminiApiKey) ??
+            GeminiClient(apiKey: _config.geminiApiKey);
         final raw = await gemini.generateJsonText(
           systemInstruction: paperSystemPrompt,
           prompt: promptText,
@@ -351,7 +358,7 @@ class AiPaperService {
         );
         return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
-        errors.add('Gemini: $e');
+        errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
       }
     }
 
@@ -379,7 +386,9 @@ class AiPaperService {
         );
         return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
-        errors.add('${_config.effectiveLlmModel}: $e');
+        errors.add(
+          '${_config.effectiveLlmModel}: ${_sanitizeError(e, _config.llmApiKey)}',
+        );
       }
     }
 
@@ -389,16 +398,17 @@ class AiPaperService {
         onStatus?.call(
           '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」模拟卷...',
         );
-        final spark = XfSparkGrader(
-          apiKey: _config.sparkApiKey,
-          baseUrl: _config.effectiveSparkBaseUrl,
-          model: _config.effectiveSparkModel,
-        );
+        final spark = sparkGraderFactory?.call(_config) ??
+            XfSparkGrader(
+              apiKey: _config.sparkApiKey,
+              baseUrl: _config.effectiveSparkBaseUrl,
+              model: _config.effectiveSparkModel,
+            );
         final raw = await spark.generateJsonText(
           systemInstruction: paperSystemPrompt,
           prompt: promptText,
           temperature: 0.6,
-          maxTokens: 4096,
+          maxTokens: 8192,
           timeout: const Duration(seconds: 95),
         );
         final paper = parseAndValidateAiPaperJson(
@@ -409,7 +419,9 @@ class AiPaperService {
         );
         return await _attachAzureAudioIfConfigured(paper, raw, onStatus);
       } catch (e) {
-        errors.add('星火 ${_config.effectiveSparkModel}: $e');
+        errors.add(
+          '星火 ${_config.effectiveSparkModel}: ${_sanitizeError(e, _config.sparkApiKey)}',
+        );
       }
     }
 
@@ -419,6 +431,27 @@ class AiPaperService {
       );
     }
     throw StateError('所有出卷引擎均失败：${errors.join("；")}');
+  }
+
+  String _sanitizeError(Object error, String secret) {
+    var msg = error.toString();
+    final trimmed = secret.trim();
+    if (trimmed.isNotEmpty) {
+      msg = msg.replaceAll(trimmed, '***');
+      msg = msg.replaceAll(Uri.encodeQueryComponent(trimmed), '***');
+    }
+    msg = msg.replaceAll(
+      RegExp(r'Bearer\s+\S+', caseSensitive: false),
+      'Bearer ***',
+    );
+    msg = msg.replaceAllMapped(
+      RegExp(
+        r'''([?&](?:key|api_key|token|access_token)=)[^&\s"']+''',
+        caseSensitive: false,
+      ),
+      (m) => '${m.group(1)}***',
+    );
+    return msg;
   }
 
   Future<CelstPaper> _generateViaBackend(
