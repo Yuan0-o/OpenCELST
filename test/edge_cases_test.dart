@@ -213,7 +213,7 @@ void main() {
 
   group('scoring edges', () {
     test('20-point conversion rounds and clamps', () {
-      const cases = {0.0: 0, 1.4: 0, 1.5: 1, 4.5: 2, 60.0: 20, -10.0: 0, 100.0: 20};
+      final cases = {0.0: 0, 1.4: 0, 1.5: 1, 4.5: 2, 60.0: 20, -10.0: 0, 100.0: 20};
       cases.forEach((raw, want) {
         expect(ExamRecord.computeGaokaoScore20(raw), want, reason: '$raw');
       });
