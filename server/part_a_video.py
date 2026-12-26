@@ -313,7 +313,7 @@ async def _fetch_wikimedia_image_meta(
     del out_path
     if httpx is None:
         return None
-    headers = {"User-Agent": "OpenCELST/0.1.0 (https://opencelst.cv)"}
+    headers = {"User-Agent": "OpenCELST/0.0.1 (https://opencelst.cv)"}
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
             r = await client.get(

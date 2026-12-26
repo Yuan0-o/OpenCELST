@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../../core/app_version.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/models/celst_paper.dart';
@@ -66,8 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _statusMessage;
   String? _aiStatusText;
 
-  late final CelstPaper _demoPaper = CelstPaper.demoPaper();
-  late CelstPaper _selectedPaper = _demoPaper;
+  CelstPaper? _selectedPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
@@ -301,7 +301,24 @@ class _HomeScreenState extends State<HomeScreen> {
                               ))
                           .toList(),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE5ECF4)),
+                      ),
+                      child: Text(
+                        selectedDifficulty.description,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: CelstColors.textBody,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     const Text(
                       '系统将随机抓取视频与主题自动命制试卷',
                       style: TextStyle(fontSize: 12.5, color: CelstColors.textMuted),
@@ -372,6 +389,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _enterSoundCheck() {
+    final paper = _selectedPaper;
+    if (paper == null) return;
     unlockAudioOnUserGesture();
     widget.onEnterSoundCheck(
       ExamStartConfig(
@@ -380,7 +399,7 @@ class _HomeScreenState extends State<HomeScreen> {
         practiceMode: false,
         volume: _volume,
         recordVolume: 0.85,
-        paper: _selectedPaper,
+        paper: paper,
       ),
     );
   }
@@ -394,6 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           CelstTopBar(
             title: 'OpenCELST',
+            badge: 'v$kAppVersion',
             activePart: 0,
             volume: _volume,
             onVolumeChanged: (v) => setState(() => _volume = v),
@@ -636,7 +656,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  '当前已选：${_selectedPaper.title}',
+                                  '当前已选：${_selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...'}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -837,7 +857,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _selectedPaper.title,
+                  _selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -852,7 +872,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 width: 200,
                 height: 46,
                 child: ElevatedButton.icon(
-                  onPressed: _enterSoundCheck,
+                  onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: CelstColors.bluePrimary,
                     foregroundColor: Colors.white,
@@ -1125,7 +1145,7 @@ class _HomeScreenState extends State<HomeScreen> {
         width: double.infinity,
         height: 48,
         child: ElevatedButton.icon(
-          onPressed: _enterSoundCheck,
+          onPressed: (_selectedPaper == null || _loadingPaper) ? null : _enterSoundCheck,
           style: ElevatedButton.styleFrom(
             backgroundColor: CelstColors.bluePrimary,
             foregroundColor: Colors.white,

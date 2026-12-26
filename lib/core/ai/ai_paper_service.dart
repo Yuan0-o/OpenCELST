@@ -16,20 +16,25 @@ import 'gemini_client.dart';
 import 'openai_compat_client.dart';
 
 enum ExamDifficulty {
-  easy(
-    'easy',
-    '基础巩固',
-    '围绕广东高考核心基础高频词，句式清晰、信息点直接，适合夯实基础',
+  basic(
+    'basic',
+    '基础入门',
+    '常用核心词汇，句式简洁清晰，信息点直接明了，适合起步打底',
   ),
   standard(
     'standard',
-    '高考标准',
-    '严格对标广东省普通高考英语听说真题难度与词频',
+    '标准实战',
+    '贴合常规英语听说测试的语速、词频与设问节奏，兼顾基础与区分度',
   ),
-  hard(
-    'hard',
-    '拔高冲刺',
-    '适度增加复合长难句、同义替换与细节干扰项，适合高分冲刺',
+  advanced(
+    'advanced',
+    '进阶突破',
+    '融入复合长句、同义替换与数字时间干扰项，适合强化提分',
+  ),
+  challenge(
+    'challenge',
+    '极限挑战',
+    '高信息密度语篇、复杂长难句与多重推理干扰，适合高阶极限训练',
   );
 
   final String code;
@@ -39,12 +44,14 @@ enum ExamDifficulty {
   const ExamDifficulty(this.code, this.label, this.description);
 
   String get promptInstruction => switch (this) {
-        ExamDifficulty.easy =>
-          '难度要求（基础巩固）：保持广东省高考英语听说题型结构不变，优先选用高考核心基础高频词，句子结构简明，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。',
+        ExamDifficulty.basic =>
+          '难度要求（基础入门）：保持英语听说三部分（Part A/B/C）标准题型结构不变，优先选用常用基础高频词，句子结构简明流畅，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。',
         ExamDifficulty.standard =>
-          '难度要求（高考标准）：严格对标广东省普通高考英语听说真题难度、语篇长度、词频与设问逻辑，兼顾基础题与区分度题。',
-        ExamDifficulty.hard =>
-          '难度要求（拔高冲刺）：在广东省高考考纲范围内适度提高挑战性，自然融入复合长难句、同义替换、数字/时间干扰信息与轻微推理设问，适合冲刺高分。',
+          '难度要求（标准实战）：严格对标标准英语听说测试的难度、语篇长度、词频与设问逻辑，句式自然规范，兼顾基础信息提取与区分度设问。',
+        ExamDifficulty.advanced =>
+          '难度要求（进阶突破）：在标准英语听说题型基础上适度提高挑战性，自然融入复合长句、同义替换、数字/时间干扰信息与轻微推理设问，强化细节抓取与精准表达能力。',
+        ExamDifficulty.challenge =>
+          '难度要求（极限挑战）：保持英语听说三部分题型结构与规定词数不变，显著提升语篇信息密度与词汇广度，灵活运用复杂长难句、多处同义改写、数字/时间/因果多重干扰项及深层推理设问，全面考验听力辨析与口语组织上限。',
       };
 }
 

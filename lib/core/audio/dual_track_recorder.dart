@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:record/record.dart';
 
 import 'pcm_wav_utils.dart';
+import 'volume_curve.dart';
 
 class RecordedAudio {
   final Uint8List pcmBytes;
@@ -36,7 +37,7 @@ class DualTrackRecorder {
   bool get isRecording => _isRecording;
   double get recordVolume => _recordVolume;
   set recordVolume(double v) => _recordVolume = v.clamp(0.0, 1.0);
-  double get gain => _recordVolume <= 0.001 ? 0.0 : _recordVolume * 4.5;
+  double get gain => perceptualRecordGain(_recordVolume);
   Stream<double> get levelStream => _levelCtrl.stream;
 
   Future<bool> hasPermission() async {

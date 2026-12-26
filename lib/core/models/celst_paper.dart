@@ -80,6 +80,101 @@ class CelstPaper {
 
   bool get hasPartASubtitleTimeline => partA.subtitles.isNotEmpty;
 
+  /// Effective Part A listen segment start (seconds), checking `videoTimeline`
+  /// first and falling back to `videoSource.window`.
+  double? get effectivePartAListenStartSec {
+    final tl = partA.videoTimeline;
+    if (tl != null && tl.listenEndSec > tl.listenStartSec) {
+      return tl.listenStartSec;
+    }
+    final w = effectivePartAVideoSource?.window;
+    if (w != null && w.listenEndMs > w.listenStartMs) {
+      return w.listenStartMs / 1000.0;
+    }
+    return null;
+  }
+
+  /// Effective Part A listen segment end (seconds).
+  double? get effectivePartAListenEndSec {
+    final tl = partA.videoTimeline;
+    if (tl != null && tl.listenEndSec > tl.listenStartSec) {
+      return tl.listenEndSec;
+    }
+    final w = effectivePartAVideoSource?.window;
+    if (w != null && w.listenEndMs > w.listenStartMs) {
+      return w.listenEndMs / 1000.0;
+    }
+    return null;
+  }
+
+  /// Effective Part A shadowing/record segment start (seconds).
+  double? get effectivePartARecordStartSec {
+    final tl = partA.videoTimeline;
+    if (tl != null && tl.recEndSec > tl.recStartSec) {
+      return tl.recStartSec;
+    }
+    final w = effectivePartAVideoSource?.window;
+    if (w != null && w.recordEndMs > w.recordStartMs) {
+      return w.recordStartMs / 1000.0;
+    }
+    return null;
+  }
+
+  /// Effective Part A shadowing/record segment end (seconds).
+  double? get effectivePartARecordEndSec {
+    final tl = partA.videoTimeline;
+    if (tl != null && tl.recEndSec > tl.recStartSec) {
+      return tl.recEndSec;
+    }
+    final w = effectivePartAVideoSource?.window;
+    if (w != null && w.recordEndMs > w.recordStartMs) {
+      return w.recordEndMs / 1000.0;
+    }
+    return null;
+  }
+
+  /// Resolved Part A original-audio playback duration in seconds (~60s, scaled
+  /// to the actual video segment / duration / subtitle end when known).
+  int get resolvedPartAListenSec {
+    final s = effectivePartAListenStartSec;
+    final e = effectivePartAListenEndSec;
+    if (s != null && e != null && e > s) {
+      return (e - s).ceil().clamp(15, 180);
+    }
+    final durMs = partA.videoSource?.durationMs;
+    if (durMs != null && durMs >= 10000) {
+      return (durMs / 1000.0).ceil().clamp(15, 180);
+    }
+    if (partA.subtitles.isNotEmpty && partA.subtitles.last.endMs >= 10000) {
+      return (partA.subtitles.last.endMs / 1000.0).ceil().clamp(15, 180);
+    }
+    if (partA.recordSec >= 20) {
+      return partA.recordSec.clamp(20, 180);
+    }
+    return 60;
+  }
+
+  /// Resolved Part A shadowing/recording duration in seconds (~60s, scaled to
+  /// the actual video segment / duration / subtitle end when known).
+  int get resolvedPartARecordSec {
+    final s = effectivePartARecordStartSec;
+    final e = effectivePartARecordEndSec;
+    if (s != null && e != null && e > s) {
+      return (e - s).ceil().clamp(15, 180);
+    }
+    final durMs = partA.videoSource?.durationMs;
+    if (durMs != null && durMs >= 10000) {
+      return (durMs / 1000.0).ceil().clamp(15, 180);
+    }
+    if (partA.subtitles.isNotEmpty && partA.subtitles.last.endMs >= 10000) {
+      return (partA.subtitles.last.endMs / 1000.0).ceil().clamp(15, 180);
+    }
+    if (partA.recordSec >= 20) {
+      return partA.recordSec.clamp(20, 180);
+    }
+    return 60;
+  }
+
   factory CelstPaper.fromJson(
     Map<String, dynamic> json, {
     Map<String, Uint8List> audioAssets = const {},
@@ -105,139 +200,6 @@ class CelstPaper {
         'partB': partB.toJson(),
         'partC': partC.toJson(),
       };
-
-  static CelstPaper demoPaper() {
-    return const CelstPaper(
-      schemaVersion: 1,
-      id: 'celst-demo-01',
-      title: '广东高考英语听说模拟卷（内置示范一）',
-      description: '内置完整 ABC 三部分示范题（支持直接体验全流程与本地演示评分，导入 AI 生成的 .celst.zip 可带真人级配音原声）',
-      partA: PartAData(
-        title: 'Part A Reading Aloud（模仿朗读）',
-        fullScore: 20,
-        modelAudio: 'audio/partA.mp3',
-        text:
-            'Tea is one of the most popular drinks in the world. It has a history of thousands of years in China. In the past, people only drank tea as medicine to stay healthy. Later, it became a daily drink enjoyed by both rich and poor families. Today, many young people still love sitting together with their friends, drinking warm tea and sharing stories after a busy day at school.',
-        highlightSentence: 'It has a history of thousands of years in China.',
-        speakerHint: 'British English · 约 135 词/分钟',
-        prepareSec: 60,
-        recordSec: 55,
-      ),
-      partB: PartBData(
-        title: 'Part B Role Play（角色扮演）',
-        fullScore: 16,
-        scenarioZh:
-            '角色：你是学生李华。任务：（1）向外国同学 Tom 询问他参加学校音乐社团的经历；（2）根据对话内容与电脑回答，回答电脑提出的 5 个问题。',
-        vocabHints: ['music club（音乐社团）', 'rehearsal（排练）', 'confidence（自信）'],
-        dialogueAudio: 'audio/partB_dialogue.mp3',
-        dialogueTranscript:
-            'Tom: Hi Li Hua, I joined the school music club last term and it has been amazing. We usually practice playing the guitar and singing together in the art building. Next month we will hold a small concert for the teachers and students.',
-        threeQuestions: [
-          RolePlayAskItem(
-            promptZh: '你是什么时候加入这个社团的？',
-            prepareSec: 20,
-            recordSec: 10,
-            keyPoints: ['when', 'join', 'club'],
-            references: ['When did you join the club?'],
-            computerReplyAudio: 'audio/partB_reply1.mp3',
-            computerReplyTranscript: 'I joined the music club in September 2025.',
-          ),
-          RolePlayAskItem(
-            promptZh: '你们平时每周练习几次？',
-            prepareSec: 20,
-            recordSec: 10,
-            keyPoints: ['how often', 'practice', 'week'],
-            references: ['How often do you practice every week?'],
-            computerReplyAudio: 'audio/partB_reply2.mp3',
-            computerReplyTranscript:
-                'We practice twice a week, every Wednesday and Friday afternoon.',
-          ),
-          RolePlayAskItem(
-            promptZh: '参加社团给你带来了什么收获？',
-            prepareSec: 20,
-            recordSec: 10,
-            keyPoints: ['what', 'gain', 'learn', 'benefit'],
-            references: ['What have you gained from joining the club?'],
-            computerReplyAudio: 'audio/partB_reply3.mp3',
-            computerReplyTranscript:
-                'I made many new friends and became much more confident on stage.',
-          ),
-        ],
-        fiveAnswers: [
-          RolePlayAnswerItem(
-            questionAudio: 'audio/partB_q1.mp3',
-            questionEn: 'When did Tom join the music club?',
-            prepareSec: 10,
-            recordSec: 10,
-            keyPoints: ['September 2025'],
-            references: ['In September 2025.', 'He joined it in September 2025.'],
-          ),
-          RolePlayAnswerItem(
-            questionAudio: 'audio/partB_q2.mp3',
-            questionEn: 'Where do the club members usually practice?',
-            prepareSec: 10,
-            recordSec: 10,
-            keyPoints: ['art building'],
-            references: ['In the art building.', 'They usually practice in the art building.'],
-          ),
-          RolePlayAnswerItem(
-            questionAudio: 'audio/partB_q3.mp3',
-            questionEn: 'How often do they practice every week?',
-            prepareSec: 10,
-            recordSec: 10,
-            keyPoints: ['twice a week', 'Wednesday and Friday'],
-            references: ['Twice a week, every Wednesday and Friday afternoon.'],
-          ),
-          RolePlayAnswerItem(
-            questionAudio: 'audio/partB_q4.mp3',
-            questionEn: 'What will the club hold next month?',
-            prepareSec: 10,
-            recordSec: 10,
-            keyPoints: ['small concert', 'teachers and students'],
-            references: ['A small concert for the teachers and students.'],
-          ),
-          RolePlayAnswerItem(
-            questionAudio: 'audio/partB_q5.mp3',
-            questionEn: 'What did Tom gain from joining the club?',
-            prepareSec: 10,
-            recordSec: 10,
-            keyPoints: ['friends', 'confident'],
-            references: ['He made many new friends and became more confident on stage.'],
-          ),
-        ],
-      ),
-      partC: PartCData(
-        title: 'Part C Retelling（故事复述）',
-        fullScore: 24,
-        storyHintZh:
-            '梗概：Tom 去年参加了学校的音乐节。一开始他非常紧张，甚至在台上忘了歌词；但在队友们的鼓励下，他重新找回自信，顺利完成了演出并获得了奖项。',
-        keywords: [
-          KeywordHint(en: 'music festival', zh: '音乐节'),
-          KeywordHint(en: 'nervous', zh: '紧张的'),
-          KeywordHint(en: 'forget lyrics', zh: '忘记歌词'),
-          KeywordHint(en: 'encourage', zh: '鼓励'),
-          KeywordHint(en: 'win a prize', zh: '获奖'),
-        ],
-        storyAudio: 'audio/partC_story.mp3',
-        storyTranscript:
-            'Last year, Tom took part in the school music festival with his band. Before the show, they practiced hard every afternoon for a month. When Tom walked onto the stage, he saw hundreds of students watching him and suddenly felt very nervous. During the first minute, he even forgot the lyrics of the song. Luckily, his teammates smiled warmly and encouraged him to keep going. Tom took a deep breath, regained his confidence, and sang wonderfully. In the end, their band finished the performance successfully and won first prize.',
-        playCount: 2,
-        prepareSec: 60,
-        recordSec: 120,
-        keyPoints: [
-          'Tom took part in the school music festival last year',
-          'He practiced hard with his band for a month',
-          'He saw many students and felt very nervous on stage',
-          'He forgot the lyrics at first',
-          'His teammates encouraged him warmly',
-          'He regained confidence and sang wonderfully',
-          'They finished the performance and won first prize',
-        ],
-        sampleAnswer:
-            'Last year, Tom joined his school music festival with his band after practicing for a whole month. However, when he stood on stage in front of many students, he became so nervous that he forgot the lyrics. Fortunately, his teammates smiled and encouraged him not to give up. Taking a deep breath, Tom got his confidence back and completed the song successfully. Finally, their band won first prize.',
-      ),
-    );
-  }
 }
 
 class SubtitleCue {
@@ -340,7 +302,7 @@ class PartAData {
     this.highlightSentence,
     this.speakerHint,
     this.prepareSec = 60,
-    this.recordSec = 55,
+    this.recordSec = 60,
   });
 
   factory PartAData.fromJson(Map<String, dynamic> j) => PartAData(
@@ -372,7 +334,7 @@ class PartAData {
         highlightSentence: j['highlightSentence'] as String?,
         speakerHint: j['speakerHint'] as String?,
         prepareSec: (j['prepareSec'] as num?)?.toInt() ?? 60,
-        recordSec: (j['recordSec'] as num?)?.toInt() ?? 55,
+        recordSec: (j['recordSec'] as num?)?.toInt() ?? 60,
       );
 
   Map<String, dynamic> toJson() => {

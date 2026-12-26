@@ -8,6 +8,7 @@ import 'live_waveform.dart';
 /// Mobile: compact bar with playback volume icon opening a clean bottom sheet.
 class CelstTopBar extends StatelessWidget {
   final String title;
+  final String? badge;
   final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
   final double volume;
   final ValueChanged<double>? onVolumeChanged;
@@ -18,6 +19,7 @@ class CelstTopBar extends StatelessWidget {
   const CelstTopBar({
     super.key,
     required this.title,
+    this.badge,
     required this.activePart,
     this.volume = 1.0,
     this.onVolumeChanged,
@@ -120,15 +122,39 @@ class CelstTopBar extends StatelessWidget {
           ),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: desktop ? 17 : 15,
-              fontWeight: FontWeight.w700,
-            ),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: desktop ? 17 : 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (badge != null && badge!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    badge!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         if (activePart >= 1 && activePart <= 3) _buildPartDots(activePart),

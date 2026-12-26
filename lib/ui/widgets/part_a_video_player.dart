@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/video_source_helper.dart';
+import '../../core/audio/volume_curve.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/video/video_source_resolver.dart';
 import '../theme/celst_theme.dart';
@@ -144,8 +145,8 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   double _targetVolume() => widget.muted
       ? 0.0
       : (kIsWeb
-          ? (widget.volume * 100.0).clamp(0.0, 100.0)
-          : (widget.volume * 160.0).clamp(0.0, 160.0));
+          ? (perceptualPlaybackGain(widget.volume) * 100.0).clamp(0.0, 100.0)
+          : perceptualMpvVolume(widget.volume));
 
   void _reportFailure() {
     if (_failedReported) return;
@@ -380,7 +381,15 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         widget.onCompleted?.call();
       });
       await audio.setVolume(widget.volume);
-      unawaited(audio.playBytes(audioBytes, mimeType: 'audio/mpeg'));
+      unawaited(
+        audio.playBytes(audioBytes, mimeType: 'audio/mpeg').then((dur) {
+          if (!mounted || _durationReported || dur == null || dur.inSeconds < 5) {
+            return;
+          }
+          _durationReported = true;
+          widget.onDurationSeconds?.call((dur.inMilliseconds / 1000.0).ceil());
+        }),
+      );
     }
 
     _playlistWatch

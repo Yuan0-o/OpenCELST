@@ -46,7 +46,7 @@ import validate_pack  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
 
-app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.1.0")
+app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -69,19 +69,25 @@ GEN_SEMAPHORE = asyncio.Semaphore(2)
 
 
 DIFFICULTY_GUIDANCE = {
-    "easy": (
-        "基础巩固",
-        "保持广东省高考英语听说题型结构不变，优先选用高考核心基础高频词，句子结构简明，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。",
+    "basic": (
+        "基础入门",
+        "保持英语听说三部分（Part A/B/C）标准题型结构不变，优先选用常用基础高频词，句子结构简明流畅，Part B 对话与五答线索直接明了，Part C 故事脉络清晰、便于抓点复述。",
     ),
     "standard": (
-        "高考标准",
-        "严格对标广东省普通高考英语听说真题难度、语篇长度、词频与设问逻辑，兼顾基础题与区分度题。",
+        "标准实战",
+        "严格对标标准英语听说测试的难度、语篇长度、词频与设问逻辑，句式自然规范，兼顾基础信息提取与区分度设问。",
     ),
-    "hard": (
-        "拔高冲刺",
-        "在广东省高考考纲范围内适度提高挑战性，自然融入复合长难句、同义替换、数字/时间干扰信息与轻微推理设问，适合冲刺高分。",
+    "advanced": (
+        "进阶突破",
+        "在标准英语听说题型基础上适度提高挑战性，自然融入复合长句、同义替换、数字/时间干扰信息与轻微推理设问，强化细节抓取与精准表达能力。",
+    ),
+    "challenge": (
+        "极限挑战",
+        "保持英语听说三部分题型结构与规定词数不变，显著提升语篇信息密度与词汇广度，灵活运用复杂长难句、多处同义改写、数字/时间/因果多重干扰项及深层推理设问，全面考验听力辨析与口语组织上限。",
     ),
 }
+
+DIFFICULTY_ALIASES = {"easy": "basic", "hard": "advanced"}
 
 
 RANDOM_TOPICS = [
@@ -121,6 +127,7 @@ def _active_providers() -> list[str]:
 
 def _normalize_difficulty(raw: Optional[str]) -> str:
     key = (raw or "standard").strip().lower()
+    key = DIFFICULTY_ALIASES.get(key, key)
     return key if key in DIFFICULTY_GUIDANCE else "standard"
 
 
@@ -321,6 +328,8 @@ def health():
     count = len(_read_generated_index())
     return {
         "status": "ok",
+        "version": app.version,
+        "difficulties": list(DIFFICULTY_GUIDANCE.keys()),
         "providers": _active_providers(),
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "part_a_voice": part_a_video.active_voice_engine(),

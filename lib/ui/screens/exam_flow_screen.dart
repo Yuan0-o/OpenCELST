@@ -94,6 +94,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   late final DateTime _startedAt;
   final Map<String, Uint8List> _bundledAudioCache = {};
   int _partAVideoToken = 0;
+  int? _measuredPartAVideoSec;
   int _stageEpoch = 0;
   bool _partARecordingStarted = false;
   bool _partAVideoFallback = false;
@@ -153,7 +154,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       ExamInitialStage.partCIntro => _Stage.cIntro,
       ExamInitialStage.partC => _Stage.cListen1,
     };
-    if (_stage == _Stage.cListen1) {
+    if (_stage == _Stage.aListen) {
+      _totalSec = paper.resolvedPartAListenSec;
+      _remainSec = _totalSec;
+    } else if (_stage == _Stage.cListen1) {
       _totalSec = 60;
       _remainSec = 60;
     } else if (_stage == _Stage.cRecord) {
@@ -176,7 +180,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   int _durationToSeconds(Duration? dur, int fallbackSec) {
-    if (dur == null || dur.inMilliseconds <= 0) return fallbackSec;
+    if (dur == null || dur.inMilliseconds < 1000) return fallbackSec;
     return (dur.inMilliseconds / 1000.0).ceil();
   }
 
@@ -213,7 +217,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (paper.hasPartASubtitleTimeline) {
         _startSubtitleTicker();
       }
-      unawaited(_playPaperAudio(paper.partA.modelAudio, epoch, fallbackSec: 60));
+      unawaited(
+        _playPaperAudio(
+          paper.partA.modelAudio,
+          epoch,
+          fallbackSec: paper.resolvedPartAListenSec,
+        ),
+      );
     } else if (_stage == _Stage.aRecord && paper.hasPartASubtitleTimeline) {
       _startSubtitleTicker();
     }
@@ -375,10 +385,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _partAVideoFallback = false;
         await _playBundledAudio('assets/audio/partA_intro.mp3', epoch, fallbackSec: 8);
       case _Stage.aListen:
-        final tl = paper.partA.videoTimeline;
-        final segSec = (tl != null && tl.listenEndSec > tl.listenStartSec)
-            ? (tl.listenEndSec - tl.listenStartSec).ceil()
-            : paper.partA.recordSec.clamp(20, 90);
+        final segSec = paper.resolvedPartAListenSec;
         if (paper.hasPartAVideo && !_partAVideoFallback) {
           setState(() => _partAVideoToken += 1);
           _startCountdown(segSec);
@@ -394,10 +401,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         }
         _startCountdown(paper.partA.prepareSec);
       case _Stage.aRecord:
-        final tl = paper.partA.videoTimeline;
-        final recSec = (tl != null && tl.recEndSec > tl.recStartSec)
-            ? (tl.recEndSec - tl.recStartSec).ceil()
-            : paper.partA.recordSec;
+        final hasRecWindow = paper.effectivePartARecordStartSec != null &&
+            paper.effectivePartARecordEndSec != null &&
+            paper.effectivePartARecordEndSec! > paper.effectivePartARecordStartSec!;
+        final recSec = hasRecWindow
+            ? paper.resolvedPartARecordSec
+            : (_measuredPartAVideoSec ?? paper.resolvedPartARecordSec);
         if (paper.hasPartAVideo && !_partAVideoFallback) {
           setState(() => _partAVideoToken += 1);
         }
@@ -1058,9 +1067,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final showVideo = paper.hasPartAVideo && !_partAVideoFallback && inListenOrRec;
     final showSubtitleStage =
         !showVideo && paper.hasPartASubtitleTimeline && inListenOrRec;
-    final tl = paper.partA.videoTimeline;
-    final segStart = _stage == _Stage.aRecord ? tl?.recStartSec : tl?.listenStartSec;
-    final segEnd = _stage == _Stage.aRecord ? tl?.recEndSec : tl?.listenEndSec;
+    final segStart = _stage == _Stage.aRecord
+        ? paper.effectivePartARecordStartSec
+        : paper.effectivePartAListenStartSec;
+    final segEnd = _stage == _Stage.aRecord
+        ? paper.effectivePartARecordEndSec
+        : paper.effectivePartAListenEndSec;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1102,7 +1114,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               compact: !desktop,
               onDurationSeconds: (sec) {
                 if (!mounted || _stage != _Stage.aListen) return;
-                _startCountdown(sec);
+                final clamped = sec.clamp(15, 180);
+                _measuredPartAVideoSec = clamped;
+                _startCountdown(clamped);
               },
               onCompleted: () {
                 if (!mounted || _stage != _Stage.aListen) return;

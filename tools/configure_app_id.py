@@ -158,12 +158,27 @@ def _configure_ios(root: Path, app_id: str) -> None:
         raise RuntimeError(f"{pbxproj} 未找到 PRODUCT_BUNDLE_IDENTIFIER")
     if f"PRODUCT_BUNDLE_IDENTIFIER = {app_id};" not in new_txt:
         raise RuntimeError(f"{pbxproj} 写入校验失败: 未找到 {app_id}")
+
+    # Bump IPHONEOS_DEPLOYMENT_TARGET < 13.0 -> 13.0 (required by media_kit/record/audioplayers)
+    def _bump_ios_target(m: re.Match[str]) -> str:
+        prefix, ver, suffix = m.group(1), m.group(2), m.group(3)
+        try:
+            major = int(ver.split(".")[0])
+        except ValueError:
+            return m.group(0)
+        return f"{prefix}13.0{suffix}" if major < 13 else m.group(0)
+
+    new_txt, bumped = re.subn(
+        r"(IPHONEOS_DEPLOYMENT_TARGET\s*=\s*)(\d+(?:\.\d+)?)(;)",
+        _bump_ios_target,
+        new_txt,
+    )
     pbxproj.write_text(new_txt, encoding="utf-8")
 
     confirmed = sorted(
         {l.strip() for l in new_txt.splitlines() if "PRODUCT_BUNDLE_IDENTIFIER" in l}
     )
-    print(f"[iOS] {pbxproj.relative_to(root)} ({count} entries):")
+    print(f"[iOS] {pbxproj.relative_to(root)} ({count} bundle IDs, {bumped} deployment targets checked):")
     for line in confirmed:
         print(f"  {line}")
 
@@ -186,6 +201,54 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 ptxt = ptxt[:last_dict] + mic_entry + ptxt[last_dict:]
         plist.write_text(ptxt, encoding="utf-8")
         print(f"[iOS] {plist.relative_to(root)} updated (display name + mic permission)")
+
+    # 3. Bump ios/Flutter/AppFrameworkInfo.plist MinimumOSVersion if < 13.0
+    fw_plist = ios_dir / "Flutter" / "AppFrameworkInfo.plist"
+    if fw_plist.exists():
+        ftxt = fw_plist.read_text(encoding="utf-8")
+        ftxt_new = re.sub(
+            r"(<key>MinimumOSVersion</key>\s*<string>)(?:[0-9]|1[0-2])(?:\.[0-9]+)*(</string>)",
+            r"\g<1>13.0\g<2>",
+            ftxt,
+        )
+        if ftxt_new != ftxt:
+            fw_plist.write_text(ftxt_new, encoding="utf-8")
+            print(f"[iOS] {fw_plist.relative_to(root)} bumped MinimumOSVersion -> 13.0")
+
+    # 4. Patch ios/Podfile if present to enforce iOS 13.0 across all pods
+    podfile = ios_dir / "Podfile"
+    if podfile.exists():
+        podtxt = podfile.read_text(encoding="utf-8")
+        if re.search(r"^\s*#\s*platform\s+:ios\s*,", podtxt, flags=re.MULTILINE):
+            podtxt = re.sub(
+                r"^\s*#\s*platform\s+:ios\s*,\s*['\"][^'\"]+['\"]",
+                "platform :ios, '13.0'",
+                podtxt,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        elif re.search(r"^\s*platform\s+:ios\s*,", podtxt, flags=re.MULTILINE):
+            podtxt = re.sub(
+                r"^(\s*platform\s+:ios\s*,\s*)['\"](?:[0-9]|1[0-2])(?:\.[0-9]+)*['\"]",
+                r"\1'13.0'",
+                podtxt,
+                count=1,
+                flags=re.MULTILINE,
+            )
+        else:
+            podtxt = "platform :ios, '13.0'\n" + podtxt
+
+        if "IPHONEOS_DEPLOYMENT_TARGET" not in podtxt and "flutter_additional_ios_build_settings(target)" in podtxt:
+            podtxt = podtxt.replace(
+                "flutter_additional_ios_build_settings(target)",
+                "flutter_additional_ios_build_settings(target)\n"
+                "    target.build_configurations.each do |config|\n"
+                "      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'\n"
+                "    end",
+                1,
+            )
+        podfile.write_text(podtxt, encoding="utf-8")
+        print(f"[iOS] {podfile.relative_to(root)} updated (platform :ios, '13.0')")
 
 
 def main() -> int:

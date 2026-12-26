@@ -7,6 +7,7 @@ import 'core/audio/boosted_audio_player.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
+import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
@@ -20,7 +21,7 @@ void main() {
     configureGlobalAudioContext();
   } catch (_) {}
   try {
-    MediaKit.ensureInitialized();
+    MediaKit.ensureInitialized(libmpv: resolveBundledLibmpvPath());
   } catch (_) {}
   runApp(const OpenCelstApp());
 }

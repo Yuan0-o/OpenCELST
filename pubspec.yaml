@@ -1,7 +1,7 @@
 name: opencelst
 description: OpenCELST - 开源版广东高考英语听说（CELST）全真模拟与训练系统
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.0.1+1
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

@@ -11,6 +11,8 @@ import 'package:opencelst/ui/screens/score_report_screen.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
 
+import 'test_fixtures.dart';
+
 class _FakeCatalogPaperRepository extends PaperRepository {
   final List<OnlinePaperEntry> entries;
   _FakeCatalogPaperRepository(this.entries);
@@ -54,12 +56,15 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('开始试音'), findsOneWidget);
       expect(find.text('AI 生成新卷'), findsOneWidget);
+      expect(find.text('v0.0.1'), findsOneWidget);
 
-      // Zero exposed API / config UI
+      // Zero exposed API / config UI & zero legacy demo paper
       expect(find.textContaining('配 Key'), findsNothing);
       expect(find.textContaining('密钥池'), findsNothing);
       expect(find.textContaining('AI 配置'), findsNothing);
       expect(find.textContaining('演示模式'), findsNothing);
+      expect(find.textContaining('内置示范'), findsNothing);
+      expect(find.textContaining('celst-demo'), findsNothing);
     });
 
     testWidgets('SoundCheckScreen shows both playback & record volume at $label',
@@ -90,7 +95,7 @@ void main() {
     testWidgets('ExamFlowScreen opening intro renders cleanly at $label',
         (tester) async {
       await setViewport(tester, size);
-      final paper = CelstPaper.demoPaper();
+      final paper = buildTestPaper();
       final cfg = ExamStartConfig(
         candidateNo: '20260001',
         candidateName: '考生',
@@ -148,7 +153,7 @@ void main() {
       testWidgets('${introSpec.$2} intro renders cleanly at $label',
           (tester) async {
         await setViewport(tester, size);
-        final paper = CelstPaper.demoPaper();
+        final paper = buildTestPaper();
         final cfg = ExamStartConfig(
           candidateNo: '20260001',
           candidateName: '考生',
@@ -180,7 +185,7 @@ void main() {
     testWidgets('ScoreReportScreen renders cleanly at $label without demo banner',
         (tester) async {
       await setViewport(tester, size);
-      final paper = CelstPaper.demoPaper();
+      final paper = buildTestPaper();
       final record = ExamRecord(
         id: 'rec-1',
         paperId: paper.id,
@@ -246,7 +251,7 @@ void main() {
     });
   }
 
-  testWidgets('AI generate dialog shows 3 Gaokao difficulties without topic selection',
+  testWidgets('AI generate dialog shows 4 difficulty levels without topic selection',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     await tester.pumpWidget(
@@ -265,18 +270,34 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('基础巩固'), findsOneWidget);
-    expect(find.text('高考标准'), findsOneWidget);
-    expect(find.text('拔高冲刺'), findsOneWidget);
+    expect(find.text('基础入门'), findsOneWidget);
+    expect(find.text('标准实战'), findsOneWidget);
+    expect(find.text('进阶突破'), findsOneWidget);
+    expect(find.text('极限挑战'), findsOneWidget);
+    expect(find.text('基础巩固'), findsNothing);
+    expect(find.text('高考标准'), findsNothing);
+    expect(find.text('拔高冲刺'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining('高考'),
+      ),
+      findsNothing,
+    );
     expect(find.text('主题（可选）'), findsNothing);
     expect(find.text('校园生活'), findsNothing);
     expect(find.textContaining('AI 配置'), findsNothing);
+
+    await tester.tap(find.text('极限挑战'));
+    await tester.pump();
+    expect(find.textContaining('高信息密度语篇'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Part B 三问 displays ONLY ONE question at a time', (tester) async {
     for (final sz in const [Size(360, 640), Size(1280, 720), Size(1920, 1080)]) {
       await setViewport(tester, sz);
-      final paper = CelstPaper.demoPaper();
+      final paper = buildTestPaper();
       final cfg = ExamStartConfig(
         candidateNo: '20260001',
         candidateName: '考生',
@@ -311,7 +332,7 @@ void main() {
   testWidgets('Part C fits ALL info simultaneously inside 360x640',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
-    final paper = CelstPaper.demoPaper();
+    final paper = buildTestPaper();
     final cfg = ExamStartConfig(
       candidateNo: '20260001',
       candidateName: '考生',
@@ -353,7 +374,7 @@ void main() {
       (tester) async {
     for (final sz in const [Size(1280, 720), Size(1920, 1080)]) {
       await setViewport(tester, sz);
-      final paper = CelstPaper.demoPaper();
+      final paper = buildTestPaper();
       final cfg = ExamStartConfig(
         candidateNo: '20260001',
         candidateName: '考生',
@@ -427,7 +448,7 @@ void main() {
   testWidgets('ScoreReportScreen updates selected word on retry and renders real feedback',
       (tester) async {
     await setViewport(tester, const Size(1280, 720));
-    final paper = CelstPaper.demoPaper();
+    final paper = buildTestPaper();
 
     ExamRecord buildRecord({
       required List<WordEvalResult> words,
@@ -519,5 +540,62 @@ void main() {
     await tester.tap(find.text('Part B 角色扮演'));
     await tester.pump();
     expect(find.text('点评：疑问句语序正确，时态准确。'), findsOneWidget);
+  });
+
+  testWidgets('HomeScreen loads 40 bundled papers and starts with 2025-A without demo paper',
+      (tester) async {
+    ExamStartConfig? capturedConfig;
+    await setViewport(tester, const Size(1280, 720));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onEnterSoundCheck: (cfg) => capturedConfig = cfg,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('全部 (40)'), findsOneWidget);
+    expect(find.textContaining('2025年广东高考英语听说考试 A卷'), findsWidgets);
+    expect(find.textContaining('内置示范'), findsNothing);
+    expect(find.textContaining('celst-demo'), findsNothing);
+
+    await tester.tap(find.text('开始试音'));
+    await tester.pump();
+    expect(capturedConfig, isNotNull);
+    expect(capturedConfig!.paper.id, '2025-A');
+  });
+
+  testWidgets('Part A initial listen timer starts at 01:00 for 60s paper',
+      (tester) async {
+    await setViewport(tester, const Size(1280, 720));
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('01:00'), findsOneWidget);
   });
 }

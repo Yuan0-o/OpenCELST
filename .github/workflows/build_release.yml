@@ -1,4 +1,4 @@
-name: Build & Deploy OpenCELST (Web + APK + EXE)
+name: Build & Deploy OpenCELST (Web + APK + EXE + Linux + iOS)
 
 on:
   push:
@@ -148,6 +148,83 @@ jobs:
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
           python3 tools/apply_brand_icons.py --root . --platforms android --verify
+      - name: Decode Android release keystore & configure signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, re, subprocess, sys
+          from pathlib import Path
+
+          required = [
+              "ANDROID_KEYSTORE_BASE64",
+              "ANDROID_KEYSTORE_PASSWORD",
+              "ANDROID_KEY_ALIAS",
+              "ANDROID_KEY_PASSWORD",
+          ]
+          missing = [k for k in required if not os.environ.get(k, "")]
+          if missing:
+              print(f"ERROR: Missing required Android signing secrets: {missing}", file=sys.stderr)
+              sys.exit(1)
+
+          raw_b64 = re.sub(r"\s+", "", os.environ["ANDROID_KEYSTORE_BASE64"])
+          ks_bytes = base64.b64decode(raw_b64, validate=True)
+          ks_path = Path("android/app/opencelst-release.jks")
+          ks_path.parent.mkdir(parents=True, exist_ok=True)
+          ks_path.write_bytes(ks_bytes)
+          print(f"Decoded keystore ({len(ks_bytes)} bytes) to {ks_path}")
+
+          alias = os.environ["ANDROID_KEY_ALIAS"].strip()
+          store_pw = os.environ["ANDROID_KEYSTORE_PASSWORD"]
+          key_pw = os.environ["ANDROID_KEY_PASSWORD"]
+
+          proc = subprocess.run(
+              [
+                  "keytool", "-list", "-v",
+                  "-keystore", str(ks_path),
+                  "-alias", alias,
+                  "-storepass", store_pw,
+              ],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          if proc.returncode != 0:
+              print("ERROR: keytool failed to read keystore/alias", file=sys.stderr)
+              print(proc.stderr or proc.stdout, file=sys.stderr)
+              sys.exit(proc.returncode)
+
+          m = re.search(r"SHA256:\s*([0-9A-Fa-f:]+)", proc.stdout)
+          if not m:
+              print("ERROR: Could not extract SHA256 fingerprint from keytool output", file=sys.stderr)
+              sys.exit(1)
+          sha256_hex = m.group(1).replace(":", "").lower()
+          print(f"Keystore alias '{alias}' SHA-256: {sha256_hex}")
+
+          owner = re.search(r"^Owner:\s*(.+)$", proc.stdout, flags=re.MULTILINE)
+          if owner:
+              print(f"Keystore Owner: {owner.group(1).strip()}")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"EXPECTED_CERT_SHA256={sha256_hex}\n")
+
+          def esc(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+          props_path = Path("android/key.properties")
+          props_path.write_text(
+              f"storePassword={esc(store_pw)}\n"
+              f"keyPassword={esc(key_pw)}\n"
+              f"keyAlias={esc(alias)}\n"
+              f"storeFile=app/opencelst-release.jks\n",
+              encoding="utf-8",
+          )
+          print(f"Wrote {props_path} (values redacted)")
+          PY
+          python3 tools/configure_android_signing.py --root .
       - run: flutter pub get
       - name: Build Release APK
         run: |
@@ -161,16 +238,41 @@ jobs:
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
             --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
             --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
-      - name: Verify APK package name
+      - name: Verify APK package name & release certificate
         run: |
+          set -euo pipefail
           grep -E "namespace|applicationId" android/app/build.gradle*
           AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)
-          if [ -n "$AAPT2" ]; then
-            for apk in build/app/outputs/flutter-apk/*.apk; do
-              echo "=== $apk ==="
-              "$AAPT2" dump badging "$apk" | head -n 2
-            done
-          fi
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -z "$AAPT2" ]; then echo "ERROR: aapt2 not found"; exit 1; fi
+          if [ -z "$APKSIGNER" ]; then echo "ERROR: apksigner not found"; exit 1; fi
+          for apk in build/app/outputs/flutter-apk/*.apk; do
+            echo "=== $apk ==="
+            BADGING=$("$AAPT2" dump badging "$apk" | head -n 2)
+            echo "$BADGING"
+            echo "$BADGING" | grep -q "name='cv.opencelst.app'"
+            echo "$BADGING" | grep -q "versionName='0.0.1'"
+            SIG_OUT=$("$APKSIGNER" verify --verbose --print-certs "$apk")
+            echo "$SIG_OUT"
+            if echo "$SIG_OUT" | grep -qi "Android Debug"; then
+              echo "ERROR: $apk is signed with Android Debug key!"
+              exit 1
+            fi
+            ACTUAL_SHA=$(echo "$SIG_OUT" | sed -n 's/.*Signer #1 certificate SHA-256 digest: *\([0-9A-Fa-f]*\).*/\1/p' | head -n1 | tr 'A-F' 'a-f')
+            if [ -z "$ACTUAL_SHA" ]; then
+              echo "ERROR: Could not extract Signer #1 SHA-256 digest from apksigner output"
+              exit 1
+            fi
+            if [ "$ACTUAL_SHA" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "ERROR: Cert SHA-256 mismatch! actual=$ACTUAL_SHA expected=$EXPECTED_CERT_SHA256"
+              exit 1
+            fi
+            echo "OK: Verified release cert SHA-256=$ACTUAL_SHA"
+          done
+      - name: Cleanup keystore & key.properties
+        if: always()
+        run: |
+          rm -f android/app/opencelst-release.jks android/key.properties
       - uses: actions/upload-artifact@v4
         with:
           name: OpenCELST-Android-APK
@@ -237,9 +339,156 @@ jobs:
           name: OpenCELST-Windows-Installer
           path: build/windows/installer/OpenCELST-Setup-x64.exe
 
+  build-linux-appimage:
+    name: 5. Build Linux AppImage
+    needs: lint-and-test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Linux build & multimedia dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly \
+            gstreamer1.0-libav \
+            libmpv-dev \
+            mpv \
+            ffmpeg \
+            patchelf \
+            file \
+            desktop-file-utils
+      - name: Generate Linux platform files
+        run: |
+          flutter create --platforms=linux --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          if [ -f linux/runner/my_application.cc ]; then
+            sed -i 's|gtk_window_set_title(window, "opencelst")|gtk_window_set_title(window, "OpenCELST")|g' linux/runner/my_application.cc
+            sed -i 's|gtk_header_bar_set_title(header_bar, "opencelst")|gtk_header_bar_set_title(header_bar, "OpenCELST")|g' linux/runner/my_application.cc
+          fi
+          if [ -f tools/apply_brand_icons.py ]; then
+            python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+            python3 tools/apply_brand_icons.py --root . --platforms linux --verify
+          fi
+      - run: |
+          flutter config --enable-linux-desktop
+          flutter pub get
+      - name: Build Linux Release Bundle
+        run: |
+          flutter build linux --release \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+      - name: Package & verify single-file AppImage
+        run: |
+          python3 tools/build_linux_appimage.py \
+            --root . \
+            --bundle build/linux/x64/release/bundle \
+            --output build/linux/appimage/OpenCELST-x86_64.AppImage \
+            --app-id "${{ env.APP_ID }}" \
+            --verify
+          ls -lh build/linux/appimage/OpenCELST-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-Linux-AppImage
+          path: build/linux/appimage/OpenCELST-x86_64.AppImage
+
+  build-ios-ipa:
+    name: 6. Build iOS IPA (Unsigned)
+    needs: lint-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate iOS platform files, Bundle ID, mic permission & brand icons
+        run: |
+          flutter create --platforms=ios --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms ios --verify
+      - run: flutter pub get
+      - name: Ensure Podfile targets iOS 13.0
+        run: |
+          flutter build ios --config-only --release --no-codesign
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          grep -nE "platform :ios|IPHONEOS_DEPLOYMENT_TARGET" ios/Podfile || true
+      - name: Build iOS Release (--no-codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+      - name: Package & verify OpenCELST-iOS-unsigned.ipa
+        run: |
+          set -euo pipefail
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
+          ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile
+
+          ipa = "build/ios/ipa/OpenCELST-iOS-unsigned.ipa"
+          with zipfile.ZipFile(ipa, "r") as zf:
+              names = zf.namelist()
+              info_path = "Payload/Runner.app/Info.plist"
+              assert info_path in names, f"Missing {info_path} in IPA"
+              info = plistlib.loads(zf.read(info_path))
+              bundle_id = info.get("CFBundleIdentifier")
+              short_ver = info.get("CFBundleShortVersionString")
+              mic_desc = info.get("NSMicrophoneUsageDescription", "").strip()
+              print(f"CFBundleIdentifier={bundle_id}")
+              print(f"CFBundleShortVersionString={short_ver}")
+              print(f"NSMicrophoneUsageDescription={mic_desc}")
+              assert bundle_id == "cv.opencelst.app", f"Unexpected bundle id: {bundle_id}"
+              assert short_ver == "0.0.1", f"Unexpected version: {short_ver}"
+              assert mic_desc, "Missing NSMicrophoneUsageDescription"
+              has_icons = any(
+                  n == "Payload/Runner.app/Assets.car" or "AppIcon" in n
+                  for n in names
+              )
+              assert has_icons, "Missing Assets.car / AppIcon in IPA"
+              print("OK: Verified unsigned IPA metadata and brand icons")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-iOS-IPA
+          path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
+
   publish-release:
-    name: 5. Publish Native Release
-    needs: [build-android-apk, build-windows-exe]
+    name: 7. Publish Native Release
+    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-ios-ipa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -250,23 +499,36 @@ jobs:
         with:
           name: OpenCELST-Windows-Installer
           path: dist/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-Linux-AppImage
+          path: dist/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-iOS-IPA
+          path: dist/ios
       - name: Stage native release artifacts
         run: |
           mkdir -p dist/out
           cp dist/apk/*.apk dist/out/
           cp dist/windows/OpenCELST-Setup-x64.exe dist/out/
+          cp dist/linux/OpenCELST-x86_64.AppImage dist/out/
+          cp dist/ios/OpenCELST-iOS-unsigned.ipa dist/out/
           ls -lh dist/out/
       - name: Create or update rolling latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
+          TITLE="OpenCELST v0.0.1 原生客户端 (Android APK / iOS IPA / Windows EXE / Linux AppImage)"
+          NOTES="由 Flutter 编译生成的原生客户端：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
           if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
             gh release upload latest dist/out/* --clobber --repo "$REPO"
+            gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES"
             gh release delete-asset latest OpenCELST-Windows-x64.zip --yes --repo "$REPO" 2>/dev/null || true
           else
             gh release create latest dist/out/* \
               --repo "$REPO" \
-              --title "OpenCELST 最新原生客户端 (Android APK / Windows EXE)" \
-              --notes "由 Flutter 编译生成的原生 Android APK 与单文件 Windows x64 安装包 OpenCELST-Setup-x64.exe（非网页套壳）。下载后直接安装运行。"
+              --title "$TITLE" \
+              --notes "$NOTES"
           fi

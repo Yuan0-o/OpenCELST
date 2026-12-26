@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import 'pcm_wav_utils.dart';
+import 'volume_curve.dart';
 
 bool _globalConfigured = false;
 
@@ -66,7 +67,7 @@ class BoostedAudioPlayer {
   Future<void> setVolume(double v) async {
     _volume = v.clamp(0.0, 1.0);
     try {
-      await _player.setVolume(_volume);
+      await _player.setVolume(perceptualPlaybackGain(_volume));
     } catch (_) {}
   }
 
@@ -133,7 +134,7 @@ class BoostedAudioPlayer {
     final file = await _ensureCachedFile(urls);
     if (gen != _playGen) return null;
 
-    await _player.setVolume(_volume.clamp(0.0, 1.0));
+    await _player.setVolume(perceptualPlaybackGain(_volume));
     if (file != null) {
       await _player.play(DeviceFileSource(file.path));
     } else {
@@ -175,7 +176,7 @@ class BoostedAudioPlayer {
         playData = wrapPcm16kMonoAsWav(applyPcmGain(pcm, 2.0));
       }
     }
-    await _player.setVolume(_volume.clamp(0.0, 1.0));
+    await _player.setVolume(perceptualPlaybackGain(_volume));
     await _player.play(BytesSource(playData, mimeType: mimeType));
     return await _player.getDuration();
   }

@@ -6,6 +6,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 
+import 'volume_curve.dart';
+
 web.AudioContext? _sharedCtx;
 
 web.AudioContext? _ensureContext() {
@@ -32,7 +34,10 @@ void unlockAudioOnUserGesture() {
 Future<void> configureGlobalAudioContext() async {}
 
 /// Web Audio API boosted playback pipeline:
-/// AudioBufferSourceNode -> GainNode (up to 2.2x) -> DynamicsCompressorNode -> destination.
+/// AudioBufferSourceNode -> boost GainNode (fixed 1.8x) -> DynamicsCompressorNode (safety limiter)
+///   -> user fader GainNode (perceptual 36 dB taper) -> destination.
+/// Placing the user fader AFTER the limiter guarantees dragging the volume slider never gets
+/// compressed or flattened at higher levels.
 /// Falls back cleanly to `audioplayers` if Web Audio decoding fails.
 /// Supports cached remote URL segments (e.g., real exam Part B / Part C M4A streams).
 class BoostedAudioPlayer {
@@ -45,8 +50,9 @@ class BoostedAudioPlayer {
   Timer? _segmentTimer;
 
   web.AudioBufferSourceNode? _source;
-  web.GainNode? _gainNode;
+  web.GainNode? _boostNode;
   web.DynamicsCompressorNode? _compressor;
+  web.GainNode? _gainNode;
   double _volume = 1.0;
   int _playGen = 0;
   Duration? _lastDuration;
@@ -61,18 +67,28 @@ class BoostedAudioPlayer {
 
   Stream<void> get onPlayerComplete => _completeCtrl.stream;
 
-  double _mappedGain(double vol) {
-    final v = vol.clamp(0.0, 1.0);
-    return v <= 0.001 ? 0.0 : v * 2.2;
-  }
+  double _mappedGain(double vol) => perceptualPlaybackGain(vol);
 
   Future<void> setVolume(double v) async {
     _volume = v.clamp(0.0, 1.0);
+    final mapped = _mappedGain(_volume);
+    final gainNode = _gainNode;
+    if (gainNode != null) {
+      try {
+        final ctx = _sharedCtx;
+        if (ctx != null) {
+          gainNode.gain.setTargetAtTime(mapped, ctx.currentTime, 0.015);
+        } else {
+          gainNode.gain.value = mapped;
+        }
+      } catch (_) {
+        try {
+          gainNode.gain.value = mapped;
+        } catch (_) {}
+      }
+    }
     try {
-      _gainNode?.gain.value = _mappedGain(_volume);
-    } catch (_) {}
-    try {
-      await _fallbackPlayer.setVolume(_volume);
+      await _fallbackPlayer.setVolume(mapped);
     } catch (_) {}
   }
 
@@ -161,19 +177,23 @@ class BoostedAudioPlayer {
         final source = ctx.createBufferSource();
         source.buffer = buffer;
 
-        final gainNode = ctx.createGain();
-        gainNode.gain.value = _mappedGain(_volume);
+        final boostNode = ctx.createGain();
+        boostNode.gain.value = 1.8;
 
         final compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -8.0;
-        compressor.knee.value = 8.0;
-        compressor.ratio.value = 10.0;
+        compressor.threshold.value = -4.0;
+        compressor.knee.value = 6.0;
+        compressor.ratio.value = 8.0;
         compressor.attack.value = 0.003;
         compressor.release.value = 0.15;
 
-        source.connect(gainNode);
-        gainNode.connect(compressor);
-        compressor.connect(ctx.destination);
+        final gainNode = ctx.createGain();
+        gainNode.gain.value = _mappedGain(_volume);
+
+        source.connect(boostNode);
+        boostNode.connect(compressor);
+        compressor.connect(gainNode);
+        gainNode.connect(ctx.destination);
 
         source.addEventListener(
           'ended',
@@ -186,8 +206,9 @@ class BoostedAudioPlayer {
         );
 
         _source = source;
-        _gainNode = gainNode;
+        _boostNode = boostNode;
         _compressor = compressor;
+        _gainNode = gainNode;
         _lastDuration = Duration(milliseconds: (segDur * 1000).round());
 
         source.start(0, clampedStart, segDur);
@@ -199,7 +220,7 @@ class BoostedAudioPlayer {
     final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (validUrls.isEmpty) return null;
     try {
-      await _fallbackPlayer.setVolume(_volume);
+      await _fallbackPlayer.setVolume(_mappedGain(_volume));
       await _fallbackPlayer.stop();
       await _fallbackPlayer.play(UrlSource(validUrls.first));
       if (safeStart > 0) {
@@ -242,19 +263,23 @@ class BoostedAudioPlayer {
         final source = ctx.createBufferSource();
         source.buffer = buffer;
 
-        final gainNode = ctx.createGain();
-        gainNode.gain.value = _mappedGain(_volume);
+        final boostNode = ctx.createGain();
+        boostNode.gain.value = 1.8;
 
         final compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -8.0;
-        compressor.knee.value = 8.0;
-        compressor.ratio.value = 10.0;
+        compressor.threshold.value = -4.0;
+        compressor.knee.value = 6.0;
+        compressor.ratio.value = 8.0;
         compressor.attack.value = 0.003;
         compressor.release.value = 0.15;
 
-        source.connect(gainNode);
-        gainNode.connect(compressor);
-        compressor.connect(ctx.destination);
+        final gainNode = ctx.createGain();
+        gainNode.gain.value = _mappedGain(_volume);
+
+        source.connect(boostNode);
+        boostNode.connect(compressor);
+        compressor.connect(gainNode);
+        gainNode.connect(ctx.destination);
 
         source.addEventListener(
           'ended',
@@ -267,8 +292,9 @@ class BoostedAudioPlayer {
         );
 
         _source = source;
-        _gainNode = gainNode;
+        _boostNode = boostNode;
         _compressor = compressor;
+        _gainNode = gainNode;
         _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
 
         source.start(0);
@@ -279,7 +305,7 @@ class BoostedAudioPlayer {
     }
 
     try {
-      await _fallbackPlayer.setVolume(_volume);
+      await _fallbackPlayer.setVolume(_mappedGain(_volume));
       await _fallbackPlayer.stop();
       await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
       _lastDuration = await _fallbackPlayer.getDuration();
@@ -293,11 +319,13 @@ class BoostedAudioPlayer {
 
   void _disconnectNodes() {
     final src = _source;
-    final gain = _gainNode;
+    final boost = _boostNode;
     final comp = _compressor;
+    final gain = _gainNode;
     _source = null;
-    _gainNode = null;
+    _boostNode = null;
     _compressor = null;
+    _gainNode = null;
     if (src != null) {
       try {
         src.stop();
@@ -306,14 +334,19 @@ class BoostedAudioPlayer {
         src.disconnect();
       } catch (_) {}
     }
-    if (gain != null) {
+    if (boost != null) {
       try {
-        gain.disconnect();
+        boost.disconnect();
       } catch (_) {}
     }
     if (comp != null) {
       try {
         comp.disconnect();
+      } catch (_) {}
+    }
+    if (gain != null) {
+      try {
+        gain.disconnect();
       } catch (_) {}
     }
   }

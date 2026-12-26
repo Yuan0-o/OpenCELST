@@ -7,6 +7,8 @@ import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/video/video_cache.dart';
 import 'package:opencelst/core/video/video_source_resolver.dart';
 
+import 'test_fixtures.dart';
+
 void main() {
   tearDown(() {
     ClientVideoCache.clearMemoryCache();
@@ -65,7 +67,7 @@ void main() {
     });
 
     test('CelstPaper synthesizes Bilibili PartAVideoSource from legacy fields', () {
-      final base = CelstPaper.demoPaper().toJson();
+      final base = buildTestPaper().toJson();
       final pa = base['partA'] as Map<String, dynamic>;
       pa['sourceBvid'] = 'BV1MS4y1673R';
       pa['sourceCid'] = 32035898100;

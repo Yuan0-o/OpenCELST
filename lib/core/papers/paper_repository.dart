@@ -7,8 +7,15 @@ import 'package:http/http.dart' as http;
 
 import '../models/celst_paper.dart';
 
-/// Unified paper source adapter: built-in demo, online papers/index.json, and strict `.zip` import.
+/// Unified paper source adapter: bundled 40 real papers (`assets/papers/`),
+/// HTTP `papers/index.json` fallback, and strict `.zip` import.
 class PaperRepository {
+  static const Set<String> _deprecatedSampleIds = {
+    'celst-demo-01',
+    'celst-ai-001',
+    'celst-ai-002',
+    'celst-ai-003',
+  };
   static const String _nativePapersBaseUrl = String.fromEnvironment(
     'ONLINE_PAPERS_BASE_URL',
     defaultValue: 'https://yuan0-o.github.io/OpenCELST/',
@@ -368,13 +375,25 @@ class PaperRepository {
             const [];
     return list
         .map((e) => OnlinePaperEntry.fromJson(e as Map<String, dynamic>))
-        .where((e) => e.url.isNotEmpty)
+        .where((e) => e.url.isNotEmpty && !_deprecatedSampleIds.contains(e.id))
         .toList();
   }
 
-  /// Fetches catalog from `papers/index.json`, falling back seamlessly to the
-  /// bundled `assets/papers/index.json` (40 real Guangdong CELST past papers).
+  /// Loads the 40 real Guangdong CELST papers bundled inside `assets/papers/index.json`.
+  Future<List<OnlinePaperEntry>> loadBundledCatalog() async {
+    try {
+      final raw = await rootBundle.loadString('assets/papers/index.json');
+      return _parseCatalogJson(raw);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Loads the bundled 40 real papers (`assets/papers/index.json`) first,
+  /// falling back to HTTP `papers/index.json` only if the bundled catalog is unavailable.
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async {
+    final bundled = await loadBundledCatalog();
+    if (bundled.isNotEmpty) return bundled;
     try {
       final resp = await http
           .get(resolvePaperUri('papers/index.json'))
@@ -384,12 +403,7 @@ class PaperRepository {
         if (items.isNotEmpty) return items;
       }
     } catch (_) {}
-    try {
-      final raw = await rootBundle.loadString('assets/papers/index.json');
-      return _parseCatalogJson(raw);
-    } catch (_) {
-      return const [];
-    }
+    return const [];
   }
 
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {

@@ -7,14 +7,18 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
+import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
+import 'package:opencelst/core/audio/volume_curve.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
+
+import 'test_fixtures.dart';
 
 void main() {
   group('XfKeyPool failover', () {
@@ -233,7 +237,7 @@ void main() {
     });
 
     test('evaluateFullExamBatch reports progress for all items and keeps bundle', () async {
-      final paper = CelstPaper.demoPaper();
+      final paper = buildTestPaper();
       final empty = RecordedAudio(
         pcmBytes: Uint8List(0),
         wavBytes: wrapPcm16kMonoAsWav(Uint8List(0)),
@@ -278,13 +282,22 @@ void main() {
     });
 
     test('ExamDifficulty and OpenAI-compatible AI config work correctly', () async {
-      expect(ExamDifficulty.easy.code, 'easy');
-      expect(ExamDifficulty.easy.label, '基础巩固');
+      expect(kAppVersion, '0.0.1');
+      expect(ExamDifficulty.values.length, 4);
+      expect(ExamDifficulty.basic.code, 'basic');
+      expect(ExamDifficulty.basic.label, '基础入门');
       expect(ExamDifficulty.standard.code, 'standard');
-      expect(ExamDifficulty.standard.label, '高考标准');
-      expect(ExamDifficulty.hard.code, 'hard');
-      expect(ExamDifficulty.hard.label, '拔高冲刺');
-      expect(ExamDifficulty.hard.promptInstruction, contains('拔高冲刺'));
+      expect(ExamDifficulty.standard.label, '标准实战');
+      expect(ExamDifficulty.advanced.code, 'advanced');
+      expect(ExamDifficulty.advanced.label, '进阶突破');
+      expect(ExamDifficulty.challenge.code, 'challenge');
+      expect(ExamDifficulty.challenge.label, '极限挑战');
+      expect(ExamDifficulty.challenge.promptInstruction, contains('极限挑战'));
+      for (final d in ExamDifficulty.values) {
+        expect(d.label, isNot(contains('高考')));
+        expect(d.description, isNot(contains('高考')));
+        expect(d.promptInstruction, isNot(contains('高考')));
+      }
 
       const cfg = AiPaperConfig(
         llmBaseUrl: 'https://api.deepseek.com/v1',
@@ -332,10 +345,10 @@ void main() {
       expect(SubtitleCue.activeTextAt(cues, 4900), isNull);
       expect(SubtitleCue.activeTextAt(cues, 7000), 'Second sentence.');
 
-      expect(CelstPaper.demoPaper().partA.burnedInSubtitles, isFalse);
-      expect(CelstPaper.demoPaper().partC.recordSec, 120);
+      expect(buildTestPaper().partA.burnedInSubtitles, isFalse);
+      expect(buildTestPaper().partC.recordSec, 120);
 
-      final demoJson = CelstPaper.demoPaper().toJson();
+      final demoJson = buildTestPaper().toJson();
       (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'video/partA.mp4';
       (demoJson['partA'] as Map<String, dynamic>)['videoUrl'] = '/videos/demo_partA.mp4';
       (demoJson['partA'] as Map<String, dynamic>)['burnedInSubtitles'] = true;
@@ -411,7 +424,7 @@ Welcome to the park.
         String? dropPath,
         void Function(Map<String, dynamic>)? mutate,
       }) {
-        final j = CelstPaper.demoPaper().toJson();
+        final j = buildTestPaper().toJson();
         mutate?.call(j);
         final a = Archive();
         final mb = utf8.encode(jsonEncode(j));
@@ -499,7 +512,7 @@ Welcome to the park.
       expect(tl2.recStartSec, 225.0);
       expect(tl2.recEndSec, 285.8);
 
-      final paperJson = CelstPaper.demoPaper().toJson();
+      final paperJson = buildTestPaper().toJson();
       final pa = paperJson['partA'] as Map<String, dynamic>;
       pa['sourceBvid'] = 'BV1MS4y1673R';
       pa['sourcePage'] = 1;
@@ -627,7 +640,7 @@ Welcome to the park.
       expect(cues[1].endMs, 9000);
       expect(cues[1].text, 'Welcome aboard.');
 
-      final demoJson = CelstPaper.demoPaper().toJson();
+      final demoJson = buildTestPaper().toJson();
       final archive = Archive();
       final mb = utf8.encode(jsonEncode(demoJson));
       archive.addFile(ArchiveFile('manifest.json', mb.length, mb));
@@ -653,7 +666,7 @@ Welcome to the park.
         zipBytes,
         fileName: 'https://cdn.example.com/papers/demo.celst.zip?v=2&token=abc',
       );
-      expect(imported.id, 'celst-demo-01');
+      expect(imported.id, 'test-fixture-paper');
 
       expect(
         () => PaperRepository.importFromZipBytes(
@@ -691,6 +704,170 @@ Woman：Got it, thanks.
       ]);
       expect(ssml, contains('First line.'));
       expect(ssml, isNot(contains('<break time="350ms"/>')));
+    });
+
+    test('bundled 40 real papers load cleanly and legacy sample papers are excluded', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const deprecatedIds = {
+        'celst-demo-01',
+        'celst-ai-001',
+        'celst-ai-002',
+        'celst-ai-003',
+      };
+
+      final bundledIdxFile = File('assets/papers/index.json');
+      expect(bundledIdxFile.existsSync(), isTrue);
+      final rawList = jsonDecode(bundledIdxFile.readAsStringSync()) as List<dynamic>;
+      expect(rawList.length, 40);
+
+      for (final rawEntry in rawList) {
+        final entry = OnlinePaperEntry.fromJson(rawEntry as Map<String, dynamic>);
+        expect(deprecatedIds.contains(entry.id), isFalse);
+        expect(entry.title.contains('内置示范'), isFalse);
+        expect(entry.assetPath, isNotNull);
+        final assetFile = File(entry.assetPath!);
+        expect(assetFile.existsSync(), isTrue, reason: 'Missing ${entry.assetPath}');
+        final parsed = CelstPaper.fromJson(
+          jsonDecode(assetFile.readAsStringSync()) as Map<String, dynamic>,
+        );
+        expect(parsed.id, entry.id);
+        expect(parsed.partA.text.trim(), isNotEmpty);
+        expect(parsed.partB.threeQuestions.length, 3);
+        expect(parsed.partB.fiveAnswers.length, 5);
+        expect(parsed.partC.storyTranscript.trim(), isNotEmpty);
+      }
+
+      final papersDir = Directory('papers');
+      expect(papersDir.existsSync(), isTrue);
+      final legacyFiles = papersDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) {
+            final name = f.uri.pathSegments.last;
+            return (name.startsWith('celst-ai-') && name.endsWith('.celst.zip')) ||
+                name.startsWith('celst-demo-');
+          })
+          .toList();
+      expect(legacyFiles, isEmpty);
+
+      final repo = PaperRepository();
+      final catalog = await repo.fetchOnlineCatalog();
+      expect(catalog.length, 40);
+      expect(catalog.first.id, '2025-A');
+      expect(catalog.every((e) => !deprecatedIds.contains(e.id)), isTrue);
+
+      final loadedPaper = await repo.downloadOnlinePaper(catalog.first);
+      expect(loadedPaper.id, '2025-A');
+      expect(loadedPaper.title, '2025年广东高考英语听说考试 A卷');
+    });
+
+    test('perceptual volume curve is monotonic and dB-linear across slider steps', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      expect(perceptualGain(0.0), 0.0);
+      expect(perceptualGain(1.0), 1.0);
+      expect(perceptualPlaybackGain(0.0), 0.0);
+      expect(perceptualPlaybackGain(1.0), 1.0);
+      expect(perceptualRecordGain(0.0), 0.0);
+      expect(perceptualRecordGain(1.0), 4.0);
+      expect(perceptualMpvVolume(0.0), 0.0);
+      expect(perceptualMpvVolume(1.0), inInclusiveRange(100.0, 130.0));
+
+      double prev = -1.0;
+      for (var i = 0; i <= 10; i++) {
+        final v = i / 10.0;
+        final g = perceptualGain(v);
+        expect(g, greaterThan(prev));
+        prev = g;
+      }
+
+      // Check dB uniformity between adjacent 10% steps from 0.4 to 1.0
+      final stepDbs = <double>[];
+      for (var i = 4; i < 10; i++) {
+        final g1 = perceptualGain(i / 10.0);
+        final g2 = perceptualGain((i + 1) / 10.0);
+        stepDbs.add(20.0 * log(g2 / g1) / ln10);
+      }
+      final minDb = stepDbs.reduce(min);
+      final maxDb = stepDbs.reduce(max);
+      expect(maxDb - minDb, lessThanOrEqualTo(1.0));
+      expect(minDb, greaterThan(3.0));
+      expect(maxDb, lessThan(5.0));
+
+      final rec = DualTrackRecorder();
+      rec.recordVolume = 0.0;
+      expect(rec.gain, 0.0);
+      rec.recordVolume = 0.5;
+      expect(rec.gain, lessThan(1.0));
+      rec.recordVolume = 0.85;
+      expect(rec.gain, greaterThan(1.5));
+      rec.recordVolume = 1.0;
+      expect(rec.gain, closeTo(4.0, 0.001));
+      await rec.dispose();
+    });
+
+    test('Part A resolved duration adapts to video timeline, window, durationMs, and subtitles', () {
+      // (a) test fixture paper defaults to ~60s
+      expect(buildTestPaper().resolvedPartAListenSec, 60);
+      expect(buildTestPaper().resolvedPartARecordSec, 60);
+
+      // (b) real paper 2025-A.json: listenEndSec(78.8) - listenStartSec(18.0) = 60.8 -> 61s
+      final file = File('papers/real/2025-A.json');
+      final realPaper = CelstPaper.fromJson(
+        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
+      );
+      expect(realPaper.resolvedPartAListenSec, 61);
+      expect(realPaper.resolvedPartARecordSec, 61);
+
+      // (c) v2 videoSource.window without legacy videoTimeline
+      final v2Json = buildTestPaper().toJson();
+      final v2Pa = v2Json['partA'] as Map<String, dynamic>;
+      v2Pa.remove('videoTimeline');
+      v2Pa['recordSec'] = 50;
+      v2Pa['videoSource'] = {
+        'provider': 'bilibili',
+        'mode': 'single_stream',
+        'hasAudioTrack': true,
+        'bvid': 'BV1TEST',
+        'page': 1,
+        'window': {
+          'listenStartMs': 10000,
+          'listenEndMs': 73500,
+          'recordStartMs': 120000,
+          'recordEndMs': 184200,
+        },
+      };
+      final v2Paper = CelstPaper.fromJson(v2Json);
+      expect(v2Paper.effectivePartAListenStartSec, 10.0);
+      expect(v2Paper.effectivePartAListenEndSec, 73.5);
+      expect(v2Paper.resolvedPartAListenSec, 64);
+      expect(v2Paper.resolvedPartARecordSec, 65);
+
+      // (d) videoSource.durationMs fallback (no window)
+      final durJson = buildTestPaper().toJson();
+      final durPa = durJson['partA'] as Map<String, dynamic>;
+      durPa['recordSec'] = 45;
+      durPa['videoSource'] = {
+        'provider': 'coverr',
+        'mode': 'clip_playlist',
+        'hasAudioTrack': false,
+        'durationMs': 64500,
+        'clips': const [],
+      };
+      final durPaper = CelstPaper.fromJson(durJson);
+      expect(durPaper.resolvedPartAListenSec, 65);
+      expect(durPaper.resolvedPartARecordSec, 65);
+
+      // (e) subtitles-only fallback
+      final subJson = buildTestPaper().toJson();
+      final subPa = subJson['partA'] as Map<String, dynamic>;
+      subPa['recordSec'] = 45;
+      subPa['subtitles'] = [
+        {'startMs': 0, 'endMs': 28000, 'text': 'First part.'},
+        {'startMs': 29000, 'endMs': 62200, 'text': 'Second part.'},
+      ];
+      final subPaper = CelstPaper.fromJson(subJson);
+      expect(subPaper.resolvedPartAListenSec, 63);
+      expect(subPaper.resolvedPartARecordSec, 63);
     });
   });
 }

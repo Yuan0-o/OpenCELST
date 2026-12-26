@@ -6,6 +6,8 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import '../../core/audio/volume_curve.dart';
+
 /// Web YouTube nocookie IFrame Player API bridge via `postMessage`.
 /// Strictly complies with YouTube ToS (no stream extraction or disk caching).
 class YouTubeEmbedView extends StatefulWidget {
@@ -120,7 +122,10 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
       _sendCommand('mute');
     } else {
       _sendCommand('unMute');
-      _sendCommand('setVolume', [(widget.volume * 100).round().clamp(0, 100)]);
+      _sendCommand(
+        'setVolume',
+        [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
+      );
     }
     if (seek) {
       _completed = false;
@@ -200,7 +205,10 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
         _sendCommand('mute');
       } else {
         _sendCommand('unMute');
-        _sendCommand('setVolume', [(widget.volume * 100).round().clamp(0, 100)]);
+        _sendCommand(
+        'setVolume',
+        [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
+      );
       }
     }
     if (oldWidget.playToken != widget.playToken ||

@@ -16,7 +16,7 @@
   <a href="docs/BRAND.md">品牌规范</a>
 </p>
 
-**OpenCELST** 是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / Windows** 三端运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**（当前版本 **v0.0.1**，包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / Linux（单文件 AppImage）** 运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
@@ -24,10 +24,10 @@
 
 - **全真 CELST 机考与极简响应式界面**
   - 自适应桌面横屏与手机竖屏布局，前端界面保持极简，不暴露 API 配置项。
-  - **首页选卷与 AI 出卷**：支持分类筛选（**全部 / 高考真题 / AI 模拟**）并下拉选择在线题库（内置 **40 套 2016–2025 广东高考真题** `gaokao-*` + 3 套 AI 模拟卷 `celst-ai-001`～`celst-ai-003`）、严格导入符合规范的 `.zip` / `.celst.zip` 试卷包，以及「AI 生成新卷」（支持 **基础巩固 / 高考标准 / 拔高冲刺** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题，生成后直接自动填入「选择在线试卷」下拉框）。
-  - **40 套真题零膨胀托管与 Part A 视频兼容**：40 套真题 `.celst.zip`（48kbps 单声道语音 + 毫秒级同步字幕，约 1.1～1.5 MB/套）独立托管于 GitHub Release `papers-gaokao-v1`，CI 自动同步至 Web Pages，**不塞入 APK / Git 历史**。Part A **不内嵌 B 站视频二进制**，仅保留 B 站出处元数据（`sourceBvid` / `sourcePage` / `sourceUrl`）、原平台视频直链 `videoUrl` 与精确分段 `videoTimeline`：原生端按需流式播放并自动缓存至本地临时目录供第 4 步消音跟读复用；若离线或远端受阻超过 6 秒，自动无缝降级为 **16:9 毫秒级字幕时间轴同步舞台**，完整兼容 `aIntro → aListen → aPrep → aRecord` 四步流程。
-  - **独立设备试音页**：进入后停顿 **1.5 秒** 再自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均支持 **0%～100%** 大音量增益调节；试音录音固定 **10 秒倒计时自动结束**（不支持手动停止，可点击「跳过试音」直接进入考试）。
-  - **完整机考流程**：开场导语（`assets/audio/exam_intro.mp3`，页面清爽无底部进度条）→ **Part A 模仿朗读（20 分）** → **Part B 角色扮演（16 分**：听两遍对话 → 三问逐题作答 → 五答逐题盲听）→ **Part C 故事复述（24 分**：中文梗概与 5 个关键词常驻 → 听两遍 **1 分钟** 独白 → 60 秒准备 → **2 分钟** 复述）。
+  - **首页选卷与 AI 出卷**：支持按年份筛选（**全部 / 2025–2016**）并下拉选择内置题库（内置 **40 套 2016–2025 广东高考真题** `2016-A`～`2025-E`，已剔除早期示例卷）、严格导入符合规范的 `.zip` / `.celst.zip` 试卷包，以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题，生成后直接自动填入「选择在线试卷」下拉框）。
+  - **40 套真题内置托管与 Part A 视频兼容**：40 套真题 JSON 索引与题目文本已直接内置于 `assets/papers/`（同时镜像于 `papers/real/` 与 `papers/index.json`），客户端启动即可离线加载全部 40 套真题目录与题目，**不依赖旧版示例卷**。Part A **不内嵌 B 站视频二进制**，仅保留统一视频源描述（`videoSource`）、B 站出处元数据（`sourceBvid` / `sourcePage` / `sourceUrl`）与精确分段 `videoTimeline`：原生端按需流式播放并自动缓存至本地临时目录供第 4 步消音跟读复用；若离线或远端受阻超过 6 秒，自动无缝降级为 **16:9 毫秒级字幕时间轴同步舞台**，完整兼容 `aIntro → aListen → aPrep → aRecord` 四步流程。
+  - **独立设备试音页**：进入后停顿 **1.5 秒** 再自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（不支持手动停止，可点击「跳过试音」直接进入考试）。
+  - **完整机考流程**：开场导语（`assets/audio/exam_intro.mp3`，页面清爽无底部进度条）→ **Part A 模仿朗读（20 分**：原音与跟读时长约 **60 秒上下**，随视频分段/实际长度自动适配，55～71 秒）→ **Part B 角色扮演（16 分**：听两遍对话 → 三问逐题作答 → 五答逐题盲听）→ **Part C 故事复述（24 分**：中文梗概与 5 个关键词常驻 → 听两遍 **1 分钟** 独白 → 60 秒准备 → **2 分钟** 复述）。
 - **考后统一批量评分与诊断成绩单**
   - 考中录音全程暂存于内存（零 `dart:io File` 依赖，规避考中网络抖动），交卷后统一并发上传评分。
   - 按广东高考规则 `round(卷面 60 分 ÷ 3)` 折算为 **20 分制**：
@@ -42,8 +42,8 @@
 - **标准化题库包 `.celst.zip` 与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `audio/*.mp3`），三端内存中直接解压导入。
   - 支持客户端实时 AI 出卷、GitHub Actions 手动出卷、本地 Python 脚本出卷与可选 FastAPI 实时配音后端。
-- **三端云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动发布 Web 至 GitHub Pages（配置 Cloudflare Secrets 后同步部署 Cloudflare Pages），并编译原生 Android APK（分 ABI）与 Windows x64 EXE 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
+- **多端云端自动构建与发布**
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动发布 Web 至 GitHub Pages（配置 Cloudflare Secrets 后同步部署 Cloudflare Pages），并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE** 与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
 
 ---
 
@@ -57,7 +57,8 @@ OpenCELST/
 ├── assets/
 │   ├── audio/                # 内置试音、开场导语与 Part A/B/C 引导音频
 │   ├── brand/                # 品牌 Logo、正方形 PNG、Windows ICO 与 OG 分享卡片
-│   └── fonts/                # 内置 NotoSansSC-Regular.otf 中文字体
+│   ├── fonts/                # 内置 NotoSansSC-Regular.otf 中文字体
+│   └── papers/               # 内置 40 套 2016–2025 广东高考真题（*.json）与 index.json
 ├── docs/
 │   ├── ARCHITECTURE.md       # 早期架构设计方案
 │   ├── BRAND.md              # 品牌规范、配色与图标生成说明
@@ -77,14 +78,14 @@ OpenCELST/
 │   │   ├── theme/            # 配色与主题
 │   │   └── widgets/          # 考试框架、实时波形与 Part A 视频播放组件
 │   └── main.dart             # 应用入口与路由
-├── papers/                   # 内置 3 套 AI 模拟卷（celst-ai-001~003）与 index.json
+├── papers/                   # 40 套 2016–2025 广东高考真题（real/*.json）与 index.json
 ├── server/                   # 可选 FastAPI 实时配音出卷后端与 VPS 部署脚本
 ├── test/                     # 核心单元测试与桌面/手机布局测试
-├── tools/                    # AI 出卷、配音打包、题包校验与全平台图标脚本
+├── tools/                    # AI 出卷、edge-tts 配音打包、签名/AppID 配置、Linux AppImage 与全平台图标脚本
 └── pubspec.yaml
 ```
 
-> 说明：`web/`、`android/`、`windows/` 平台脚手架目录不提交到仓库，由 CI 或本地调试时按需通过 `flutter create` 生成。
+> 说明：`web/`、`android/`、`windows/`、`linux/` 平台脚手架目录不提交到仓库，由 CI 或本地调试时按需通过 `flutter create` 生成。
 
 ---
 
@@ -138,7 +139,11 @@ OpenCELST/
 
 - **语法检查与测试**：`flutter analyze --no-fatal-infos` 与 `flutter test`。
 - **Web 版部署**：打包 `build/web`（启用 `--no-web-resources-cdn` 与拷贝 `papers/`），发布至 GitHub Pages；若已配置 `CF_API_TOKEN` 与 `CF_ACCOUNT_ID`，还会同步部署至 Cloudflare Pages（`--base-href="/"`）。
-- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK` 与 `OpenCELST-Windows-Installer`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含分 ABI APK 与单文件 Windows 安装包 `OpenCELST-Setup-x64.exe`）。
+- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK`（已正式签名）、`OpenCELST-iOS-IPA`（`OpenCELST-iOS-unsigned.ipa`，未签名需自签安装）、`OpenCELST-Windows-Installer` 与 `OpenCELST-Linux-AppImage`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含已签名分 ABI APK、`OpenCELST-iOS-unsigned.ipa`、单文件 Windows 安装包 `OpenCELST-Setup-x64.exe` 与单文件 Linux 客户端 `OpenCELST-x86_64.AppImage`）。
+- **Linux 单文件免配置运行**：支持主流 x86_64 发行版（Ubuntu 22.04/24.04、Debian 12+、Fedora、Arch/Manjaro、Linux Mint、Pop!_OS、openSUSE），已内置 `libmpv`、GStreamer 音频解码插件与兜底 `ffmpeg`，**只有一个文件、无需解压保留一堆文件**。从 Releases 下载 `OpenCELST-x86_64.AppImage` 后，右键属性勾选「允许作为程序执行」双击即可打开，或执行：
+  ```bash
+  chmod +x OpenCELST-x86_64.AppImage && ./OpenCELST-x86_64.AppImage
+  ```
 
 ### 3. 本地开发与测试
 
@@ -306,7 +311,7 @@ python tools/validate_pack.py my-paper.celst.zip
 
 项目提供三种出卷与配音方式：
 
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础巩固` / `高考标准` / `拔高冲刺`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Lite** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
+1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → Gemini → OpenAI 兼容接口 → 星火 Lite** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
 2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
 3. **本地命令行 / 自建配音服务**：
    - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`
@@ -326,7 +331,7 @@ python tools/validate_pack.py my-paper.celst.zip
 - [x] **全真机考流程与极简响应式 UI**：桌面横屏与手机竖屏适配、试音与开场引导音频、Part B 逐题作答/盲听、Part C 梗概与关键词常驻
 - [x] **考后批量评分与诊断成绩单**：讯飞 ISE/IAT 与 Gemini / OpenAI 兼容 / 星火 Lite 多引擎回退、错词回放、失败单项重试
 - [x] **多账号密钥池与自动切换**：支持 `11200` / `11201` / 并发限流自动冷却重推与本地演示模式兜底
-- [x] **AI 出卷工具链与内置题库**：完成本地脚本、CI 工作流、可选 FastAPI 实时配音服务，内置 3 套模拟卷（见 [papers/index.json](papers/index.json)）
+- [x] **AI 出卷工具链与内置题库**：完成本地脚本、CI 工作流、可选 FastAPI 实时配音服务，内置 40 套 2016–2025 广东高考真题（见 [papers/index.json](papers/index.json) 与 `assets/papers/`）
 - [ ] **轻量账号系统与跨端同步**：成绩记录与错词本跨设备同步（控制流与音频流分离）
 - [ ] **扩充在线题库与专项训练模式**：持续增加模拟卷与分题型强化练习
 
