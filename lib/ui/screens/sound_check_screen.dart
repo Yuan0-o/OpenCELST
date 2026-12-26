@@ -38,7 +38,7 @@ class SoundCheckScreen extends StatefulWidget {
 class _SoundCheckScreenState extends State<SoundCheckScreen> {
   static const String _passageZh = '生活就像海洋，只有意志坚强的人，才能到达彼岸。';
   static const String _passageEn =
-      'Doing regular exercise every day is very good for our health.';
+      'This is an apple. I like apples. Apples are good for our health.';
 
   final AudioPlayer _player = AudioPlayer();
   final DualTrackRecorder _recorder = DualTrackRecorder();
