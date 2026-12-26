@@ -29,14 +29,15 @@
 # 从原始源图重新生成 assets/brand/ 基准资产
 python3 tools/apply_brand_icons.py --generate-brand --source /path/to/logo.png --root .
 
-# 应用并校验全部 5 个平台（Web / Android / iOS / Windows / Linux）
-python3 tools/apply_brand_icons.py --root . --platforms web android ios windows linux --verify
+# 应用并校验全部 6 个平台（Web / Android / iOS / macOS / Windows / Linux）
+python3 tools/apply_brand_icons.py --root . --platforms web android ios macos windows linux --verify
 ```
 
 覆盖范围：
 - **Web**：`favicon.png`、`favicon.ico`、`Icon-192/512.png`、`Icon-maskable-192/512.png`、`apple-touch-icon.png`、`logo.png`、`og-card.png`、`index.html`、`manifest.json`
 - **Android**：`mdpi`～`xxxhdpi` 的 `ic_launcher`、`ic_launcher_round`、自适应前景（60% 安全区）与 Android 13+ Material You 单色图标 `ic_launcher_monochrome`，以及 `ic_launcher_background.xml` / `mipmap-anydpi-v26/*.xml` / `AndroidManifest.xml`
 - **iOS**：`AppIcon.appiconset` 全部 15 张无透明通道 RGB PNG 与 `Contents.json`（若存在 `LaunchImage.imageset` 同步生成）
+- **macOS**：`AppIcon.appiconset` 全部 7 张带 Big Sur+ 圆角白底矩形的 RGBA PNG（16～1024px）与 `Contents.json`
 - **Windows**：`windows/runner/resources/app_icon.ico` 及 Inno Setup 安装器图标
 - **Linux**：`linux/runner/resources/app_icon.png`、8 尺寸 Freedesktop hicolor 图标、`cv.opencelst.app.desktop` 与窗口标题
 

@@ -1,4 +1,4 @@
-name: Build & Deploy OpenCELST (Web + APK + EXE + Linux + iOS)
+name: Build & Deploy OpenCELST (Web + APK + iOS + Windows + macOS + Linux)
 
 on:
   push:
@@ -29,10 +29,12 @@ jobs:
           cache: true
       - name: Generate platform scaffolding & apply brand icons (temp check)
         run: |
-          flutter create --platforms=web,android,ios,windows,linux --org cv.opencelst --project-name opencelst .
+          flutter create --platforms=web,android,ios,macos,windows,linux --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
-          python3 tools/apply_brand_icons.py --root . --platforms web android ios windows linux --verify
+          python3 tools/apply_brand_icons.py --root . --platforms web android ios macos windows linux --verify
+      - run: python3 -m unittest discover -s tools -p "test_*.py" -v
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
@@ -486,9 +488,128 @@ jobs:
           name: OpenCELST-iOS-IPA
           path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
 
+  build-macos-dmg:
+    name: 7. Build macOS DMG (Universal)
+    needs: lint-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate macOS platform files, Bundle ID, entitlements & brand icons
+        run: |
+          flutter config --enable-macos-desktop
+          flutter create --platforms=macos --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms macos --verify
+      - run: flutter pub get
+      - name: Ensure Podfile targets macOS 11.0
+        run: |
+          flutter build macos --config-only --release
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          grep -nE "platform :osx|MACOSX_DEPLOYMENT_TARGET" macos/Podfile || true
+      - name: Build macOS Release (Universal Binary)
+        run: |
+          flutter build macos --release \
+            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            --dart-define=LLM_BASE_URL="${{ secrets.LLM_BASE_URL }}" \
+            --dart-define=LLM_API_KEY="${{ secrets.LLM_API_KEY }}" \
+            --dart-define=LLM_MODEL="${{ secrets.LLM_MODEL }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
+            --dart-define=AZURE_SPEECH_KEY="${{ secrets.AZURE_SPEECH_KEY }}" \
+            --dart-define=AZURE_SPEECH_REGION="${{ secrets.AZURE_SPEECH_REGION }}"
+      - name: Package & verify OpenCELST-macOS-Universal.dmg
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="build/macos/Build/Products/Release/OpenCELST.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "ERROR: $APP_BUNDLE not found; available bundles:"
+            ls -la build/macos/Build/Products/Release/ || true
+            exit 1
+          fi
+          BIN_PATH="$APP_BUNDLE/Contents/MacOS/OpenCELST"
+          echo "=== Binary architectures ==="
+          file "$BIN_PATH"
+          lipo -info "$BIN_PATH"
+
+          rm -rf build/macos/dmg-stage build/macos/dmg
+          mkdir -p build/macos/dmg-stage build/macos/dmg
+          ditto "$APP_BUNDLE" "build/macos/dmg-stage/OpenCELST.app"
+          ln -s /Applications "build/macos/dmg-stage/Applications"
+          hdiutil create \
+            -volname "OpenCELST" \
+            -srcfolder build/macos/dmg-stage \
+            -ov \
+            -format UDZO \
+            build/macos/dmg/OpenCELST-macOS-Universal.dmg
+          ls -lh build/macos/dmg/OpenCELST-macOS-Universal.dmg
+
+          MNT="/tmp/opencelst-dmg-verify"
+          mkdir -p "$MNT"
+          cleanup() {
+            hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          hdiutil attach build/macos/dmg/OpenCELST-macOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
+
+          python3 - <<'PY'
+          import os, plistlib
+          from pathlib import Path
+
+          app = Path("/tmp/opencelst-dmg-verify/OpenCELST.app")
+          assert app.is_dir(), f"Missing app bundle in DMG: {app}"
+          apps_link = Path("/tmp/opencelst-dmg-verify/Applications")
+          assert apps_link.is_symlink() and os.readlink(apps_link) == "/Applications", (
+              "Applications symlink missing or wrong"
+          )
+
+          info_path = app / "Contents" / "Info.plist"
+          with info_path.open("rb") as f:
+              info = plistlib.load(f)
+          bundle_id = info.get("CFBundleIdentifier")
+          short_ver = info.get("CFBundleShortVersionString")
+          mic_desc = str(info.get("NSMicrophoneUsageDescription", "")).strip()
+          print(f"CFBundleIdentifier={bundle_id}")
+          print(f"CFBundleShortVersionString={short_ver}")
+          print(f"NSMicrophoneUsageDescription={mic_desc}")
+          assert bundle_id == "cv.opencelst.app", f"Unexpected bundle id: {bundle_id}"
+          assert short_ver == "0.0.1", f"Unexpected version: {short_ver}"
+          assert mic_desc, "Missing NSMicrophoneUsageDescription"
+
+          res_dir = app / "Contents" / "Resources"
+          has_icon = (res_dir / "AppIcon.icns").exists() or (res_dir / "Assets.car").exists()
+          assert has_icon, f"Missing AppIcon.icns / Assets.car in {res_dir}"
+          print("OK: Verified DMG app metadata, Applications link, and brand icon")
+          PY
+
+          MOUNTED_BIN="$MNT/OpenCELST.app/Contents/MacOS/OpenCELST"
+          LIPO_OUT=$(lipo -info "$MOUNTED_BIN")
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "x86_64"
+          echo "$LIPO_OUT" | grep -q "arm64"
+          echo "OK: Verified universal binary (x86_64 + arm64)"
+
+          ENT_OUT=$(codesign -d --entitlements - --xml "$MNT/OpenCELST.app" 2>/dev/null || true)
+          echo "=== Entitlements ==="
+          echo "$ENT_OUT"
+          echo "$ENT_OUT" | grep -q "com.apple.security.network.client"
+          echo "$ENT_OUT" | grep -q "com.apple.security.device.audio-input"
+          echo "$ENT_OUT" | grep -q "com.apple.security.files.user-selected.read-only"
+          echo "OK: Verified macOS entitlements"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCELST-macOS-DMG
+          path: build/macos/dmg/OpenCELST-macOS-Universal.dmg
+
   publish-release:
-    name: 7. Publish Native Release
-    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-ios-ipa]
+    name: 8. Publish Native Release
+    needs: [build-android-apk, build-windows-exe, build-linux-appimage, build-ios-ipa, build-macos-dmg]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -507,6 +628,10 @@ jobs:
         with:
           name: OpenCELST-iOS-IPA
           path: dist/ios
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-macOS-DMG
+          path: dist/macos
       - name: Stage native release artifacts
         run: |
           mkdir -p dist/out
@@ -514,14 +639,15 @@ jobs:
           cp dist/windows/OpenCELST-Setup-x64.exe dist/out/
           cp dist/linux/OpenCELST-x86_64.AppImage dist/out/
           cp dist/ios/OpenCELST-iOS-unsigned.ipa dist/out/
+          cp dist/macos/OpenCELST-macOS-Universal.dmg dist/out/
           ls -lh dist/out/
       - name: Create or update rolling latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          TITLE="OpenCELST v0.0.1 原生客户端 (Android APK / iOS IPA / Windows EXE / Linux AppImage)"
-          NOTES="由 Flutter 编译生成的原生客户端：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+          TITLE="OpenCELST v0.0.1 全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
+          NOTES="由 Flutter 编译生成的全平台原生客户端：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
           if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
             gh release upload latest dist/out/* --clobber --repo "$REPO"
             gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES"

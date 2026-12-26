@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Unit tests for macOS/iOS/Android configuration in tools/configure_app_id.py and macOS icons in tools/apply_brand_icons.py."""
+from __future__ import annotations
+
+import json
+import plistlib
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import apply_brand_icons as icons_mod  # noqa: E402
+import configure_app_id as mod  # noqa: E402
+
+SAMPLE_APPINFO_XCCONFIG = """// Application-level settings for the Runner target.
+PRODUCT_NAME = opencelst
+PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst
+PRODUCT_COPYRIGHT = Copyright © 2026 cv.opencelst. All rights reserved.
+"""
+
+SAMPLE_MACOS_PBXPROJ = """// !$*UTF8*$!
+{
+  objects = {
+    AA1 = {
+      buildSettings = {
+        MACOSX_DEPLOYMENT_TARGET = 10.14;
+        PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
+      };
+    };
+    AA2 = {
+      buildSettings = {
+        MACOSX_DEPLOYMENT_TARGET = 10.15;
+        PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst;
+      };
+    };
+    AA3 = {
+      buildSettings = {
+        MACOSX_DEPLOYMENT_TARGET = 12.0;
+        PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst.RunnerTests;
+      };
+    };
+  };
+}
+"""
+
+SAMPLE_MACOS_PODFILE = """# platform :osx, '10.14'
+
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_macos_build_settings(target)
+  end
+end
+"""
+
+SAMPLE_MAIN_WINDOW_SWIFT = """import Cocoa
+import FlutterMacOS
+
+class MainFlutterWindow: NSWindow {
+  override func awakeFromNib() {
+    let flutterViewController = FlutterViewController()
+    let windowFrame = self.frame
+    self.contentViewController = flutterViewController
+    self.setFrame(windowFrame, display: true)
+
+    RegisterGeneratedPlugins(registry: flutterViewController)
+
+    super.awakeFromNib()
+  }
+}
+"""
+
+SAMPLE_MAIN_MENU_XIB = """<document>
+  <menu title="Main Menu">
+    <menuItem title="opencelst">
+      <menu title="opencelst">
+        <menuItem title="About opencelst"/>
+        <menuItem title="Hide opencelst"/>
+        <menuItem title="Quit opencelst"/>
+      </menu>
+    </menuItem>
+  </menu>
+</document>
+"""
+
+
+def _write_plist(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as f:
+        plistlib.dump(data, f, sort_keys=False)
+
+
+class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
+    def test_configure_macos_full_tree_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-macos-cfg-") as td:
+            root = Path(td)
+            macos = root / "macos"
+            appinfo = macos / "Runner" / "Configs" / "AppInfo.xcconfig"
+            appinfo.parent.mkdir(parents=True)
+            appinfo.write_text(SAMPLE_APPINFO_XCCONFIG, encoding="utf-8")
+
+            pbxproj = macos / "Runner.xcodeproj" / "project.pbxproj"
+            pbxproj.parent.mkdir(parents=True)
+            pbxproj.write_text(SAMPLE_MACOS_PBXPROJ, encoding="utf-8")
+
+            info_plist = macos / "Runner" / "Info.plist"
+            _write_plist(
+                info_plist,
+                {
+                    "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
+                    "CFBundleName": "$(PRODUCT_NAME)",
+                    "CFBundleShortVersionString": "0.0.1",
+                },
+            )
+
+            debug_ent = macos / "Runner" / "DebugProfile.entitlements"
+            _write_plist(
+                debug_ent,
+                {
+                    "com.apple.security.app-sandbox": True,
+                    "com.apple.security.cs.allow-jit": True,
+                    "com.apple.security.network.server": True,
+                },
+            )
+
+            release_ent = macos / "Runner" / "Release.entitlements"
+            _write_plist(
+                release_ent,
+                {
+                    "com.apple.security.app-sandbox": True,
+                },
+            )
+
+            podfile = macos / "Podfile"
+            podfile.write_text(SAMPLE_MACOS_PODFILE, encoding="utf-8")
+
+            win_swift = macos / "Runner" / "MainFlutterWindow.swift"
+            win_swift.write_text(SAMPLE_MAIN_WINDOW_SWIFT, encoding="utf-8")
+
+            main_menu = macos / "Runner" / "Base.lproj" / "MainMenu.xib"
+            main_menu.parent.mkdir(parents=True)
+            main_menu.write_text(SAMPLE_MAIN_MENU_XIB, encoding="utf-8")
+
+            # Run twice to assert idempotency
+            mod._configure_macos(root, "cv.opencelst.app")
+            snapshot = {
+                p: p.read_bytes()
+                for p in (appinfo, pbxproj, info_plist, debug_ent, release_ent, podfile, win_swift, main_menu)
+            }
+            mod._configure_macos(root, "cv.opencelst.app")
+            for p, before in snapshot.items():
+                self.assertEqual(p.read_bytes(), before, f"Not idempotent: {p}")
+
+            # AppInfo.xcconfig
+            ai_txt = appinfo.read_text(encoding="utf-8")
+            self.assertIn("PRODUCT_NAME = OpenCELST", ai_txt)
+            self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app", ai_txt)
+
+            # project.pbxproj
+            pb_txt = pbxproj.read_text(encoding="utf-8")
+            self.assertIn('PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";', pb_txt)
+            self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app;", pb_txt)
+            self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app.RunnerTests;", pb_txt)
+            self.assertNotIn("MACOSX_DEPLOYMENT_TARGET = 10.14;", pb_txt)
+            self.assertNotIn("MACOSX_DEPLOYMENT_TARGET = 10.15;", pb_txt)
+            self.assertEqual(pb_txt.count("MACOSX_DEPLOYMENT_TARGET = 11.0;"), 2)
+            self.assertIn("MACOSX_DEPLOYMENT_TARGET = 12.0;", pb_txt)
+
+            # Info.plist
+            with info_plist.open("rb") as f:
+                info = plistlib.load(f)
+            self.assertEqual(info["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
+            self.assertEqual(info["CFBundleName"], "$(PRODUCT_NAME)")
+            self.assertEqual(info["CFBundleDisplayName"], "OpenCELST")
+            self.assertEqual(info["NSMicrophoneUsageDescription"], mod.MIC_USAGE_ZH)
+
+            # Entitlements
+            for ent_path in (debug_ent, release_ent):
+                with ent_path.open("rb") as f:
+                    ent = plistlib.load(f)
+                self.assertTrue(ent["com.apple.security.app-sandbox"])
+                self.assertTrue(ent["com.apple.security.network.client"])
+                self.assertTrue(ent["com.apple.security.device.audio-input"])
+                self.assertTrue(ent["com.apple.security.files.user-selected.read-only"])
+            with debug_ent.open("rb") as f:
+                d_ent = plistlib.load(f)
+            self.assertTrue(d_ent["com.apple.security.network.server"])
+            self.assertTrue(d_ent["com.apple.security.cs.allow-jit"])
+
+            # Podfile
+            pod_txt = podfile.read_text(encoding="utf-8")
+            self.assertIn("platform :osx, '11.0'", pod_txt)
+            self.assertNotIn("# platform :osx", pod_txt)
+            self.assertIn("config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '11.0'", pod_txt)
+
+            # MainFlutterWindow.swift
+            sw_txt = win_swift.read_text(encoding="utf-8")
+            self.assertIn("self.setContentSize(NSSize(width: 1200, height: 780))", sw_txt)
+            self.assertIn("self.minSize = NSSize(width: 900, height: 640)", sw_txt)
+            self.assertIn('self.title = "OpenCELST"', sw_txt)
+            self.assertIn("self.center()", sw_txt)
+
+            # MainMenu.xib
+            mm_txt = main_menu.read_text(encoding="utf-8")
+            self.assertIn("About OpenCELST", mm_txt)
+            self.assertIn("Hide OpenCELST", mm_txt)
+            self.assertIn("Quit OpenCELST", mm_txt)
+            self.assertIn('title="OpenCELST"', mm_txt)
+            self.assertNotIn("opencelst", mm_txt)
+
+    def test_configure_podfile_bumps_active_lower_platform_only(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-macos-pod-") as td:
+            root = Path(td)
+            podfile = root / "macos" / "Podfile"
+            podfile.parent.mkdir(parents=True)
+            podfile.write_text("platform :osx, '10.15'\n", encoding="utf-8")
+            mod._configure_macos(root, "cv.opencelst.app")
+            self.assertEqual(podfile.read_text(encoding="utf-8"), "platform :osx, '11.0'\n")
+
+            podfile.write_text("platform :osx, '13.0'\n", encoding="utf-8")
+            mod._configure_macos(root, "cv.opencelst.app")
+            self.assertEqual(podfile.read_text(encoding="utf-8"), "platform :osx, '13.0'\n")
+
+    def test_configure_ios_and_android_smoke_and_missing_dirs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-ios-and-noop-") as td:
+            root = Path(td)
+            # Missing folders are safe no-ops
+            mod._configure_android(root, "cv.opencelst.app")
+            mod._configure_ios(root, "cv.opencelst.app")
+            mod._configure_macos(root, "cv.opencelst.app")
+
+            # Android smoke
+            gradle = root / "android" / "app" / "build.gradle.kts"
+            gradle.parent.mkdir(parents=True)
+            gradle.write_text(
+                'android {\n    namespace = "cv.opencelst.opencelst"\n'
+                '    defaultConfig {\n        applicationId = "cv.opencelst.opencelst"\n    }\n}\n',
+                encoding="utf-8",
+            )
+            mod._configure_android(root, "cv.opencelst.app")
+            gtxt = gradle.read_text(encoding="utf-8")
+            self.assertIn('namespace = "cv.opencelst.app"', gtxt)
+            self.assertIn('applicationId = "cv.opencelst.app"', gtxt)
+
+            # iOS smoke
+            pbx = root / "ios" / "Runner.xcodeproj" / "project.pbxproj"
+            pbx.parent.mkdir(parents=True)
+            pbx.write_text(
+                "IPHONEOS_DEPLOYMENT_TARGET = 12.0;\n"
+                "PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst;\n",
+                encoding="utf-8",
+            )
+            mod._configure_ios(root, "cv.opencelst.app")
+            ptxt = pbx.read_text(encoding="utf-8")
+            self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app;", ptxt)
+            self.assertIn("IPHONEOS_DEPLOYMENT_TARGET = 13.0;", ptxt)
+
+    def test_apply_macos_brand_icons_and_verify(self) -> None:
+        logo_path = REPO_ROOT / "assets" / "brand" / "logo.png"
+        self.assertTrue(logo_path.exists(), f"Missing canonical logo: {logo_path}")
+        logo_rgba = Image.open(logo_path).convert("RGBA")
+
+        with tempfile.TemporaryDirectory(prefix="opencelst-macos-icons-") as td:
+            root = Path(td)
+            (root / "macos" / "Runner").mkdir(parents=True)
+            icons_mod.apply_macos(root, logo_rgba)
+            icons_mod.verify_platforms(root, ["macos"])
+
+            iconset = root / "macos" / "Runner" / "Assets.xcassets" / "AppIcon.appiconset"
+            contents = json.loads((iconset / "Contents.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(contents["images"]), 10)
+            self.assertTrue(all(item["idiom"] == "mac" for item in contents["images"]))
+            for fname, sz in (
+                ("app_icon_16.png", 16),
+                ("app_icon_32.png", 32),
+                ("app_icon_64.png", 64),
+                ("app_icon_128.png", 128),
+                ("app_icon_256.png", 256),
+                ("app_icon_512.png", 512),
+                ("app_icon_1024.png", 1024),
+            ):
+                with Image.open(iconset / fname) as im:
+                    self.assertEqual(im.size, (sz, sz))
+                    self.assertEqual(im.mode, "RGBA")
+
+
+if __name__ == "__main__":
+    unittest.main()

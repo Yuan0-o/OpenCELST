@@ -19,7 +19,7 @@ class RecordedAudio {
   });
 }
 
-/// Cross-platform in-memory recorder (Web / Windows / Android) capturing 16kHz/16-bit/mono PCM.
+/// Cross-platform in-memory recorder (Web / Windows / macOS / Linux / Android / iOS) capturing 16kHz/16-bit/mono PCM.
 /// Uses both PCM stream RMS and an 80ms getAmplitude() fallback timer so level meters animate
 /// reliably even on mobile browsers where stream chunks arrive in large bursts.
 class DualTrackRecorder {

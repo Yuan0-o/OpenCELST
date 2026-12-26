@@ -32,7 +32,7 @@ CANVAS_BG = "#F4F7FB"
 CANVAS_BG_2 = "#EBF2FC"
 APP_ID = "cv.opencelst.app"
 
-ALL_PLATFORMS = ("web", "android", "ios", "windows", "linux")
+ALL_PLATFORMS = ("web", "android", "ios", "macos", "windows", "linux")
 
 ANDROID_DENSITIES = {
     "mdpi": (48, 108),
@@ -64,6 +64,19 @@ IOS_ICON_SPECS = [
     ("Icon-App-76x76@2x.png", 152, "ipad", "76x76", "2x"),
     ("Icon-App-83.5x83.5@2x.png", 167, "ipad", "83.5x83.5", "2x"),
     ("Icon-App-1024x1024@1x.png", 1024, "ios-marketing", "1024x1024", "1x"),
+]
+
+MACOS_ICON_SPECS = [
+    ("app_icon_16.png", 16, "16x16", "1x"),
+    ("app_icon_32.png", 32, "16x16", "2x"),
+    ("app_icon_32.png", 32, "32x32", "1x"),
+    ("app_icon_64.png", 64, "32x32", "2x"),
+    ("app_icon_128.png", 128, "128x128", "1x"),
+    ("app_icon_256.png", 256, "128x128", "2x"),
+    ("app_icon_256.png", 256, "256x256", "1x"),
+    ("app_icon_512.png", 512, "256x256", "2x"),
+    ("app_icon_512.png", 512, "512x512", "1x"),
+    ("app_icon_1024.png", 1024, "512x512", "2x"),
 ]
 
 LINUX_HICOLOR_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
@@ -333,7 +346,7 @@ def generate_og_card(logo_rgba: Image.Image, font_path: Path | None, out_path: P
     )
 
     # Platform pills
-    pills = ["Web", "Android", "Windows", "iOS", "Linux"]
+    pills = ["Web", "Android", "iOS", "Windows", "macOS", "Linux"]
     px = tx
     py = 388
     for label in pills:
@@ -655,6 +668,65 @@ def apply_ios(root: Path, logo_rgba: Image.Image) -> None:
     print(f"[ios] Applied {len(written)} opaque RGB AppIcon PNGs and Contents.json")
 
 
+def _render_macos_squircle_icon(logo_rgba: Image.Image, px_size: int) -> Image.Image:
+    """Render a macOS Big Sur+ squircle white tile icon on transparent RGBA canvas."""
+    render_size = max(px_size * 4, 256)
+    canvas = Image.new("RGBA", (render_size, render_size), (0, 0, 0, 0))
+    margin = int(round(render_size * 0.098))
+    tile_size = render_size - 2 * margin
+    radius = int(round(tile_size * 0.225))
+    outline_w = max(1, int(round(render_size / 256)))
+
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle(
+        [margin, margin, margin + tile_size - 1, margin + tile_size - 1],
+        radius=radius,
+        fill=(255, 255, 255, 255),
+        outline=(220, 228, 238, 255),
+        width=outline_w,
+    )
+
+    inner = fit_centered(logo_rgba, tile_size, 0.82, (0, 0, 0, 0), trim=True)
+    canvas.alpha_composite(inner, (margin, margin))
+    if canvas.size != (px_size, px_size):
+        canvas = canvas.resize((px_size, px_size), Image.Resampling.LANCZOS)
+    return canvas
+
+
+def apply_macos(root: Path, logo_rgba: Image.Image) -> None:
+    macos_assets = root / "macos" / "Runner" / "Assets.xcassets"
+    if not macos_assets.parent.exists():
+        print("[macos] Skipped (macos/ not found)")
+        return
+    iconset = macos_assets / "AppIcon.appiconset"
+    iconset.mkdir(parents=True, exist_ok=True)
+
+    written: set[str] = set()
+    images_json: list[dict[str, str]] = []
+    for filename, px_size, size_str, scale_str in MACOS_ICON_SPECS:
+        if filename not in written:
+            tile = _render_macos_squircle_icon(logo_rgba, px_size)
+            tile.save(iconset / filename, format="PNG", optimize=True)
+            written.add(filename)
+        images_json.append(
+            {
+                "size": size_str,
+                "idiom": "mac",
+                "filename": filename,
+                "scale": scale_str,
+            }
+        )
+
+    contents = {
+        "images": images_json,
+        "info": {"version": 1, "author": "xcode"},
+    }
+    (iconset / "Contents.json").write_text(
+        json.dumps(contents, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"[macos] Applied {len(written)} RGBA squircle AppIcon PNGs and Contents.json")
+
+
 def apply_windows(root: Path, logo_rgba: Image.Image) -> None:
     win_res = root / "windows" / "runner" / "resources"
     if not win_res.parent.exists():
@@ -791,6 +863,17 @@ def verify_platforms(root: Path, platforms: Iterable[str]) -> None:
             assert len(contents.get("images", [])) == len(IOS_ICON_SPECS)
             print(f"[verify] ios OK ({len(checked)} RGB icons, no alpha)")
 
+        elif p == "macos" and (root / "macos").exists():
+            iconset = root / "macos" / "Runner" / "Assets.xcassets" / "AppIcon.appiconset"
+            checked_mac: set[str] = set()
+            for filename, px_size, _, _ in MACOS_ICON_SPECS:
+                if filename not in checked_mac:
+                    _check_img(iconset / filename, (px_size, px_size), "RGBA")
+                    checked_mac.add(filename)
+            contents = json.loads((iconset / "Contents.json").read_text(encoding="utf-8"))
+            assert len(contents.get("images", [])) == len(MACOS_ICON_SPECS)
+            print(f"[verify] macos OK ({len(checked_mac)} RGBA squircle icons)")
+
         elif p == "windows" and (root / "windows").exists():
             ico = root / "windows" / "runner" / "resources" / "app_icon.ico"
             _check_img(ico)
@@ -839,6 +922,7 @@ def main() -> int:
             "web": apply_web,
             "android": apply_android,
             "ios": apply_ios,
+            "macos": apply_macos,
             "windows": apply_windows,
             "linux": apply_linux,
         }

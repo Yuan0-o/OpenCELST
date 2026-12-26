@@ -382,7 +382,10 @@ class PaperRepository {
   /// Loads the 40 real Guangdong CELST papers bundled inside `assets/papers/index.json`.
   Future<List<OnlinePaperEntry>> loadBundledCatalog() async {
     try {
-      final raw = await rootBundle.loadString('assets/papers/index.json');
+      final data = await rootBundle.load('assets/papers/index.json');
+      final raw = utf8.decode(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      );
       return _parseCatalogJson(raw);
     } catch (_) {
       return const [];
@@ -413,7 +416,10 @@ class PaperRepository {
       final assetKey = entry.assetPath?.trim() ?? '';
       if (assetKey.isNotEmpty) {
         try {
-          final raw = await rootBundle.loadString(assetKey);
+          final data = await rootBundle.load(assetKey);
+          final raw = utf8.decode(
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          );
           return CelstPaper.fromJson(jsonDecode(raw) as Map<String, dynamic>);
         } catch (_) {}
       }

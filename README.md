@@ -16,7 +16,7 @@
   <a href="docs/BRAND.md">品牌规范</a>
 </p>
 
-**OpenCELST**（当前版本 **v0.0.1**，包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / Linux（单文件 AppImage）** 运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**（当前版本 **v0.0.1**，包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS（Universal DMG）/ Linux（单文件 AppImage）** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
@@ -42,8 +42,8 @@
 - **标准化题库包 `.celst.zip` 与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `audio/*.mp3`），三端内存中直接解压导入。
   - 支持客户端实时 AI 出卷、GitHub Actions 手动出卷、本地 Python 脚本出卷与可选 FastAPI 实时配音后端。
-- **多端云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动发布 Web 至 GitHub Pages（配置 Cloudflare Secrets 后同步部署 Cloudflare Pages），并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE** 与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
+- **全平台云端自动构建与发布**
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动发布 Web 至 GitHub Pages（配置 Cloudflare Secrets 后同步部署 Cloudflare Pages），并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
 
 ---
 
@@ -85,7 +85,7 @@ OpenCELST/
 └── pubspec.yaml
 ```
 
-> 说明：`web/`、`android/`、`windows/`、`linux/` 平台脚手架目录不提交到仓库，由 CI 或本地调试时按需通过 `flutter create` 生成。
+> 说明：`web/`、`android/`、`ios/`、`macos/`、`windows/`、`linux/` 平台脚手架目录不提交到仓库，由 CI 或本地调试时按需通过 `flutter create` 生成。
 
 ---
 
@@ -139,7 +139,11 @@ OpenCELST/
 
 - **语法检查与测试**：`flutter analyze --no-fatal-infos` 与 `flutter test`。
 - **Web 版部署**：打包 `build/web`（启用 `--no-web-resources-cdn` 与拷贝 `papers/`），发布至 GitHub Pages；若已配置 `CF_API_TOKEN` 与 `CF_ACCOUNT_ID`，还会同步部署至 Cloudflare Pages（`--base-href="/"`）。
-- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK`（已正式签名）、`OpenCELST-iOS-IPA`（`OpenCELST-iOS-unsigned.ipa`，未签名需自签安装）、`OpenCELST-Windows-Installer` 与 `OpenCELST-Linux-AppImage`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含已签名分 ABI APK、`OpenCELST-iOS-unsigned.ipa`、单文件 Windows 安装包 `OpenCELST-Setup-x64.exe` 与单文件 Linux 客户端 `OpenCELST-x86_64.AppImage`）。
+- **原生安装包**：在 Actions Artifacts 中上传 `OpenCELST-Android-APK`（已正式签名）、`OpenCELST-iOS-IPA`（`OpenCELST-iOS-unsigned.ipa`，未签名需自签安装）、`OpenCELST-Windows-Installer`、`OpenCELST-macOS-DMG`（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与 `OpenCELST-Linux-AppImage`，并自动更新仓库 Releases 中的 `latest` 滚动版本（包含已签名分 ABI APK、`OpenCELST-iOS-unsigned.ipa`、单文件 Windows 安装包 `OpenCELST-Setup-x64.exe`、macOS 通用镜像 `OpenCELST-macOS-Universal.dmg` 与单文件 Linux 客户端 `OpenCELST-x86_64.AppImage`）。
+- **macOS 通用安装包（Apple Silicon & Intel）**：从 Releases 下载 `OpenCELST-macOS-Universal.dmg`，双击打开并将 `OpenCELST.app` 拖入 `Applications` 目录。因未做 Apple Developer ID 公证，首次打开如提示「无法验证开发者」，可在 **系统设置 → 隐私与安全性 → 仍要打开** 中放行，或执行：
+  ```bash
+  xattr -cr /Applications/OpenCELST.app
+  ```
 - **Linux 单文件免配置运行**：支持主流 x86_64 发行版（Ubuntu 22.04/24.04、Debian 12+、Fedora、Arch/Manjaro、Linux Mint、Pop!_OS、openSUSE），已内置 `libmpv`、GStreamer 音频解码插件与兜底 `ffmpeg`，**只有一个文件、无需解压保留一堆文件**。从 Releases 下载 `OpenCELST-x86_64.AppImage` 后，右键属性勾选「允许作为程序执行」双击即可打开，或执行：
   ```bash
   chmod +x OpenCELST-x86_64.AppImage && ./OpenCELST-x86_64.AppImage
@@ -158,7 +162,7 @@ flutter test
 flutter run -d chrome
 ```
 
-> 注：Android 包名与 iOS Bundle ID 统一为 **`cv.opencelst.app`**。生成 `android` / `ios` 平台脚手架后运行 `python3 tools/configure_app_id.py --id cv.opencelst.app` 即可自动同步。
+> 注：Android 包名以及 iOS / macOS Bundle ID 统一为 **`cv.opencelst.app`**。生成 `android` / `ios` / `macos` 平台脚手架后运行 `python3 tools/configure_app_id.py --id cv.opencelst.app` 即可自动同步包名、部署目标、麦克风权限与 macOS 沙盒权限。
 
 如需在本地调试时启用真实接口或指定原生端在线题库地址，可在 `flutter run` / `flutter build` 中附加 `--dart-define`：
 
@@ -327,7 +331,7 @@ python tools/validate_pack.py my-paper.celst.zip
 
 ## 当前进展与路线图
 
-- [x] **三端自动化构建与滚动发布**：Web（GitHub Pages / 可选 Cloudflare Pages）、Android APK、Windows x64 EXE
+- [x] **全平台（6 端）自动化构建与滚动发布**：Web（GitHub Pages / 可选 Cloudflare Pages）、Android APK、iOS 未签名 IPA、Windows x64 EXE、macOS Universal DMG、Linux x86_64 AppImage
 - [x] **全真机考流程与极简响应式 UI**：桌面横屏与手机竖屏适配、试音与开场引导音频、Part B 逐题作答/盲听、Part C 梗概与关键词常驻
 - [x] **考后批量评分与诊断成绩单**：讯飞 ISE/IAT 与 Gemini / OpenAI 兼容 / 星火 Lite 多引擎回退、错词回放、失败单项重试
 - [x] **多账号密钥池与自动切换**：支持 `11200` / `11201` / 并发限流自动冷却重推与本地演示模式兜底

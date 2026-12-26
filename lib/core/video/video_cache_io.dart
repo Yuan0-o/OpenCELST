@@ -23,7 +23,7 @@ class CachedUrlEntry {
       DateTime.now().isAfter(expiresAt.subtract(const Duration(minutes: 5)));
 }
 
-/// Native (Android / Windows) video cache with:
+/// Native (Android / iOS / Windows / macOS / Linux) video cache with:
 /// - In-memory TTL cache for resolved direct URLs
 /// - 250 MB LRU file cache under system temp (`opencelst_video_cache`)
 /// - Atomic `.part` -> `.mp4` writes & in-flight deduplication
