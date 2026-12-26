@@ -55,6 +55,12 @@ jobs:
           SPARK_API_KEY: ${{ secrets.SPARK_API_KEY }}
           SPARK_BASE_URL: ${{ secrets.SPARK_BASE_URL }}
           SPARK_MODEL: ${{ secrets.SPARK_MODEL }}
+          COARENA_API_KEY: ${{ secrets.COARENA_API_KEY }}
+          COARENA_BASE_URL: ${{ secrets.COARENA_BASE_URL }}
+          COARENA_MODEL: ${{ secrets.COARENA_MODEL }}
+          COARENA_MODELS: ${{ secrets.COARENA_MODELS }}
+          LLM_EXTRA_PROVIDERS: ${{ secrets.LLM_EXTRA_PROVIDERS }}
+          LLM_GENERATION_ORDER: ${{ secrets.LLM_GENERATION_ORDER }}
           INPUT_TOPIC: ${{ inputs.topic }}
           INPUT_PAPER_ID: ${{ inputs.paper_id }}
         run: |

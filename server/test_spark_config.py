@@ -74,6 +74,20 @@ class SparkConfigTests(unittest.TestCase):
             {
                 "GEMINI_API_KEY": "gem-test",
                 "SPARK_API_KEY": "ak-test",
+                "COARENA_API_KEY": "coa_" + "test_secret_12345",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                active_providers(),
+                ["spark (Spark-X2.6-4B)", "coarena (auto)", "gemini (gemini-2.5-flash)"],
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "GEMINI_API_KEY": "gem-test",
+                "SPARK_API_KEY": "ak-test",
             },
             clear=True,
         ):
@@ -111,6 +125,10 @@ class SparkConfigTests(unittest.TestCase):
             "SPARK_API_KEY",
             "SPARK_BASE_URL",
             "SPARK_MODEL",
+            "COARENA_API_KEY",
+            "COARENA_BASE_URL",
+            "COARENA_MODEL",
+            "COARENA_MODELS",
             "GEMINI_API_KEY",
             "GEMINI_API_KEY_2",
             "GEMINI_API_KEY_3",
@@ -229,7 +247,7 @@ class SparkConfigTests(unittest.TestCase):
         spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
         self.assertIn("maxTokens: 8192", spark_call_slice)
 
-        secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}")
+        secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}|coa_[A-Za-z0-9_-]{10,}")
         for rel in ("lib", "server", "tools", ".github", "test", "README.md"):
             target = ROOT_DIR / rel
             files = [target] if target.is_file() else list(target.rglob("*"))

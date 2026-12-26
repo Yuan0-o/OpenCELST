@@ -17,10 +17,11 @@ from server import llm_failover as lf  # noqa: E402
 
 
 class _FakeResponse:
-    def __init__(self, status_code: int, body=None, text: str = "") -> None:
+    def __init__(self, status_code: int, body=None, text: str = "", headers=None) -> None:
         self.status_code = status_code
         self._body = body
         self.text = text if text else (json.dumps(body) if isinstance(body, (dict, list)) else "")
+        self.headers = dict(headers or {})
 
     def json(self):
         if self._body is None:
@@ -28,7 +29,7 @@ class _FakeResponse:
         return self._body
 
 
-def _make_fake_httpx(handler):
+def _make_fake_httpx(handler, get_handler=None):
     recorded: list[dict] = []
 
     class _FakeAsyncClient:
@@ -42,8 +43,14 @@ def _make_fake_httpx(handler):
             return False
 
         async def post(self, url, json=None, headers=None):
-            recorded.append({"url": url, "json": json, "headers": dict(headers or {})})
+            recorded.append({"method": "POST", "url": url, "json": json, "headers": dict(headers or {})})
             return handler(url, json, headers or {})
+
+        async def get(self, url, headers=None):
+            recorded.append({"method": "GET", "url": url, "headers": dict(headers or {})})
+            if get_handler is not None:
+                return get_handler(url, headers or {})
+            return _FakeResponse(404, text="not found")
 
     return types.SimpleNamespace(AsyncClient=_FakeAsyncClient), recorded
 
@@ -678,6 +685,265 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
         self.assertIn("spark:Spark-X2.6-4B", sanitized)
         self.assertIn("11200", sanitized)
         self.assertNotIn("ak-spark-fail", sanitized)
+
+
+class CoArenaAndMultiProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        lf.reset_provider_caches()
+
+    def tearDown(self) -> None:
+        lf.reset_provider_caches()
+
+    def test_coarena_defaults_and_multikey_resolution(self) -> None:
+        env = {
+            "SPARK_API_KEY": "ak-spark-test",
+            "COARENA_API_KEY": "Bearer " + "coa_" + "test_primary_123456",
+            "COARENA_API_KEY_2": "coa_" + "test_second_654321",
+            "GEMINI_API_KEY": "gem-test",
+        }
+        providers = lf.resolve_providers(env)
+        self.assertEqual(
+            [p.name for p in providers],
+            ["spark:Spark-X2.6-4B", "coarena#1:auto", "coarena#2:auto", "gemini"],
+        )
+        self.assertEqual(providers[1].base_url, "https://coarena.ai/api/v1")
+        self.assertEqual(providers[1].api_key, "coa_" + "test_primary_123456")
+        self.assertTrue(providers[1].auto_discover_models)
+        self.assertEqual(
+            lf.active_provider_labels(env),
+            ["spark (Spark-X2.6-4B)", "coarena (auto) x2", "gemini (gemini-2.5-flash)"],
+        )
+        self.assertEqual(
+            lf.describe_generation_strategy(env),
+            "spark(Spark-X2.6-4B) -> coarena(auto) -> gemini(gemini-2.5-flash)",
+        )
+        self.assertEqual(
+            lf.describe_grading_strategy(env),
+            "gemini(55%)+spark(45%) -> spark(100%) -> coarena(auto)",
+        )
+
+    def test_spark_403_falls_back_to_coarena_auto_discovered_model(self) -> None:
+        coa_key = "coa_" + "live_secret_12345678"
+        env = {
+            "SPARK_API_KEY": "ak-spark-403-secret",
+            "COARENA_API_KEY": coa_key,
+            "GEMINI_API_KEY": "gem-unused",
+        }
+
+        def get_handler(url, headers):
+            self.assertEqual(url, "https://coarena.ai/api/v1/models")
+            self.assertEqual(headers.get("Authorization"), f"Bearer {coa_key}")
+            return _FakeResponse(
+                200,
+                body={
+                    "object": "list",
+                    "data": [
+                        {"id": "paid-only", "pricing": {"prompt": "0.00001", "completion": "0.00002"}},
+                        {"id": "claude-fable-5", "pricing": {"prompt": "0", "completion": "0"}},
+                        {"id": "gemini-3.8-flash", "pricing": {"prompt": "0", "completion": "0"}},
+                    ],
+                },
+            )
+
+        def post_handler(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(
+                    403,
+                    body={"error": {"code": 11200, "message": "no valid authorization"}},
+                )
+            if "coarena.ai" in url:
+                self.assertEqual(payload["model"], "claude-fable-5")
+                return _FakeResponse(
+                    200,
+                    body={"choices": [{"message": {"content": '{"manifest":{"ok":true},"dialogueLines":["a"]}'}}]},
+                )
+            raise AssertionError(f"Unexpected call to {url}")
+
+        fake_httpx, calls = _make_fake_httpx(post_handler, get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                )
+            )
+        self.assertEqual(res.provider, "coarena:claude-fable-5")
+        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.parsed, {"manifest": {"ok": True}, "dialogueLines": ["a"]})
+        self.assertEqual([c["method"] for c in calls], ["POST", "GET", "POST"])
+
+    def test_coarena_402_and_model_off_rotate_to_next_discovered_model(self) -> None:
+        env = {"COARENA_API_KEY": "coa_" + "model_rotate_123456"}
+        tried_models: list[str] = []
+
+        def get_handler(url, headers):
+            return _FakeResponse(
+                200,
+                body={
+                    "object": "list",
+                    "data": [
+                        {"id": "claude-fable-5", "pricing": {"prompt": "0", "completion": "0"}},
+                        {"id": "gemini-3.8-flash", "pricing": {"prompt": "0", "completion": "0"}},
+                        {"id": "gpt-6-luna", "pricing": {"prompt": "0", "completion": "0"}},
+                    ],
+                },
+            )
+
+        def post_handler(url, payload, headers):
+            m = payload["model"]
+            tried_models.append(m)
+            if m == "claude-fable-5":
+                return _FakeResponse(402, body={"error": {"code": "payment_required", "message": "paid model"}})
+            if m == "gemini-3.8-flash":
+                return _FakeResponse(400, body={"error": {"code": "model_off", "message": "model switched off"}})
+            return _FakeResponse(200, body={"choices": [{"message": {"content": '{"ok":true}'}}]})
+
+        fake_httpx, _ = _make_fake_httpx(post_handler, get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                )
+            )
+        self.assertEqual(tried_models, ["claude-fable-5", "gemini-3.8-flash", "gpt-6-luna"])
+        self.assertEqual(res.provider, "coarena:gpt-6-luna")
+
+    def test_coarena_switched_off_fast_aborts_to_gemini(self) -> None:
+        env = {
+            "COARENA_API_KEY": "coa_" + "off_secret_12345678",
+            "GEMINI_API_KEY": "gem-fallback-ok",
+        }
+
+        def get_handler(url, headers):
+            return _FakeResponse(
+                200,
+                body={"object": "list", "data": [], "has_more": False},
+                headers={"x-coarena-model-api": "switched-off"},
+            )
+
+        def post_handler(url, payload, headers):
+            if "coarena.ai" in url:
+                raise AssertionError("Must not POST to CoArena when /models reports switched-off")
+            return _FakeResponse(
+                200,
+                body={"candidates": [{"content": {"parts": [{"text": '{"ok":1}'}]}}]},
+            )
+
+        fake_httpx, calls = _make_fake_httpx(post_handler, get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    env=env,
+                    log_fn=lambda _: None,
+                )
+            )
+        self.assertEqual(res.provider, "gemini")
+        self.assertEqual(res.fallback_from, "coarena:auto")
+        self.assertEqual([c["method"] for c in calls], ["GET", "POST"])
+
+    def test_extra_env_and_json_providers_and_custom_order(self) -> None:
+        env = {
+            "SPARK_API_KEY": "ak-spark-ext",
+            "COARENA_API_KEY": "coa_" + "ext_12345678",
+            "LLM_EXTRA_PROVIDERS": "openrouter, groq",
+            "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+            "OPENROUTER_API_KEY": "sk-or-secret-123456",
+            "OPENROUTER_MODEL": "openai/gpt-5-mini",
+            "GROQ_BASE_URL": "https://api.groq.com/openai/v1",
+            "GROQ_API_KEY": "gsk-secret",
+            "GROQ_MODEL": "llama-3.3-70b",
+            "LLM_PROVIDERS_JSON": json.dumps([
+                {
+                    "id": "customhub",
+                    "base_url": "https://hub.example.com/v1",
+                    "api_key": "Bearer hub-token-123",
+                    "model": "hub-v1",
+                }
+            ]),
+            "LLM_GENERATION_ORDER": "customhub,openrouter,spark",
+        }
+        chain = lf.resolve_provider_chain(env)
+        ids = [grp[0].provider_id for grp in chain]
+        self.assertEqual(ids, ["customhub", "openrouter", "spark", "coarena", "groq"])
+        self.assertEqual(
+            lf.describe_generation_strategy(env),
+            "customhub(hub-v1) -> openrouter(openai/gpt-5-mini) -> spark(Spark-X2.6-4B) -> coarena(auto) -> groq(llama-3.3-70b)",
+        )
+
+    def test_grade_open_weighted_falls_back_to_coarena_when_spark_and_gemini_fail(self) -> None:
+        env = {
+            "SPARK_API_KEY": "ak-spark-403",
+            "GEMINI_API_KEY": "gem-timeout",
+            "COARENA_API_KEY": "coa_" + "grade_secret_123456",
+        }
+
+        def get_handler(url, headers):
+            return _FakeResponse(200, body={"data": [{"id": "claude-fable-5"}]})
+
+        def post_handler(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(403, body={"error": {"code": 11200, "message": "no active order"}})
+            if "generativelanguage.googleapis.com" in url:
+                raise TimeoutError("Read timed out")
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"score":1.5,"hit":["k1"],"missed":["k2"],"feedback":"OK"}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(post_handler, get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    full_score=2.0,
+                    key_points=["k1", "k2"],
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(res.strategy, "coarena_fallback")
+        self.assertEqual(res.provider, "coarena:claude-fable-5")
+        self.assertEqual(res.score, 1.5)
+        self.assertEqual(res.weights, {"coarena": 1.0})
+
+    def test_probe_all_providers_reports_switched_off_and_redacts_keys(self) -> None:
+        secret = "coa_" + "super_secret_probe_9999"
+        env = {"COARENA_API_KEY": secret}
+
+        def get_handler(url, headers):
+            return _FakeResponse(
+                200,
+                body={"data": []},
+                headers={"x-coarena-model-api": "switched-off"},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(lambda *_: _FakeResponse(500), get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            report = asyncio.run(lf.probe_all_providers(env=env, live_ping=True))
+        self.assertEqual(len(report), 1)
+        self.assertEqual(report[0]["id"], "coarena")
+        self.assertTrue(report[0]["switched_off"])
+        self.assertFalse(report[0]["ok"])
+        self.assertNotIn(secret, json.dumps(report))
+
+        spark_fake = "ak-" + "abcdef" + "123456"
+        redacted = lf.sanitize_error_text(f"err with {secret} and {spark_fake}")
+        self.assertNotIn(secret, redacted)
+        self.assertNotIn(spark_fake, redacted)
+        self.assertIn("***", redacted)
 
 
 if __name__ == "__main__":

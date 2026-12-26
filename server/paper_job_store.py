@@ -29,6 +29,7 @@ _SECRET_PATTERNS = (
     (re.compile(r"Bearer\s+\S+", re.IGNORECASE), "Bearer ***"),
     (re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}"), "***"),
     (re.compile(r"\bak-[0-9A-Za-z\-_]{8,}"), "***"),
+    (re.compile(r"\bcoa_[0-9A-Za-z\-_]{8,}"), "***"),
     (re.compile(r"\bsk-[0-9A-Za-z\-_]{8,}"), "***"),
     (
         re.compile(

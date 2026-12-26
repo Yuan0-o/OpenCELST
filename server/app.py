@@ -247,39 +247,17 @@ def _spark_config() -> tuple[str, str, str]:
 
 
 def _active_providers() -> list[str]:
-    out: list[str] = []
-    spark_key, _, spark_model = _spark_config()
-    if spark_key:
-        out.append(f"spark ({spark_model})")
-    seen_gem: set[str] = set()
-    gem_candidates: list[str] = []
-    primary = os.environ.get("GEMINI_API_KEY", "").strip()
-    if primary:
-        gem_candidates.append(primary)
-    indexed: list[tuple[int, str]] = []
-    for k, v in os.environ.items():
-        if k.startswith("GEMINI_API_KEY_") and k[len("GEMINI_API_KEY_"):].isdigit():
-            val = v.strip()
-            if val:
-                indexed.append((int(k[len("GEMINI_API_KEY_"):]), val))
-    for _, val in sorted(indexed, key=lambda item: item[0]):
-        gem_candidates.append(val)
-    multi = os.environ.get("GEMINI_API_KEYS", "").strip()
-    if multi:
-        for sep in (",", ";", "\n", "\t"):
-            multi = multi.replace(sep, " ")
-        for piece in multi.split(" "):
-            if piece.strip():
-                gem_candidates.append(piece.strip())
-    for key in gem_candidates:
-        if key not in seen_gem:
-            seen_gem.add(key)
-    if seen_gem:
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-        out.append(f"gemini ({model})" if len(seen_gem) == 1 else f"gemini ({model}) x{len(seen_gem)}")
-    if os.environ.get("LLM_BASE_URL", "").strip() and os.environ.get("LLM_API_KEY", "").strip():
-        out.append(f"openai_compat ({os.environ.get('LLM_MODEL', 'deepseek-chat').strip()})")
-    return out
+    try:
+        from server import llm_failover as _lf  # type: ignore
+    except ImportError:
+        import sys as _sys
+        from pathlib import Path as _Path
+
+        _root = str(_Path(__file__).resolve().parent.parent)
+        if _root not in _sys.path:
+            _sys.path.insert(0, _root)
+        from server import llm_failover as _lf  # type: ignore
+    return _lf.active_provider_labels(os.environ)
 
 
 def _normalize_difficulty(raw: Optional[str]) -> str:
@@ -539,14 +517,32 @@ def health():
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
         "generate_paper_jobs": True,
-        "generation_strategy": f"spark({_spark_config()[2]}) -> gemini",
-        "grading_strategy": "gemini(55%)+spark(45%) -> spark(100%)",
+        "generation_strategy": llm_failover.describe_generation_strategy(),
+        "grading_strategy": llm_failover.describe_grading_strategy(),
         "community": {
             "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
             "feedback_private_repo": bool(os.environ.get("FEEDBACK_REPO", "").strip()),
             "turnstile": bool(os.environ.get("TURNSTILE_SECRET", "").strip()),
         },
     }
+
+
+@app.get("/api/llm/probe")
+async def probe_llm_providers(
+    live_ping: bool = Query(default=False),
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    results = await llm_failover.probe_all_providers(live_ping=live_ping)
+    return JSONResponse(
+        {
+            "status": "ok",
+            "generation_strategy": llm_failover.describe_generation_strategy(),
+            "grading_strategy": llm_failover.describe_grading_strategy(),
+            "providers": results,
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
 
 
 @app.get("/api/video/resolve")

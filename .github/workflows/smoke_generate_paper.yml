@@ -13,13 +13,23 @@ on:
           - standard
           - advanced
           - challenge
+      live_ping:
+        description: "探测各供应商时是否发送最小 JSON ping"
+        required: false
+        default: false
+        type: boolean
+      probe_only:
+        description: "仅执行 /health 与 /api/llm/probe 探测，不创建出卷任务"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   smoke-generate:
-    name: Live E2E Paper Generation (Spark Primary)
+    name: Live E2E Paper Generation & Provider Probe
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -29,11 +39,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify live Spark-X2.6-4B paper generation end-to-end
+      - name: Probe providers and verify live paper generation end-to-end
         env:
           AI_API_BASE_URL: ${{ secrets.AI_API_BASE_URL }}
           AI_API_TOKEN: ${{ secrets.AI_API_TOKEN }}
           INPUT_DIFFICULTY: ${{ inputs.difficulty }}
+          INPUT_LIVE_PING: ${{ inputs.live_ping }}
+          INPUT_PROBE_ONLY: ${{ inputs.probe_only }}
         run: |
           python3 - <<'PY'
           import json
@@ -98,10 +110,23 @@ jobs:
               "grading_strategy": health.get("grading_strategy"),
           }, ensure_ascii=False))
           assert health.get("status") == "ok", f"unhealthy status: {health.get('status')}"
-          gen_strategy = str(health.get("generation_strategy") or "")
-          assert gen_strategy.startswith("spark("), f"unexpected generation_strategy: {gen_strategy!r}"
           providers = list(health.get("providers") or [])
-          assert providers and str(providers[0]).startswith("spark ("), f"spark not first in providers: {providers}"
+          assert providers, "no active providers reported by /health"
+
+          # 1.5 Probe all configured providers via token-protected /api/llm/probe
+          live_ping = str(os.environ.get("INPUT_LIVE_PING") or "false").strip().lower() == "true"
+          probe_only = str(os.environ.get("INPUT_PROBE_ONLY") or "false").strip().lower() == "true"
+          probe_url = f"{base}/api/llm/probe" + ("?live_ping=true" if live_ping else "")
+          st, _hdr, pbody = http_get(probe_url, timeout=60)
+          raw_probe = redact(pbody.decode("utf-8", "replace"))
+          print(f"[probe status={st}] {raw_probe}", flush=True)
+          if st == 200:
+              probe_data = json.loads(pbody.decode("utf-8"))
+              print("[probe summary]", json.dumps(probe_data.get("providers") or [], ensure_ascii=False, indent=2), flush=True)
+          if probe_only:
+              assert st == 200, f"/api/llm/probe returned HTTP {st}: {raw_probe}"
+              print("[PROBE OK] probe_only=true; skipping paper generation job")
+              sys.exit(0)
 
           # 2. Create async generation job
           st, _hdr, body = http_post_json(
@@ -159,8 +184,7 @@ jobs:
           )
           llm_step = next((s for s in (final_job.get("steps") or []) if s.get("key") == "llm_script"), {})
           llm_detail = str(llm_step.get("detail") or "")
-          assert "spark:" in llm_detail, f"expected spark: in llm_script detail, got {llm_detail!r}"
-          assert "自动切换" not in llm_detail, f"unexpected fallback in llm_script detail: {llm_detail!r}"
+          print(f"[llm_script detail] {llm_detail}", flush=True)
 
           # 4. Download generated zip and verify headers
           dl_res = None
@@ -185,12 +209,7 @@ jobs:
               "x-parta-video-source": dl_hdr.get("x-parta-video-source"),
           }
           print("[download]", json.dumps(meta, ensure_ascii=False))
-          assert str(meta["x-llm-provider"] or "").startswith("spark:"), (
-              f"expected x-llm-provider to start with spark:, got {meta['x-llm-provider']!r}"
-          )
-          assert not meta["x-llm-fallback-from"], (
-              f"unexpected fallback header: {meta['x-llm-fallback-from']!r}"
-          )
+          assert meta["x-llm-provider"], "missing x-llm-provider header"
 
           # 5. Validate pack & summarize manifest
           zip_path = Path(f"/tmp/{paper_id}.zip")

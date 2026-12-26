@@ -242,6 +242,55 @@ class CliFailoverTest(unittest.TestCase):
         self.assertNotIn(spark_secret, msg)
         self.assertIn("***", msg)
 
+    def test_coarena_failover_with_discovery_and_extra_providers(self):
+        coa_secret = "coa_" + "cli_secret_123456"
+        env = {
+            "SPARK_API_KEY": "ak-spark-403",
+            "COARENA_API_KEY": coa_secret,
+            "LLM_EXTRA_PROVIDERS": "openrouter",
+            "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+            "OPENROUTER_API_KEY": "sk-or-test-12345",
+            "OPENROUTER_MODEL": "openai/gpt-5-mini",
+        }
+        providers = apg.resolve_cli_providers(env)
+        self.assertEqual(
+            [p["name"] for p in providers],
+            ["spark:Spark-X2.6-4B", "coarena:auto", "openrouter:openai/gpt-5-mini"],
+        )
+
+        class _Resp:
+            def __init__(self, payload, status=200):
+                self.status = status
+                self.headers = {}
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            if "xf-yun.com" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url, 403, "Forbidden", hdrs=None, fp=io.BytesIO(b'{"error":{"code":11200,"message":"no order"}}')
+                )
+            if req.full_url == "https://coarena.ai/api/v1/models":
+                return _Resp({"data": [{"id": "claude-fable-5", "pricing": {"prompt": "0", "completion": "0"}}]})
+            if req.full_url == "https://coarena.ai/api/v1/chat/completions":
+                return _Resp({"choices": [{"message": {"content": '{"manifest":{"id":"t-coa"},"dialogueLines":[{"speaker":"F","text":"Hi"}]}'}}]})
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
+            parsed, provider = apg.generate_with_failover("校园环保", "t-coa", env=env)
+
+        self.assertEqual(provider, "coarena:claude-fable-5")
+        self.assertEqual(parsed["manifest"]["id"], "t-coa")
+        self.assertNotIn(coa_secret, apg.sanitize_error(f"bad {coa_secret}"))
+
 
 if __name__ == "__main__":
     unittest.main()

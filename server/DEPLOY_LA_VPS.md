@@ -46,8 +46,10 @@ nano server/.env
   - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞。
 - `GEMINI_API_KEY=...`、`GEMINI_API_KEY_2=...`、`GEMINI_API_KEY_3=...`（推荐 3 把轮换；可选 `GEMINI_MODEL`）
 - `SPARK_API_KEY=ak-...`（讯飞星辰 MaaS `Spark-X2.6-4B`，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=Spark-X2.6-4B`；密钥仅留 `server/.env` / GitHub Secrets，严禁明文提交）
+- `COARENA_API_KEY=coa_...`（CoArena OpenAI 兼容接口，默认 `COARENA_BASE_URL=https://coarena.ai/api/v1`、`COARENA_MODEL=auto` 自动通过 `/models` 探测可用模型并支持 `COARENA_MODELS` 候选列表与多 Key；当星火 403/不可用时自动接管出题与评分兜底）
 - `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用）
-- （可选）`LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（排在星火之后的最后兜底）
+- （可选）`LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（默认排在最后的通用 OpenAI 兼容兜底）
+- （可选，可扩展多供应商）`LLM_EXTRA_PROVIDERS=openrouter,groq` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`，或 `LLM_PROVIDERS_JSON=[...]`；可用 `LLM_GENERATION_ORDER` / `LLM_GRADING_ORDER` 自定义优先级链，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测各供应商状态与模型列表。
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`、`COVERR_API_KEY_2=...`（**首选**，免费 Demo 档 50 次/小时；支持多 Key 轮询及 `COVERR_API_KEYS`，遇限流/鉴权/请求失败自动切下一个并回传 `stats/downloads`）
 - （可选）`PIXABAY_API_KEY=...`（备选空镜库；都不填时自动走免 Key 的 Wikimedia Commons 高清实景图动态推拉兜底）

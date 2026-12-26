@@ -240,11 +240,12 @@ class GeneratePaperJobStoreTests(unittest.TestCase):
         fake_bearer = "secret-token-" + "123"
         fake_gem = "AIzaSy" + "FakeKey" + "123456"
         fake_spark = "ak-" + "abcdef" + "123456"
+        fake_coa = "coa_" + "abcdef" + "123456"
         fake_q = "my" + "secret"
         store.start_step(j2["job_id"], "llm_script")
         store.mark_failed(
             j2["job_id"],
-            f"HTTP 401 Bearer {fake_bearer} {fake_gem} {fake_spark} ?key={fake_q}",
+            f"HTTP 401 Bearer {fake_bearer} {fake_gem} {fake_spark} {fake_coa} ?key={fake_q}",
             step_key="llm_script",
         )
         snap = store.get_job(j2["job_id"])
@@ -253,6 +254,7 @@ class GeneratePaperJobStoreTests(unittest.TestCase):
         self.assertNotIn(fake_bearer, snap["error"])
         self.assertNotIn(fake_gem, snap["error"])
         self.assertNotIn(fake_spark, snap["error"])
+        self.assertNotIn(fake_coa, snap["error"])
         self.assertNotIn(fake_q, snap["error"])
         self.assertIn("***", snap["error"])
 
@@ -390,6 +392,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             ("POST", "/api/generate-paper/jobs"),
             ("GET", "/api/generate-paper/jobs/{job_id}"),
             ("GET", "/api/generate-paper/jobs/{job_id}/download"),
+            ("GET", "/api/llm/probe"),
             ("GET", "/health"),
         }
         self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")

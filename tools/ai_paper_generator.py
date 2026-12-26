@@ -27,6 +27,33 @@ DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
 DEFAULT_SPARK_MAX_TOKENS = 8192
+DEFAULT_COARENA_BASE_URL = "https://coarena.ai/api/v1"
+DEFAULT_COARENA_MODEL = "auto"
+DEFAULT_COARENA_MAX_TOKENS = 8192
+
+_EXTRA_SECRET_PATTERNS = (
+    re.compile(r"\bcoa_[0-9A-Za-z\-_]{8,}"),
+    re.compile(r"\bak-[0-9A-Za-z\-_]{8,}"),
+    re.compile(r"\bsk-[0-9A-Za-z\-_]{8,}"),
+    re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}"),
+)
+
+_MODEL_API_OFF_PATTERNS = (
+    "model_api_off",
+    "switched-off",
+    "turned off right now",
+)
+
+_MODEL_UNAVAILABLE_PATTERNS = (
+    "payment_required",
+    "insufficient_balance",
+    "model_off",
+    "model_not_found",
+    "model not found",
+    "does not exist",
+    "no such model",
+    "model_region_restricted",
+)
 
 _QUOTA_PATTERNS = (
     "resource_exhausted",
@@ -126,11 +153,30 @@ def is_quota_error(status_code, message):
     return any(pat in lower for pat in _QUOTA_PATTERNS)
 
 
+def is_model_api_off_error(status_code, message, headers=None):
+    del status_code
+    if headers:
+        for k, v in headers.items():
+            if str(k).lower() == "x-coarena-model-api" and "switched-off" in str(v or "").lower():
+                return True
+    lower = (message or "").lower()
+    return any(pat in lower for pat in _MODEL_API_OFF_PATTERNS)
+
+
+def is_model_unavailable_error(status_code, message):
+    if status_code in (402, 404):
+        return True
+    lower = (message or "").lower()
+    return any(pat in lower for pat in _MODEL_UNAVAILABLE_PATTERNS)
+
+
 def sanitize_error(text, secrets=()):
     out = str(text or "")
     for secret in secrets:
         if secret:
             out = out.replace(secret, "***")
+    for pattern in _EXTRA_SECRET_PATTERNS:
+        out = pattern.sub("***", out)
     out = re.sub(r"(?i)bearer\s+[^\s\"',;]+", "Bearer ***", out)
     out = re.sub(
         r"([?&](?:key|api_key|token|access_token)=)[^&\s\"']+",
@@ -254,28 +300,67 @@ def call_gemini(api_key, model, topic, paper_id):
 _GEMINI_KEY_INDEXED_RE = re.compile(r"^GEMINI_API_KEY_(\d+)$")
 
 
-def resolve_gemini_keys(env=None):
+def _parse_csv_list(raw_value):
+    if isinstance(raw_value, (list, tuple)):
+        items = [str(x or "").strip() for x in raw_value]
+    else:
+        raw = str(raw_value or "").strip()
+        items = [piece.strip() for piece in re.split(r"[\s,;]+", raw)] if raw else []
+    deduped = []
+    seen = set()
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            deduped.append(item)
+    return deduped
+
+
+def _normalize_provider_id(raw_id):
+    return re.sub(r"[^a-z0-9_-]", "", str(raw_id or "").strip().lower())
+
+
+def _parse_max_tokens(raw_value, default=None):
+    cleaned = str(raw_value or "").strip()
+    if not cleaned:
+        return default
+    try:
+        val = int(cleaned)
+    except ValueError:
+        return default
+    return None if val <= 0 else val
+
+
+def resolve_indexed_keys(prefix, env=None, aliases=(), strip_bearer=False):
     source = os.environ if env is None else env
     candidates = []
 
-    primary = str(source.get("GEMINI_API_KEY", "") or "").strip()
+    def _clean(val):
+        text = str(val or "").strip()
+        return normalize_bearer_token(text) if strip_bearer else text
+
+    primary = _clean(source.get(f"{prefix}_API_KEY", ""))
     if primary:
         candidates.append(primary)
+    for alias in aliases:
+        val = _clean(source.get(alias, ""))
+        if val:
+            candidates.append(val)
 
+    indexed_re = re.compile(rf"^{re.escape(prefix)}_API_KEY_(\d+)$")
     indexed = []
     for k, v in source.items():
-        m = _GEMINI_KEY_INDEXED_RE.match(str(k))
+        m = indexed_re.match(str(k))
         if m:
-            val = str(v or "").strip()
+            val = _clean(v)
             if val:
                 indexed.append((int(m.group(1)), val))
     indexed.sort(key=lambda item: item[0])
     candidates.extend(val for _, val in indexed)
 
-    multi_raw = str(source.get("GEMINI_API_KEYS", "") or "").strip()
+    multi_raw = str(source.get(f"{prefix}_API_KEYS", "") or "").strip()
     if multi_raw:
         for piece in re.split(r"[\s,;]+", multi_raw):
-            token = piece.strip()
+            token = _clean(piece)
             if token:
                 candidates.append(token)
 
@@ -288,53 +373,260 @@ def resolve_gemini_keys(env=None):
     return deduped
 
 
+def resolve_gemini_keys(env=None):
+    return resolve_indexed_keys("GEMINI", env)
+
+
+def _rank_models_sync(items):
+    keywords = (
+        "claude-fable",
+        "claude-sonnet",
+        "gemini-2.5-flash",
+        "gemini-3",
+        "gemini-4",
+        "gemini-",
+        "gpt-",
+        "deepseek",
+        "qwen",
+        "kimi",
+        "minimax",
+        "glm",
+    )
+
+    def _is_free(item):
+        mid = str(item.get("id") or "").lower()
+        if ":free" in mid:
+            return True
+        pricing = item.get("pricing")
+        if not isinstance(pricing, dict):
+            return False
+        if pricing.get("prompt") is None and pricing.get("completion") is None:
+            return False
+        try:
+            return float(pricing.get("prompt") or 0) == 0.0 and float(pricing.get("completion") or 0) == 0.0
+        except (TypeError, ValueError):
+            return False
+
+    def _score(item):
+        mid = str(item.get("id") or "").strip()
+        lower = mid.lower()
+        free_tier = 0 if _is_free(item) else 1
+        rank_idx = len(keywords)
+        for idx, kw in enumerate(keywords):
+            if kw in lower:
+                rank_idx = idx
+                break
+        return (free_tier, rank_idx, mid)
+
+    valid = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if mid and mid not in seen:
+            seen.add(mid)
+            valid.append(item)
+    valid.sort(key=_score)
+    return [str(item.get("id") or "").strip() for item in valid]
+
+
+def discover_openai_models_sync(base_url, api_key="", timeout=15):
+    url = str(base_url or "").strip().rstrip("/")
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")].rstrip("/")
+    if not url.endswith("/models"):
+        url += "/models"
+    headers = {"Accept": "application/json"}
+    token = normalize_bearer_token(api_key)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_headers = {k.lower(): v for k, v in (resp.headers.items() if resp.headers else [])}
+            raw_text = resp.read().decode("utf-8", errors="replace")
+            if is_model_api_off_error(resp.status, raw_text, resp_headers):
+                return {"ok": False, "switched_off": True, "models": [], "error": "model_api_off"}
+            data = json.loads(raw_text)
+    except urllib.error.HTTPError as e:
+        raw_text = ""
+        try:
+            raw_text = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        resp_headers = {k.lower(): v for k, v in (e.hdrs.items() if e.hdrs else [])}
+        if is_model_api_off_error(e.code, raw_text, resp_headers):
+            return {"ok": False, "switched_off": True, "models": [], "error": "model_api_off"}
+        return {"ok": False, "switched_off": False, "models": [], "error": f"HTTP {e.code} {raw_text}".strip()}
+    except Exception as e:
+        return {"ok": False, "switched_off": False, "models": [], "error": str(e)}
+
+    items = data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    if not isinstance(items, list):
+        items = []
+    ranked = _rank_models_sync(items)
+    return {"ok": bool(ranked), "switched_off": False, "models": ranked, "error": "" if ranked else "empty /models list"}
+
+
+def _build_cli_openai_group(pid, prefix, source, default_base_url="", default_model="auto",
+                            default_max_tokens=None, key_aliases=(), auto_discover_default=False,
+                            require_explicit_base=False):
+    base_url = str(source.get(f"{prefix}_BASE_URL", "") or "").strip() or default_base_url
+    if (require_explicit_base or not base_url) and not base_url:
+        return []
+    keys = resolve_indexed_keys(prefix, source, aliases=key_aliases, strip_bearer=True)
+    if not keys:
+        return []
+    candidate_models = _parse_csv_list(source.get(f"{prefix}_MODELS", ""))
+    model = str(source.get(f"{prefix}_MODEL", "") or "").strip() or (
+        candidate_models[0] if candidate_models else default_model
+    )
+    max_tokens = _parse_max_tokens(source.get(f"{prefix}_MAX_TOKENS", ""), default=default_max_tokens)
+    auto_discover = auto_discover_default or model.lower() == "auto"
+    single = len(keys) == 1
+    out = []
+    for idx, key in enumerate(keys, 1):
+        base_name = f"{pid}:{model}"
+        out.append({
+            "kind": pid if pid == "spark" else "openai_compat",
+            "provider_id": pid,
+            "name": base_name if single else f"{pid}#{idx}:{model}",
+            "model": model,
+            "candidate_models": candidate_models,
+            "auto_discover_models": auto_discover,
+            "api_key": key,
+            "base_url": base_url,
+            "max_tokens": max_tokens,
+        })
+    return out
+
+
 def resolve_cli_providers(env=None):
     source = os.environ if env is None else env
-    providers = []
+    groups = {}
+    extra_order = []
 
-    spark_key = normalize_bearer_token(
-        str(source.get("SPARK_API_KEY", "") or "").strip()
-        or str(source.get("SPARK_API_PASSWORD", "") or "").strip()
+    spark_group = _build_cli_openai_group(
+        "spark", "SPARK", source,
+        default_base_url=DEFAULT_SPARK_BASE_URL,
+        default_model=DEFAULT_SPARK_MODEL,
+        default_max_tokens=DEFAULT_SPARK_MAX_TOKENS,
+        key_aliases=("SPARK_API_PASSWORD",),
     )
-    if spark_key:
-        spark_base = str(source.get("SPARK_BASE_URL", "") or "").strip() or DEFAULT_SPARK_BASE_URL
-        spark_model = str(source.get("SPARK_MODEL", "") or "").strip() or DEFAULT_SPARK_MODEL
-        providers.append({
-            "kind": "spark",
-            "name": f"spark:{spark_model}",
-            "model": spark_model,
-            "api_key": spark_key,
-            "base_url": spark_base,
-            "max_tokens": DEFAULT_SPARK_MAX_TOKENS,
-        })
+    if spark_group:
+        groups["spark"] = spark_group
+
+    coarena_group = _build_cli_openai_group(
+        "coarena", "COARENA", source,
+        default_base_url=DEFAULT_COARENA_BASE_URL,
+        default_model=DEFAULT_COARENA_MODEL,
+        default_max_tokens=DEFAULT_COARENA_MAX_TOKENS,
+        auto_discover_default=True,
+    )
+    if coarena_group:
+        groups["coarena"] = coarena_group
 
     gemini_keys = resolve_gemini_keys(source)
     if gemini_keys:
         gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
         single = len(gemini_keys) == 1
-        for idx, gemini_key in enumerate(gemini_keys, 1):
-            providers.append({
+        groups["gemini"] = [
+            {
                 "kind": "gemini",
+                "provider_id": "gemini",
                 "name": "gemini" if single else f"gemini#{idx}",
                 "model": gemini_model,
+                "candidate_models": [],
+                "auto_discover_models": False,
                 "api_key": gemini_key,
                 "base_url": "",
                 "max_tokens": None,
-            })
+            }
+            for idx, gemini_key in enumerate(gemini_keys, 1)
+        ]
 
-    llm_base = str(source.get("LLM_BASE_URL", "") or "").strip()
-    llm_key = str(source.get("LLM_API_KEY", "") or "").strip()
-    if llm_base and llm_key:
-        llm_model = str(source.get("LLM_MODEL", "") or "").strip() or DEFAULT_LLM_MODEL
-        providers.append({
-            "kind": "openai_compat",
-            "name": f"openai:{llm_model}",
-            "model": llm_model,
-            "api_key": llm_key,
-            "base_url": llm_base,
-            "max_tokens": None,
-        })
+    for raw_pid in _parse_csv_list(source.get("LLM_EXTRA_PROVIDERS", "")):
+        pid = _normalize_provider_id(raw_pid)
+        if not pid or pid in ("spark", "coarena", "gemini", "openai") or pid in groups:
+            continue
+        prefix = re.sub(r"[^A-Z0-9]", "_", pid.upper()).strip("_")
+        grp = _build_cli_openai_group(pid, prefix, source, default_model="auto", require_explicit_base=True)
+        if grp:
+            groups[pid] = grp
+            extra_order.append(pid)
 
+    raw_json = str(source.get("LLM_PROVIDERS_JSON", "") or "").strip()
+    if raw_json:
+        try:
+            items = json.loads(raw_json)
+        except Exception:
+            items = []
+        if isinstance(items, list):
+            for entry in items:
+                if not isinstance(entry, dict):
+                    continue
+                pid = _normalize_provider_id(entry.get("id") or "")
+                base_url = str(entry.get("base_url") or "").strip()
+                if not pid or not base_url:
+                    continue
+                keys = []
+                if entry.get("api_key"):
+                    keys.append(normalize_bearer_token(entry["api_key"]))
+                if entry.get("api_key_env") and source.get(str(entry["api_key_env"])):
+                    keys.append(normalize_bearer_token(source[str(entry["api_key_env"])]))
+                if isinstance(entry.get("api_keys"), list):
+                    for k in entry["api_keys"]:
+                        if k:
+                            keys.append(normalize_bearer_token(k))
+                keys = _parse_csv_list(keys)
+                if not keys:
+                    continue
+                cand = _parse_csv_list(entry.get("models") or ())
+                model = str(entry.get("model") or "").strip() or (cand[0] if cand else "auto")
+                max_tokens = _parse_max_tokens(entry.get("max_tokens"))
+                single = len(keys) == 1
+                groups[pid] = [
+                    {
+                        "kind": "openai_compat",
+                        "provider_id": pid,
+                        "name": f"{pid}:{model}" if single else f"{pid}#{idx}:{model}",
+                        "model": model,
+                        "candidate_models": cand,
+                        "auto_discover_models": bool(entry.get("auto_discover_models")) or model.lower() == "auto",
+                        "api_key": k,
+                        "base_url": base_url,
+                        "max_tokens": max_tokens,
+                    }
+                    for idx, k in enumerate(keys, 1)
+                ]
+                if pid not in ("spark", "coarena", "gemini", "openai") and pid not in extra_order:
+                    extra_order.append(pid)
+
+    openai_group = _build_cli_openai_group(
+        "openai", "LLM", source,
+        default_model=DEFAULT_LLM_MODEL,
+        require_explicit_base=True,
+    )
+    if openai_group and "openai" not in groups:
+        groups["openai"] = openai_group
+
+    default_order = ["spark", "coarena", "gemini", *extra_order, "openai"]
+    ordered_ids = []
+    seen = set()
+    for raw_pid in _parse_csv_list(source.get("LLM_GENERATION_ORDER", "")):
+        pid = _normalize_provider_id(raw_pid)
+        if pid in groups and pid not in seen:
+            seen.add(pid)
+            ordered_ids.append(pid)
+    for pid in default_order:
+        if pid in groups and pid not in seen:
+            seen.add(pid)
+            ordered_ids.append(pid)
+
+    providers = []
+    for pid in ordered_ids:
+        providers.extend(groups[pid])
     return providers
 
 
@@ -342,31 +634,90 @@ def generate_with_failover(topic, paper_id, env=None):
     providers = resolve_cli_providers(env)
     if not providers:
         raise RuntimeError(
-            "缺少大模型环境变量，请至少配置 SPARK_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
+            "缺少大模型环境变量，请至少配置 SPARK_API_KEY / COARENA_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
         )
 
     all_secrets = [p["api_key"] for p in providers if p.get("api_key")]
     errors = []
+    switched_off_pids = set()
+    discovered_cache = {}
     for p in providers:
+        pid = p.get("provider_id") or p["kind"]
+        if pid in switched_off_pids:
+            continue
         name = p["name"]
         try:
             if p["kind"] == "gemini":
                 raw = call_gemini(p["api_key"], p["model"], topic, paper_id)
-            else:
-                raw = call_llm(
-                    p["base_url"],
-                    p["api_key"],
-                    p["model"],
-                    topic,
-                    paper_id,
-                    max_tokens=p.get("max_tokens"),
-                )
-            parsed = extract_json(raw)
-            if not isinstance(parsed.get("manifest"), dict):
-                raise ValueError("缺少 manifest 对象")
-            if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
-                raise ValueError("缺少有效的 dialogueLines 数组")
-            return parsed, name
+                parsed = extract_json(raw)
+                if not isinstance(parsed.get("manifest"), dict):
+                    raise ValueError("缺少 manifest 对象")
+                if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
+                    raise ValueError("缺少有效的 dialogueLines 数组")
+                return parsed, name
+
+            candidate_models = list(p.get("candidate_models") or [])
+            if p["model"] and p["model"].lower() != "auto" and p["model"] not in candidate_models:
+                candidate_models.insert(0, p["model"])
+            if not candidate_models or (p["model"].lower() == "auto" and p.get("auto_discover_models")):
+                if pid not in discovered_cache:
+                    discovered_cache[pid] = discover_openai_models_sync(p["base_url"], p["api_key"])
+                disc = discovered_cache[pid]
+                if disc.get("switched_off"):
+                    switched_off_pids.add(pid)
+                    reason = sanitize_error(disc.get("error") or "model_api_off", all_secrets)
+                    print(f"[ai_paper_generator] {pid} 已关闭：{reason}，自动跳过……", file=sys.stderr)
+                    errors.append(f"{pid}: {reason}")
+                    continue
+                for m in disc.get("models") or []:
+                    if m not in candidate_models:
+                        candidate_models.append(m)
+            if not candidate_models:
+                reason = sanitize_error(discovered_cache.get(pid, {}).get("error") or "no models available", all_secrets)
+                errors.append(f"{pid}: {reason}")
+                continue
+
+            for model_id in candidate_models[:4]:
+                label = f"{pid}:{model_id}"
+                try:
+                    raw = call_llm(
+                        p["base_url"],
+                        p["api_key"],
+                        model_id,
+                        topic,
+                        paper_id,
+                        max_tokens=p.get("max_tokens"),
+                    )
+                    parsed = extract_json(raw)
+                    if not isinstance(parsed.get("manifest"), dict):
+                        raise ValueError("缺少 manifest 对象")
+                    if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
+                        raise ValueError("缺少有效的 dialogueLines 数组")
+                    return parsed, label
+                except urllib.error.HTTPError as e:
+                    body_text = ""
+                    try:
+                        body_text = e.read().decode("utf-8", errors="replace")
+                    except Exception:
+                        pass
+                    resp_headers = {k.lower(): v for k, v in (e.hdrs.items() if e.hdrs else [])}
+                    detail = f"HTTP {e.code} {body_text}".strip()
+                    reason = sanitize_error(detail, all_secrets)
+                    if is_model_api_off_error(e.code, body_text, resp_headers):
+                        switched_off_pids.add(pid)
+                        print(f"[ai_paper_generator] {label} 服务已关闭：{reason}，自动切换下一引擎……", file=sys.stderr)
+                        errors.append(f"{label}: {reason}")
+                        break
+                    quota = is_quota_error(e.code, detail)
+                    tag = "额度上限/限流" if quota else "调用失败"
+                    print(f"[ai_paper_generator] {label} {tag}：{reason}，尝试自动切换……", file=sys.stderr)
+                    errors.append(f"{label}: {reason}")
+                    if e.code in (401, 403):
+                        switched_off_pids.add(pid)
+                        break
+                    if is_model_unavailable_error(e.code, body_text):
+                        continue
+                    break
         except urllib.error.HTTPError as e:
             body_text = ""
             try:
