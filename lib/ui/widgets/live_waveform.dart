@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/celst_theme.dart';
 
-/// Responsive multi-bar real-time audio level meter safe inside IntrinsicHeight and Flex layouts.
+/// Responsive multi-bar real-time audio level meter that supports intrinsic dimensions
+/// (safe inside IntrinsicHeight / Row / Expanded) on both mobile and desktop layouts.
 class LiveWaveform extends StatelessWidget {
   final List<double> levels;
   final int barCount;
