@@ -734,7 +734,7 @@ Woman：Got it, thanks.
         expect(parsed.partA.text.trim(), isNotEmpty);
         expect(parsed.partB.threeQuestions.length, 3);
         expect(parsed.partB.fiveAnswers.length, 5);
-        expect(parsed.partC.storyTranscript.trim(), isNotEmpty);
+        expect((parsed.partC.storyTranscript ?? '').trim(), isNotEmpty);
       }
 
       final papersDir = Directory('papers');
