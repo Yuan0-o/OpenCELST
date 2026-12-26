@@ -37,6 +37,24 @@ APP_ID = "cv.opencelst.app"
 
 ALL_PLATFORMS = ("web", "android", "ios", "macos", "windows", "linux")
 
+ICON_LAYOUT_VERSION = "v2-safe-padding"
+
+# Safe-zone centered fill ratios (relative to target canvas or inner tile)
+BRAND_SQUARE_FILL_RATIO = 0.72
+OG_CARD_LOGO_FILL_RATIO = 0.80
+WINDOWS_ICO_FILL_RATIO = 0.80
+LINUX_ICON_FILL_RATIO = 0.80
+WEB_FAVICON_FILL_RATIO = 0.84
+WEB_PWA_ANY_FILL_RATIO = 0.78
+WEB_PWA_MASKABLE_FILL_RATIO = 0.62
+WEB_APPLE_TOUCH_FILL_RATIO = 0.72
+ANDROID_LEGACY_FILL_RATIO = 0.72
+ANDROID_ROUND_FILL_RATIO = 0.68
+ANDROID_ADAPTIVE_FILL_RATIO = 0.46
+IOS_ICON_FILL_RATIO = 0.72
+IOS_LAUNCH_FILL_RATIO = 0.78
+MACOS_INNER_FILL_RATIO = 0.72
+
 ANDROID_DENSITIES = {
     "mdpi": (48, 108),
     "hdpi": (72, 162),
@@ -324,7 +342,9 @@ def generate_og_card(logo_rgba: Image.Image, font_path: Path | None, out_path: P
     img = Image.alpha_composite(img.convert("RGBA"), overlay)
 
     # Paste centered trimmed logo inside white rounded card
-    logo_tile = fit_centered(logo_rgba, 260, fill_ratio=0.92, bg_rgba=(0, 0, 0, 0), trim=True)
+    logo_tile = fit_centered(
+        logo_rgba, 260, fill_ratio=OG_CARD_LOGO_FILL_RATIO, bg_rgba=(0, 0, 0, 0), trim=True
+    )
     img.alpha_composite(logo_tile, (card_x0 + 30, card_y0 + 30))
 
     draw = ImageDraw.Draw(img)
@@ -382,23 +402,27 @@ def generate_og_card(logo_rgba: Image.Image, font_path: Path | None, out_path: P
     img.convert("RGB").save(out_path, format="PNG", optimize=True)
 
 
-def generate_brand_assets(source_path: Path, root: Path) -> None:
+def generate_derived_brand_assets(logo_rgba: Image.Image, root: Path) -> None:
+    """Regenerate logo-square.png, app_icon.ico, and og-card.png from canonical logo RGBA."""
     brand_dir = root / "assets" / "brand"
     brand_dir.mkdir(parents=True, exist_ok=True)
 
-    logo_rgba = extract_transparent_logo(source_path, target_size=1024)
-    logo_path = brand_dir / "logo.png"
-    logo_rgba.save(logo_path, format="PNG", optimize=True)
-    print(f"[brand] Wrote {logo_path} ({logo_rgba.size}, {logo_rgba.mode})")
-
-    square_rgba = fit_centered(logo_rgba, 1024, fill_ratio=0.84, bg_rgba=(255, 255, 255, 255), trim=True)
+    square_rgba = fit_centered(
+        logo_rgba,
+        1024,
+        fill_ratio=BRAND_SQUARE_FILL_RATIO,
+        bg_rgba=(255, 255, 255, 255),
+        trim=True,
+    )
     square_rgb = square_rgba.convert("RGB")
     square_path = brand_dir / "logo-square.png"
     square_rgb.save(square_path, format="PNG", optimize=True)
     print(f"[brand] Wrote {square_path} ({square_rgb.size}, {square_rgb.mode})")
 
     ico_path = brand_dir / "app_icon.ico"
-    ico_base = fit_centered(logo_rgba, 256, fill_ratio=0.92, bg_rgba=(0, 0, 0, 0), trim=True)
+    ico_base = fit_centered(
+        logo_rgba, 256, fill_ratio=WINDOWS_ICO_FILL_RATIO, bg_rgba=(0, 0, 0, 0), trim=True
+    )
     ico_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
     ico_base.save(ico_path, format="ICO", sizes=ico_sizes)
     print(f"[brand] Wrote {ico_path} (sizes: {[s[0] for s in ico_sizes]})")
@@ -409,6 +433,18 @@ def generate_brand_assets(source_path: Path, root: Path) -> None:
     print(f"[brand] Wrote {og_path} (1280x640, RGB)")
 
 
+def generate_brand_assets(source_path: Path, root: Path) -> None:
+    brand_dir = root / "assets" / "brand"
+    brand_dir.mkdir(parents=True, exist_ok=True)
+
+    logo_rgba = extract_transparent_logo(source_path, target_size=1024)
+    logo_path = brand_dir / "logo.png"
+    logo_rgba.save(logo_path, format="PNG", optimize=True)
+    print(f"[brand] Wrote {logo_path} ({logo_rgba.size}, {logo_rgba.mode})")
+
+    generate_derived_brand_assets(logo_rgba, root)
+
+
 def _upsert_meta(html: str, marker_re: str, tag: str) -> str:
     if re.search(marker_re, html, flags=re.IGNORECASE):
         return re.sub(marker_re, tag, html, count=1, flags=re.IGNORECASE)
@@ -416,10 +452,11 @@ def _upsert_meta(html: str, marker_re: str, tag: str) -> str:
 
 
 def get_brand_version(root: Path) -> str:
-    """Return short SHA-256 hash of assets/brand/logo.png for cache-busting icon URLs."""
+    """Return short SHA-256 hash of assets/brand/logo.png + layout version for cache-busting icon URLs."""
     logo_path = root / "assets" / "brand" / "logo.png"
-    digest = hashlib.sha256(logo_path.read_bytes()).hexdigest()
-    return digest[:8]
+    h = hashlib.sha256(logo_path.read_bytes())
+    h.update(ICON_LAYOUT_VERSION.encode("utf-8"))
+    return h.hexdigest()[:8]
 
 
 def apply_web(root: Path, logo_rgba: Image.Image) -> None:
@@ -432,34 +469,34 @@ def apply_web(root: Path, logo_rgba: Image.Image) -> None:
     ver = get_brand_version(root)
 
     # Favicons & icons
-    fit_centered(logo_rgba, 32, 0.94, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 32, WEB_FAVICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         web_dir / "favicon.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 256, 0.94, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 256, WEB_FAVICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         web_dir / "favicon.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48)]
     )
-    fit_centered(logo_rgba, 16, 0.94, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 16, WEB_FAVICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         icons_dir / "favicon-16x16.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 48, 0.94, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 48, WEB_FAVICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         icons_dir / "favicon-48x48.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 192, 0.90, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 192, WEB_PWA_ANY_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         icons_dir / "Icon-192.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 512, 0.90, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 512, WEB_PWA_ANY_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         icons_dir / "Icon-512.png", format="PNG", optimize=True
     )
-    fit_centered(logo_rgba, 192, 0.72, (255, 255, 255, 255), trim=True).convert("RGB").save(
-        icons_dir / "Icon-maskable-192.png", format="PNG", optimize=True
-    )
-    fit_centered(logo_rgba, 512, 0.72, (255, 255, 255, 255), trim=True).convert("RGB").save(
-        icons_dir / "Icon-maskable-512.png", format="PNG", optimize=True
-    )
+    fit_centered(
+        logo_rgba, 192, WEB_PWA_MASKABLE_FILL_RATIO, (255, 255, 255, 255), trim=True
+    ).convert("RGB").save(icons_dir / "Icon-maskable-192.png", format="PNG", optimize=True)
+    fit_centered(
+        logo_rgba, 512, WEB_PWA_MASKABLE_FILL_RATIO, (255, 255, 255, 255), trim=True
+    ).convert("RGB").save(icons_dir / "Icon-maskable-512.png", format="PNG", optimize=True)
     apple_icon_path = icons_dir / "apple-touch-icon.png"
-    fit_centered(logo_rgba, 180, 0.80, (255, 255, 255, 255), trim=True).convert("RGB").save(
-        apple_icon_path, format="PNG", optimize=True
-    )
+    fit_centered(
+        logo_rgba, 180, WEB_APPLE_TOUCH_FILL_RATIO, (255, 255, 255, 255), trim=True
+    ).convert("RGB").save(apple_icon_path, format="PNG", optimize=True)
     shutil.copy2(apple_icon_path, web_dir / "apple-touch-icon.png")
 
     shutil.copy2(root / "assets" / "brand" / "logo.png", web_dir / "logo.png")
@@ -602,20 +639,22 @@ def apply_android(root: Path, logo_rgba: Image.Image) -> None:
         d = res_dir / f"mipmap-{dpi}"
         d.mkdir(parents=True, exist_ok=True)
         # Legacy launcher icon on white background
-        fit_centered(logo_rgba, legacy_sz, 0.80, (255, 255, 255, 255), trim=True).save(
-            d / "ic_launcher.png", format="PNG", optimize=True
+        fit_centered(
+            logo_rgba, legacy_sz, ANDROID_LEGACY_FILL_RATIO, (255, 255, 255, 255), trim=True
+        ).save(d / "ic_launcher.png", format="PNG", optimize=True)
+        # Legacy round icon (circular masked white disc with comfortable safe padding)
+        round_base = fit_centered(
+            logo_rgba, legacy_sz, ANDROID_ROUND_FILL_RATIO, (255, 255, 255, 255), trim=True
         )
-        # Legacy round icon (circular masked white disc, artwork 78%)
-        round_base = fit_centered(logo_rgba, legacy_sz, 0.78, (255, 255, 255, 255), trim=True)
         _circle_mask(round_base).save(d / "ic_launcher_round.png", format="PNG", optimize=True)
-        # Adaptive icon foreground (60% strictly inside 66/108=61.1% safe zone)
-        fit_centered(logo_rgba, fg_sz, 0.60, (0, 0, 0, 0), trim=True).save(
-            d / "ic_launcher_foreground.png", format="PNG", optimize=True
-        )
-        # Adaptive icon monochrome (Material You themed icon, 60% safe zone)
-        fit_centered(mono_src, fg_sz, 0.60, (0, 0, 0, 0), trim=True).save(
-            d / "ic_launcher_monochrome.png", format="PNG", optimize=True
-        )
+        # Adaptive icon foreground (46% so even the speech-bubble tail stays inside 66/108 safe circle)
+        fit_centered(
+            logo_rgba, fg_sz, ANDROID_ADAPTIVE_FILL_RATIO, (0, 0, 0, 0), trim=True
+        ).save(d / "ic_launcher_foreground.png", format="PNG", optimize=True)
+        # Adaptive icon monochrome (Material You themed icon, matching safe zone)
+        fit_centered(
+            mono_src, fg_sz, ANDROID_ADAPTIVE_FILL_RATIO, (0, 0, 0, 0), trim=True
+        ).save(d / "ic_launcher_monochrome.png", format="PNG", optimize=True)
 
     values_dir = res_dir / "values"
     values_dir.mkdir(parents=True, exist_ok=True)
@@ -668,7 +707,9 @@ def apply_ios(root: Path, logo_rgba: Image.Image) -> None:
     for filename, px_size, idiom, size_str, scale_str in IOS_ICON_SPECS:
         if filename not in written:
             # Opaque RGB PNG (strictly no alpha channel for iOS App Store)
-            tile = fit_centered(logo_rgba, px_size, 0.84, (255, 255, 255, 255), trim=True).convert("RGB")
+            tile = fit_centered(
+                logo_rgba, px_size, IOS_ICON_FILL_RATIO, (255, 255, 255, 255), trim=True
+            ).convert("RGB")
             tile.save(iconset / filename, format="PNG", optimize=True)
             written.add(filename)
         images_json.append(
@@ -691,7 +732,7 @@ def apply_ios(root: Path, logo_rgba: Image.Image) -> None:
     launch_dir = ios_assets / "LaunchImage.imageset"
     if launch_dir.exists():
         for name, sz in (("LaunchImage.png", 120), ("LaunchImage@2x.png", 240), ("LaunchImage@3x.png", 360)):
-            fit_centered(logo_rgba, sz, 0.90, (0, 0, 0, 0), trim=True).save(
+            fit_centered(logo_rgba, sz, IOS_LAUNCH_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
                 launch_dir / name, format="PNG", optimize=True
             )
 
@@ -716,7 +757,7 @@ def _render_macos_squircle_icon(logo_rgba: Image.Image, px_size: int) -> Image.I
         width=outline_w,
     )
 
-    inner = fit_centered(logo_rgba, tile_size, 0.82, (0, 0, 0, 0), trim=True)
+    inner = fit_centered(logo_rgba, tile_size, MACOS_INNER_FILL_RATIO, (0, 0, 0, 0), trim=True)
     canvas.alpha_composite(inner, (margin, margin))
     if canvas.size != (px_size, px_size):
         canvas = canvas.resize((px_size, px_size), LANCZOS)
@@ -768,7 +809,7 @@ def apply_windows(root: Path, logo_rgba: Image.Image) -> None:
     if ico_src.exists():
         shutil.copy2(ico_src, ico_dst)
     else:
-        ico_base = fit_centered(logo_rgba, 256, 0.92, (0, 0, 0, 0), trim=True)
+        ico_base = fit_centered(logo_rgba, 256, WINDOWS_ICO_FILL_RATIO, (0, 0, 0, 0), trim=True)
         ico_base.save(
             ico_dst,
             format="ICO",
@@ -785,7 +826,7 @@ def apply_linux(root: Path, logo_rgba: Image.Image) -> None:
 
     res_dir = linux_dir / "runner" / "resources"
     res_dir.mkdir(parents=True, exist_ok=True)
-    fit_centered(logo_rgba, 256, 0.92, (0, 0, 0, 0), trim=True).save(
+    fit_centered(logo_rgba, 256, LINUX_ICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
         res_dir / "app_icon.png", format="PNG", optimize=True
     )
 
@@ -793,7 +834,7 @@ def apply_linux(root: Path, logo_rgba: Image.Image) -> None:
     for sz in LINUX_HICOLOR_SIZES:
         d = hicolor_base / f"{sz}x{sz}" / "apps"
         d.mkdir(parents=True, exist_ok=True)
-        fit_centered(logo_rgba, sz, 0.92, (0, 0, 0, 0), trim=True).save(
+        fit_centered(logo_rgba, sz, LINUX_ICON_FILL_RATIO, (0, 0, 0, 0), trim=True).save(
             d / f"{APP_ID}.png", format="PNG", optimize=True
         )
 
@@ -929,6 +970,54 @@ def verify_web_dir(web_dir: Path, expected_version: str) -> None:
     print(f"[verify] web OK ({web_dir}, v={expected_version})")
 
 
+def _check_transparent_safe_bounds(
+    path: Path,
+    max_fill_ratio: float,
+    max_radius_ratio: float | None = None,
+    center_tol_px: float = 2.0,
+) -> None:
+    """Verify non-transparent artwork is centered and fits within safe fill and radius bounds."""
+    with Image.open(path) as im:
+        rgba = im.convert("RGBA")
+    w, h = rgba.size
+    alpha = rgba.getchannel("A")
+    # Threshold faint AA noise so bounds reflect visible artwork
+    mask = alpha.point(lambda a: 255 if a > 128 else 0)
+    bbox = mask.getbbox()
+    if not bbox:
+        raise AssertionError(f"{path}: image has no visible opaque artwork")
+    x0, y0, x1, y1 = bbox
+    bw = x1 - x0
+    bh = y1 - y0
+    fill = max(bw / w, bh / h)
+    if fill > max_fill_ratio:
+        raise AssertionError(
+            f"{path}: artwork fill ratio {fill:.3f} exceeds max {max_fill_ratio:.3f} (bbox={bbox}, size={w}x{h})"
+        )
+    bcx = (x0 + x1) / 2.0
+    bcy = (y0 + y1) / 2.0
+    cx = w / 2.0
+    cy = h / 2.0
+    if abs(bcx - cx) > center_tol_px or abs(bcy - cy) > center_tol_px:
+        raise AssertionError(
+            f"{path}: artwork center ({bcx:.1f}, {bcy:.1f}) off canvas center ({cx:.1f}, {cy:.1f}) by > {center_tol_px}px"
+        )
+    if max_radius_ratio is not None:
+        max_r = max_radius_ratio * min(w, h)
+        mp = mask.load()
+        worst_r = 0.0
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                if mp[x, y]:
+                    r = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+                    if r > worst_r:
+                        worst_r = r
+        if worst_r > max_r:
+            raise AssertionError(
+                f"{path}: artwork max radius {worst_r:.2f}px ({worst_r/min(w,h):.3f}) exceeds safe zone {max_r:.2f}px ({max_radius_ratio:.3f})"
+            )
+
+
 def verify_platforms(root: Path, platforms: Iterable[str]) -> None:
     for p in platforms:
         if p == "web" and (root / "web").exists():
@@ -942,6 +1031,16 @@ def verify_platforms(root: Path, platforms: Iterable[str]) -> None:
                 _check_img(d / "ic_launcher_round.png", (legacy_sz, legacy_sz), "RGBA")
                 _check_img(d / "ic_launcher_foreground.png", (fg_sz, fg_sz), "RGBA")
                 _check_img(d / "ic_launcher_monochrome.png", (fg_sz, fg_sz), "RGBA")
+                _check_transparent_safe_bounds(
+                    d / "ic_launcher_foreground.png",
+                    max_fill_ratio=0.50,
+                    max_radius_ratio=33.0 / 108.0,
+                )
+                _check_transparent_safe_bounds(
+                    d / "ic_launcher_monochrome.png",
+                    max_fill_ratio=0.50,
+                    max_radius_ratio=33.0 / 108.0,
+                )
             _check_xml(res / "values" / "ic_launcher_background.xml")
             _check_xml(res / "mipmap-anydpi-v26" / "ic_launcher.xml")
             _check_xml(res / "mipmap-anydpi-v26" / "ic_launcher_round.xml")
@@ -978,7 +1077,9 @@ def verify_platforms(root: Path, platforms: Iterable[str]) -> None:
             print("[verify] windows OK")
 
         elif p == "linux" and (root / "linux").exists():
-            _check_img(root / "linux" / "runner" / "resources" / "app_icon.png", (256, 256), "RGBA")
+            linux_app_icon = root / "linux" / "runner" / "resources" / "app_icon.png"
+            _check_img(linux_app_icon, (256, 256), "RGBA")
+            _check_transparent_safe_bounds(linux_app_icon, max_fill_ratio=0.84)
             for sz in LINUX_HICOLOR_SIZES:
                 _check_img(
                     root / "linux" / "packaging" / "icons" / "hicolor" / f"{sz}x{sz}" / "apps" / f"{APP_ID}.png",
@@ -994,6 +1095,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="OpenCELST 品牌素材生成与全平台图标应用工具")
     ap.add_argument("--root", default=".", help="Flutter 仓库根目录")
     ap.add_argument("--generate-brand", action="store_true", help="从原始 logo 生成 assets/brand/Canonical 资产")
+    ap.add_argument(
+        "--refresh-derived",
+        action="store_true",
+        help="从现有 assets/brand/logo.png 重新生成 logo-square.png、app_icon.ico 与 og-card.png",
+    )
     ap.add_argument("--source", help="--generate-brand 使用的原始图片路径")
     ap.add_argument("--platforms", nargs="*", choices=ALL_PLATFORMS, default=[], help="目标平台列表")
     ap.add_argument("--verify", action="store_true", help="校验已生成的图标与元数据")
@@ -1010,6 +1116,14 @@ def main() -> int:
             print(f"错误：找不到源图片 {src}", file=sys.stderr)
             return 2
         generate_brand_assets(src, root)
+
+    if args.refresh_derived:
+        logo_path = root / "assets" / "brand" / "logo.png"
+        if not logo_path.exists():
+            print(f"错误：找不到 {logo_path}，请先运行 --generate-brand", file=sys.stderr)
+            return 2
+        logo_rgba = Image.open(logo_path).convert("RGBA")
+        generate_derived_brand_assets(logo_rgba, root)
 
     if args.platforms:
         logo_path = root / "assets" / "brand" / "logo.png"
@@ -1029,7 +1143,7 @@ def main() -> int:
             dispatch[p](root, logo_rgba)
         if args.verify:
             verify_platforms(root, args.platforms)
-    elif args.verify and not args.generate_brand:
+    elif args.verify and not args.generate_brand and not args.refresh_derived:
         verify_platforms(root, ALL_PLATFORMS)
 
     if args.verify_web_dir:
