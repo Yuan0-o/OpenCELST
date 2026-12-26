@@ -120,6 +120,67 @@ jobs:
             --web-dir build/web \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --verify
+          cat > build/web/_headers <<'EOF'
+          /
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_service_worker.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_bootstrap.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /version.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /manifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /papers/index.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /main.dart.js
+            Cache-Control: no-cache, must-revalidate
+            Cloudflare-CDN-Cache-Control: no-cache
+          EOF
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
             mkdir -p build/web/intro
@@ -174,6 +235,67 @@ jobs:
             --web-dir build/web \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --verify
+          cat > build/web/_headers <<'EOF'
+          /
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_service_worker.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_bootstrap.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /version.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /manifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /papers/index.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /main.dart.js
+            Cache-Control: no-cache, must-revalidate
+            Cloudflare-CDN-Cache-Control: no-cache
+          EOF
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
             mkdir -p build/web/intro
@@ -926,4 +1048,235 @@ jobs:
               --repo "$REPO" \
               --title "$TITLE" \
               --notes "$NOTES"
+          fi
+
+  deploy-vps:
+    name: 8. Auto-Deploy to VPS (App + API + Sites)
+    needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-apple, publish-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenCELST-Web-Bundle
+          path: dist/web
+      - name: Stage & verify deploy bundle
+        env:
+          BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          for f in \
+            dist/web/index.html \
+            dist/web/flutter_service_worker.js \
+            dist/web/flutter_bootstrap.js \
+            dist/web/main.dart.js \
+            dist/web/version.json \
+            dist/web/_headers \
+            landing/index.html \
+            landing/download.html \
+            landing/issue/index.html \
+            landing/changelog/index.html \
+            landing/_headers \
+            server/deploy_remote.sh \
+            server/configure_web_cache_headers.py \
+            server/setup_autodeploy.sh; do
+            test -s "$f" || { echo "ERROR: Missing or empty deploy file: $f" >&2; exit 1; }
+          done
+          python3 - "$BUILD_NUMBER" <<'PY'
+          import json, sys
+          from pathlib import Path
+          expected = str(sys.argv[1])
+          data = json.loads(Path("dist/web/version.json").read_text(encoding="utf-8"))
+          actual = str(data.get("build_number", ""))
+          if actual != expected:
+              raise SystemExit(f"ERROR: dist/web/version.json build_number={actual}, expected={expected}")
+          print(f"[stage OK] dist/web/version.json build_number={actual}")
+          PY
+          bash -n server/deploy_remote.sh
+          bash -n server/setup_autodeploy.sh
+          python3 -m py_compile server/configure_web_cache_headers.py
+          rm -rf dist/stage dist/deploy-bundle.tar.gz
+          mkdir -p dist/stage/web dist/stage/landing dist/stage/server
+          cp -a dist/web/. dist/stage/web/
+          cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
+          cp -a landing/issue landing/changelog dist/stage/landing/
+          cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
+          chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
+          tar -czf dist/deploy-bundle.tar.gz -C dist/stage .
+          ls -lh dist/deploy-bundle.tar.gz
+      - name: Check VPS deploy secrets
+        id: vps_check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "VPS deploy secrets configured; proceeding with live SSH deployment."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "VPS_HOST or VPS_SSH_KEY secret is not configured; skipping live SSH deploy."
+            cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### VPS Auto-Deploy Bundle Verified (Awaiting Secrets)
+
+          The deploy bundle (`app` Web bundle, `landing`/`download`/`issue`/`changelog`, `server/deploy_remote.sh`, `server/configure_web_cache_headers.py`, and `_headers`) passed all checks, but live SSH deployment was skipped because `VPS_HOST` and/or `VPS_SSH_KEY` are not yet set in GitHub Secrets.
+
+          To enable automatic VPS deployment on every green CI run:
+          1. On the VPS, run: `sudo bash server/setup_autodeploy.sh`
+          2. Add **Settings → Secrets and variables → Actions**:
+             - Required: `VPS_HOST`, `VPS_SSH_KEY`
+             - Optional: `VPS_USER` (default `root`), `VPS_PORT` (default `22`), `VPS_SSH_KNOWN_HOSTS`, `VPS_APP_REPO_DIR`, `VPS_API_SERVICE` (default `opencelst-api`), `VPS_APP_WEB_ROOT`, `VPS_LANDING_ROOT`, `VPS_DOWNLOAD_ROOT`, `VPS_ISSUE_ROOT`, `VPS_CHANGELOG_ROOT`, `CF_API_TOKEN`, `CF_ZONE_ID`
+          MD
+          fi
+      - name: Deploy to VPS via SSH
+        if: steps.vps_check.outputs.ready == 'true'
+        env:
+          BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          VPS_APP_REPO_DIR: ${{ secrets.VPS_APP_REPO_DIR }}
+          VPS_API_SERVICE: ${{ secrets.VPS_API_SERVICE }}
+          VPS_APP_WEB_ROOT: ${{ secrets.VPS_APP_WEB_ROOT }}
+          VPS_LANDING_ROOT: ${{ secrets.VPS_LANDING_ROOT }}
+          VPS_DOWNLOAD_ROOT: ${{ secrets.VPS_DOWNLOAD_ROOT }}
+          VPS_ISSUE_ROOT: ${{ secrets.VPS_ISSUE_ROOT }}
+          VPS_CHANGELOG_ROOT: ${{ secrets.VPS_CHANGELOG_ROOT }}
+        run: |
+          set -euo pipefail
+          SSH_USER="${VPS_USER:-root}"
+          SSH_PORT="${VPS_PORT:-22}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$SSH_PORT" -H "$VPS_HOST" > ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+          REMOTE_ARCHIVE="/tmp/opencelst-deploy-${BUILD_NUMBER}.tar.gz"
+          REMOTE_DIR="/tmp/opencelst-deploy-${BUILD_NUMBER}"
+          SSH_OPTS=(-i ~/.ssh/id_deploy -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o UserKnownHostsFile=~/.ssh/known_hosts)
+          SCP_OPTS=(-i ~/.ssh/id_deploy -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o UserKnownHostsFile=~/.ssh/known_hosts)
+
+          scp "${SCP_OPTS[@]}" dist/deploy-bundle.tar.gz "${SSH_USER}@${VPS_HOST}:${REMOTE_ARCHIVE}"
+
+          REMOTE_ENV=""
+          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT; do
+            val="${!var:-}"
+            if [ -n "$val" ]; then
+              REMOTE_ENV="${REMOTE_ENV} ${var}=$(printf '%q' "$val")"
+            fi
+          done
+
+          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
+            "set -euo pipefail; \
+             trap 'rm -rf ${REMOTE_ARCHIVE} ${REMOTE_DIR}' EXIT; \
+             rm -rf ${REMOTE_DIR}; \
+             mkdir -p ${REMOTE_DIR}; \
+             tar -xzf ${REMOTE_ARCHIVE} -C ${REMOTE_DIR}; \
+             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER}"
+      - name: Cleanup local SSH key
+        if: always()
+        run: rm -rf ~/.ssh/id_deploy ~/.ssh/known_hosts
+      - name: Optional Cloudflare Edge Cache Purge
+        if: steps.vps_check.outputs.ready == 'true'
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ZONE_ID" ]; then
+            echo "CF_API_TOKEN or CF_ZONE_ID not set; skipping Cloudflare edge cache purge."
+            exit 0
+          fi
+          RESP="$(curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"files":[
+              "https://app.opencelst.cv/",
+              "https://app.opencelst.cv/index.html",
+              "https://app.opencelst.cv/flutter_service_worker.js",
+              "https://app.opencelst.cv/flutter_bootstrap.js",
+              "https://app.opencelst.cv/flutter.js",
+              "https://app.opencelst.cv/main.dart.js",
+              "https://app.opencelst.cv/version.json",
+              "https://app.opencelst.cv/manifest.json",
+              "https://app.opencelst.cv/papers/index.json",
+              "https://opencelst.cv/",
+              "https://opencelst.cv/index.html",
+              "https://download.opencelst.cv/",
+              "https://download.opencelst.cv/index.html",
+              "https://issue.opencelst.cv/",
+              "https://issue.opencelst.cv/index.html",
+              "https://changelog.opencelst.cv/",
+              "https://changelog.opencelst.cv/index.html"
+            ]}')"
+          echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
+      - name: Post-deploy live verification
+        if: steps.vps_check.outputs.ready == 'true'
+        env:
+          BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          ok=0
+          for attempt in $(seq 1 6); do
+            echo "=== Live verification attempt ${attempt}/6 ==="
+            if python3 - "$BUILD_NUMBER" <<'PY'
+          import json, sys, urllib.request
+
+          expected = str(sys.argv[1])
+
+          def fetch(url: str):
+              req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+
+          st, _hdr, body = fetch("https://api.opencelst.cv/health")
+          assert st == 200, f"api health status={st}"
+          assert json.loads(body).get("status") == "ok", f"api health body={body!r}"
+
+          st, _hdr, body = fetch("https://app.opencelst.cv/version.json")
+          assert st == 200, f"app version.json status={st}"
+          actual = str(json.loads(body).get("build_number", ""))
+          assert actual == expected, f"app version.json build_number={actual}, expected={expected}"
+
+          for url in (
+              "https://app.opencelst.cv/index.html",
+              "https://app.opencelst.cv/flutter_service_worker.js",
+          ):
+              st, hdr, _body = fetch(url)
+              assert st == 200, f"{url} status={st}"
+              cc = hdr.get("cache-control", "").lower()
+              assert ("no-cache" in cc) or ("no-store" in cc), f"{url} missing no-cache/no-store Cache-Control: {cc!r}"
+
+          for url in (
+              "https://opencelst.cv/",
+              "https://download.opencelst.cv/",
+              "https://issue.opencelst.cv/",
+              "https://changelog.opencelst.cv/",
+          ):
+              st, _hdr, _body = fetch(url)
+              assert st == 200, f"{url} status={st}"
+
+          print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 5 sites 200")
+          PY
+            then
+              ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "ERROR: Live verification failed after 6 attempts." >&2
+            exit 1
           fi

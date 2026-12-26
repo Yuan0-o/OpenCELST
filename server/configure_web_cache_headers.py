@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Auto-discover OpenCELST webroots and idempotently apply no-cache headers.
+
+Pure Python standard library. Supports Nginx (primary) and Caddy (fallback).
+Designed to run safely from CI SSH deploys and one-time VPS bootstrap.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+APP_DOMAIN = "app.opencelst.cv"
+LANDING_DOMAIN = "opencelst.cv"
+DOWNLOAD_DOMAIN = "download.opencelst.cv"
+ISSUE_DOMAIN = "issue.opencelst.cv"
+CHANGELOG_DOMAIN = "changelog.opencelst.cv"
+
+DOMAIN_ENV_MAP: dict[str, str] = {
+    APP_DOMAIN: "VPS_APP_WEB_ROOT",
+    LANDING_DOMAIN: "VPS_LANDING_ROOT",
+    DOWNLOAD_DOMAIN: "VPS_DOWNLOAD_ROOT",
+    ISSUE_DOMAIN: "VPS_ISSUE_ROOT",
+    CHANGELOG_DOMAIN: "VPS_CHANGELOG_ROOT",
+}
+
+DOMAIN_OUTPUT_VAR: dict[str, str] = {
+    APP_DOMAIN: "APP_WEB_ROOT",
+    LANDING_DOMAIN: "LANDING_ROOT",
+    DOWNLOAD_DOMAIN: "DOWNLOAD_ROOT",
+    ISSUE_DOMAIN: "ISSUE_ROOT",
+    CHANGELOG_DOMAIN: "CHANGELOG_ROOT",
+}
+
+STATIC_DOMAINS: tuple[str, ...] = (
+    LANDING_DOMAIN,
+    DOWNLOAD_DOMAIN,
+    ISSUE_DOMAIN,
+    CHANGELOG_DOMAIN,
+)
+
+ALL_DOMAINS: tuple[str, ...] = (APP_DOMAIN, *STATIC_DOMAINS)
+
+APP_NOCACHE_SNIPPET_NAME = "opencelst-nocache-app.conf"
+STATIC_NOCACHE_SNIPPET_NAME = "opencelst-nocache-static.conf"
+
+# Do NOT add `location = /` to avoid duplicate-location errors with existing
+# vhost configs; Nginx `index index.html;` internally redirects `/` to
+# `/index.html`, so it automatically hits `location = /index.html`.
+APP_NOCACHE_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Prevent browsers and CDNs from serving stale app shell or service worker.
+location = /index.html {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /flutter_service_worker.js {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /flutter_bootstrap.js {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /flutter.js {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /version.json {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /manifest.json {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /papers/index.json {
+    add_header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+}
+location = /main.dart.js {
+    add_header Cache-Control "no-cache, must-revalidate" always;
+    add_header Cloudflare-CDN-Cache-Control "no-cache" always;
+}
+"""
+
+STATIC_NOCACHE_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Prevent browsers and CDNs from serving stale static entry HTML pages.
+location = /index.html {
+    add_header Cache-Control "no-cache, must-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+}
+location = /download.html {
+    add_header Cache-Control "no-cache, must-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+}
+"""
+
+CADDY_NOCACHE_MARKER = "# opencelst-nocache"
+
+CADDY_APP_NOCACHE_BLOCK = f"""\
+    {CADDY_NOCACHE_MARKER}
+    @oc_app_nocache path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /flutter.js /version.json /manifest.json /papers/index.json
+    header @oc_app_nocache {{
+        Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+        Cloudflare-CDN-Cache-Control "no-store"
+        CDN-Cache-Control "no-store"
+        Pragma "no-cache"
+        Expires "0"
+    }}
+    @oc_app_main path /main.dart.js
+    header @oc_app_main {{
+        Cache-Control "no-cache, must-revalidate"
+        Cloudflare-CDN-Cache-Control "no-cache"
+    }}
+"""
+
+CADDY_STATIC_NOCACHE_BLOCK = f"""\
+    {CADDY_NOCACHE_MARKER}
+    @oc_static_nocache path / /index.html /download.html
+    header @oc_static_nocache {{
+        Cache-Control "no-cache, must-revalidate, max-age=0"
+        Cloudflare-CDN-Cache-Control "no-store"
+        CDN-Cache-Control "no-store"
+        Pragma "no-cache"
+    }}
+"""
+
+_SERVER_NAME_RE = re.compile(r"\bserver_name\s+([^;]+);")
+_ROOT_RE = re.compile(r"(?<![A-Za-z0-9_-])root\s+([^;]+);")
+_INCLUDE_RE_CACHE: dict[str, re.Pattern[str]] = {}
+_CADDY_ROOT_RE = re.compile(r"(?m)^\s*root\s+(?:\*\s+)?(\S+)")
+
+
+@dataclass(frozen=True)
+class NginxServerBlock:
+    start: int
+    end: int
+    server_names: list[str]
+    root: str | None
+    body: str
+
+
+def _strip_comments_preserve_len(text: str) -> str:
+    """Replace Nginx/Caddy '#' comments outside quotes with spaces, preserving offsets."""
+    out = list(text)
+    in_quote: str | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _extract_top_level_root(body: str) -> str | None:
+    """Extract the first `root <dir>;` directive at server-block depth (not inside nested locations)."""
+    clean = _strip_comments_preserve_len(body)
+    depth = 0
+    in_quote: str | None = None
+    top_chars: list[str] = []
+    i = 0
+    n = len(clean)
+    while i < n:
+        ch = clean[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                if depth == 0:
+                    top_chars.append(ch)
+                    top_chars.append(clean[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            if depth == 0:
+                top_chars.append(ch)
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            if depth == 0:
+                top_chars.append(ch)
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            if depth > 0:
+                depth -= 1
+            i += 1
+            continue
+        if depth == 0:
+            top_chars.append(ch)
+        i += 1
+
+    top_text = "".join(top_chars)
+    m = _ROOT_RE.search(top_text)
+    if not m:
+        return None
+    val = m.group(1).strip().strip('"').strip("'")
+    return val or None
+
+
+def _extract_server_names(body: str) -> list[str]:
+    clean = _strip_comments_preserve_len(body)
+    names: list[str] = []
+    for m in _SERVER_NAME_RE.finditer(clean):
+        for tok in m.group(1).split():
+            cleaned = tok.strip().strip('"').strip("'")
+            if cleaned and cleaned not in names:
+                names.append(cleaned)
+    return names
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Return index of '}' matching '{' at open_idx, ignoring comments and quoted strings."""
+    depth = 0
+    in_quote: str | None = None
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def parse_nginx_server_blocks(text: str) -> list[NginxServerBlock]:
+    """Parse top-level (or http-nested) Nginx `server { ... }` blocks."""
+    blocks: list[NginxServerBlock] = []
+    clean = _strip_comments_preserve_len(text)
+    server_kw_re = re.compile(r"(?<![A-Za-z0-9_-])server\s*\{")
+    pos = 0
+    while True:
+        m = server_kw_re.search(clean, pos)
+        if not m:
+            break
+        open_idx = m.end() - 1
+        close_idx = _find_matching_brace(text, open_idx)
+        if close_idx == -1:
+            break
+        body = text[open_idx + 1 : close_idx]
+        blocks.append(
+            NginxServerBlock(
+                start=m.start(),
+                end=close_idx + 1,
+                server_names=_extract_server_names(body),
+                root=_extract_top_level_root(body),
+                body=body,
+            )
+        )
+        pos = close_idx + 1
+    return blocks
+
+
+def _iter_nginx_config_files(config_dirs: Sequence[Path]) -> list[Path]:
+    """Return deduplicated realpaths of Nginx vhost config files (skipping backups)."""
+    seen: set[str] = set()
+    files: list[Path] = []
+    for d in config_dirs:
+        if not d.is_dir():
+            continue
+        is_conf_d = d.name == "conf.d"
+        for entry in sorted(d.iterdir()):
+            name = entry.name
+            if ".bak" in name or name.endswith("~") or name.startswith("."):
+                continue
+            if is_conf_d and not name.endswith(".conf"):
+                continue
+            real = Path(os.path.realpath(entry))
+            if not real.is_file():
+                continue
+            key = str(real)
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append(real)
+    return files
+
+
+def discover_nginx_webroots(config_dirs: Sequence[Path]) -> dict[str, str]:
+    """Discover webroot paths for OpenCELST domains from Nginx configs."""
+    roots: dict[str, str] = {}
+    target_set = set(ALL_DOMAINS)
+    for cfg in _iter_nginx_config_files(config_dirs):
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for block in parse_nginx_server_blocks(text):
+            if not block.root:
+                continue
+            for name in block.server_names:
+                if name in target_set and name not in roots:
+                    roots[name] = block.root
+    return roots
+
+
+def _parse_caddy_site_blocks(text: str) -> list[tuple[int, int, list[str], str]]:
+    """Parse top-level Caddyfile site blocks. Returns (start, end, domains, body)."""
+    blocks: list[tuple[int, int, list[str], str]] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        # Skip whitespace and blank lines
+        while i < n and text[i] in " \t\r\n":
+            i += 1
+        if i >= n:
+            break
+        if text[i] == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        header_start = i
+        # Read until '{' or newline
+        brace_idx = -1
+        while i < n:
+            ch = text[i]
+            if ch == "#":
+                while i < n and text[i] != "\n":
+                    i += 1
+                continue
+            if ch == "{":
+                brace_idx = i
+                break
+            if ch == "\n":
+                break
+            i += 1
+        if brace_idx == -1:
+            if i < n and text[i] == "\n":
+                i += 1
+            continue
+        header_raw = text[header_start:brace_idx].strip()
+        close_idx = _find_matching_brace(text, brace_idx)
+        if close_idx == -1:
+            break
+        # Global options block starts with empty header
+        if header_raw:
+            addresses: list[str] = []
+            for part in header_raw.split(","):
+                addr = part.strip()
+                # Strip scheme and port if present
+                addr = re.sub(r"^https?://", "", addr)
+                addr = addr.split("/")[0].split(":")[0].strip()
+                if addr:
+                    addresses.append(addr)
+            body = text[brace_idx + 1 : close_idx]
+            blocks.append((header_start, close_idx + 1, addresses, body))
+        i = close_idx + 1
+    return blocks
+
+
+def discover_caddy_webroots(caddyfile: Path) -> dict[str, str]:
+    """Discover webroot paths for OpenCELST domains from a Caddyfile."""
+    if not caddyfile.is_file():
+        return {}
+    try:
+        text = caddyfile.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return {}
+    roots: dict[str, str] = {}
+    target_set = set(ALL_DOMAINS)
+    for _start, _end, addresses, body in _parse_caddy_site_blocks(text):
+        clean_body = _strip_comments_preserve_len(body)
+        m = _CADDY_ROOT_RE.search(clean_body)
+        if not m:
+            continue
+        root_dir = m.group(1).strip().strip('"').strip("'")
+        for addr in addresses:
+            if addr in target_set and addr not in roots:
+                roots[addr] = root_dir
+    return roots
+
+
+def resolve_all_webroots(
+    nginx_dirs: Sequence[Path],
+    caddyfile: Path,
+    env: Mapping[str, str],
+) -> dict[str, str]:
+    """Merge webroots: explicit env overrides > Nginx discovered > Caddy discovered."""
+    merged: dict[str, str] = {}
+    merged.update(discover_caddy_webroots(caddyfile))
+    for domain, path in discover_nginx_webroots(nginx_dirs).items():
+        merged[domain] = path
+    for domain, env_name in DOMAIN_ENV_MAP.items():
+        override = (env.get(env_name) or "").strip()
+        if override:
+            merged[domain] = override
+    return merged
+
+
+def _has_include(body: str, snippet_path: str) -> bool:
+    pat = _INCLUDE_RE_CACHE.get(snippet_path)
+    if pat is None:
+        pat = re.compile(rf"(?m)^\s*include\s+{re.escape(snippet_path)}\s*;")
+        _INCLUDE_RE_CACHE[snippet_path] = pat
+    clean = _strip_comments_preserve_len(body)
+    return bool(pat.search(clean))
+
+
+def inject_nginx_snippet_into_text(
+    text: str,
+    domain_to_snippet: Mapping[str, str],
+) -> tuple[str, list[str]]:
+    """Idempotently inject `include <snippet>;` into matching Nginx `server {}` blocks."""
+    blocks = parse_nginx_server_blocks(text)
+    if not blocks:
+        return text, []
+
+    edits: list[tuple[int, str]] = []
+    injected_domains: list[str] = []
+
+    for block in blocks:
+        if not block.root:
+            continue
+        matched_snippets: list[str] = []
+        matched_domains: list[str] = []
+        for name in block.server_names:
+            snippet = domain_to_snippet.get(name)
+            if snippet:
+                matched_domains.append(name)
+                if snippet not in matched_snippets:
+                    matched_snippets.append(snippet)
+        if not matched_snippets:
+            continue
+        # Prefer app snippet if a single block ever lists both
+        snippet_to_add = matched_snippets[0]
+        if _has_include(block.body, snippet_to_add):
+            continue
+        close_pos = block.end - 1
+        prefix_nl = "" if close_pos > 0 and text[close_pos - 1] == "\n" else "\n"
+        insert_text = f"{prefix_nl}    include {snippet_to_add};\n"
+        edits.append((close_pos, insert_text))
+        for dom in matched_domains:
+            if dom not in injected_domains:
+                injected_domains.append(dom)
+
+    if not edits:
+        return text, []
+
+    new_text = text
+    for pos, insert_text in sorted(edits, key=lambda item: item[0], reverse=True):
+        new_text = new_text[:pos] + insert_text + new_text[pos:]
+    return new_text, injected_domains
+
+
+def apply_nginx_cache_headers(
+    nginx_root: Path = Path("/etc/nginx"),
+    snippet_dir: Path | None = None,
+    validate_cmd: Sequence[str] | None = None,
+    reload_cmd: Sequence[str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Write no-cache snippets and inject includes into matching Nginx vhosts with rollback."""
+    if snippet_dir is None:
+        snippet_dir = nginx_root / "snippets"
+    app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
+    static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
+
+    domain_to_snippet: dict[str, str] = {APP_DOMAIN: str(app_snippet_path)}
+    for dom in STATIC_DOMAINS:
+        domain_to_snippet[dom] = str(static_snippet_path)
+
+    config_dirs = [nginx_root / "sites-enabled", nginx_root / "conf.d"]
+    vhost_files = _iter_nginx_config_files(config_dirs)
+
+    planned_edits: list[tuple[Path, str, list[str]]] = []
+    for cfg in vhost_files:
+        orig = cfg.read_text(encoding="utf-8")
+        updated, injected = inject_nginx_snippet_into_text(orig, domain_to_snippet)
+        if updated != orig:
+            planned_edits.append((cfg, updated, injected))
+
+    snippets_changed = (
+        not app_snippet_path.is_file()
+        or app_snippet_path.read_text(encoding="utf-8") != APP_NOCACHE_NGINX_SNIPPET
+        or not static_snippet_path.is_file()
+        or static_snippet_path.read_text(encoding="utf-8") != STATIC_NOCACHE_NGINX_SNIPPET
+    )
+
+    result: dict[str, object] = {
+        "changed_files": [str(p) for p, _, _ in planned_edits],
+        "injected_domains": [d for _, _, doms in planned_edits for d in doms],
+        "snippets_changed": snippets_changed,
+        "reloaded": False,
+        "dry_run": dry_run,
+    }
+
+    if dry_run or (not planned_edits and not snippets_changed):
+        return result
+
+    snippet_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="opencelst-nginx-bak-") as bak_dir_str:
+        bak_dir = Path(bak_dir_str)
+        backups: list[tuple[Path, Path | None]] = []
+
+        # Back up snippets & vhost files outside /etc/nginx/
+        for idx, sp in enumerate((app_snippet_path, static_snippet_path)):
+            if sp.is_file():
+                bp = bak_dir / f"snippet-{idx}.bak"
+                shutil.copy2(sp, bp)
+                backups.append((sp, bp))
+            else:
+                backups.append((sp, None))
+
+        for idx, (cfg, _updated, _doms) in enumerate(planned_edits):
+            bp = bak_dir / f"vhost-{idx}.bak"
+            shutil.copy2(cfg, bp)
+            backups.append((cfg, bp))
+
+        try:
+            app_snippet_path.write_text(APP_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
+            static_snippet_path.write_text(STATIC_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
+            for cfg, updated, _doms in planned_edits:
+                cfg.write_text(updated, encoding="utf-8")
+
+            vcmd = list(validate_cmd) if validate_cmd is not None else ["nginx", "-t"]
+            proc = subprocess.run(vcmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"Nginx validation failed ({' '.join(vcmd)}): "
+                    f"{(proc.stderr or proc.stdout).strip()}"
+                )
+        except Exception:
+            for orig_path, bak_path in backups:
+                if bak_path is None:
+                    if orig_path.exists():
+                        orig_path.unlink()
+                else:
+                    shutil.copy2(bak_path, orig_path)
+            raise
+
+        if reload_cmd is None:
+            if shutil.which("systemctl"):
+                rcmd = ["systemctl", "reload", "nginx"]
+            else:
+                rcmd = ["nginx", "-s", "reload"]
+        else:
+            rcmd = list(reload_cmd)
+        rproc = subprocess.run(rcmd, capture_output=True, text=True, check=False)
+        if rproc.returncode != 0:
+            raise RuntimeError(
+                f"Nginx reload failed ({' '.join(rcmd)}): "
+                f"{(rproc.stderr or rproc.stdout).strip()}"
+            )
+        result["reloaded"] = True
+
+    return result
+
+
+def inject_caddy_nocache(caddyfile_text: str) -> tuple[str, bool]:
+    """Idempotently inject no-cache header directives into OpenCELST Caddyfile blocks."""
+    blocks = _parse_caddy_site_blocks(caddyfile_text)
+    if not blocks:
+        return caddyfile_text, False
+
+    edits: list[tuple[int, str]] = []
+    static_set = set(STATIC_DOMAINS)
+
+    for _start, end, addresses, body in blocks:
+        if CADDY_NOCACHE_MARKER in body:
+            continue
+        is_app = APP_DOMAIN in addresses
+        is_static = any(a in static_set for a in addresses)
+        if not is_app and not is_static:
+            continue
+        block_to_add = CADDY_APP_NOCACHE_BLOCK if is_app else CADDY_STATIC_NOCACHE_BLOCK
+        close_pos = end - 1
+        prefix_nl = "" if close_pos > 0 and caddyfile_text[close_pos - 1] == "\n" else "\n"
+        edits.append((close_pos, f"{prefix_nl}{block_to_add}"))
+
+    if not edits:
+        return caddyfile_text, False
+
+    new_text = caddyfile_text
+    for pos, insert_text in sorted(edits, key=lambda item: item[0], reverse=True):
+        new_text = new_text[:pos] + insert_text + new_text[pos:]
+    return new_text, True
+
+
+def apply_caddy_cache_headers(
+    caddyfile: Path = Path("/etc/caddy/Caddyfile"),
+    validate_cmd: Sequence[str] | None = None,
+    reload_cmd: Sequence[str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    """Update Caddyfile with no-cache headers, validate, rollback on error, and reload."""
+    if not caddyfile.is_file():
+        return {"changed": False, "reloaded": False, "dry_run": dry_run}
+    orig = caddyfile.read_text(encoding="utf-8")
+    updated, changed = inject_caddy_nocache(orig)
+    if dry_run or not changed:
+        return {"changed": changed, "reloaded": False, "dry_run": dry_run}
+
+    with tempfile.TemporaryDirectory(prefix="opencelst-caddy-bak-") as bak_dir_str:
+        bak_path = Path(bak_dir_str) / "Caddyfile.bak"
+        shutil.copy2(caddyfile, bak_path)
+        try:
+            caddyfile.write_text(updated, encoding="utf-8")
+            vcmd = (
+                list(validate_cmd)
+                if validate_cmd is not None
+                else ["caddy", "validate", "--config", str(caddyfile)]
+            )
+            proc = subprocess.run(vcmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"Caddy validation failed ({' '.join(vcmd)}): "
+                    f"{(proc.stderr or proc.stdout).strip()}"
+                )
+        except Exception:
+            shutil.copy2(bak_path, caddyfile)
+            raise
+
+        if reload_cmd is None:
+            if shutil.which("systemctl"):
+                rcmd = ["systemctl", "reload", "caddy"]
+            else:
+                rcmd = ["caddy", "reload", "--config", str(caddyfile)]
+        else:
+            rcmd = list(reload_cmd)
+        rproc = subprocess.run(rcmd, capture_output=True, text=True, check=False)
+        if rproc.returncode != 0:
+            raise RuntimeError(
+                f"Caddy reload failed ({' '.join(rcmd)}): "
+                f"{(rproc.stderr or rproc.stdout).strip()}"
+            )
+    return {"changed": True, "reloaded": True, "dry_run": dry_run}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description="Discover OpenCELST webroots and apply no-cache headers."
+    )
+    ap.add_argument(
+        "--discover-roots",
+        action="store_true",
+        help="Print shell-safe export statements for discovered webroots.",
+    )
+    ap.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write no-cache snippets/rules and reload Nginx/Caddy if changed.",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Plan no-cache header updates without modifying files or reloading.",
+    )
+    ap.add_argument("--nginx-root", type=Path, default=Path("/etc/nginx"))
+    ap.add_argument("--caddyfile", type=Path, default=Path("/etc/caddy/Caddyfile"))
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if not (args.discover_roots or args.apply or args.dry_run):
+        print("Specify --discover-roots, --apply, or --dry-run", file=sys.stderr)
+        return 2
+
+    if args.discover_roots:
+        roots = resolve_all_webroots(
+            nginx_dirs=[args.nginx_root / "sites-enabled", args.nginx_root / "conf.d"],
+            caddyfile=args.caddyfile,
+            env=os.environ,
+        )
+        for domain in ALL_DOMAINS:
+            var_name = DOMAIN_OUTPUT_VAR[domain]
+            value = roots.get(domain, "")
+            print(f"export {var_name}={shlex.quote(value)}")
+
+    if args.apply or args.dry_run:
+        dry_run = bool(args.dry_run and not args.apply)
+        if args.nginx_root.is_dir():
+            res = apply_nginx_cache_headers(nginx_root=args.nginx_root, dry_run=dry_run)
+            print(f"[nginx cache headers] {res}")
+        if args.caddyfile.is_file():
+            res = apply_caddy_cache_headers(caddyfile=args.caddyfile, dry_run=dry_run)
+            print(f"[caddy cache headers] {res}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

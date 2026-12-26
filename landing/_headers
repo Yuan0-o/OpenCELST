@@ -1,0 +1,23 @@
+/
+  Cache-Control: no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/index.html
+  Cache-Control: no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/download.html
+  Cache-Control: no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/*.html
+  Cache-Control: no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
