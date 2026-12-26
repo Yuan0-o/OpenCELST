@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
@@ -10,6 +11,7 @@ import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
+import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 
@@ -318,6 +320,35 @@ void main() {
       expect(dialogue, contains('<break time="350ms"/>'));
       expect(dialogue, contains('Hi Tom!'));
       expect(dialogue, contains('Hello Li Hua!'));
+    });
+
+    test('SubtitleCue activeTextAt hides text during pauses & zip loads video/partA.mp4', () {
+      const cues = [
+        SubtitleCue(startMs: 0, endMs: 4200, text: 'First sentence.'),
+        SubtitleCue(startMs: 5800, endMs: 9500, text: 'Second sentence.'),
+      ];
+      expect(SubtitleCue.activeTextAt(cues, 1500), 'First sentence.');
+      expect(SubtitleCue.activeTextAt(cues, 4900), isNull);
+      expect(SubtitleCue.activeTextAt(cues, 7000), 'Second sentence.');
+
+      final demoJson = CelstPaper.demoPaper().toJson();
+      (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'video/partA.mp4';
+      (demoJson['partA'] as Map<String, dynamic>)['videoUrl'] = '/videos/demo_partA.mp4';
+      (demoJson['partA'] as Map<String, dynamic>)['subtitles'] =
+          cues.map((e) => e.toJson()).toList();
+
+      final archive = Archive();
+      final mBytes = utf8.encode(jsonEncode(demoJson));
+      archive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));
+      final fakeMp4 = Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112]);
+      archive.addFile(ArchiveFile('video/partA.mp4', fakeMp4.length, fakeMp4));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final imported = PaperRepository.importFromZipBytes(zipBytes);
+      expect(imported.hasPartAVideo, isTrue);
+      expect(imported.partAVideoBytes, fakeMp4);
+      expect(imported.partA.videoUrl, '/videos/demo_partA.mp4');
+      expect(imported.partA.subtitles.length, 2);
     });
   });
 }

@@ -370,7 +370,36 @@ class AiPaperService {
       final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
       throw StateError('HTTP ${resp.statusCode}: $msg');
     }
-    return PaperRepository.importFromZipBytes(resp.bodyBytes);
+    final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
+    final rawVideoUrl = paper.partA.videoUrl;
+    if (rawVideoUrl != null &&
+        rawVideoUrl.startsWith('/') &&
+        !rawVideoUrl.startsWith('//')) {
+      final resolved = '$base$rawVideoUrl';
+      return CelstPaper(
+        schemaVersion: paper.schemaVersion,
+        id: paper.id,
+        title: paper.title,
+        description: paper.description,
+        partA: PartAData(
+          title: paper.partA.title,
+          fullScore: paper.partA.fullScore,
+          modelAudio: paper.partA.modelAudio,
+          videoAsset: paper.partA.videoAsset,
+          videoUrl: resolved,
+          subtitles: paper.partA.subtitles,
+          text: paper.partA.text,
+          highlightSentence: paper.partA.highlightSentence,
+          speakerHint: paper.partA.speakerHint,
+          prepareSec: paper.partA.prepareSec,
+          recordSec: paper.partA.recordSec,
+        ),
+        partB: paper.partB,
+        partC: paper.partC,
+        audioAssets: paper.audioAssets,
+      );
+    }
+    return paper;
   }
 
   Future<String> _generateViaSparkLite(

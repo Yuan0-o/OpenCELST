@@ -9,8 +9,8 @@ class CelstPaper {
   final PartBData partB;
   final PartCData partC;
 
-  /// Extracted in-memory audio files keyed by relative path inside .celst.zip
-  /// e.g. "audio/partA.mp3" -> Uint8List
+  /// Extracted in-memory audio & video files keyed by relative path inside .celst.zip
+  /// e.g. "audio/partA.mp3" -> Uint8List, "video/partA.mp4" -> Uint8List
   final Map<String, Uint8List> audioAssets;
 
   const CelstPaper({
@@ -23,6 +23,18 @@ class CelstPaper {
     required this.partC,
     this.audioAssets = const {},
   });
+
+  Uint8List? get partAVideoBytes {
+    final key = partA.videoAsset;
+    if (key != null && audioAssets[key]?.isNotEmpty == true) {
+      return audioAssets[key];
+    }
+    final fallback = audioAssets['video/partA.mp4'];
+    return (fallback != null && fallback.isNotEmpty) ? fallback : null;
+  }
+
+  bool get hasPartAVideo =>
+      partAVideoBytes != null || (partA.videoUrl?.trim().isNotEmpty ?? false);
 
   factory CelstPaper.fromJson(
     Map<String, dynamic> json, {
@@ -184,10 +196,46 @@ class CelstPaper {
   }
 }
 
+class SubtitleCue {
+  final int startMs;
+  final int endMs;
+  final String text;
+
+  const SubtitleCue({
+    required this.startMs,
+    required this.endMs,
+    required this.text,
+  });
+
+  factory SubtitleCue.fromJson(Map<String, dynamic> j) => SubtitleCue(
+        startMs: (j['startMs'] as num?)?.toInt() ?? 0,
+        endMs: (j['endMs'] as num?)?.toInt() ?? 0,
+        text: j['text'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'startMs': startMs,
+        'endMs': endMs,
+        'text': text,
+      };
+
+  static String? activeTextAt(List<SubtitleCue> cues, int positionMs) {
+    for (final cue in cues) {
+      if (positionMs >= cue.startMs && positionMs <= cue.endMs) {
+        return cue.text;
+      }
+    }
+    return null;
+  }
+}
+
 class PartAData {
   final String title;
   final double fullScore;
   final String modelAudio;
+  final String? videoAsset;
+  final String? videoUrl;
+  final List<SubtitleCue> subtitles;
   final String text;
   final String? highlightSentence;
   final String? speakerHint;
@@ -198,6 +246,9 @@ class PartAData {
     required this.title,
     this.fullScore = 20,
     required this.modelAudio,
+    this.videoAsset,
+    this.videoUrl,
+    this.subtitles = const [],
     required this.text,
     this.highlightSentence,
     this.speakerHint,
@@ -209,6 +260,12 @@ class PartAData {
         title: j['title'] as String? ?? 'Part A Reading Aloud',
         fullScore: (j['fullScore'] as num?)?.toDouble() ?? 20,
         modelAudio: j['modelAudio'] as String? ?? 'audio/partA.mp3',
+        videoAsset: j['videoAsset'] as String?,
+        videoUrl: j['videoUrl'] as String?,
+        subtitles: (j['subtitles'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(SubtitleCue.fromJson)
+            .toList(),
         text: j['text'] as String? ?? '',
         highlightSentence: j['highlightSentence'] as String?,
         speakerHint: j['speakerHint'] as String?,
@@ -220,6 +277,10 @@ class PartAData {
         'title': title,
         'fullScore': fullScore,
         'modelAudio': modelAudio,
+        if (videoAsset != null) 'videoAsset': videoAsset,
+        if (videoUrl != null) 'videoUrl': videoUrl,
+        if (subtitles.isNotEmpty)
+          'subtitles': subtitles.map((e) => e.toJson()).toList(),
         'text': text,
         if (highlightSentence != null) 'highlightSentence': highlightSentence,
         if (speakerHint != null) 'speakerHint': speakerHint,

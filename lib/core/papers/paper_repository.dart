@@ -47,11 +47,15 @@ class PaperRepository {
         final jsonStr = utf8.decode(data);
         manifest = jsonDecode(jsonStr) as Map<String, dynamic>;
       } else {
-        // Store both original path and audio/... relative suffix for resilient lookup.
+        // Store both original path and audio/ or video/ relative suffix for resilient lookup.
         audioAssets[normalizedName] = data;
         final audioIdx = normalizedName.indexOf('audio/');
         if (audioIdx != -1) {
           audioAssets[normalizedName.substring(audioIdx)] = data;
+        }
+        final videoIdx = normalizedName.indexOf('video/');
+        if (videoIdx != -1) {
+          audioAssets[normalizedName.substring(videoIdx)] = data;
         }
       }
     }

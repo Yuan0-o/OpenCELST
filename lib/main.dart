@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
 import 'core/ai/openai_compat_client.dart';
@@ -14,6 +15,9 @@ import 'ui/theme/celst_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    MediaKit.ensureInitialized();
+  } catch (_) {}
   runApp(const OpenCelstApp());
 }
 

@@ -12,6 +12,7 @@ import '../../core/models/exam_result.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
 import '../widgets/exam_chrome.dart';
+import '../widgets/part_a_video_player.dart';
 import 'home_screen.dart';
 
 enum ExamInitialStage {
@@ -92,6 +93,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   late final Uint8List _beepWav;
   late final DateTime _startedAt;
   final Map<String, Uint8List> _bundledAudioCache = {};
+  int _partAVideoToken = 0;
 
   _Stage _stage = _Stage.examIntro;
   int _bIndex = 0;
@@ -250,10 +252,18 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.aIntro:
         await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
       case _Stage.aListen:
-        await _playPaperAudio(paper.partA.modelAudio, fallbackSec: 12);
+        if (paper.hasPartAVideo) {
+          _partAVideoToken += 1;
+          _startCountdown(paper.partA.recordSec.clamp(20, 90));
+        } else {
+          await _playPaperAudio(paper.partA.modelAudio, fallbackSec: 12);
+        }
       case _Stage.aPrep:
         _startCountdown(paper.partA.prepareSec);
       case _Stage.aRecord:
+        if (paper.hasPartAVideo) {
+          _partAVideoToken += 1;
+        }
         await _playBeepAndRecord(paper.partA.recordSec);
       case _Stage.bIntro:
         await _playBundledAudio('assets/audio/partB_intro.mp3', _Stage.bIntro, fallbackSec: 16);
@@ -834,6 +844,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildPartAView(bool desktop) {
+    final showVideo = paper.hasPartAVideo &&
+        (_stage == _Stage.aListen || _stage == _Stage.aRecord);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -843,33 +856,66 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ('朗读', _stage == _Stage.aRecord, false),
         ]),
         SizedBox(height: desktop ? 18 : 12),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: CelstColors.cardBorder),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(9),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  height: 3,
-                  color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.bluePrimary,
-                ),
-                Padding(
-                  padding: EdgeInsets.all(desktop ? 36 : 18),
-                  child: _buildHighlightedPassage(
-                    paper.partA.text,
-                    paper.partA.highlightSentence,
-                    desktop ? 22 : 17,
+        if (showVideo)
+          Container(
+            padding: EdgeInsets.all(desktop ? 14 : 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _stage == _Stage.aRecord
+                    ? CelstColors.redBorder
+                    : CelstColors.cardBorder,
+                width: _stage == _Stage.aRecord ? 1.5 : 1,
+              ),
+            ),
+            child: PartAVideoPlayer(
+              videoBytes: paper.partAVideoBytes,
+              videoUrl: paper.partA.videoUrl,
+              subtitles: paper.partA.subtitles,
+              volume: _volume,
+              muted: _stage == _Stage.aRecord,
+              playing: true,
+              playToken: _partAVideoToken,
+              compact: !desktop,
+              onDurationSeconds: (sec) {
+                if (!mounted || _stage != _Stage.aListen) return;
+                _startCountdown(sec);
+              },
+              onCompleted: () {
+                if (!mounted || _stage != _Stage.aListen) return;
+                _advanceStage();
+              },
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: CelstColors.cardBorder),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    height: 3,
+                    color: _stage == _Stage.aRecord ? CelstColors.red : CelstColors.bluePrimary,
                   ),
-                ),
-              ],
+                  Padding(
+                    padding: EdgeInsets.all(desktop ? 36 : 18),
+                    child: _buildHighlightedPassage(
+                      paper.partA.text,
+                      paper.partA.highlightSentence,
+                      desktop ? 22 : 17,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

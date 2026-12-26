@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -41,6 +42,7 @@ load_dotenv(ROOT_DIR / ".env")
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
+from server import part_a_video  # noqa: E402
 
 app = FastAPI(title="OpenCELST AI Paper Generator API", version="1.0.0")
 
@@ -210,9 +212,21 @@ def health():
         "status": "ok",
         "providers": _active_providers(),
         "ffmpeg": bool(shutil.which("ffmpeg")),
+        "voice_clone_engine": part_a_video.active_voice_engine(),
+        "stock_video_source": part_a_video.active_video_source(),
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
     }
+
+
+@app.get("/videos/{filename}")
+def get_video_file(filename: str):
+    if "/" in filename or ".." in filename or not filename.endswith(".mp4"):
+        raise HTTPException(status_code=400, detail="非法视频文件名")
+    target = GENERATED_DIR / filename
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="视频不存在")
+    return FileResponse(target, media_type="video/mp4", filename=filename)
 
 
 @app.get("/papers/index.json")
@@ -307,16 +321,61 @@ async def generate_paper(
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
 
+            # Upgrade Part A with voice-cloned 58~62s documentary video + synced subtitles
+            video_meta = None
+            try:
+                vid_out_dir = Path(tmpdir) / "partA_vid"
+                scene_queries = manifest.get("partA", {}).get("sceneQueries")
+                video_meta = await part_a_video.build_part_a_video(
+                    part_a_text=manifest["partA"]["text"],
+                    out_dir=vid_out_dir,
+                    scene_queries=scene_queries if isinstance(scene_queries, list) else None,
+                )
+                video_name = f"{paper_id}_partA.mp4"
+                stream_video_path = GENERATED_DIR / video_name
+                shutil.copy2(video_meta["video_path"], stream_video_path)
+
+                # Repackage zip with updated audio/partA.mp3, video/partA.mp4, and subtitles manifest
+                repack_path = Path(tmpdir) / f"{paper_id}.repack.zip"
+                with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
+                    repack_path, "w", compression=zipfile.ZIP_DEFLATED
+                ) as zout:
+                    for item in zin.infolist():
+                        if item.filename in ("manifest.json", "audio/partA.mp3", "video/partA.mp4"):
+                            continue
+                        zout.writestr(item, zin.read(item.filename))
+                    updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
+                    updated_manifest["partA"]["videoAsset"] = "video/partA.mp4"
+                    updated_manifest["partA"]["videoUrl"] = f"/videos/{video_name}"
+                    updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
+                    updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+                    zout.writestr(
+                        "manifest.json",
+                        json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                    )
+                    zout.write(video_meta["audio_path"], arcname="audio/partA.mp3")
+                    zout.write(video_meta["video_path"], arcname="video/partA.mp4")
+
+                repack_errors = validate_pack.validate(str(repack_path))
+                if not repack_errors:
+                    shutil.move(str(repack_path), str(zip_path))
+            except Exception as exc:
+                print(f"[OpenCELST] Part A video generation skipped: {exc}", flush=True)
+
             data = zip_path.read_bytes()
+            resp_headers = {
+                "Content-Disposition": f'attachment; filename="{paper_id}.celst.zip"',
+                "X-Paper-Id": paper_id,
+                "X-LLM-Provider": provider,
+                "X-Paper-Difficulty": difficulty,
+            }
+            if video_meta:
+                resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
+                resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source", ""))
             return Response(
                 content=data,
                 media_type="application/zip",
-                headers={
-                    "Content-Disposition": f'attachment; filename="{paper_id}.celst.zip"',
-                    "X-Paper-Id": paper_id,
-                    "X-LLM-Provider": provider,
-                    "X-Paper-Difficulty": difficulty,
-                },
+                headers=resp_headers,
             )
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
