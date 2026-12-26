@@ -2017,7 +2017,7 @@ Woman：Got it, thanks.
 
       await expectLater(
         () => svc.generatePaper(difficulty: ExamDifficulty.standard),
-        throwsA(isA<Exception>()),
+        throwsA(isA<StateError>()),
       );
       expect(pollCalls, 7);
     });
