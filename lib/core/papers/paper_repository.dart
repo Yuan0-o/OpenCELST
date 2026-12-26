@@ -36,17 +36,26 @@ class PaperRepository {
   }
 
   static int? _parseSrtTimestampMs(String raw) {
-    final m = RegExp(r'^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$').firstMatch(raw.trim());
-    if (m == null) return null;
-    final h = int.parse(m.group(1)!);
-    final min = int.parse(m.group(2)!);
-    final s = int.parse(m.group(3)!);
-    final msStr = m.group(4)!.padRight(3, '0');
-    final ms = int.parse(msStr);
-    return ((h * 60 + min) * 60 + s) * 1000 + ms;
+    final token = raw.trim().split(RegExp(r'\s+')).first;
+    final hms = RegExp(r'^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$').firstMatch(token);
+    if (hms != null) {
+      final h = int.parse(hms.group(1)!);
+      final min = int.parse(hms.group(2)!);
+      final s = int.parse(hms.group(3)!);
+      final ms = int.parse(hms.group(4)!.padRight(3, '0'));
+      return ((h * 60 + min) * 60 + s) * 1000 + ms;
+    }
+    final msMatch = RegExp(r'^(\d{1,2}):(\d{2})[,.](\d{1,3})$').firstMatch(token);
+    if (msMatch != null) {
+      final min = int.parse(msMatch.group(1)!);
+      final s = int.parse(msMatch.group(2)!);
+      final ms = int.parse(msMatch.group(3)!.padRight(3, '0'));
+      return (min * 60 + s) * 1000 + ms;
+    }
+    return null;
   }
 
-  /// Parses standard `.srt` subtitle text into millisecond-aligned [SubtitleCue] items.
+  /// Parses standard `.srt` / `.vtt` subtitle text into millisecond-aligned [SubtitleCue] items.
   static List<SubtitleCue> parseSrt(String srt) {
     final normalized = srt
         .replaceAll('\uFEFF', '')
@@ -67,7 +76,13 @@ class PaperRepository {
       final startMs = _parseSrtTimestampMs(parts[0]);
       final endMs = _parseSrtTimestampMs(parts[1]);
       if (startMs == null || endMs == null || startMs < 0 || endMs < startMs) continue;
-      final text = lines.sublist(timeIdx + 1).join(' ').trim();
+      final text = lines
+          .sublist(timeIdx + 1)
+          .join(' ')
+          .replaceAll(RegExp(r'\{\\[^}]*\}'), '')
+          .replaceAll(RegExp(r'<[^>]+>'), '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
       if (text.isEmpty) continue;
       cues.add(SubtitleCue(startMs: startMs, endMs: endMs, text: text));
     }
@@ -97,12 +112,19 @@ class PaperRepository {
     return val;
   }
 
+  static bool _hasZipExtension(String fileName) {
+    final trimmed = fileName.trim();
+    final path = Uri.tryParse(trimmed)?.path;
+    final candidate = (path != null && path.isNotEmpty) ? path : trimmed;
+    return candidate.toLowerCase().endsWith('.zip');
+  }
+
   /// Decodes and strictly validates a `.zip` / `.celst.zip` archive in memory.
   static CelstPaper importFromZipBytes(
     Uint8List zipBytes, {
     String? fileName,
   }) {
-    if (fileName != null && !fileName.toLowerCase().endsWith('.zip')) {
+    if (fileName != null && !_hasZipExtension(fileName)) {
       throw const FormatException('仅支持导入 .zip 格式试卷包');
     }
     if (!isZipBytes(zipBytes)) {

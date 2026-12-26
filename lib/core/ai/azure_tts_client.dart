@@ -55,18 +55,22 @@ class AzureTtsClient {
     List<Map<String, String>> lines, {
     String rate = '-8%',
   }) {
+    final valid = lines
+        .map((l) => (
+              speaker: (l['speaker'] ?? 'F').trim().toUpperCase(),
+              text: (l['text'] ?? '').trim(),
+            ))
+        .where((l) => l.text.isNotEmpty)
+        .toList();
     final buf = StringBuffer()
       ..write('<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-GB">');
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final text = (line['text'] ?? '').trim();
-      if (text.isEmpty) continue;
-      final speaker = (line['speaker'] ?? 'F').trim().toUpperCase();
-      final voice = speaker == 'M' ? voiceMale : voiceFemale;
+    for (var i = 0; i < valid.length; i++) {
+      final line = valid[i];
+      final voice = line.speaker == 'M' ? voiceMale : voiceFemale;
       buf
         ..write('<voice name="$voice">')
-        ..write('<prosody rate="$rate">${escapeXml(text)}</prosody>');
-      if (i < lines.length - 1) {
+        ..write('<prosody rate="$rate">${escapeXml(line.text)}</prosody>');
+      if (i < valid.length - 1) {
         buf.write('<break time="350ms"/>');
       }
       buf.write('</voice>');

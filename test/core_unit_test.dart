@@ -607,5 +607,90 @@ Welcome to the park.
       expect(paper.partC.firstPlayEndSec, greaterThan(90));
       expect(paper.partC.secondPlayStartSec, greaterThan(95));
     });
+
+    test('PaperRepository accepts query-string zip URLs and cleans SRT cues', () {
+      const messySrt = '''
+1
+00:00:01,250 --> 00:00:04,500 align:center
+{\\an8}<i>Good morning</i>, everyone!
+
+2
+00:05.500 --> 00:09.000
+<b>Welcome</b> aboard.
+''';
+      final cues = PaperRepository.parseSrt(messySrt);
+      expect(cues.length, 2);
+      expect(cues[0].startMs, 1250);
+      expect(cues[0].endMs, 4500);
+      expect(cues[0].text, 'Good morning, everyone!');
+      expect(cues[1].startMs, 5500);
+      expect(cues[1].endMs, 9000);
+      expect(cues[1].text, 'Welcome aboard.');
+
+      final demoJson = CelstPaper.demoPaper().toJson();
+      final archive = Archive();
+      final mb = utf8.encode(jsonEncode(demoJson));
+      archive.addFile(ArchiveFile('manifest.json', mb.length, mb));
+      final fake = Uint8List.fromList(List.filled(16, 1));
+      for (final path in [
+        'audio/partA.mp3',
+        'audio/partB_dialogue.mp3',
+        'audio/partB_reply1.mp3',
+        'audio/partB_reply2.mp3',
+        'audio/partB_reply3.mp3',
+        'audio/partB_q1.mp3',
+        'audio/partB_q2.mp3',
+        'audio/partB_q3.mp3',
+        'audio/partB_q4.mp3',
+        'audio/partB_q5.mp3',
+        'audio/partC_story.mp3',
+      ]) {
+        archive.addFile(ArchiveFile(path, fake.length, fake));
+      }
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final imported = PaperRepository.importFromZipBytes(
+        zipBytes,
+        fileName: 'https://cdn.example.com/papers/demo.celst.zip?v=2&token=abc',
+      );
+      expect(imported.id, 'celst-demo-01');
+
+      expect(
+        () => PaperRepository.importFromZipBytes(
+          zipBytes,
+          fileName: 'https://cdn.example.com/papers/demo.json?ext=.zip',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('AiPaperService dialogue parsing and AzureTtsClient blank line filtering', () {
+      final camel = AiPaperService.extractDialogueLines(jsonEncode({
+        'dialogueLines': [
+          {'speaker': 'M', 'text': 'Hello!'},
+          {'speaker': 'F', 'text': 'Hi there!'},
+        ],
+      }));
+      expect(camel.length, 2);
+      expect(camel[0]['speaker'], 'M');
+
+      final parsed = AiPaperService.parseDialogueTranscript('''
+M: Welcome to the library.
+F: Thank you! Where can I borrow books?
+Man: On the second floor.
+Woman：Got it, thanks.
+''');
+      expect(parsed.length, 4);
+      expect(parsed.map((e) => e['speaker']).toList(), ['M', 'F', 'M', 'F']);
+      expect(parsed[0]['text'], 'Welcome to the library.');
+      expect(parsed[3]['text'], 'Got it, thanks.');
+
+      final ssml = AzureTtsClient.buildDialogueSsml([
+        {'speaker': 'F', 'text': 'First line.'},
+        {'speaker': 'M', 'text': '   '},
+      ]);
+      expect(ssml, contains('First line.'));
+      expect(ssml, isNot(contains('<break time="350ms"/>')));
+    });
   });
 }

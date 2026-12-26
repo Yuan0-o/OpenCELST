@@ -531,7 +531,10 @@ class AiPaperService {
   ) async {
     if (!_config.hasAzureTts) return paper;
     try {
-      final dialogueLines = extractDialogueLines(rawJson);
+      final extracted = extractDialogueLines(rawJson);
+      final dialogueLines = extracted.isNotEmpty
+          ? extracted
+          : parseDialogueTranscript(paper.partB.dialogueTranscript);
       final tts = AzureTtsClient(
         subscriptionKey: _config.azureSpeechKey,
         region: _config.effectiveAzureRegion,
@@ -557,7 +560,7 @@ class AiPaperService {
     }
   }
 
-  /// Extracts optional `dialogue_lines` array from raw LLM JSON when provided.
+  /// Extracts optional `dialogueLines` / `dialogue_lines` array from raw LLM JSON when provided.
   static List<Map<String, String>> extractDialogueLines(String raw) {
     try {
       var cleaned = raw.trim();
@@ -568,7 +571,7 @@ class AiPaperService {
       if (start == -1 || end <= start) return const [];
       final decoded = jsonDecode(cleaned.substring(start, end + 1));
       if (decoded is! Map<String, dynamic>) return const [];
-      final rawLines = decoded['dialogue_lines'];
+      final rawLines = decoded['dialogueLines'] ?? decoded['dialogue_lines'];
       if (rawLines is! List<dynamic>) return const [];
       return rawLines
           .whereType<Map<String, dynamic>>()
@@ -581,6 +584,30 @@ class AiPaperService {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Parses speaker-prefixed lines (`M:` / `F:` / `Man:` / `Woman:`) from `partB.dialogueTranscript`
+  /// so Azure TTS can synthesize two distinct voices without reading labels aloud.
+  static List<Map<String, String>> parseDialogueTranscript(String? transcript) {
+    final raw = (transcript ?? '').trim();
+    if (raw.isEmpty) return const [];
+    final linePattern = RegExp(
+      r'^(M|F|Man|Woman|Male|Female|Boy|Girl)\s*[:：]\s*(.+)$',
+      caseSensitive: false,
+    );
+    final out = <Map<String, String>>[];
+    for (final rawLine in raw.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final m = linePattern.firstMatch(line);
+      if (m == null) continue;
+      final tag = m.group(1)!.toLowerCase();
+      final text = m.group(2)!.trim();
+      if (text.isEmpty) continue;
+      final isMale = tag == 'm' || tag == 'man' || tag == 'male' || tag == 'boy';
+      out.add({'speaker': isMale ? 'M' : 'F', 'text': text});
+    }
+    return out;
   }
 
   /// Extracts, sanitizes (removes forbidden brackets from Part A/C), and validates AI JSON into a CelstPaper.

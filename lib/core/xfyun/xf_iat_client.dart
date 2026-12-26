@@ -91,6 +91,7 @@ class XfIatClient {
       if (frames.isEmpty) frames.add(Uint8List(0));
 
       for (var i = 0; i < frames.length; i++) {
+        if (completer.isCompleted) break;
         final isFirst = i == 0;
         final isLast = i == frames.length - 1;
         final status = isFirst ? 0 : (isLast ? 2 : 1);
@@ -114,6 +115,19 @@ class XfIatClient {
         channel.sink.add(jsonEncode(payload));
         if (!isLast) {
           await Future.delayed(const Duration(milliseconds: 15));
+        }
+      }
+      if (frames.length == 1 && !completer.isCompleted) {
+        await Future.delayed(const Duration(milliseconds: 15));
+        if (!completer.isCompleted) {
+          channel.sink.add(jsonEncode({
+            'data': {
+              'status': 2,
+              'format': 'audio/L16;rate=16000',
+              'encoding': 'raw',
+              'audio': '',
+            },
+          }));
         }
       }
       return await completer.future.timeout(const Duration(seconds: 35));

@@ -295,14 +295,25 @@ class XfIseClient {
         frames.add(Uint8List(0));
       }
 
-      for (var i = 0; i < frames.length; i++) {
-        final isFirst = i == 0;
-        final isLast = i == frames.length - 1;
-        final aus = isFirst ? 1 : (isLast ? 4 : 2);
-        final status = isLast ? 2 : 1;
-        channel.sink.add(buildIseAudioFrame(aus, status, frames[i]));
-        if (!isLast) {
+      if (frames.length == 1) {
+        channel.sink.add(buildIseAudioFrame(1, 1, frames.first));
+        if (!completer.isCompleted) {
           await Future.delayed(const Duration(milliseconds: 15));
+        }
+        if (!completer.isCompleted) {
+          channel.sink.add(buildIseAudioFrame(4, 2, const []));
+        }
+      } else {
+        for (var i = 0; i < frames.length; i++) {
+          if (completer.isCompleted) break;
+          final isFirst = i == 0;
+          final isLast = i == frames.length - 1;
+          final aus = isFirst ? 1 : (isLast ? 4 : 2);
+          final status = isLast ? 2 : 1;
+          channel.sink.add(buildIseAudioFrame(aus, status, frames[i]));
+          if (!isLast) {
+            await Future.delayed(const Duration(milliseconds: 15));
+          }
         }
       }
 
