@@ -116,6 +116,10 @@ jobs:
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           grep -q '<base href="/">' build/web/index.html
+          python3 tools/stamp_web_bundle.py \
+            --web-dir build/web \
+            --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
+            --verify
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
             mkdir -p build/web/intro
@@ -166,6 +170,10 @@ jobs:
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+          python3 tools/stamp_web_bundle.py \
+            --web-dir build/web \
+            --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
+            --verify
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
             mkdir -p build/web/intro

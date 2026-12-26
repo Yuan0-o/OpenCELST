@@ -1203,10 +1203,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               isPaused: _stage == _Stage.grading ? null : _isPaused,
               onTogglePause: _stage == _Stage.grading ? null : _togglePause,
               onSkipStep: _stage == _Stage.grading ? null : _advanceStage,
-              onVolumeChanged: (v) async {
-                setState(() => _volume = v);
-                await _player.setVolume(v);
-              },
+              showVolumeControl: _stage != _Stage.grading,
+              onVolumeChanged: _stage == _Stage.grading
+                  ? null
+                  : (v) async {
+                      setState(() => _volume = v);
+                      await _player.setVolume(v);
+                    },
             ),
             Expanded(
               child: _buildStageBody(desktop),

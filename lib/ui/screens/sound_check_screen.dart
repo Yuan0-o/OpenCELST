@@ -270,7 +270,6 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             CelstTopBar(
               title: '试音',
               activePart: 0,
-              volume: _volume,
               showExit: true,
               onSkipStep: _confirmAndContinue,
               onExit: _exitToHome,

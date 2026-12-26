@@ -210,6 +210,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               volume: _volume,
               showExit: true,
               onExit: _exitToHome,
+              showVolumeControl: true,
               onVolumeChanged: (v) async {
                 setState(() => _volume = v);
                 await _player.setVolume(v);

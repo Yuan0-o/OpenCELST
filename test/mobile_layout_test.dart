@@ -1657,4 +1657,176 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Top-bar volume control is hidden on Home (all tabs) and SoundCheck, and shown on Exam (mobile & desktop)',
+      (tester) async {
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+
+    for (final spec in const [
+      (size: Size(390, 844), desktop: false),
+      (size: Size(1280, 800), desktop: true),
+    ]) {
+      await setViewport(tester, spec.size);
+
+      // 1. Direct CelstTopBar guard: omitting showVolumeControl keeps volume hidden
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                CelstTopBar(
+                  title: 'Test',
+                  activePart: 0,
+                  onVolumeChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byType(Slider),
+        ),
+        findsNothing,
+      );
+
+      // 2. HomeScreen across all 4 tabs
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: HomeScreen(
+            key: ValueKey('vol-home-${spec.size}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(FloatingGlassNavBar),
+            matching: find.text(tabLabel),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(tester.takeException(), isNull);
+        expect(
+          find.descendant(
+            of: find.byType(CelstTopBar),
+            matching: find.byIcon(Icons.volume_up_rounded),
+          ),
+          findsNothing,
+          reason: 'Home tab $tabLabel at ${spec.size} must not show top-bar volume icon',
+        );
+        expect(
+          find.descendant(
+            of: find.byType(CelstTopBar),
+            matching: find.byType(Slider),
+          ),
+          findsNothing,
+          reason: 'Home tab $tabLabel at ${spec.size} must not show top-bar volume slider',
+        );
+      }
+
+      // 3. SoundCheckScreen: hidden in top bar, present in body
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: SoundCheckScreen(
+            key: ValueKey('vol-soundcheck-${spec.size}'),
+            onConfirmed: (_, __) {},
+            onBack: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byType(Slider),
+        ),
+        findsNothing,
+      );
+      expect(find.text('放音音量'), findsOneWidget);
+      expect(find.text('录音音量'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1600));
+
+      // 4. ExamFlowScreen at intro and partA
+      for (final stage in const [ExamInitialStage.intro, ExamInitialStage.partA]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: ExamFlowScreen(
+              key: ValueKey('vol-exam-${spec.size}-$stage'),
+              config: cfg,
+              evaluator: CelstEvaluator(XfKeyPool()),
+              onFinished: (_) {},
+              onExit: () {},
+              initialStage: stage,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        final topVolIcon = find.descendant(
+          of: find.byType(CelstTopBar),
+          matching: find.byIcon(Icons.volume_up_rounded),
+        );
+        expect(
+          topVolIcon,
+          findsOneWidget,
+          reason: 'Exam $stage at ${spec.size} should show top-bar volume control',
+        );
+
+        if (spec.desktop) {
+          expect(
+            find.descendant(
+              of: find.byType(CelstTopBar),
+              matching: find.byType(Slider),
+            ),
+            findsOneWidget,
+          );
+        } else {
+          await tester.tap(topVolIcon);
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(find.text('放音音量'), findsOneWidget);
+          expect(find.byType(Slider), findsOneWidget);
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+      }
+    }
+  });
 }

@@ -592,7 +592,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: topTitle,
                 badge: topBadge,
                 activePart: 0,
-                volume: _volume,
               ),
               Expanded(
                 child: SafeArea(

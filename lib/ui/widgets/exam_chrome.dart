@@ -12,6 +12,7 @@ class CelstTopBar extends StatelessWidget {
   final String title;
   final String? badge;
   final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
+  final bool showVolumeControl;
   final double volume;
   final ValueChanged<double>? onVolumeChanged;
   final double? playbackSpeed;
@@ -29,6 +30,7 @@ class CelstTopBar extends StatelessWidget {
     required this.title,
     this.badge,
     required this.activePart,
+    this.showVolumeControl = false,
     this.volume = 1.0,
     this.onVolumeChanged,
     this.playbackSpeed,
@@ -42,7 +44,7 @@ class CelstTopBar extends StatelessWidget {
 
   void _openMobileVolumeSheet(BuildContext context) {
     final cb = onVolumeChanged;
-    if (cb == null) return;
+    if (!showVolumeControl || cb == null) return;
     final p = CelstColors.of(context);
     var current = volume;
     showModalBottomSheet<void>(
@@ -111,8 +113,9 @@ class CelstTopBar extends StatelessWidget {
     final desktop = isDesktopLandscape(context);
     final p = CelstColors.of(context);
     final themeCtrl = ThemeControllerScope.maybeOf(context);
+    final canShowVolume = showVolumeControl && onVolumeChanged != null;
     final showThemeButton = activePart == 0 &&
-        onVolumeChanged == null &&
+        !canShowVolume &&
         onSkipStep == null &&
         themeCtrl != null;
 
@@ -254,7 +257,7 @@ class CelstTopBar extends StatelessWidget {
             tooltip: (isPaused ?? false) ? '继续' : '暂停',
           ),
         ],
-        if (desktop && onVolumeChanged != null) ...[
+        if (desktop && canShowVolume) ...[
           const SizedBox(width: 10),
           Container(
             height: 30,
@@ -302,7 +305,7 @@ class CelstTopBar extends StatelessWidget {
               ],
             ),
           ),
-        ] else if (!desktop && onVolumeChanged != null) ...[
+        ] else if (!desktop && canShowVolume) ...[
           const SizedBox(width: 2),
           IconButton(
             onPressed: () => _openMobileVolumeSheet(context),
