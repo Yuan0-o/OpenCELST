@@ -53,6 +53,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
 
   SoundCheckPhase _phase = SoundCheckPhase.preparing;
+  int _audioOpGen = 0;
   double _volume = 1.0;
   double _recordVolume = 0.85;
   double _currentLevel = 0.0;
@@ -94,6 +95,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   @override
   void dispose() {
+    _audioOpGen += 1;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     _recordTimer?.cancel();
@@ -105,13 +107,14 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _playSample() async {
+    final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     if (_phase == SoundCheckPhase.recording) {
       await _recorder.stop();
       _recordTimer?.cancel();
     }
-    if (!mounted) return;
+    if (!mounted || opGen != _audioOpGen) return;
     setState(() {
       _phase = SoundCheckPhase.listening;
       _isPlayingBack = false;
@@ -122,25 +125,33 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       _sampleBytes ??= (await rootBundle.load('assets/audio/soundcheck.mp3'))
           .buffer
           .asUint8List();
+      if (!mounted || opGen != _audioOpGen) return;
       await _player.setVolume(_volume);
+      if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
+      if (!mounted || opGen != _audioOpGen) return;
       _fallbackTimer = Timer(const Duration(seconds: 14), () {
-        if (!mounted || _phase != SoundCheckPhase.listening) return;
+        if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
         setState(() => _phase = SoundCheckPhase.readyToRecord);
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || opGen != _audioOpGen) return;
       setState(() => _phase = SoundCheckPhase.readyToRecord);
     }
   }
 
   Future<void> _startRecording() async {
+    final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     await _player.stop();
+    if (!mounted || opGen != _audioOpGen) return;
     _recorder.recordVolume = _recordVolume;
     final ok = await _recorder.start();
-    if (!mounted) return;
+    if (!mounted || opGen != _audioOpGen) {
+      if (ok) await _recorder.stop();
+      return;
+    }
     if (!ok) {
       setState(() {
         _errorMsg = '无法开启麦克风，请允许录音权限';
@@ -184,9 +195,10 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _togglePlayback() async {
+    final opGen = ++_audioOpGen;
     if (_isPlayingBack) {
       await _player.stop();
-      if (!mounted) return;
+      if (!mounted || opGen != _audioOpGen) return;
       setState(() => _isPlayingBack = false);
       return;
     }
@@ -197,13 +209,14 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     }
     try {
       await _player.setVolume(_volume);
+      if (!mounted || opGen != _audioOpGen) return;
       setState(() {
         _errorMsg = null;
         _isPlayingBack = true;
       });
       await _player.playBytes(wav, mimeType: 'audio/wav');
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || opGen != _audioOpGen) return;
       setState(() {
         _isPlayingBack = false;
         _errorMsg = '回放失败';
@@ -212,6 +225,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _confirmAndContinue() async {
+    _audioOpGen += 1;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     _recordTimer?.cancel();
@@ -242,6 +256,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               await _player.setVolume(v);
             },
             onExit: () async {
+              _audioOpGen += 1;
               _initialDelayTimer?.cancel();
               _fallbackTimer?.cancel();
               _recordTimer?.cancel();
@@ -249,6 +264,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                 await _recorder.stop();
               }
               await _player.stop();
+              if (!mounted) return;
               widget.onBack();
             },
           ),

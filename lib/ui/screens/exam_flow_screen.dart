@@ -94,6 +94,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   late final DateTime _startedAt;
   final Map<String, Uint8List> _bundledAudioCache = {};
   int _partAVideoToken = 0;
+  int _stageEpoch = 0;
+  bool _partARecordingStarted = false;
   bool _partAVideoFallback = false;
   Timer? _subtitleTicker;
   int _subtitleElapsedMs = 0;
@@ -163,6 +165,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   @override
   void dispose() {
+    _stageEpoch += 1;
     _tickTimer?.cancel();
     _subtitleTicker?.cancel();
     _completeSub?.cancel();
@@ -170,6 +173,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _recorder.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  int _durationToSeconds(Duration? dur, int fallbackSec) {
+    if (dur == null || dur.inMilliseconds <= 0) return fallbackSec;
+    return (dur.inMilliseconds / 1000.0).ceil();
   }
 
   void _startSubtitleTicker() {
@@ -199,12 +207,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   void _activatePartAFallback() {
     if (!mounted || _partAVideoFallback) return;
+    final epoch = _stageEpoch;
     setState(() => _partAVideoFallback = true);
     if (_stage == _Stage.aListen) {
       if (paper.hasPartASubtitleTimeline) {
         _startSubtitleTicker();
       }
-      unawaited(_playPaperAudio(paper.partA.modelAudio, fallbackSec: 60));
+      unawaited(_playPaperAudio(paper.partA.modelAudio, epoch, fallbackSec: 60));
     } else if (_stage == _Stage.aRecord && paper.hasPartASubtitleTimeline) {
       _startSubtitleTicker();
     }
@@ -212,7 +221,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Future<void> _playBundledAudio(
     String assetPath,
-    _Stage expectedStage, {
+    int epoch, {
     required int fallbackSec,
   }) async {
     try {
@@ -221,19 +230,21 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         bytes = (await rootBundle.load(assetPath)).buffer.asUint8List();
         _bundledAudioCache[assetPath] = bytes;
       }
+      if (!mounted || epoch != _stageEpoch) return;
       await _player.setVolume(_volume);
+      if (!mounted || epoch != _stageEpoch) return;
       final dur = await _player.playBytes(bytes, mimeType: 'audio/mpeg');
-      final sec = (dur?.inSeconds ?? fallbackSec).clamp(4, 90);
-      if (!mounted || _stage != expectedStage) return;
+      if (!mounted || epoch != _stageEpoch) return;
+      final sec = _durationToSeconds(dur, fallbackSec).clamp(4, 90);
       _startCountdown(sec);
     } catch (_) {
-      if (!mounted || _stage != expectedStage) return;
+      if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(fallbackSec);
     }
   }
 
   Future<void> _playRemoteAudioSegment({
-    required _Stage expectedStage,
+    required int epoch,
     required String assetKey,
     required List<String> audioUrls,
     double? startSec,
@@ -243,10 +254,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }) async {
     final bytes = paper.audioAssets[assetKey];
     if (bytes != null && bytes.isNotEmpty) {
-      await _playPaperAudio(assetKey, fallbackSec: fallbackSec, minSec: minSec);
+      await _playPaperAudio(assetKey, epoch, fallbackSec: fallbackSec, minSec: minSec);
       return;
     }
     if (audioUrls.isEmpty) {
+      if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(fallbackSec);
       return;
     }
@@ -255,44 +267,51 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         : fallbackSec;
     try {
       await _player.setVolume(_volume);
+      if (!mounted || epoch != _stageEpoch) return;
       final dur = await _player.playUrlSegment(
         audioUrls,
         startSec: startSec ?? 0,
         endSec: endSec,
       );
-      if (!mounted || _stage != expectedStage) return;
+      if (!mounted || epoch != _stageEpoch) return;
       final sec = (endSec != null && startSec != null && endSec > startSec)
           ? expectedSec
-          : (dur?.inSeconds ?? expectedSec);
+          : _durationToSeconds(dur, expectedSec);
       _startCountdown(sec.clamp(minSec ?? 3, 240));
     } catch (_) {
-      if (!mounted || _stage != expectedStage) return;
+      if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(expectedSec.clamp(minSec ?? 3, 240));
     }
   }
 
   Future<void> _playPaperAudio(
-    String key, {
+    String key,
+    int epoch, {
     int fallbackSec = 8,
     int? minSec,
   }) async {
     final bytes = paper.audioAssets[key];
     if (bytes == null || bytes.isEmpty) {
+      if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(fallbackSec);
       return;
     }
     try {
       await _player.setVolume(_volume);
+      if (!mounted || epoch != _stageEpoch) return;
       final mime = key.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
       final dur = await _player.playBytes(bytes, mimeType: mime);
-      final sec = (dur?.inSeconds ?? fallbackSec).clamp(minSec ?? 3, 180);
+      if (!mounted || epoch != _stageEpoch) return;
+      final sec = _durationToSeconds(dur, fallbackSec).clamp(minSec ?? 3, 180);
       _startCountdown(sec);
     } catch (_) {
+      if (!mounted || epoch != _stageEpoch) return;
       _startCountdown(fallbackSec);
     }
   }
 
   void _startCountdown(int seconds) {
+    if (!mounted) return;
     _tickTimer?.cancel();
     setState(() {
       _totalSec = seconds < 1 ? 1 : seconds;
@@ -315,45 +334,59 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   /// Plays loud dual-harmonic beep at full volume BEFORE opening mic so mobile OS routing
   /// never ducks the cue into the quiet earpiece.
-  Future<void> _playBeepAndRecord(int recordSec) async {
-    final expectedStage = _stage;
+  Future<void> _playBeepAndRecord(
+    int recordSec,
+    int epoch, {
+    VoidCallback? onRecordingStarted,
+  }) async {
     try {
       await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
+      if (!mounted || epoch != _stageEpoch) return;
       await _player.playBytes(_beepWav, mimeType: 'audio/wav');
       await Future.delayed(const Duration(milliseconds: 500));
     } catch (_) {}
-    if (!mounted || _stage != expectedStage) return;
+    if (!mounted || epoch != _stageEpoch) return;
     await _recorder.start();
-    if (!mounted || _stage != expectedStage) return;
+    if (!mounted || epoch != _stageEpoch) {
+      await _recorder.stop();
+      return;
+    }
+    onRecordingStarted?.call();
     _startCountdown(recordSec);
   }
 
   Future<void> _enterStage(_Stage next) async {
+    final epoch = ++_stageEpoch;
     _tickTimer?.cancel();
     _stopSubtitleTicker();
     await _player.stop();
-    if (!mounted) return;
-    setState(() => _stage = next);
+    if (!mounted || epoch != _stageEpoch) return;
+    setState(() {
+      _stage = next;
+      if (next == _Stage.aRecord) {
+        _partARecordingStarted = false;
+      }
+    });
 
     switch (next) {
       case _Stage.examIntro:
-        await _playBundledAudio('assets/audio/exam_intro.mp3', _Stage.examIntro, fallbackSec: 59);
+        await _playBundledAudio('assets/audio/exam_intro.mp3', epoch, fallbackSec: 59);
       case _Stage.aIntro:
         _partAVideoFallback = false;
-        await _playBundledAudio('assets/audio/partA_intro.mp3', _Stage.aIntro, fallbackSec: 8);
+        await _playBundledAudio('assets/audio/partA_intro.mp3', epoch, fallbackSec: 8);
       case _Stage.aListen:
         final tl = paper.partA.videoTimeline;
         final segSec = (tl != null && tl.listenEndSec > tl.listenStartSec)
             ? (tl.listenEndSec - tl.listenStartSec).ceil()
             : paper.partA.recordSec.clamp(20, 90);
         if (paper.hasPartAVideo && !_partAVideoFallback) {
-          _partAVideoToken += 1;
+          setState(() => _partAVideoToken += 1);
           _startCountdown(segSec);
         } else {
           if (paper.hasPartASubtitleTimeline) {
             _startSubtitleTicker();
           }
-          await _playPaperAudio(paper.partA.modelAudio, fallbackSec: segSec);
+          await _playPaperAudio(paper.partA.modelAudio, epoch, fallbackSec: segSec);
         }
       case _Stage.aPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
@@ -366,11 +399,18 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             ? (tl.recEndSec - tl.recStartSec).ceil()
             : paper.partA.recordSec;
         if (paper.hasPartAVideo && !_partAVideoFallback) {
-          _partAVideoToken += 1;
+          setState(() => _partAVideoToken += 1);
         }
-        await _playBeepAndRecord(recSec);
+        await _playBeepAndRecord(
+          recSec,
+          epoch,
+          onRecordingStarted: () {
+            if (!mounted || epoch != _stageEpoch) return;
+            setState(() => _partARecordingStarted = true);
+          },
+        );
         if (mounted &&
-            _stage == _Stage.aRecord &&
+            epoch == _stageEpoch &&
             (!paper.hasPartAVideo || _partAVideoFallback) &&
             paper.hasPartASubtitleTimeline) {
           _startSubtitleTicker();
@@ -379,11 +419,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        await _playBundledAudio('assets/audio/partB_intro.mp3', _Stage.bIntro, fallbackSec: 16);
+        await _playBundledAudio('assets/audio/partB_intro.mp3', epoch, fallbackSec: 16);
       case _Stage.bDialogue1:
       case _Stage.bDialogue2:
         await _playRemoteAudioSegment(
-          expectedStage: next,
+          epoch: epoch,
           assetKey: paper.partB.dialogueAudio,
           audioUrls: paper.partB.audioUrls,
           startSec: paper.partB.dialogueStartSec,
@@ -393,11 +433,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAskPrep:
         _startCountdown(paper.partB.threeQuestions[_bIndex].prepareSec);
       case _Stage.bAskRecord:
-        await _playBeepAndRecord(paper.partB.threeQuestions[_bIndex].recordSec);
+        await _playBeepAndRecord(paper.partB.threeQuestions[_bIndex].recordSec, epoch);
       case _Stage.bAskReply:
         final askItem = paper.partB.threeQuestions[_bIndex];
         await _playRemoteAudioSegment(
-          expectedStage: next,
+          epoch: epoch,
           assetKey: askItem.computerReplyAudio,
           audioUrls: paper.partB.audioUrls,
           startSec: askItem.replyStartSec,
@@ -407,7 +447,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAnsListen:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
         await _playRemoteAudioSegment(
-          expectedStage: next,
+          epoch: epoch,
           assetKey: ansItem.questionAudio,
           audioUrls: paper.partB.audioUrls,
           startSec: ansItem.questionStartSec,
@@ -417,15 +457,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAnsPrep:
         _startCountdown(paper.partB.fiveAnswers[_bIndex].prepareSec);
       case _Stage.bAnsRecord:
-        await _playBeepAndRecord(paper.partB.fiveAnswers[_bIndex].recordSec);
+        await _playBeepAndRecord(paper.partB.fiveAnswers[_bIndex].recordSec, epoch);
       case _Stage.cIntro:
         if (paper.partC.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partC.audioUrls));
         }
-        await _playBundledAudio('assets/audio/partC_intro.mp3', _Stage.cIntro, fallbackSec: 10);
+        await _playBundledAudio('assets/audio/partC_intro.mp3', epoch, fallbackSec: 10);
       case _Stage.cListen1:
         await _playRemoteAudioSegment(
-          expectedStage: next,
+          epoch: epoch,
           assetKey: paper.partC.storyAudio,
           audioUrls: paper.partC.audioUrls,
           startSec: paper.partC.firstPlayStartSec,
@@ -435,7 +475,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         );
       case _Stage.cListen2:
         await _playRemoteAudioSegment(
-          expectedStage: next,
+          epoch: epoch,
           assetKey: paper.partC.storyAudio,
           audioUrls: paper.partC.audioUrls,
           startSec: paper.partC.secondPlayStartSec,
@@ -446,7 +486,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.cPrep:
         _startCountdown(paper.partC.prepareSec);
       case _Stage.cRecord:
-        await _playBeepAndRecord(paper.partC.recordSec > 0 ? paper.partC.recordSec : 120);
+        await _playBeepAndRecord(paper.partC.recordSec > 0 ? paper.partC.recordSec : 120, epoch);
       case _Stage.grading:
         await _finishAndGradeAll();
     }
@@ -1052,7 +1092,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               subtitles: paper.partA.subtitles,
               volume: _volume,
               muted: _stage == _Stage.aRecord,
-              playing: true,
+              playing: _stage == _Stage.aListen || _partARecordingStarted,
               showSubtitleOverlay: !paper.partA.burnedInSubtitles,
               startSec: segStart,
               endSec: segEnd,

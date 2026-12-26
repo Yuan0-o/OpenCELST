@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -495,16 +494,27 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         oldWidget.endSec != widget.endSec) {
       _completedReported = false;
       final seekTarget = Duration(milliseconds: _startMs);
+      final shouldPlay = widget.playing;
+      final targetVol = _targetVolume();
       setState(() => _positionMs = _startMs);
-      player.seek(seekTarget).then((_) {
-        if (widget.playing && mounted) player.play();
+      final prep = shouldPlay ? Future<void>.value() : player.pause();
+      prep.then((_) => player.seek(seekTarget)).then((_) async {
+        if (!mounted || _player != player) return;
+        await player.setVolume(targetVol);
+        if (widget.playing && mounted && _player == player) {
+          await player.play();
+        }
       });
       return;
     }
 
     if (oldWidget.playing != widget.playing) {
       if (widget.playing) {
-        player.play();
+        player.setVolume(_targetVolume()).then((_) {
+          if (mounted && _player == player && widget.playing) {
+            player.play();
+          }
+        });
       } else {
         player.pause();
       }
@@ -522,8 +532,15 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     _doneSub?.cancel();
     _extAudioDoneSub?.cancel();
     _extAudio?.dispose();
-    _player?.dispose();
-    _source?.dispose();
+    final player = _player;
+    final source = _source;
+    _player = null;
+    _source = null;
+    if (player != null) {
+      player.dispose().whenComplete(() => source?.dispose());
+    } else {
+      source?.dispose();
+    }
     _ownedResolver?.dispose();
     super.dispose();
   }
