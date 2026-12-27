@@ -253,6 +253,7 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
         ],
         "temperature": 0.7,
         "stream": False,
+        "response_format": {"type": "json_object"},
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
@@ -279,9 +280,27 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
             payload = dict(payload)
             payload["model"] = model.lower()
             data = _post_json_sync(url, payload, token)
-        elif e.code in (400, 422) and "enable_thinking" in payload:
-            payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
-            data = _post_json_sync(url, payload, token)
+        elif (
+            e.code in (400, 422)
+            and ("enable_thinking" in payload or "response_format" in payload)
+            and not is_model_api_off_error(e.code, lower_body)
+            and not is_model_unavailable_error(e.code, lower_body)
+        ):
+            data = None
+            last_err = e
+            for drop_key in ("enable_thinking", "response_format"):
+                if drop_key not in payload:
+                    continue
+                payload = {k: v for k, v in payload.items() if k != drop_key}
+                try:
+                    data = _post_json_sync(url, payload, token)
+                    break
+                except urllib.error.HTTPError as e2:
+                    last_err = e2
+                    if e2.code not in (400, 422):
+                        raise
+            if data is None:
+                raise last_err
         else:
             raise urllib.error.HTTPError(
                 e.url or url,
@@ -858,6 +877,60 @@ def generate_with_failover(topic, paper_id, env=None):
     raise RuntimeError("所有大模型调用失败：" + " | ".join(errors))
 
 
+def _next_non_ws(text, start_idx):
+    n = len(text)
+    i = start_idx
+    while i < n and text[i] in " \t\r\n":
+        i += 1
+    return (text[i], i) if i < n else ("", n)
+
+
+def _repair_unescaped_quotes(text):
+    """Best-effort repair for unescaped inner double quotes inside JSON string values."""
+    out = []
+    in_string = False
+    escaped = False
+    n = len(text)
+    for i in range(n):
+        ch = text[i]
+        if not in_string:
+            out.append(ch)
+            if ch == '"':
+                in_string = True
+                escaped = False
+            continue
+        if escaped:
+            out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            continue
+        if ch != '"':
+            out.append(ch)
+            continue
+        nxt, nxt_idx = _next_non_ws(text, i + 1)
+        if nxt == "" or nxt in "]}:":
+            out.append(ch)
+            in_string = False
+        elif nxt == ",":
+            after_comma, after_idx = _next_non_ws(text, nxt_idx + 1)
+            is_literal = any(
+                text.startswith(lit, after_idx)
+                and (after_idx + len(lit) >= n or text[after_idx + len(lit)] in " \t\r\n,}]")
+                for lit in ("true", "false", "null")
+            )
+            if after_comma in ('"', "{", "[", "-", "}", "]") or after_comma.isdigit() or is_literal:
+                out.append(ch)
+                in_string = False
+            else:
+                out.append('\\"')
+        else:
+            out.append('\\"')
+    return "".join(out)
+
+
 def extract_json(text):
     text = strip_thinking_tags(text).strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -865,7 +938,22 @@ def extract_json(text):
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("模型输出中找不到 JSON 对象")
-    return json.loads(text[start:end + 1])
+    candidate = text[start:end + 1]
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError as first_err:
+        try:
+            return json.loads(candidate, strict=False)
+        except json.JSONDecodeError:
+            repaired = _repair_unescaped_quotes(candidate)
+            if repaired != candidate:
+                try:
+                    return json.loads(repaired, strict=False)
+                except json.JSONDecodeError:
+                    pass
+        pos = max(0, getattr(first_err, "pos", 0))
+        snippet = re.sub(r"\s+", " ", candidate[max(0, pos - 35):pos + 35]).strip()
+        raise ValueError(f"{first_err} | near: {snippet}") from first_err
 
 
 def check(manifest, dialogue_lines):

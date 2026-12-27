@@ -31,7 +31,7 @@ jobs:
   smoke-generate:
     name: Live E2E Paper Generation & Provider Probe
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
 
@@ -117,7 +117,7 @@ jobs:
           live_ping = str(os.environ.get("INPUT_LIVE_PING") or "false").strip().lower() == "true"
           probe_only = str(os.environ.get("INPUT_PROBE_ONLY") or "false").strip().lower() == "true"
           probe_url = f"{base}/api/llm/probe" + ("?live_ping=true" if live_ping else "")
-          st, _hdr, pbody = http_get(probe_url, timeout=60)
+          st, _hdr, pbody = http_get(probe_url, timeout=75)
           raw_probe = redact(pbody.decode("utf-8", "replace"))
           print(f"[probe status={st}] {raw_probe}", flush=True)
           if st == 200:
@@ -143,7 +143,7 @@ jobs:
           print(f"[job created] job_id={job_id} paper_id={paper_id} difficulty={difficulty}")
 
           # 3. Poll job status until terminal state (retry transient 429/502/503/504 like the app client)
-          deadline = time.monotonic() + 240
+          deadline = time.monotonic() + 360
           last_summary = None
           final_job = None
           transient_errors = 0
@@ -178,7 +178,7 @@ jobs:
                   break
               time.sleep(3)
 
-          assert final_job is not None, "job polling timed out after 240s"
+          assert final_job is not None, "job polling timed out after 360s"
           assert final_job.get("status") == "succeeded", (
               f"job failed: {redact(final_job.get('error') or '')}"
           )

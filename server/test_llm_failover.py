@@ -1281,6 +1281,90 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertEqual(post_counts["coarena"], 1)
         self.assertEqual(post_counts["gemini"], 2)
 
+    def test_call_openai_compat_json_mode_strips_on_400(self) -> None:
+        spec = lf.ProviderSpec(
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
+            kind="openai_compat",
+            api_key="ak-spark-json-test",
+            model="spark-x2.6-4b",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            max_tokens=8192,
+            disable_thinking=True,
+        )
+        seen_payloads: list[dict] = []
+
+        def handler(url, payload, headers):
+            seen_payloads.append(dict(payload))
+            if len(seen_payloads) == 1:
+                self.assertEqual(payload.get("response_format"), {"type": "json_object"})
+                self.assertIs(payload.get("enable_thinking"), False)
+                return _FakeResponse(400, body={"error": {"message": "enable_thinking unsupported"}})
+            if len(seen_payloads) == 2:
+                self.assertNotIn("enable_thinking", payload)
+                self.assertEqual(payload.get("response_format"), {"type": "json_object"})
+                return _FakeResponse(400, body={"error": {"message": "response_format unsupported"}})
+            self.assertNotIn("response_format", payload)
+            return _FakeResponse(200, body={"choices": [{"message": {"content": '{"ok":true}'}}]})
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            out = asyncio.run(lf.call_openai_compat(spec, prompt_text="p", system_text="s"))
+        self.assertEqual(out, '{"ok":true}')
+        self.assertEqual(len(seen_payloads), 3)
+
+    def test_spark_parse_error_retries_once_at_lower_temperature(self) -> None:
+        env = {
+            "SPARK_API_KEY": "ak-spark-retry-json",
+            "GEMINI_API_KEY": "gem-unused-key",
+        }
+        seen_temps: list[float] = []
+
+        def handler(url, payload, headers):
+            if "generativelanguage.googleapis.com" in url:
+                raise AssertionError("Gemini must not be called when Spark retry succeeds")
+            seen_temps.append(float(payload["temperature"]))
+            if len(seen_temps) == 1:
+                return _FakeResponse(200, body={"choices": [{"message": {"content": '{"bad": json'}}]})
+            return _FakeResponse(200, body={"choices": [{"message": {"content": '{"fixed":true}'}}]})
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=json.loads,
+                    temperature=0.7,
+                    env=env,
+                    log_fn=lambda _: None,
+                )
+            )
+        self.assertEqual(seen_temps, [0.7, 0.3])
+        self.assertEqual(res.provider, "spark:spark-x2.6-4b")
+        self.assertEqual(res.parsed, {"fixed": True})
+
+    def test_probe_all_providers_caps_gemini_ping_max_output_tokens(self) -> None:
+        env = {"GEMINI_API_KEY": "gem-ping-cap", "GEMINI_MODEL": "gemini-4-hydrogen"}
+        seen_payloads: list[dict] = []
+
+        def post_handler(url, payload, headers):
+            seen_payloads.append(dict(payload))
+            return _FakeResponse(
+                200,
+                body={"candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(post_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            report = asyncio.run(lf.probe_all_providers(env=env, live_ping=True))
+        self.assertTrue(report[0]["ping_ok"])
+        self.assertEqual(seen_payloads[0]["generationConfig"].get("maxOutputTokens"), 128)
+        self.assertEqual(
+            seen_payloads[0]["generationConfig"].get("thinkingConfig"),
+            {"thinkingLevel": "LOW"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

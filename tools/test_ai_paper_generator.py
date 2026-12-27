@@ -38,6 +38,18 @@ class ExtractJsonTest(unittest.TestCase):
                 self.assertEqual(apg.extract_json(raw), {"a": 1})
         self.assertEqual(apg.strip_thinking_tags("<think>truncated tail").strip(), "")
 
+    def test_repairs_unescaped_quotes_and_newlines(self):
+        # Raw newline inside JSON string value (strict=False)
+        raw_nl = '{"text": "line1\nline2", "ok": true}'
+        self.assertEqual(apg.extract_json(raw_nl), {"text": "line1\nline2", "ok": True})
+
+        # Unescaped inner quotes inside dialogue/story strings
+        q1 = '{"text": "Tom said "hello" to Mary", "ok": true}'
+        self.assertEqual(apg.extract_json(q1), {"text": 'Tom said "hello" to Mary', "ok": True})
+
+        q2 = '{"text": "She shouted "Wait!", then ran."}'
+        self.assertEqual(apg.extract_json(q2), {"text": 'She shouted "Wait!", then ran.'})
+
     def test_rejects_garbage(self):
         for raw in ("", "   ", "no json", "}{", "{", '{"a":1,}', '{"a":1} {"b":2}'):
             with self.subTest(raw=raw), self.assertRaises(ValueError):

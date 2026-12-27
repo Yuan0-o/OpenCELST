@@ -1137,6 +1137,7 @@ async def call_gemini(
     keyframes_b64: Optional[Sequence[str]] = None,
     temperature: float = 0.7,
     timeout: float = 40.0,
+    max_output_tokens: Optional[int] = None,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -1149,6 +1150,8 @@ async def call_gemini(
         "temperature": temperature,
         "responseMimeType": "application/json",
     }
+    if max_output_tokens is not None:
+        generation_config["maxOutputTokens"] = max_output_tokens
     if spec.thinking_level:
         generation_config["thinkingConfig"] = {"thinkingLevel": spec.thinking_level.upper()}
     payload = {
@@ -1223,6 +1226,7 @@ async def call_openai_compat(
     system_text: str,
     temperature: float = 0.7,
     timeout: float = 90.0,
+    json_mode: bool = True,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -1238,6 +1242,8 @@ async def call_openai_compat(
         "temperature": temperature,
         "stream": False,
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     if spec.max_tokens is not None:
         payload["max_tokens"] = spec.max_tokens
     if spec.disable_thinking:
@@ -1285,9 +1291,19 @@ async def call_openai_compat(
             if spec.lowercase_retry or "10404" in lower_body or "no category route" in lower_body:
                 payload = {**payload, "model": spec.model.lower()}
                 r = await client.post(url, json=payload, headers=headers)
-        if r.status_code in (400, 422) and "enable_thinking" in payload:
-            payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
-            r = await client.post(url, json=payload, headers=headers)
+        if r.status_code in (400, 422) and ("enable_thinking" in payload or "response_format" in payload):
+            err_body = r.text or ""
+            err_hdrs = _lower_headers(getattr(r, "headers", None))
+            if not is_model_api_off_error(r.status_code, err_body, err_hdrs) and not is_model_unavailable_error(r.status_code, err_body):
+                if "enable_thinking" in payload:
+                    payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+                    r = await client.post(url, json=payload, headers=headers)
+                if r.status_code in (400, 422) and "response_format" in payload:
+                    err_body2 = r.text or ""
+                    err_hdrs2 = _lower_headers(getattr(r, "headers", None))
+                    if not is_model_api_off_error(r.status_code, err_body2, err_hdrs2) and not is_model_unavailable_error(r.status_code, err_body2):
+                        payload = {k: v for k, v in payload.items() if k != "response_format"}
+                        r = await client.post(url, json=payload, headers=headers)
         if r.status_code >= 400:
             _raise_http_error(r)
         data = r.json()
@@ -1547,68 +1563,89 @@ async def _try_openai_compat_group(
         for key in list(attempt_keys):
             base_spec = key_to_spec[key]
             call_spec = _spec_with_model(base_spec, model_id)
-            try:
-                raw = await call_openai_compat(
-                    call_spec,
-                    prompt_text=prompt_text,
-                    system_text=system_text,
-                    temperature=temperature,
-                    timeout=timeout,
-                )
-                parsed = parse_fn(raw) if parse_fn is not None else None
-                return (
-                    FailoverResult(
-                        raw_text=raw,
-                        parsed=parsed,
-                        provider=call_spec.name,
-                        errors=errors,
-                    ),
-                    errors,
-                    first_quota,
-                )
-            except Exception as exc:
-                is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
-                is_switched_off = isinstance(exc, ProviderCallError) and exc.switched_off
-                is_auth_fail = isinstance(exc, ProviderCallError) and exc.status_code in (401, 403)
-                is_model_unavail = isinstance(exc, ProviderCallError) and exc.model_unavailable
-
-                if is_quota:
-                    rotator.mark_quota_cooldown(key)
-                if not errors:
-                    first_quota = is_quota
-                sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
-                errors.append(f"{call_spec.name}: {sanitized}")
-                reason_tag = (
-                    "switched_off"
-                    if is_switched_off
-                    else ("quota_exceeded" if is_quota else "error")
-                )
-                logger(f"[OpenCELST] Provider '{call_spec.name}' failed ({reason_tag}): {sanitized}")
-
-                if is_switched_off:
-                    _MODEL_DISCOVERY_CACHE[cache_key] = (
-                        time.monotonic() + DEFAULT_EMPTY_DISCOVERY_TTL_SEC,
-                        {
-                            "ok": False,
-                            "switched_off": True,
-                            "status_code": exc.status_code,
-                            "models": [],
-                            "error": sanitized,
-                        },
+            parse_retried = False
+            while True:
+                attempt_temp = min(temperature, 0.3) if parse_retried else temperature
+                try:
+                    raw = await call_openai_compat(
+                        call_spec,
+                        prompt_text=prompt_text,
+                        system_text=system_text,
+                        temperature=attempt_temp,
+                        timeout=timeout,
                     )
-                if is_switched_off or is_auth_fail:
-                    # Provider-wide switch-off or bad credentials: fast-abort this provider.
-                    return None, errors, first_quota
-                if is_model_unavail:
-                    _mark_model_cooldown(pid, model_id)
-                    model_unavailable_hit = True
+                    try:
+                        parsed = parse_fn(raw) if parse_fn is not None else None
+                    except ValueError as parse_exc:
+                        if not parse_retried:
+                            parse_retried = True
+                            sanitized_parse = sanitize_error_text(
+                                str(parse_exc).strip() or type(parse_exc).__name__,
+                                all_secrets,
+                            )
+                            logger(
+                                f"[OpenCELST] Provider '{call_spec.name}' parse failed ({sanitized_parse}); "
+                                f"retrying once with temperature={min(temperature, 0.3)}"
+                            )
+                            continue
+                        raise
+                    return (
+                        FailoverResult(
+                            raw_text=raw,
+                            parsed=parsed,
+                            provider=call_spec.name,
+                            errors=errors,
+                        ),
+                        errors,
+                        first_quota,
+                    )
+                except Exception as exc:
+                    is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
+                    is_switched_off = isinstance(exc, ProviderCallError) and exc.switched_off
+                    is_auth_fail = isinstance(exc, ProviderCallError) and exc.status_code in (401, 403)
+                    is_model_unavail = isinstance(exc, ProviderCallError) and exc.model_unavailable
+
+                    if is_quota:
+                        rotator.mark_quota_cooldown(key)
+                    if not errors:
+                        first_quota = is_quota
+                    sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
+                    errors.append(f"{call_spec.name}: {sanitized}")
+                    reason_tag = (
+                        "switched_off"
+                        if is_switched_off
+                        else ("quota_exceeded" if is_quota else "error")
+                    )
+                    logger(f"[OpenCELST] Provider '{call_spec.name}' failed ({reason_tag}): {sanitized}")
+
+                    if is_switched_off:
+                        _MODEL_DISCOVERY_CACHE[cache_key] = (
+                            time.monotonic() + DEFAULT_EMPTY_DISCOVERY_TTL_SEC,
+                            {
+                                "ok": False,
+                                "switched_off": True,
+                                "status_code": exc.status_code,
+                                "models": [],
+                                "error": sanitized,
+                            },
+                        )
+                    if is_switched_off or is_auth_fail:
+                        # Provider-wide switch-off or bad credentials: fast-abort this provider.
+                        return None, errors, first_quota
+                    if is_model_unavail:
+                        _mark_model_cooldown(pid, model_id)
+                        model_unavailable_hit = True
+                        break
+                    if is_quota:
+                        # Rotate to next key for the same model.
+                        break
+                    # For parse/5xx/timeout errors on this model, move to next candidate model.
                     break
-                if is_quota:
-                    # Rotate to next key for the same model.
-                    continue
-                # For parse/5xx/timeout errors on this model, if no explicit multi-model
-                # candidate list exists or we tried all keys, move to next candidate model.
+            if model_unavailable_hit:
                 break
+            if is_quota:
+                continue
+            break
         if not model_unavailable_hit and len(active_models) == 1:
             break
 
@@ -1668,8 +1705,8 @@ async def generate_with_failover(
                 all_secrets=all_secrets,
                 rotator=active_gemini_rotator,
                 logger=logger,
-                per_key_timeout=95.0,
-                max_total_sec=110.0,
+                per_key_timeout=110.0,
+                max_total_sec=120.0,
                 thinking_level=first.thinking_level,
             )
             failed_label = first.provider_id or "gemini"
@@ -1896,7 +1933,8 @@ async def probe_all_providers(
                         prompt_text='Reply strictly with JSON: {"ok":true}',
                         system_text="Reply only with valid JSON.",
                         temperature=0.0,
-                        timeout=max(timeout, 25.0),
+                        timeout=max(timeout, 35.0),
+                        max_output_tokens=128,
                     )
                     entry["ping_ok"] = bool(txt.strip())
                     entry["ping_ms"] = int(round((time.monotonic() - t0) * 1000))
