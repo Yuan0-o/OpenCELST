@@ -1449,20 +1449,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           horizontal: 14,
                           vertical: 10,
                         ),
-                        trailing: isCatalogLoading
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: p.accent,
-                                ),
-                              )
-                            : Icon(
-                                Icons.unfold_more_rounded,
-                                size: 20,
-                                color: p.secondaryLabel,
-                              ),
+                        trailing: Icon(
+                          Icons.unfold_more_rounded,
+                          size: 20,
+                          color: isCatalogLoading
+                              ? p.tertiaryLabel
+                              : p.secondaryLabel,
+                        ),
                         onTap: (isCatalogLoading || _loadingPaper)
                             ? null
                             : _openPaperPickerSheet,
