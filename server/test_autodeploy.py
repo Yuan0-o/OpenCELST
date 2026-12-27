@@ -581,10 +581,11 @@ server {{
             self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
             self.assertIn(mailto, m_foot.group(1), f"landing/{rel} footer missing mailto")
             self.assertIn(email, m_foot.group(1), f"landing/{rel} footer missing email text")
+            self.assertIn("<!--email_off-->", m_foot.group(1), f"landing/{rel} footer missing email_off guard")
 
         # index.html: #opensource button/subtext + menu .m-mail (outside .m-res, no svg)
         index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
-        self.assertIn(f'<a class="m-mail" {mailto}><span>官方邮箱</span><code>{email}</code></a>', index_html)
+        self.assertIn(f'<!--email_off--><a class="m-mail" {mailto}><span>官方邮箱</span><code>{email}</code></a><!--/email_off-->', index_html)
         m_os = re.search(r'<section id="opensource">(.*?)</section>', index_html, re.S)
         self.assertIsNotNone(m_os, "landing/index.html missing #opensource")
         self.assertIn(mailto, m_os.group(1))
@@ -603,7 +604,7 @@ server {{
         self.assertIn(f'data-cp="{email}"', issue_html)
         self.assertIn("发送邮件", issue_html)
         self.assertIn("复制邮箱", issue_html)
-        self.assertIn(f'id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <a class="mail-link" {mailto}>{email}</a>。</div>', issue_html)
+        self.assertIn(f'id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <!--email_off--><a class="mail-link" {mailto}>{email}</a><!--/email_off-->。</div>', issue_html)
         self.assertIn(f'如有紧急情况可凭工单号邮件联系 <a class="mail-link" {mailto}>{email}</a>', issue_html)
 
         # license/index.html: .lic-note includes support email

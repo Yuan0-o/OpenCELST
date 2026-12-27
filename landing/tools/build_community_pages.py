@@ -133,7 +133,7 @@ def footer(current: str) -> str:
         out.append(f'      <a href="{href}"{attrs}>{label}</a>')
     out.append('      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>')
     return (
-        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2026</span> OpenCELST · MIT License · <a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a></div>\n    <nav>\n"
+        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2026</span> OpenCELST · MIT License · <!--email_off--><a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a><!--/email_off--></div>\n    <nav>\n"
         + "\n".join(out)
         + "\n    </nav>\n  </div>\n</footer>"
     )
@@ -403,7 +403,7 @@ ISSUE_BODY = r"""<main>
     </nav>
     <div class="priv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
       <div><b>私密提交：只有开发者能看到你的反馈。</b>本站不公开展示任何人的反馈。提交后你会拿到一个工单号和查看密钥，凭它们查看开发者的回复。</div></div>
-    <div class="notice" id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</div>
+    <div class="notice" id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <!--email_off--><a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a><!--/email_off-->。</div>
 
     <!-- 提交 -->
     <section class="view narrow" id="v-new" hidden>
@@ -476,10 +476,10 @@ ISSUE_BODY = r"""<main>
     <section class="card narrow mail-card" aria-label="邮件联系">
       <div class="mc-txt">
         <h2>邮件备选通道</h2>
-        <p>需要附带截图、录音，或有合作与安全相关事宜？可直接发邮件至 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</p>
+        <p>需要附带截图、录音，或有合作与安全相关事宜？可直接发邮件至 <!--email_off--><a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a><!--/email_off-->。</p>
       </div>
       <div class="mc-act">
-        <a class="btn btn-primary" href="mailto:support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg><span>发送邮件</span></a>
+        <!--email_off--><a class="btn btn-primary" href="mailto:support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg><span>发送邮件</span></a><!--/email_off-->
         <button class="btn btn-ghost" type="button" data-cp="support@opencelst.cv" data-cp-label="复制邮箱" data-cp-toast="已复制 support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制邮箱</span></button>
       </div>
     </section>
@@ -832,7 +832,7 @@ def build_license_body(license_text: str) -> str:
             </ul>
           </div>
         </div>
-        <p class="lic-note">以上摘要与 GitHub 许可证页一致，仅供参考，不构成法律建议；具体条款以完整原文为准。如有版权或授权相关咨询，请联系 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</p>
+        <p class="lic-note">以上摘要与 GitHub 许可证页一致，仅供参考，不构成法律建议；具体条款以完整原文为准。如有版权或授权相关咨询，请联系 <!--email_off--><a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a><!--/email_off-->。</p>
       </section>
 
       <section class="card lic-file" aria-label="LICENSE 原文">
