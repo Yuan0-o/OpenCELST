@@ -35,7 +35,16 @@ flutter:
     - assets/audio/
     - assets/brand/
     - assets/papers/
+    - assets/fonts/core_coverage.bin
+    - assets/fonts/NotoSansSC-Ext-Regular.otf
   fonts:
     - family: NotoSansSC
       fonts:
-        - asset: assets/fonts/NotoSansSC-Regular.otf
+        - asset: assets/fonts/NotoSansSC-Core-Regular.otf
+          weight: 400
+        - asset: assets/fonts/NotoSansSC-Core-Bold.otf
+          weight: 700
+    - family: NotoSansSymbols
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols-Core.ttf
+          weight: 400

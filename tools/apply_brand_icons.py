@@ -427,7 +427,9 @@ def generate_derived_brand_assets(logo_rgba: Image.Image, root: Path) -> None:
     ico_base.save(ico_path, format="ICO", sizes=ico_sizes)
     print(f"[brand] Wrote {ico_path} (sizes: {[s[0] for s in ico_sizes]})")
 
-    font_path = root / "assets" / "fonts" / "NotoSansSC-Regular.otf"
+    font_path = root / "assets" / "fonts" / "NotoSansSC-Core-Regular.otf"
+    if not font_path.exists():
+        font_path = root / "assets" / "fonts" / "NotoSansSC-Regular.otf"
     og_path = brand_dir / "og-card.png"
     generate_og_card(logo_rgba, font_path if font_path.exists() else None, og_path)
     print(f"[brand] Wrote {og_path} (1280x640, RGB)")

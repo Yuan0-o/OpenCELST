@@ -18,6 +18,7 @@ import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/audio/volume_curve.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
+import 'package:opencelst/core/fonts/glyph_guard.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
@@ -2189,10 +2190,19 @@ Woman：Got it, thanks.
       expect(events.last.progress, 1.0);
     });
 
-    test('ThemeController persists and restores ThemeMode', () async {
-      SharedPreferences.setMockInitialValues({});
+    test('ThemeController persists ThemeMode and clears legacy reduce-transparency pref', () async {
+      SharedPreferences.setMockInitialValues({
+        ThemeController.legacyReduceTransparencyPrefsKey: true,
+      });
       final ctrl = ThemeController();
       expect(ctrl.mode, ThemeMode.system);
+      await ctrl.load();
+      final prefsAfterLoad = await SharedPreferences.getInstance();
+      expect(
+        prefsAfterLoad.containsKey(ThemeController.legacyReduceTransparencyPrefsKey),
+        isFalse,
+      );
+
       await ctrl.setMode(ThemeMode.dark);
       expect(ctrl.mode, ThemeMode.dark);
 
@@ -2207,6 +2217,14 @@ Woman：Got it, thanks.
       ctrl.dispose();
       reloaded.dispose();
       reloadedLight.dispose();
+    });
+
+    test('GlyphGuard ensure handles Core and rare CJK characters safely', () async {
+      GlyphGuard.resetForTesting();
+      await GlyphGuard.ensure('广东省普通高考英语听说模拟 ŋɒɔəɜɪʃʊʌʒː ②③');
+      await GlyphGuard.ensurePaper(buildTestPaper());
+      // Rare CJK character outside GB2312 should not throw
+      await GlyphGuard.ensure('生僻字测试：𠮷𠀀龘靐');
     });
   });
 }

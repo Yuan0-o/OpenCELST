@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
 
 /// Unified paper source adapter: bundled 48 real papers (2016–2026, `assets/papers/`),
@@ -415,9 +416,11 @@ class PaperRepository {
   }
 
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
+    final CelstPaper paper;
     final isJsonPaper = entry.url.toLowerCase().endsWith('.json') ||
         (entry.assetPath?.trim().isNotEmpty ?? false);
     if (isJsonPaper) {
+      CelstPaper? loaded;
       final assetKey = entry.assetPath?.trim() ?? '';
       if (assetKey.isNotEmpty) {
         try {
@@ -425,25 +428,32 @@ class PaperRepository {
           final raw = utf8.decode(
             data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
           );
-          return CelstPaper.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+          loaded = CelstPaper.fromJson(jsonDecode(raw) as Map<String, dynamic>);
         } catch (_) {}
       }
+      if (loaded != null) {
+        paper = loaded;
+      } else {
+        final resp = await http
+            .get(resolvePaperUri(entry.url))
+            .timeout(const Duration(seconds: 20));
+        if (resp.statusCode != 200) {
+          throw StateError('加载试卷失败 (${resp.statusCode})');
+        }
+        paper = CelstPaper.fromJson(
+          jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>,
+        );
+      }
+    } else {
       final resp = await http
           .get(resolvePaperUri(entry.url))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 60));
       if (resp.statusCode != 200) {
-        throw StateError('加载试卷失败 (${resp.statusCode})');
+        throw StateError('下载试卷失败 (${resp.statusCode})');
       }
-      return CelstPaper.fromJson(
-        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>,
-      );
+      paper = importFromZipBytes(resp.bodyBytes, fileName: entry.url);
     }
-    final resp = await http
-        .get(resolvePaperUri(entry.url))
-        .timeout(const Duration(seconds: 60));
-    if (resp.statusCode != 200) {
-      throw StateError('下载试卷失败 (${resp.statusCode})');
-    }
-    return importFromZipBytes(resp.bodyBytes, fileName: entry.url);
+    await GlyphGuard.ensurePaper(paper);
+    return paper;
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -2193,6 +2194,176 @@ void main() {
           }
         }
       }
+    }
+  });
+
+  testWidgets(
+      'AI generate dialog keeps identical width, height, line count (2 lines) and thumb alignment across all 4 difficulty tiers',
+      (tester) async {
+    for (final sz in const [Size(360, 640), Size(390, 844), Size(1280, 720)]) {
+      await setViewport(tester, sz);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: HomeScreen(
+            key: ValueKey('ai-dlg-invariance-${sz.width.toInt()}x${sz.height.toInt()}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('AI 生成新卷'));
+      await tester.tap(find.text('AI 生成新卷'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      Size? baselineDialogSize;
+      int? baselineLineCount;
+
+      for (final d in ExamDifficulty.values) {
+        await tester.tap(find.text(d.label));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull, reason: '$sz ${d.code}');
+
+        final dialogRect = tester.getRect(find.byType(AlertDialog));
+        if (baselineDialogSize == null) {
+          baselineDialogSize = dialogRect.size;
+        } else {
+          expect(
+            dialogRect.width,
+            closeTo(baselineDialogSize.width, 0.5),
+            reason: '$sz ${d.code} dialog width must stay identical',
+          );
+          expect(
+            dialogRect.height,
+            closeTo(baselineDialogSize.height, 0.5),
+            reason: '$sz ${d.code} dialog height must stay identical',
+          );
+        }
+
+        // Verify description rendered line count is identical (exact 2 lines) across all 4 tiers
+        final descFinder = find.byKey(HomeScreen.difficultyDescriptionKey);
+        expect(descFinder, findsOneWidget);
+        final renderPara = tester.renderObject<RenderParagraph>(descFinder);
+        final tp = TextPainter(
+          text: renderPara.text,
+          textDirection: TextDirection.ltr,
+          textScaler: renderPara.textScaler,
+          maxLines: renderPara.maxLines,
+        )..layout(maxWidth: renderPara.size.width + 0.5);
+        final lineCount = tp.computeLineMetrics().length;
+        expect(lineCount, 2, reason: '$sz ${d.code} description must render cleanly as 2 lines');
+        if (baselineLineCount == null) {
+          baselineLineCount = lineCount;
+        } else {
+          expect(lineCount, baselineLineCount, reason: '$sz ${d.code} line count must match');
+        }
+
+        // Verify slider thumb center X aligns with active difficulty label center X (< 1.0px)
+        final thumbRect = tester.getRect(find.byKey(DifficultySpectrumBar.thumbKey));
+        final labelRect = tester.getRect(find.text(d.label));
+        expect(
+          (thumbRect.center.dx - labelRect.center.dx).abs(),
+          lessThan(1.0),
+          reason: '$sz ${d.code} thumb center (${thumbRect.center.dx}) vs label (${labelRect.center.dx})',
+        );
+      }
+
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+  });
+
+  testWidgets(
+      'Mobile paper picker opens iOS sheet, chip strip stays within card bounds, Account hides reduceTransparency, and top bar deduplicates titles',
+      (tester) async {
+    final realRepo = PaperRepository();
+    final realCatalog = await tester.runAsync(() => realRepo.fetchOnlineCatalog());
+    expect(realCatalog, isNotNull);
+    final preloaded = <String, CelstPaper>{};
+    for (final entry in realCatalog!.take(3)) {
+      final p = await tester.runAsync(() => realRepo.downloadOnlinePaper(entry));
+      if (p != null) preloaded[entry.id] = p;
+    }
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: _PreloadedPaperRepository(realCatalog, preloaded),
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 1. At rest, top bar inline title is hidden (opacity == 0) so no duplicate visible title
+    final homeTopOpacity = tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey));
+    expect(homeTopOpacity.opacity, 0.0);
+
+    // 2. First chip is cleanly inside the mobile paper card bounds
+    final cardRect = tester.getRect(find.byKey(HomeScreen.mobilePaperCardKey));
+    final firstChipRect = tester.getRect(find.widgetWithText(ChoiceChip, '全部 (48)'));
+    expect(firstChipRect.left, greaterThanOrEqualTo(cardRect.left));
+    expect(firstChipRect.top, greaterThanOrEqualTo(cardRect.top));
+    expect(firstChipRect.bottom, lessThanOrEqualTo(cardRect.bottom));
+
+    // 3. Tapping "选择在线试卷" opens the iOS bottom sheet and allows selecting a paper
+    expect(find.text('选择在线试卷'), findsOneWidget);
+    await tester.tap(find.text('选择在线试卷'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('搜索年份、卷别或话题'), findsOneWidget);
+    final secondPaper = realCatalog[1];
+    await tester.tap(find.text(secondPaper.title).last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining(secondPaper.title), findsWidgets);
+
+    // 4. Switching to 板块特训 & 账号: top bar stays deduplicated and 减少透明度 is completely gone
+    final nav = find.byType(FloatingGlassNavBar);
+    await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey)).opacity, 0.0);
+
+    await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey)).opacity, 0.0);
+    expect(find.text('减少透明度'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+
+    // 5. Font chain audit: every non-icon RenderParagraph uses NotoSansSC
+    await tester.tap(find.descendant(of: nav, matching: find.text('首页')));
+    await tester.pumpAndSettle();
+    for (final richText in tester.widgetList<RichText>(find.byType(RichText))) {
+      void checkSpan(InlineSpan span) {
+        if (span is TextSpan) {
+          final style = span.style;
+          final family = style?.fontFamily;
+          if (family == 'MaterialIcons' || family == 'CupertinoIcons') return;
+          final hasText = (span.text ?? '').trim().isNotEmpty;
+          if (hasText && style != null) {
+            final fallbacks = style.fontFamilyFallback ?? const <String>[];
+            final ok = family == 'NotoSansSC' ||
+                (fallbacks.isNotEmpty && fallbacks.first == 'NotoSansSC');
+            expect(
+              ok,
+              isTrue,
+              reason: 'Text "${span.text}" had fontFamily=$family fallback=$fallbacks',
+            );
+          }
+          span.children?.forEach(checkSpan);
+        }
+      }
+
+      checkSpan(richText.text);
     }
   });
 }

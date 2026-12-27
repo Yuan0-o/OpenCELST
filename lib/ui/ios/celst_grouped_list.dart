@@ -100,6 +100,7 @@ class CelstGroupedRow extends StatelessWidget {
   final Widget? leading;
   final String title;
   final String? subtitle;
+  final int? subtitleMaxLines;
   final Widget? trailing;
   final bool showChevron;
   final VoidCallback? onTap;
@@ -112,6 +113,7 @@ class CelstGroupedRow extends StatelessWidget {
     this.leading,
     required this.title,
     this.subtitle,
+    this.subtitleMaxLines,
     this.trailing,
     this.showChevron = false,
     this.onTap,
@@ -168,6 +170,10 @@ class CelstGroupedRow extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       subtitle!,
+                      maxLines: subtitleMaxLines,
+                      overflow: subtitleMaxLines != null
+                          ? TextOverflow.ellipsis
+                          : null,
                       style: IosText.footnote(color: p.secondaryLabel),
                     ),
                   ],

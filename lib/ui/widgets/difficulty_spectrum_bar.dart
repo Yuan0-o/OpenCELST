@@ -5,9 +5,14 @@ import '../ios/glass_button.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 
-/// Four-segment horizontal difficulty progress bar styled with iOS system colors
-/// and a flowing gradient tailored to each difficulty tier.
+/// Four-tier iOS difficulty slider with a slim 6pt track, 4 centered tick dots,
+/// and a 28pt white circular thumb centered directly above the active tier label.
+///
+/// Deliberately avoids [LayoutBuilder] so it stays safe inside [AlertDialog]'s
+/// intrinsic width measurement.
 class DifficultySpectrumBar extends StatefulWidget {
+  static const Key thumbKey = Key('difficulty-spectrum-thumb');
+
   final ExamDifficulty value;
   final ValueChanged<ExamDifficulty>? onChanged;
   final bool enabled;
@@ -59,7 +64,13 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
         ExamDifficulty.basic => [p.green, p.teal, p.accent, p.green],
         ExamDifficulty.standard => [p.accent, p.teal, p.indigo, p.accent],
         ExamDifficulty.advanced => [p.indigo, p.pink, p.orange, p.indigo],
-        ExamDifficulty.challenge => [p.indigo, p.pink, p.orange, p.red, p.indigo],
+        ExamDifficulty.challenge => [
+            p.indigo,
+            p.pink,
+            p.orange,
+            p.red,
+            p.indigo,
+          ],
       };
 
   static Color _accentFor(CelstPalette p, ExamDifficulty d) => switch (d) {
@@ -71,8 +82,10 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
 
   void _selectAtDx(double dx, double width) {
     if (!widget.enabled || widget.onChanged == null || width <= 0) return;
-    final ratio = (dx / width).clamp(0.0, 0.9999);
-    final idx = (ratio * ExamDifficulty.values.length).floor();
+    final n = ExamDifficulty.values.length;
+    final ratio = (dx / width).clamp(0.0, 1.0);
+    // Snap to nearest tier center (i + 0.5) / n
+    final idx = (ratio * n - 0.5).round().clamp(0, n - 1);
     final next = ExamDifficulty.values[idx];
     if (next != widget.value) {
       triggerIosHaptic(selection: true);
@@ -87,6 +100,11 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
     final selectedIdx = levels.indexOf(widget.value);
     final accent = _accentFor(p, widget.value);
     final colors = _gradientColorsFor(p, widget.value);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final targetCenterRatio = (selectedIdx + 0.5) / levels.length;
+
+    const trackHeight = 6.0;
+    const thumbSize = 28.0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -110,14 +128,14 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
               : null,
           child: SizedBox(
             key: _trackKey,
-            height: 30,
+            height: IosSpacing.s44,
             child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: (selectedIdx + 1) / levels.length),
-              duration: const Duration(milliseconds: 260),
+              tween: Tween<double>(end: targetCenterRatio),
+              duration: disableAnim
+                  ? Duration.zero
+                  : const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
-              builder: (context, fillRatio, _) {
-                const trackHeight = 14.0;
-                const thumbSize = 24.0;
+              builder: (context, centerRatio, _) {
                 return AnimatedBuilder(
                   animation: _flowCtrl,
                   builder: (context, _) {
@@ -126,6 +144,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                       alignment: Alignment.centerLeft,
                       clipBehavior: Clip.none,
                       children: [
+                        // Full-width slim capsule track
                         Container(
                           height: trackHeight,
                           decoration: BoxDecoration(
@@ -134,8 +153,9 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                                 BorderRadius.circular(IosRadius.capsule),
                           ),
                         ),
+                        // Active gradient fill extending from left edge to thumb center
                         FractionallySizedBox(
-                          widthFactor: fillRatio.clamp(0.05, 1.0),
+                          widthFactor: centerRatio.clamp(0.01, 1.0),
                           child: Container(
                             height: trackHeight,
                             decoration: BoxDecoration(
@@ -147,33 +167,24 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                                 tileMode: TileMode.mirror,
                                 colors: colors,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: accent.withValues(alpha: 0.30),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
                             ),
                           ),
                         ),
+                        // Four subtle tick dots aligned with each tier center (i + 0.5) / n
                         IgnorePointer(
                           child: Row(
                             children: List.generate(levels.length, (i) {
-                              if (i == levels.length - 1) {
-                                return const Expanded(child: SizedBox.shrink());
-                              }
+                              final filled = i <= selectedIdx;
                               return Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerRight,
+                                child: Center(
                                   child: Container(
-                                    width: 1.5,
-                                    height: trackHeight,
-                                    color: (p.isDark
-                                            ? Colors.black
-                                            : Colors.white)
-                                        .withValues(
-                                      alpha: p.isDark ? 0.55 : 0.85,
+                                    width: 4,
+                                    height: 4,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: filled
+                                          ? Colors.white.withValues(alpha: 0.72)
+                                          : p.tertiaryLabel,
                                     ),
                                   ),
                                 ),
@@ -181,33 +192,49 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                             }),
                           ),
                         ),
-                        Align(
-                          alignment: Alignment(
-                            (-1.0 + 2.0 * fillRatio).clamp(-1.0, 1.0),
-                            0.0,
-                          ),
-                          child: Container(
-                            width: thumbSize,
-                            height: thumbSize,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white,
-                              border: Border.all(
-                                color: accent.withValues(alpha: 0.28),
-                                width: 1.0,
+                        // 28pt white circular thumb centered at x = centerRatio * W
+                        // Using a zero-width anchor at the right edge of FractionallySizedBox
+                        // guarantees 0px error against the centered label Row below.
+                        FractionallySizedBox(
+                          widthFactor: centerRatio.clamp(0.01, 1.0),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: SizedBox(
+                              width: 0,
+                              height: thumbSize,
+                              child: OverflowBox(
+                                minWidth: thumbSize,
+                                maxWidth: thumbSize,
+                                minHeight: thumbSize,
+                                maxHeight: thumbSize,
+                                alignment: Alignment.center,
+                                child: Container(
+                                  key: DifficultySpectrumBar.thumbKey,
+                                  width: thumbSize,
+                                  height: thumbSize,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.white,
+                                    border: Border.all(
+                                      color: p.separator.withValues(alpha: 0.45),
+                                      width: 0.5,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.18),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                      BoxShadow(
+                                        color: accent.withValues(alpha: 0.16),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.16),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                                BoxShadow(
-                                  color: accent.withValues(alpha: 0.24),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
                             ),
                           ),
                         ),
@@ -219,7 +246,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
             ),
           ),
         ),
-        const SizedBox(height: IosSpacing.s8),
+        const SizedBox(height: IosSpacing.s4),
         Row(
           children: List.generate(levels.length, (i) {
             final d = levels[i];
@@ -235,7 +262,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                       }
                     : null,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Text(
                     d.label,
                     textAlign: TextAlign.center,

@@ -13,9 +13,12 @@ import 'live_waveform.dart';
 /// Preserves exact height invariants tested across portrait/landscape safe areas:
 /// 48px (+ safe top) on portrait mobile, 56px (+ safe top) on desktop landscape.
 class CelstTopBar extends StatelessWidget {
+  static const Key inlineTitleKey = Key('celst-topbar-inline-title');
+
   final String title;
   final String? badge;
   final int activePart; // 0=home/soundcheck/intro, 1=A, 2=B, 3=C, 4=report
+  final double inlineTitleOpacity;
   final bool showVolumeControl;
   final double volume;
   final ValueChanged<double>? onVolumeChanged;
@@ -34,6 +37,7 @@ class CelstTopBar extends StatelessWidget {
     required this.title,
     this.badge,
     required this.activePart,
+    this.inlineTitleOpacity = 1.0,
     this.showVolumeControl = false,
     this.volume = 1.0,
     this.onVolumeChanged,
@@ -113,76 +117,93 @@ class CelstTopBar extends StatelessWidget {
         onSkipStep == null &&
         themeCtrl != null;
 
+    final clampedOpacity = inlineTitleOpacity.clamp(0.0, 1.0);
+    final titleAndBadgeRow = Row(
+      children: [
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: (desktop
+                    ? IosText.headline(color: p.label)
+                    : IosText.callout(color: p.label))
+                .copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.25,
+            ),
+          ),
+        ),
+        if (badge != null && badge!.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: p.fill,
+              borderRadius: BorderRadius.circular(IosRadius.capsule),
+              border: Border.all(color: p.borderSubtle, width: 0.5),
+            ),
+            child: Text(
+              badge!,
+              style: IosText.caption2(color: p.secondaryLabel)
+                  .copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    final brandMark = Container(
+      width: 30,
+      height: 30,
+      padding: const EdgeInsets.all(2),
+      alignment: Alignment.center,
+      decoration: CelstShape.squircleDecoration(
+        radius: 7,
+        color: p.isDark ? IosColors.secondaryGroupedBgDark : Colors.white,
+        side: BorderSide(color: p.separator, width: 0.5),
+      ),
+      child: Image.asset(
+        'assets/brand/logo.png',
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => Text(
+          'GD',
+          style: IosText.caption2(color: p.accent).copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+
     final row = Row(
       children: [
-        if (showExit && onExit != null)
+        if (showExit && onExit != null) ...[
           IconButton(
             onPressed: onExit,
             icon: Icon(Icons.arrow_back_ios_new, color: p.accent, size: 17),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             tooltip: '返回',
-          )
-        else
-          Container(
-            width: 30,
-            height: 30,
-            padding: const EdgeInsets.all(2),
-            alignment: Alignment.center,
-            decoration: CelstShape.squircleDecoration(
-              radius: 7,
-              color: p.isDark ? IosColors.secondaryGroupedBgDark : Colors.white,
-              side: BorderSide(color: p.separator, width: 0.5),
-            ),
-            child: Image.asset(
-              'assets/brand/logo.png',
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => Text(
-                'GD',
-                style: TextStyle(
-                  color: p.accent,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 11,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: titleAndBadgeRow),
+        ] else
+          Expanded(
+            child: IgnorePointer(
+              ignoring: clampedOpacity < 0.05,
+              child: Opacity(
+                key: CelstTopBar.inlineTitleKey,
+                opacity: clampedOpacity,
+                child: Row(
+                  children: [
+                    brandMark,
+                    const SizedBox(width: 10),
+                    Expanded(child: titleAndBadgeRow),
+                  ],
                 ),
               ),
             ),
           ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.label,
-                    fontSize: desktop ? 17 : 15.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.25,
-                  ),
-                ),
-              ),
-              if (badge != null && badge!.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: p.fill,
-                    borderRadius: BorderRadius.circular(IosRadius.capsule),
-                    border: Border.all(color: p.borderSubtle, width: 0.5),
-                  ),
-                  child: Text(
-                    badge!,
-                    style: IosText.caption2(color: p.secondaryLabel)
-                        .copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
         if (activePart >= 1 && activePart <= 3)
           _buildPartDots(p, activePart, desktop: desktop),
         if (onPlaybackSpeedChanged != null) ...[
@@ -408,38 +429,56 @@ class CelstTopBar extends StatelessWidget {
       ],
     );
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: celstSystemUiOverlayStyle(Theme.of(context).brightness),
-      child: GlassSurface(
-        material: GlassMaterial.chrome,
-        shape: const RoundedRectangleBorder(),
-        sheen: false,
-        elevated: false,
-        child: Container(
-          width: double.infinity,
-          foregroundDecoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: p.separator, width: 0.5),
-            ),
-          ),
-          child: SafeArea(
-            bottom: false,
-            child: Container(
-              height: desktop ? 56 : 48,
-              padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 10),
-              child: desktop
-                  ? Center(
-                      child: ConstrainedBox(
-                        constraints:
-                            const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                        child: row,
-                      ),
-                    )
-                  : row,
-            ),
+    final barContent = SafeArea(
+      bottom: false,
+      child: Container(
+        height: desktop ? 56 : 48,
+        padding: EdgeInsets.symmetric(horizontal: desktop ? 24 : 10),
+        child: desktop
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                  child: row,
+                ),
+              )
+            : row,
+      ),
+    );
+
+    final chromeBackdrop = GlassSurface(
+      material: GlassMaterial.chrome,
+      shape: const RoundedRectangleBorder(),
+      sheen: false,
+      elevated: false,
+      child: Container(
+        width: double.infinity,
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: p.separator, width: 0.5),
           ),
         ),
+        child: clampedOpacity >= 0.999 ? barContent : const SizedBox.expand(),
       ),
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: celstSystemUiOverlayStyle(Theme.of(context).brightness),
+      child: clampedOpacity >= 0.999
+          ? chromeBackdrop
+          : Stack(
+              children: [
+                if (clampedOpacity > 0.001)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: clampedOpacity,
+                        child: chromeBackdrop,
+                      ),
+                    ),
+                  ),
+                SizedBox(width: double.infinity, child: barContent),
+              ],
+            ),
     );
   }
 

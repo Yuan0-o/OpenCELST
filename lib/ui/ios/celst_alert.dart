@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/celst_theme.dart';
@@ -22,12 +24,16 @@ class CelstAlertAction {
 
 /// Modern iOS frosted-glass alert dialog backed by Flutter's [AlertDialog] so
 /// existing `find.byType(AlertDialog)` widget tests continue to pass unchanged.
+///
+/// Uses a tight width constraint (`min(maxWidth, screenWidth - 40)`) so dialog
+/// width never jumps when dynamic content changes (e.g. difficulty selection).
 class CelstAlertDialog extends StatelessWidget {
   final Widget? title;
   final Widget? content;
   final List<CelstAlertAction> actions;
   final double? maxWidth;
   final bool centered;
+  final GlassMaterial material;
 
   const CelstAlertDialog({
     super.key,
@@ -36,13 +42,20 @@ class CelstAlertDialog extends StatelessWidget {
     this.actions = const [],
     this.maxWidth,
     this.centered = true,
+    this.material = GlassMaterial.thick,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     final desktop = isDesktopLandscape(context);
-    final width = maxWidth ?? (desktop ? 340.0 : 300.0);
+    final screen = MediaQuery.sizeOf(context);
+    final preferredWidth = maxWidth ?? (desktop ? 340.0 : 320.0);
+    final targetWidth = math.min(
+      preferredWidth,
+      math.max(260.0, screen.width - 40.0),
+    );
+    final maxHeight = math.max(220.0, screen.height * 0.78);
 
     return AlertDialog(
       backgroundColor: Colors.transparent,
@@ -50,76 +63,81 @@ class CelstAlertDialog extends StatelessWidget {
       elevation: 0,
       contentPadding: EdgeInsets.zero,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      content: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: width, minWidth: 260),
-        child: GlassSurface(
-          material: GlassMaterial.thick,
-          shape: CelstShape.squircle(IosRadius.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: centered
-                        ? CrossAxisAlignment.center
-                        : CrossAxisAlignment.stretch,
-                    children: [
-                      if (title != null)
-                        DefaultTextStyle.merge(
-                          textAlign: centered ? TextAlign.center : TextAlign.start,
-                          style: IosText.headline(color: p.label),
-                          child: title!,
-                        ),
-                      if (title != null && content != null)
-                        const SizedBox(height: IosSpacing.s8),
-                      if (content != null)
-                        DefaultTextStyle.merge(
-                          textAlign: centered ? TextAlign.center : TextAlign.start,
-                          style: IosText.footnote(color: p.textBody),
-                          child: content!,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              if (actions.isNotEmpty) ...[
-                Divider(height: 0.5, thickness: 0.5, color: p.separator),
-                if (actions.length == 2)
-                  IntrinsicHeight(
-                    child: Row(
+      content: SizedBox(
+        width: targetWidth,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: GlassSurface(
+            material: material,
+            shape: CelstShape.squircle(IosRadius.xl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: centered
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(child: _buildActionButton(p, actions[0])),
-                        VerticalDivider(
-                          width: 0.5,
-                          thickness: 0.5,
-                          color: p.separator,
-                        ),
-                        Expanded(child: _buildActionButton(p, actions[1])),
+                        if (title != null)
+                          DefaultTextStyle.merge(
+                            textAlign:
+                                centered ? TextAlign.center : TextAlign.start,
+                            style: IosText.headline(color: p.label),
+                            child: title!,
+                          ),
+                        if (title != null && content != null)
+                          const SizedBox(height: IosSpacing.s12),
+                        if (content != null)
+                          DefaultTextStyle.merge(
+                            textAlign:
+                                centered ? TextAlign.center : TextAlign.start,
+                            style: IosText.footnote(color: p.textBody),
+                            child: content!,
+                          ),
                       ],
                     ),
-                  )
-                else
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < actions.length; i++) ...[
-                        _buildActionButton(p, actions[i]),
-                        if (i < actions.length - 1)
-                          Divider(
-                            height: 0.5,
+                  ),
+                ),
+                if (actions.isNotEmpty) ...[
+                  Divider(height: 0.5, thickness: 0.5, color: p.separator),
+                  if (actions.length == 2)
+                    IntrinsicHeight(
+                      child: Row(
+                        children: [
+                          Expanded(child: _buildActionButton(p, actions[0])),
+                          VerticalDivider(
+                            width: 0.5,
                             thickness: 0.5,
                             color: p.separator,
                           ),
+                          Expanded(child: _buildActionButton(p, actions[1])),
+                        ],
+                      ),
+                    )
+                  else
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < actions.length; i++) ...[
+                          _buildActionButton(p, actions[i]),
+                          if (i < actions.length - 1)
+                            Divider(
+                              height: 0.5,
+                              thickness: 0.5,
+                              color: p.separator,
+                            ),
+                        ],
                       ],
-                    ],
-                  ),
+                    ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

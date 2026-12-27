@@ -8,16 +8,18 @@ import '../theme/theme_controller.dart';
 import '../widgets/tab_hero_card.dart';
 
 class SectionTrainingPlaceholderView extends StatelessWidget {
-  const SectionTrainingPlaceholderView({super.key});
+  final ScrollController? scrollController;
+
+  const SectionTrainingPlaceholderView({super.key, this.scrollController});
 
   @override
   Widget build(BuildContext context) {
-    return const _PlaceholderTabBody(
-      icon: Icons.layers_rounded,
+    return _PlaceholderTabBody(
+      scrollController: scrollController,
       title: '板块特训',
       badge: '即将上线',
       subtitle: '按题型拆分专项突破，针对薄弱环节高效提分',
-      features: [
+      features: const [
         _PlaceholderFeature(
           icon: Icons.record_voice_over_rounded,
           title: 'Part A · 模仿朗读特训',
@@ -42,12 +44,14 @@ class SectionTrainingPlaceholderView extends StatelessWidget {
 }
 
 class HistoryScoresPlaceholderView extends StatelessWidget {
-  const HistoryScoresPlaceholderView({super.key});
+  final ScrollController? scrollController;
+
+  const HistoryScoresPlaceholderView({super.key, this.scrollController});
 
   @override
   Widget build(BuildContext context) {
-    return const _PlaceholderTabBody(
-      icon: Icons.bar_chart_rounded,
+    return _PlaceholderTabBody(
+      scrollController: scrollController,
       title: '历史成绩',
       badge: '即将上线',
       subtitle: '功能开发中，敬请期待',
@@ -56,16 +60,18 @@ class HistoryScoresPlaceholderView extends StatelessWidget {
 }
 
 class AccountPlaceholderView extends StatelessWidget {
-  const AccountPlaceholderView({super.key});
+  final ScrollController? scrollController;
+
+  const AccountPlaceholderView({super.key, this.scrollController});
 
   @override
   Widget build(BuildContext context) {
-    return const _PlaceholderTabBody(
-      icon: Icons.person_rounded,
+    return _PlaceholderTabBody(
+      scrollController: scrollController,
       title: '账号',
       badge: '即将上线',
       subtitle: '功能开发中，敬请期待',
-      headerExtra: _AppearanceSettingsSection(),
+      headerExtra: const _AppearanceSettingsSection(),
     );
   }
 }
@@ -79,110 +85,83 @@ class _AppearanceSettingsSection extends StatelessWidget {
     final controller = ThemeControllerScope.maybeOf(context);
     final current = controller?.mode ??
         (p.isDark ? ThemeMode.dark : ThemeMode.light);
-    final reduceTransparency = controller?.reduceTransparency ?? false;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GlassSurface(
-          material: GlassMaterial.regular,
-          shape: CelstShape.squircle(
-            IosRadius.md,
-            side: BorderSide(color: p.borderSubtle, width: 0.6),
-          ),
-          backdrop: false,
-          sheen: false,
-          elevated: false,
-          padding: const EdgeInsets.all(IosSpacing.s16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.md,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(IosSpacing.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    alignment: Alignment.center,
-                    decoration: CelstShape.squircleDecoration(
-                      radius: IosRadius.xs,
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [p.indigo, p.accent],
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.palette_rounded,
-                      size: 17,
-                      color: Colors.white,
-                    ),
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: CelstShape.squircleDecoration(
+                  radius: IosRadius.xs,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [p.indigo, p.accent],
                   ),
-                  const SizedBox(width: IosSpacing.s12),
-                  Text(
-                    '外观主题',
-                    style: IosText.subheadline(color: p.label)
-                        .copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const Spacer(),
-                  Text(
-                    switch (current) {
-                      ThemeMode.system => '跟随系统',
-                      ThemeMode.light => '浅色模式',
-                      ThemeMode.dark => '深色模式',
-                    },
-                    style: IosText.footnote(color: p.secondaryLabel),
-                  ),
-                ],
+                ),
+                child: const Icon(
+                  Icons.palette_rounded,
+                  size: 17,
+                  color: Colors.white,
+                ),
               ),
-              const SizedBox(height: IosSpacing.s12),
-              CelstSegmentedControl<ThemeMode>(
-                value: current,
-                onChanged: controller == null
-                    ? null
-                    : (mode) => controller.setMode(mode),
-                segments: const [
-                  CelstSegment(
-                    value: ThemeMode.system,
-                    label: '跟随系统',
-                    icon: Icons.brightness_auto_rounded,
-                  ),
-                  CelstSegment(
-                    value: ThemeMode.light,
-                    label: '浅色',
-                    icon: Icons.light_mode_rounded,
-                  ),
-                  CelstSegment(
-                    value: ThemeMode.dark,
-                    label: '深色',
-                    icon: Icons.dark_mode_rounded,
-                  ),
-                ],
+              const SizedBox(width: IosSpacing.s12),
+              Text(
+                '外观主题',
+                style: IosText.subheadline(color: p.label)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              Text(
+                switch (current) {
+                  ThemeMode.system => '跟随系统',
+                  ThemeMode.light => '浅色模式',
+                  ThemeMode.dark => '深色模式',
+                },
+                style: IosText.footnote(color: p.secondaryLabel),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: IosSpacing.s12),
-        CelstGroupedList(
-          children: [
-            CelstGroupedRow(
-              icon: Icons.blur_off_rounded,
-              iconBg: p.teal,
-              title: '减少透明度',
-              subtitle: '降低磨砂玻璃模糊效果以提升可读性与性能',
-              trailing: Switch.adaptive(
-                value: reduceTransparency,
-                activeTrackColor: p.green,
-                onChanged: controller == null
-                    ? null
-                    : (v) {
-                        triggerIosHaptic(selection: true);
-                        controller.setReduceTransparency(v);
-                      },
+          const SizedBox(height: IosSpacing.s12),
+          CelstSegmentedControl<ThemeMode>(
+            value: current,
+            onChanged: controller == null
+                ? null
+                : (mode) => controller.setMode(mode),
+            segments: const [
+              CelstSegment(
+                value: ThemeMode.system,
+                label: '跟随系统',
+                icon: Icons.brightness_auto_rounded,
               ),
-            ),
-          ],
-        ),
-      ],
+              CelstSegment(
+                value: ThemeMode.light,
+                label: '浅色',
+                icon: Icons.light_mode_rounded,
+              ),
+              CelstSegment(
+                value: ThemeMode.dark,
+                label: '深色',
+                icon: Icons.dark_mode_rounded,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -204,7 +183,7 @@ class _PlaceholderFeature {
 }
 
 class _PlaceholderTabBody extends StatelessWidget {
-  final IconData icon;
+  final ScrollController? scrollController;
   final String title;
   final String badge;
   final String subtitle;
@@ -212,7 +191,7 @@ class _PlaceholderTabBody extends StatelessWidget {
   final List<_PlaceholderFeature> features;
 
   const _PlaceholderTabBody({
-    required this.icon,
+    this.scrollController,
     required this.title,
     required this.badge,
     required this.subtitle,
@@ -226,6 +205,7 @@ class _PlaceholderTabBody extends StatelessWidget {
     final p = CelstColors.of(context);
 
     return SingleChildScrollView(
+      controller: scrollController,
       padding: celstTabScrollPadding(context),
       child: Align(
         alignment: Alignment.topCenter,
@@ -235,7 +215,6 @@ class _PlaceholderTabBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               CelstTabHeroCard(
-                icon: icon,
                 title: title,
                 badge: badge,
                 subtitle: subtitle,

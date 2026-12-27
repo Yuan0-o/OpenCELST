@@ -6,30 +6,29 @@ import '../../core/theme/theme_sync.dart';
 import 'celst_theme.dart';
 import 'ios_tokens.dart';
 
-/// Persisted cross-platform theme mode & glass transparency controller.
+/// Persisted cross-platform theme mode controller.
 /// Syncs with `oc-theme` cookie + `localStorage` on Web so opencelst.cv and
 /// app.opencelst.cv share the same appearance setting.
+///
+/// Glass transparency follows OS accessibility settings (`highContrast` /
+/// `prefers-reduced-transparency`) automatically without an in-app switch.
 class ThemeController extends ChangeNotifier {
   static const String prefsKey = 'opencelst_theme_mode_v1';
-  static const String reduceTransparencyPrefsKey =
+  static const String legacyReduceTransparencyPrefsKey =
       'opencelst_reduce_transparency_v1';
 
   ThemeMode _mode;
-  bool _reduceTransparency;
   Brightness? _lastChromeBrightness;
 
   ThemeController({
     ThemeMode initialMode = ThemeMode.system,
-    bool initialReduceTransparency = false,
-  })  : _mode = initialMode,
-        _reduceTransparency = initialReduceTransparency;
+  }) : _mode = initialMode;
 
   ThemeMode get mode => _mode;
-  bool get reduceTransparency => _reduceTransparency;
 
-  /// Resolves whether frosted glass should render full backdrop blur or reduced tint.
+  /// Resolves whether frosted glass should render full backdrop blur or reduced tint
+  /// strictly following OS-level accessibility preferences.
   GlassQuality effectiveGlassQuality(BuildContext context) {
-    if (_reduceTransparency) return GlassQuality.reduced;
     try {
       if (MediaQuery.highContrastOf(context)) return GlassQuality.reduced;
     } catch (_) {}
@@ -45,7 +44,8 @@ class ThemeController extends ChangeNotifier {
         ThemeMode.system => 'system',
       };
 
-  static ThemeMode decodeMode(String? raw) => switch (raw?.trim().toLowerCase()) {
+  static ThemeMode decodeMode(String? raw) =>
+      switch (raw?.trim().toLowerCase()) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
         _ => ThemeMode.system,
@@ -55,11 +55,11 @@ class ThemeController extends ChangeNotifier {
     var notified = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedReduce = prefs.getBool(reduceTransparencyPrefsKey);
-      if (savedReduce != null && savedReduce != _reduceTransparency) {
-        _reduceTransparency = savedReduce;
-        notified = true;
-      }
+      // Actively clear legacy in-app reduce-transparency flag so existing users
+      // are never locked in low-transparency mode after the toggle was removed.
+      try {
+        await prefs.remove(legacyReduceTransparencyPrefsKey);
+      } catch (_) {}
 
       final webPref = readInitialWebThemePreference();
       if (webPref != null) {
@@ -102,18 +102,6 @@ class ThemeController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(prefsKey, encoded);
-    } catch (_) {}
-  }
-
-  Future<void> setReduceTransparency(bool value) async {
-    final changed = _reduceTransparency != value;
-    _reduceTransparency = value;
-    if (changed) {
-      notifyListeners();
-    }
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(reduceTransparencyPrefsKey, value);
     } catch (_) {}
   }
 

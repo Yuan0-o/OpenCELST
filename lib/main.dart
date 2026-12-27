@@ -7,6 +7,7 @@ import 'core/ai/ai_paper_service.dart';
 import 'core/ai/openai_compat_client.dart';
 import 'core/audio/boosted_audio_player.dart';
 import 'core/auth/xf_key_pool.dart';
+import 'core/fonts/glyph_guard.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/video/mpv_env.dart';
@@ -89,6 +90,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   @override
   void initState() {
     super.initState();
+    GlyphGuard.scheduleIdlePreload();
     Future.wait([
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),

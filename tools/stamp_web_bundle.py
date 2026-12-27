@@ -43,6 +43,19 @@ _SHELL_STYLE_RE = re.compile(
     r'<style\b[^>]*\bid\s*=\s*["\']oc-shell-theme["\'][^>]*>.*?</style>',
     re.IGNORECASE | re.DOTALL,
 )
+_FONT_PRELOAD_RE = re.compile(
+    r'\s*<link\b[^>]*\bdata-oc-font-preload\s*=\s*["\']1["\'][^>]*>\s*',
+    re.IGNORECASE,
+)
+_LOADER_LOAD_RE = re.compile(r'(_flutter\.loader\.load\(\s*\{)')
+_FONT_FALLBACK_CFG_RE = re.compile(
+    r'fontFallbackBaseUrl\s*:\s*["\'][^"\']*["\']'
+)
+_FONT_PRELOAD_ASSETS: tuple[tuple[str, str], ...] = (
+    ("assets/assets/fonts/NotoSansSC-Core-Regular.otf", "font/otf"),
+    ("assets/assets/fonts/NotoSansSC-Core-Bold.otf", "font/otf"),
+    ("assets/assets/fonts/NotoSansSymbols-Core.ttf", "font/ttf"),
+)
 _SHELL_SCRIPT_RE = re.compile(
     r'<script\b[^>]*\bid\s*=\s*["\']oc-theme-init["\'][^>]*>.*?</script>',
     re.IGNORECASE | re.DOTALL,
@@ -218,6 +231,45 @@ def has_web_shell_chrome(index_html: str) -> bool:
     return True
 
 
+def inject_font_fallback_base_url(
+    bootstrap_js: str,
+    base_url: str = "/fonts/fallback/",
+) -> str:
+    """Configure Flutter Web's CanvasKit FontFallbackManager to use self-hosted fallback fonts."""
+    if _FONT_FALLBACK_CFG_RE.search(bootstrap_js):
+        return _FONT_FALLBACK_CFG_RE.sub(
+            f'fontFallbackBaseUrl: "{base_url}"',
+            bootstrap_js,
+            count=1,
+        )
+    if _LOADER_LOAD_RE.search(bootstrap_js):
+        return _LOADER_LOAD_RE.sub(
+            rf'\g<1>\n  config: {{ fontFallbackBaseUrl: "{base_url}" }},',
+            bootstrap_js,
+            count=1,
+        )
+    return bootstrap_js
+
+
+def ensure_font_preloads(index_html: str, web_dir: Path) -> str:
+    """Inject idempotent <link rel="preload"> tags for bundled Core fonts when present."""
+    html = _FONT_PRELOAD_RE.sub("\n", index_html)
+    links: list[str] = []
+    for rel_href, mime in _FONT_PRELOAD_ASSETS:
+        if (web_dir / rel_href).is_file():
+            links.append(
+                f'  <link rel="preload" href="{rel_href}" as="fetch" '
+                f'type="{mime}" crossorigin data-oc-font-preload="1">'
+            )
+    if not links:
+        return html
+    block = "\n".join(links) + "\n"
+    new_html, count = _HEAD_CLOSE_RE.subn(lambda m: f"{block}{m.group(1)}", html, count=1)
+    if count == 0:
+        raise ValueError("Could not find </head> tag in index.html")
+    return new_html
+
+
 def compute_web_token(web_dir: Path, build_number: int) -> str:
     main_js = web_dir / "main.dart.js"
     if not main_js.is_file():
@@ -236,6 +288,7 @@ def stamp_web_bundle(web_dir: Path, build_number: int) -> str:
     new_bootstrap, bs_count = _MAIN_JS_PATH_RE.subn(rf"\g<1>main.dart.js?v={token}\g<2>", bootstrap_text)
     if bs_count == 0:
         raise ValueError(f'Could not find "mainJsPath":"main.dart.js" in {bootstrap_path}')
+    new_bootstrap = inject_font_fallback_base_url(new_bootstrap)
     bootstrap_path.write_text(new_bootstrap, encoding="utf-8")
 
     index_path = web_dir / "index.html"
@@ -246,6 +299,7 @@ def stamp_web_bundle(web_dir: Path, build_number: int) -> str:
     if idx_count == 0:
         raise ValueError(f'Could not find src="flutter_bootstrap.js" in {index_path}')
     new_index = ensure_web_shell_chrome(new_index)
+    new_index = ensure_font_preloads(new_index, web_dir)
     if not _CACHE_CONTROL_META_RE.search(new_index):
         new_index, head_count = _HEAD_OPEN_RE.subn(rf"\g<1>\n  {_CACHE_CONTROL_META_TAG}", new_index, count=1)
         if head_count == 0:
@@ -281,6 +335,11 @@ def verify_stamped_web_bundle(web_dir: Path, build_number: int) -> str:
     bootstrap_text = bootstrap_path.read_text(encoding="utf-8")
     if not re.search(rf'"mainJsPath"\s*:\s*"{re.escape(expected_main_ref)}"', bootstrap_text):
         raise ValueError(f'{bootstrap_path} does not set "mainJsPath" to "{expected_main_ref}"')
+    if _LOADER_LOAD_RE.search(bootstrap_text) and 'fontFallbackBaseUrl: "/fonts/fallback/"' not in bootstrap_text:
+        raise ValueError(f'{bootstrap_path} is missing self-hosted fontFallbackBaseUrl "/fonts/fallback/"')
+    for rel_href, _mime in _FONT_PRELOAD_ASSETS:
+        if (web_dir / rel_href).is_file() and f'href="{rel_href}"' not in index_text:
+            raise ValueError(f"{index_path} is missing preload link for {rel_href}")
     return token
 
 

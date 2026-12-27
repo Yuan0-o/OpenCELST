@@ -3,7 +3,8 @@
 ## UI Standard (Permanent Rule)
 - Every UI change across Flutter (Web, Android, Windows, macOS, Linux, iOS) and static sites (`landing/`) **must** follow the modern iOS (iOS 18 / iOS 26 Liquid Glass) standard documented in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
 - Always use tokens from `lib/ui/theme/ios_tokens.dart`, `lib/ui/theme/squircle.dart`, `lib/ui/theme/celst_theme.dart`, and components from `lib/ui/ios/`. Do not introduce hardcoded hex colors, sharp-corner cards, or Material-default chrome.
-- Always support both light and dark modes, `reduceTransparency` / `prefers-reduced-transparency`, and `disableAnimations` / `prefers-reduced-motion`.
+- Always support both light and dark modes, OS-level reduced transparency (`MediaQuery.highContrast` / `prefers-reduced-transparency` — no in-app switch), and `disableAnimations` / `prefers-reduced-motion`.
+- External / dynamic text (papers, AI outputs, grading feedback) must call `GlyphGuard.ensure(...)` before entering UI, and all repo text must pass `python3 tools/check_font_coverage.py`.
 - Preserve widget test finder invariants listed in `docs/DESIGN_SYSTEM.md` §6.
 
 ## Exam Papers & Media Distribution
@@ -18,6 +19,7 @@
 
 ## Verification & Deployment
 - Backend & tooling unit tests:
+  - `python3 tools/check_font_coverage.py`
   - `python3 -m unittest discover -s server -p "test_*.py"`
   - `python3 -m unittest discover -s tools -p "test_*.py"`
   - `bash -n server/deploy_remote.sh`

@@ -97,6 +97,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final Color tertiaryLabel;
   final Color separator;
   final Color fill;
+  final Color secondaryFill;
+  final Color tertiaryFill;
   final Color secondaryGroupedBg;
   final Color tertiaryGroupedBg;
   final Color chromeBg;
@@ -165,6 +167,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     required this.tertiaryLabel,
     required this.separator,
     required this.fill,
+    required this.secondaryFill,
+    required this.tertiaryFill,
     required this.secondaryGroupedBg,
     required this.tertiaryGroupedBg,
     required this.chromeBg,
@@ -227,6 +231,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     tertiaryLabel: IosColors.tertiaryLabelLight,
     separator: IosColors.separatorLight,
     fill: IosColors.fillLight,
+    secondaryFill: IosColors.secondaryFillLight,
+    tertiaryFill: IosColors.tertiaryFillLight,
     secondaryGroupedBg: IosColors.secondaryGroupedBgLight,
     tertiaryGroupedBg: IosColors.tertiaryGroupedBgLight,
     chromeBg: IosColors.chromeLight,
@@ -289,6 +295,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     tertiaryLabel: IosColors.tertiaryLabelDark,
     separator: IosColors.separatorDark,
     fill: IosColors.fillDark,
+    secondaryFill: IosColors.secondaryFillDark,
+    tertiaryFill: IosColors.tertiaryFillDark,
     secondaryGroupedBg: IosColors.secondaryGroupedBgDark,
     tertiaryGroupedBg: IosColors.tertiaryGroupedBgDark,
     chromeBg: IosColors.chromeDark,
@@ -352,6 +360,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     Color? tertiaryLabel,
     Color? separator,
     Color? fill,
+    Color? secondaryFill,
+    Color? tertiaryFill,
     Color? secondaryGroupedBg,
     Color? tertiaryGroupedBg,
     Color? chromeBg,
@@ -413,6 +423,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       tertiaryLabel: tertiaryLabel ?? this.tertiaryLabel,
       separator: separator ?? this.separator,
       fill: fill ?? this.fill,
+      secondaryFill: secondaryFill ?? this.secondaryFill,
+      tertiaryFill: tertiaryFill ?? this.tertiaryFill,
       secondaryGroupedBg: secondaryGroupedBg ?? this.secondaryGroupedBg,
       tertiaryGroupedBg: tertiaryGroupedBg ?? this.tertiaryGroupedBg,
       chromeBg: chromeBg ?? this.chromeBg,
@@ -480,6 +492,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       tertiaryLabel: l(tertiaryLabel, other.tertiaryLabel),
       separator: l(separator, other.separator),
       fill: l(fill, other.fill),
+      secondaryFill: l(secondaryFill, other.secondaryFill),
+      tertiaryFill: l(tertiaryFill, other.tertiaryFill),
       secondaryGroupedBg: l(secondaryGroupedBg, other.secondaryGroupedBg),
       tertiaryGroupedBg: l(tertiaryGroupedBg, other.tertiaryGroupedBg),
       chromeBg: l(chromeBg, other.chromeBg),
@@ -561,15 +575,7 @@ class CelstColors {
   static const Color orangeBorder = Color(0x59FF9500);
   static const Color amber = Color(0xFFFFCC00);
 
-  static const List<String> fontFallback = [
-    '-apple-system',
-    'SF Pro Text',
-    'PingFang SC',
-    'Inter',
-    'Microsoft YaHei',
-    'Noto Sans SC',
-    'sans-serif',
-  ];
+  static const List<String> fontFallback = IosText.fontFallback;
 
   static CelstPalette of(BuildContext context) {
     final theme = Theme.of(context);
@@ -779,23 +785,22 @@ class CelstColors {
       outlinedButtonTheme: OutlinedButtonThemeData(style: glassBtnStyle),
       textButtonTheme: TextButtonThemeData(style: plainBtnStyle),
       chipTheme: ChipThemeData(
-        backgroundColor: GlassSpec.of(GlassMaterial.thin).tint(isDark: p.isDark),
-        selectedColor: p.accentSoft,
-        disabledColor: p.fill,
-        checkmarkColor: p.accent,
+        backgroundColor: p.fill,
+        selectedColor: p.accent,
+        disabledColor: p.tertiaryFill,
+        checkmarkColor: Colors.white,
         showCheckmark: false,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        side: BorderSide(color: p.borderSubtle, width: 0.7),
+        padding: EdgeInsets.zero,
+        labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+        side: BorderSide.none,
         shape: const StadiumBorder(),
-        labelStyle: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: p.textBody,
-        ),
-        secondaryLabelStyle: TextStyle(
-          fontSize: 13,
+        labelStyle: IosText.footnote(color: p.label).copyWith(
           fontWeight: FontWeight.w600,
-          color: p.accentDark,
+          fontFeatures: IosText.tabular,
+        ),
+        secondaryLabelStyle: IosText.footnote(color: Colors.white).copyWith(
+          fontWeight: FontWeight.w600,
+          fontFeatures: IosText.tabular,
         ),
       ),
       sliderTheme: SliderThemeData(

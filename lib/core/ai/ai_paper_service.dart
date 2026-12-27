@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/xf_key_pool.dart';
+import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_spark_grader.dart';
@@ -18,22 +19,22 @@ enum ExamDifficulty {
   basic(
     'basic',
     '基础入门',
-    '常用核心词汇，句式简洁清晰，信息点直接明了，适合起步打底',
+    '常用核心词汇，句式简洁清晰\n信息点直接明了，适合起步打底',
   ),
   standard(
     'standard',
     '标准实战',
-    '贴合常规英语听说测试的语速、词频与设问节奏，兼顾基础与区分度',
+    '贴合常规听说测试语速与词频\n设问节奏规范，兼顾基础与区分',
   ),
   advanced(
     'advanced',
     '进阶突破',
-    '融入复合长句、同义替换与数字时间干扰项，适合强化提分',
+    '融入复合长句与同义数字干扰\n侧重细节抓取，适合强化提分',
   ),
   challenge(
     'challenge',
     '极限挑战',
-    '高信息密度语篇、复杂长难句与多重推理干扰，适合高阶极限训练',
+    '高信息密度语篇与复杂长难句\n多重推理干扰，适合极限训练',
   );
 
   final String code;
@@ -644,13 +645,15 @@ class AiPaperService {
             '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
           );
         }
-        return await _generateViaBackend(
+        final generated = await _generateViaBackend(
           paperId,
           difficulty,
           onStatus: onStatus,
           onProgress: onProgress,
           cancelToken: cancelToken,
         );
+        await GlyphGuard.ensurePaper(generated);
+        return generated;
       } on AiGenerationCancelledException {
         rethrow;
       } catch (e) {
@@ -711,6 +714,7 @@ class AiPaperService {
           ),
         );
         cancelToken?.throwIfCancelled();
+        await GlyphGuard.ensurePaper(finalized);
         emitDirectProgress(
           engine: sparkName,
           value: 1.0,
@@ -774,6 +778,7 @@ class AiPaperService {
           ),
         );
         cancelToken?.throwIfCancelled();
+        await GlyphGuard.ensurePaper(finalized);
         emitDirectProgress(
           engine: 'Gemini',
           value: 1.0,
@@ -839,6 +844,7 @@ class AiPaperService {
           ),
         );
         cancelToken?.throwIfCancelled();
+        await GlyphGuard.ensurePaper(finalized);
         emitDirectProgress(
           engine: llmName,
           value: 1.0,

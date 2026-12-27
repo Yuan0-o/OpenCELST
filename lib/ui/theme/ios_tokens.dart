@@ -50,6 +50,10 @@ class IosColors {
   static const Color separatorDark = Color(0x99545458); // rgba(84,84,88,.60)
   static const Color fillLight = Color(0x33787880); // rgba(120,120,128,.20)
   static const Color fillDark = Color(0x5C787880); // rgba(120,120,128,.36)
+  static const Color secondaryFillLight = Color(0x29787880); // rgba(120,120,128,.16)
+  static const Color secondaryFillDark = Color(0x52787880); // rgba(120,120,128,.32)
+  static const Color tertiaryFillLight = Color(0x1F767680); // rgba(118,118,128,.12)
+  static const Color tertiaryFillDark = Color(0x3D767680); // rgba(118,118,128,.24)
 
   // Accessible text shades on tinted semantic pills
   static const Color greenTextLight = Color(0xFF157F35);
@@ -93,11 +97,23 @@ class IosRadius {
   static const double capsule = 999.0;
 }
 
-/// SF-inspired Dynamic Type default scale with NotoSansSC / system CJK fallback.
+/// SF-inspired Dynamic Type default scale with explicit NotoSansSC + NotoSansSymbols
+/// font chain so every Text widget (including overlays outside Navigator) never flashes tofu.
 class IosText {
+  static const String fontFamily = 'NotoSansSC';
+  static const List<String> fontFallback = [
+    'NotoSansSC',
+    'NotoSansSymbols',
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans SC',
+    'sans-serif',
+  ];
   static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
 
   static TextStyle largeTitle({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 34 * scale,
         height: 41 / 34,
         fontWeight: FontWeight.w700,
@@ -106,6 +122,8 @@ class IosText {
       );
 
   static TextStyle title1({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 28 * scale,
         height: 34 / 28,
         fontWeight: FontWeight.w700,
@@ -114,6 +132,8 @@ class IosText {
       );
 
   static TextStyle title2({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 22 * scale,
         height: 28 / 22,
         fontWeight: FontWeight.w700,
@@ -122,6 +142,8 @@ class IosText {
       );
 
   static TextStyle title3({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 20 * scale,
         height: 25 / 20,
         fontWeight: FontWeight.w600,
@@ -130,6 +152,8 @@ class IosText {
       );
 
   static TextStyle headline({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 17 * scale,
         height: 22 / 17,
         fontWeight: FontWeight.w600,
@@ -138,6 +162,8 @@ class IosText {
       );
 
   static TextStyle body({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 17 * scale,
         height: 22 / 17,
         fontWeight: FontWeight.w400,
@@ -146,6 +172,8 @@ class IosText {
       );
 
   static TextStyle callout({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 16 * scale,
         height: 21 / 16,
         fontWeight: FontWeight.w400,
@@ -154,6 +182,8 @@ class IosText {
       );
 
   static TextStyle subheadline({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 15 * scale,
         height: 20 / 15,
         fontWeight: FontWeight.w400,
@@ -162,6 +192,8 @@ class IosText {
       );
 
   static TextStyle footnote({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 13 * scale,
         height: 18 / 13,
         fontWeight: FontWeight.w400,
@@ -170,6 +202,8 @@ class IosText {
       );
 
   static TextStyle caption1({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 12 * scale,
         height: 16 / 12,
         fontWeight: FontWeight.w400,
@@ -178,6 +212,8 @@ class IosText {
       );
 
   static TextStyle caption2({Color? color, double scale = 1.0}) => TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
         fontSize: 11 * scale,
         height: 13 / 11,
         fontWeight: FontWeight.w400,
@@ -187,7 +223,7 @@ class IosText {
 }
 
 /// Frosted glass thickness hierarchy per `UI-IOS-PLAN.md` §3.5.
-enum GlassMaterial { ultraThin, thin, regular, thick, chrome }
+enum GlassMaterial { ultraThin, thin, regular, thick, chrome, modal }
 
 /// Controls whether backdrop blur filters are active or degraded for accessibility/perf.
 enum GlassQuality { full, reduced }
@@ -280,6 +316,16 @@ class GlassSpec {
             borderDark: Color(0x1FFFFFFF),
             sheenLight: Color(0x59FFFFFF),
             sheenDark: Color(0x14FFFFFF),
+          ),
+        GlassMaterial.modal => const GlassSpec(
+            blurSigma: 40,
+            saturate: 1.8,
+            tintLight: Color(0xF0FFFFFF), // 94% high-legibility frosted modal
+            tintDark: Color(0xF01C1C1E), // 94%
+            borderLight: Color(0xCCFFFFFF),
+            borderDark: Color(0x2BFFFFFF),
+            sheenLight: Color(0x66FFFFFF),
+            sheenDark: Color(0x1AFFFFFF),
           ),
       };
 }

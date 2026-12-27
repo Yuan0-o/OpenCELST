@@ -8,6 +8,7 @@ import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
 import '../audio/pcm_wav_utils.dart';
 import '../auth/xf_key_pool.dart';
+import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
 import 'xf_iat_client.dart';
@@ -108,7 +109,7 @@ class CelstEvaluator {
     done += 1;
     onProgress?.call(done, total, '全部 $total 项评分完成，正在生成诊断成绩单');
 
-    return ExamRecord(
+    final record = ExamRecord(
       id: 'exam-${DateTime.now().millisecondsSinceEpoch}',
       paperId: paper.id,
       paperTitle: paper.title,
@@ -120,6 +121,8 @@ class CelstEvaluator {
       partC: partC,
       recordingBundle: bundle,
     );
+    await GlyphGuard.ensureExamRecord(record);
+    return record;
   }
 
   String get _backendBaseUrl {

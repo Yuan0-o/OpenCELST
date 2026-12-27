@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,7 @@ import '../../core/ai/ai_paper_service.dart';
 import '../../core/app_version.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/xf_key_pool.dart';
+import '../../core/fonts/glyph_guard.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/papers/paper_repository.dart';
 import '../ios/ios_ui.dart';
@@ -56,11 +58,15 @@ class ExamStartConfig {
 /// Desktop landscape: balanced widescreen two-column dashboard aligned to kDesktopMaxWidth.
 /// Mobile portrait: clean vertical single-column flow with pinned bottom CTA.
 class HomeScreen extends StatefulWidget {
+  static const Key mobilePaperCardKey = Key('home-mobile-paper-card');
+  static const Key difficultyDescriptionKey = Key('ai-difficulty-description');
+
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
   final ValueChanged<ExamStartConfig> onEnterSoundCheck;
-  final Future<({String name, Uint8List bytes})?> Function()? pickZipFileOverride;
+  final Future<({String name, Uint8List bytes})?> Function()?
+      pickZipFileOverride;
 
   const HomeScreen({
     super.key,
@@ -112,9 +118,19 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, CelstPaper> _localPaperCache = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
-  String _selectedYear = 'all'; // 'all' | '2025' | '2024' | ...
+  String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
   bool _userPickedPaper = false;
+
   final ScrollController _desktopListCtrl = ScrollController();
+  late final List<ScrollController> _tabScrollCtrls = List.generate(
+    HomeTab.values.length,
+    (_) => ScrollController(),
+  );
+  final List<double> _tabScrollOffsets = List.filled(
+    HomeTab.values.length,
+    0.0,
+  );
+  final List<VoidCallback> _tabScrollListeners = [];
 
   bool _isRealPaper(OnlinePaperEntry e) =>
       e.isRealExam ||
@@ -145,50 +161,54 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'AI';
   }
 
-  Widget _buildFilterChips({bool compact = false}) {
-    final p = CelstColors.of(context);
-    final chips = <(String, String)>[
-      ('all', '全部 (${_onlinePapers.length})'),
-      ..._availableYears.map((y) => ('$y', '$y')),
+  String _displayTitleFor(OnlinePaperEntry e) {
+    final topic = e.topic?.trim() ?? '';
+    return topic.isNotEmpty ? '${e.title} · $topic' : e.title;
+  }
+
+  double _computeTopBarOpacity(double offset, {required bool disableAnim}) {
+    if (disableAnim) return offset >= 32.0 ? 1.0 : 0.0;
+    return ((offset - 20.0) / 24.0).clamp(0.0, 1.0);
+  }
+
+  Widget _buildFilterChips({
+    bool compact = false,
+    double horizontalPadding = IosSpacing.s16,
+  }) {
+    final items = <CelstChipItem>[
+      CelstChipItem(id: 'all', label: '全部 (${_onlinePapers.length})'),
+      ..._availableYears.map((y) => CelstChipItem(id: '$y', label: '$y')),
     ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: List.generate(chips.length, (i) {
-          final (key, label) = chips[i];
-          final selected = _selectedYear == key;
-          return Padding(
-            padding: EdgeInsets.only(right: i < chips.length - 1 ? 6 : 0),
-            child: ChoiceChip(
-              label: Text(
-                label,
-                style: TextStyle(
-                  fontSize: compact ? 11.5 : 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? p.accentDark : p.textBody,
-                ),
-              ),
-              selected: selected,
-              showCheckmark: false,
-              visualDensity: VisualDensity.compact,
-              selectedColor: p.infoBg,
-              backgroundColor: p.surfaceAlt,
-              side: BorderSide(
-                color: selected ? p.accent : p.borderSubtle,
-              ),
-              onSelected: (sel) {
-                if (sel) setState(() => _selectedYear = key);
-              },
-            ),
-          );
-        }),
-      ),
+    return CelstChipStrip(
+      items: items,
+      selectedId: _selectedYear,
+      horizontalPadding: horizontalPadding,
+      compact: compact,
+      onSelected: (key) => setState(() => _selectedYear = key),
     );
   }
 
   @override
   void initState() {
     super.initState();
+    for (var i = 0; i < _tabScrollCtrls.length; i++) {
+      final idx = i;
+      final ctrl = _tabScrollCtrls[idx];
+      void listener() {
+        if (!mounted || !ctrl.hasClients) return;
+        final nextOffset = ctrl.offset.clamp(0.0, double.infinity);
+        final prevOffset = _tabScrollOffsets[idx];
+        final prevOp = ((prevOffset - 20.0) / 24.0).clamp(0.0, 1.0);
+        final nextOp = ((nextOffset - 20.0) / 24.0).clamp(0.0, 1.0);
+        _tabScrollOffsets[idx] = nextOffset;
+        if (idx == _activeTab.index && (nextOp - prevOp).abs() > 0.004) {
+          setState(() {});
+        }
+      }
+
+      _tabScrollListeners.add(listener);
+      ctrl.addListener(listener);
+    }
     _loadOnlinePapers();
   }
 
@@ -197,6 +217,11 @@ class _HomeScreenState extends State<HomeScreen> {
     _aiCancelToken?.cancel();
     _aiCancelToken = null;
     _desktopListCtrl.dispose();
+    for (var i = 0; i < _tabScrollCtrls.length; i++) {
+      _tabScrollCtrls[i]
+        ..removeListener(_tabScrollListeners[i])
+        ..dispose();
+    }
     super.dispose();
   }
 
@@ -213,7 +238,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ...localEntries,
         ...items.where((e) => !localIds.contains(e.id)),
       ];
-      if (!_userPickedPaper && _selectedOnline == null && _onlinePapers.isNotEmpty) {
+      if (!_userPickedPaper &&
+          _selectedOnline == null &&
+          _onlinePapers.isNotEmpty) {
         autoSelect = _onlinePapers.first;
       }
     });
@@ -272,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(10),
                 decoration: CelstShape.squircleDecoration(
                   radius: IosRadius.xs,
-                  color: p.fill,
+                  color: p.tertiaryFill,
                 ),
                 child: Text(
                   '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 audio/ 下的完整音频文件。',
@@ -317,6 +344,7 @@ class _HomeScreenState extends State<HomeScreen> {
         bytes,
         fileName: fileName,
       );
+      await GlyphGuard.ensurePaper(paper);
       if (!mounted) return;
       _addAndSelectLocalPaper(paper, status: '已导入试卷：${paper.title}');
     } on FormatException catch (e) {
@@ -331,7 +359,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _selectOnlinePaper(OnlinePaperEntry entry, {bool fromUser = true}) async {
+  Future<void> _selectOnlinePaper(
+    OnlinePaperEntry entry, {
+    bool fromUser = true,
+  }) async {
     if (fromUser) _userPickedPaper = true;
     final cached = _localPaperCache[entry.id];
     if (cached != null) {
@@ -369,6 +400,23 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _openPaperPickerSheet() async {
+    if (_onlinePapers.isEmpty || _loadingPaper) return;
+    triggerIosHaptic(selection: true);
+    final picked = await showCelstSheet<OnlinePaperEntry>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _PaperPickerSheet(
+        papers: _onlinePapers,
+        selectedPaperId: _selectedOnline?.id,
+        initialYearKey: _selectedYear,
+      ),
+    );
+    if (picked != null && mounted) {
+      await _selectOnlinePaper(picked);
+    }
+  }
+
   Future<void> _openAiGenerateDialog() async {
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
     var selectedDifficulty = ExamDifficulty.standard;
@@ -403,10 +451,18 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (ctx, setDlg) {
             final p = CelstColors.of(ctx);
             final currentProgress = _aiProgress;
+            final descStyle =
+                IosText.caption1(color: p.textBody).copyWith(height: 1.45);
+            final scaledLineHeight =
+                MediaQuery.textScalerOf(ctx).scale(descStyle.fontSize!) *
+                    (descStyle.height ?? 1.45);
+            final descBoxHeight = (scaledLineHeight * 2).ceilToDouble() + 18.0;
+
             return PopScope<Object?>(
               canPop: !_generatingPaper,
               child: CelstAlertDialog(
                 maxWidth: 390,
+                material: GlassMaterial.modal,
                 title: Text('AI 生成模拟卷', style: IosText.headline(color: p.label)),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -422,22 +478,28 @@ class _HomeScreenState extends State<HomeScreen> {
                           }
                         },
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: IosSpacing.s12),
                       Container(
+                        height: descBoxHeight,
+                        alignment: Alignment.centerLeft,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 8),
+                          horizontal: IosSpacing.s12,
+                          vertical: IosSpacing.s8,
+                        ),
                         decoration: CelstShape.squircleDecoration(
-                          radius: IosRadius.xs,
-                          color: p.fill,
+                          radius: IosRadius.sm,
+                          color: p.tertiaryFill,
                         ),
                         child: Text(
                           selectedDifficulty.description,
+                          key: HomeScreen.difficultyDescriptionKey,
                           textAlign: TextAlign.left,
-                          style: IosText.caption1(color: p.textBody)
-                              .copyWith(height: 1.4),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: descStyle,
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: IosSpacing.s12),
                       Text(
                         '系统将随机抓取视频与主题自动命制试卷',
                         textAlign: TextAlign.center,
@@ -529,8 +591,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _generatingPaper = false;
                                 _aiProgress = null;
                               });
-                              _addAndSelectLocalPaper(paper,
-                                  status: '已生成模拟卷：${paper.title}');
+                              _addAndSelectLocalPaper(
+                                paper,
+                                status: '已生成模拟卷：${paper.title}',
+                              );
                               if (ctx.mounted) Navigator.pop(ctx);
                             } on AiGenerationCancelledException {
                               return;
@@ -542,9 +606,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               }
                               final prev = _aiProgress;
                               final errMsg = prev?.errorMessage ??
-                                  e
-                                      .toString()
-                                      .replaceFirst(RegExp(r'^Bad state:\s*'), '');
+                                  e.toString().replaceFirst(
+                                        RegExp(r'^Bad state:\s*'),
+                                        '',
+                                      );
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = (prev ??
@@ -602,12 +667,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final (topTitle, topBadge) = switch (_activeTab) {
       HomeTab.home => ('OpenCELST', 'v$kAppVersion'),
       HomeTab.sectionTraining => ('板块特训', '即将上线'),
       HomeTab.history => ('历史成绩', '即将上线'),
       HomeTab.account => ('账号', '即将上线'),
     };
+    final topBarOpacity = _computeTopBarOpacity(
+      _tabScrollOffsets[_activeTab.index],
+      disableAnim: disableAnim,
+    );
 
     return Scaffold(
       body: Stack(
@@ -618,6 +688,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: topTitle,
                 badge: topBadge,
                 activePart: 0,
+                inlineTitleOpacity: topBarOpacity,
               ),
               Expanded(
                 child: SafeArea(
@@ -627,9 +698,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     index: _activeTab.index,
                     children: [
                       desktop ? _buildDesktopBody() : _buildMobileBody(),
-                      const SectionTrainingPlaceholderView(),
-                      const HistoryScoresPlaceholderView(),
-                      const AccountPlaceholderView(),
+                      SectionTrainingPlaceholderView(
+                        scrollController: _tabScrollCtrls[1],
+                      ),
+                      HistoryScoresPlaceholderView(
+                        scrollController: _tabScrollCtrls[2],
+                      ),
+                      AccountPlaceholderView(
+                        scrollController: _tabScrollCtrls[3],
+                      ),
                     ],
                   ),
                 ),
@@ -658,12 +735,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return CelstTabHeroCard(
       leading: Image.asset(
         'assets/brand/logo.png',
-        width: desktop ? 32 : 28,
-        height: desktop ? 32 : 28,
+        width: 28,
+        height: 28,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) => Icon(
           Icons.home_rounded,
-          size: desktop ? 26 : 24,
+          size: 22,
           color: p.accent,
         ),
       ),
@@ -683,6 +760,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
 
     return SingleChildScrollView(
+      controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
         alignment: Alignment.topCenter,
@@ -694,7 +772,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildHomeHeroCard(
                 desktop: true,
                 trailing: SizedBox(
-                  height: 44,
+                  height: IosSpacing.s44,
                   child: PressableScale(
                     enabled: _selectedPaper != null && !_loadingPaper,
                     child: ElevatedButton.icon(
@@ -702,16 +780,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? null
                           : _enterSoundCheck,
                       icon: const Icon(Icons.mic_none_rounded, size: 19),
-                      label: const Text(
+                      label: Text(
                         '进入考试',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w600),
+                        style: IosText.subheadline(color: Colors.white)
+                            .copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: IosSpacing.s16),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -726,7 +804,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       backdrop: false,
                       sheen: false,
                       elevated: false,
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(IosSpacing.s24),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisSize: MainAxisSize.min,
@@ -735,7 +813,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             '考试结构',
                             style: IosText.headline(color: p.label),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: IosSpacing.s12),
                           ...List.generate(items.length, (i) {
                             final (code, name, score) = items[i];
                             return Column(
@@ -747,11 +825,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                     children: [
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 9, vertical: 4),
+                                          horizontal: 9,
+                                          vertical: 4,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: p.accentSoft,
                                           borderRadius: BorderRadius.circular(
-                                              IosRadius.capsule),
+                                            IosRadius.capsule,
+                                          ),
                                         ),
                                         child: Text(
                                           code,
@@ -785,19 +866,22 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 if (i < items.length - 1)
                                   Divider(
-                                      height: 0.5,
-                                      thickness: 0.5,
-                                      color: p.separator),
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    color: p.separator,
+                                  ),
                               ],
                             );
                           }),
                           const SizedBox(height: 18),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
+                              horizontal: IosSpacing.s12,
+                              vertical: 10,
+                            ),
                             decoration: CelstShape.squircleDecoration(
                               radius: IosRadius.sm,
-                              color: p.fill,
+                              color: p.tertiaryFill,
                             ),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -825,7 +909,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 24),
+                  const SizedBox(width: IosSpacing.s24),
                   Expanded(
                     flex: 7,
                     child: GlassSurface(
@@ -837,147 +921,226 @@ class _HomeScreenState extends State<HomeScreen> {
                       backdrop: false,
                       sheen: false,
                       elevated: false,
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: IosSpacing.s24,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              Text(
-                                '试卷选择',
-                                style: IosText.headline(color: p.label),
-                              ),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed:
-                                        (_loadingPaper || _generatingPaper)
-                                            ? null
-                                            : _importZipPaper,
-                                    icon: const Icon(Icons.folder_open_rounded,
-                                        size: 16),
-                                    label: const Text('导入本地试卷',
-                                        style: TextStyle(fontSize: 13)),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed:
-                                        (_generatingPaper || _loadingPaper)
-                                            ? null
-                                            : _openAiGenerateDialog,
-                                    icon: const Icon(Icons.auto_awesome_rounded,
-                                        size: 16),
-                                    label: const Text('AI 生成新卷',
-                                        style: TextStyle(fontSize: 13)),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          Container(
+                          Padding(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            decoration: CelstShape.squircleDecoration(
-                              radius: IosRadius.sm,
-                              color: p.accentSoft,
-                              side: BorderSide(color: p.accentBorder, width: 0.6),
+                              horizontal: IosSpacing.s24,
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Icon(Icons.check_circle_rounded,
-                                    size: 18, color: p.accent),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    '当前已选：${_selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...'}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: IosText.subheadline(
-                                            color: p.accentDark)
-                                        .copyWith(fontWeight: FontWeight.w600),
+                                Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: IosSpacing.s8,
+                                  runSpacing: IosSpacing.s8,
+                                  children: [
+                                    Text(
+                                      '试卷选择',
+                                      style: IosText.headline(color: p.label),
+                                    ),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: IosSpacing.s8,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        PressableScale(
+                                          enabled: !_loadingPaper &&
+                                              !_generatingPaper,
+                                          child: OutlinedButton.icon(
+                                            onPressed: (_loadingPaper ||
+                                                    _generatingPaper)
+                                                ? null
+                                                : _importZipPaper,
+                                            icon: const Icon(
+                                              Icons.folder_open_rounded,
+                                              size: 17,
+                                            ),
+                                            label: Text(
+                                              '导入本地试卷',
+                                              style: IosText.footnote(
+                                                color: p.accent,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        PressableScale(
+                                          enabled: !_generatingPaper &&
+                                              !_loadingPaper,
+                                          child: OutlinedButton.icon(
+                                            onPressed: (_generatingPaper ||
+                                                    _loadingPaper)
+                                                ? null
+                                                : _openAiGenerateDialog,
+                                            icon: const Icon(
+                                              Icons.auto_awesome_rounded,
+                                              size: 17,
+                                            ),
+                                            label: Text(
+                                              'AI 生成新卷',
+                                              style: IosText.footnote(
+                                                color: p.accent,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: IosSpacing.s12,
+                                  ),
+                                  decoration: CelstShape.squircleDecoration(
+                                    radius: IosRadius.sm,
+                                    color: p.accentSoft,
+                                    side: BorderSide(
+                                      color: p.accentBorder,
+                                      width: 0.6,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 18,
+                                        color: p.accent,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          '当前已选：${_selectedPaper?.title ?? _selectedOnline?.title ?? '正在加载内置真题...'}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: IosText.subheadline(
+                                            color: p.accentDark,
+                                          ).copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          _buildFilterChips(),
-                          const SizedBox(height: 10),
-                          if (_loadingPaper)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: LinearProgressIndicator(color: p.accent),
+                          const SizedBox(height: IosSpacing.s8),
+                          _buildFilterChips(
+                            compact: false,
+                            horizontalPadding: IosSpacing.s24,
+                          ),
+                          const SizedBox(height: IosSpacing.s8),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: IosSpacing.s24,
                             ),
-                          Builder(
-                            builder: (_) {
-                              final entries = _filteredOnlinePapers;
-                              if (entries.isEmpty) {
-                                return SizedBox(
-                                  height: 120,
-                                  child: Center(
-                                    child: Text(
-                                      '正在加载真题题库...',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: p.textMuted,
-                                      ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_loadingPaper)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: LinearProgressIndicator(
+                                      color: p.accent,
                                     ),
                                   ),
-                                );
-                              }
-                              return SizedBox(
-                                height: 300,
-                                child: Scrollbar(
-                                  controller: _desktopListCtrl,
-                                  thumbVisibility: true,
-                                  child: ListView.separated(
-                                    controller: _desktopListCtrl,
-                                    itemCount: entries.length,
-                                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                                    itemBuilder: (_, i) {
-                                      final entry = entries[i];
-                                      final isLocal = entry.url.startsWith('local://');
-                                      final isReal = _isRealPaper(entry);
-                                      final selected = _selectedOnline?.id == entry.id;
-                                      return _buildPaperRow(
-                                        title: entry.title,
-                                        subtitle: entry.topic,
-                                        badge: _badgeLabelFor(entry),
-                                        isReal: isReal,
-                                        selected: selected,
-                                        icon: isLocal
-                                            ? Icons.auto_awesome_outlined
-                                            : (isReal
-                                                ? Icons.menu_book_outlined
-                                                : Icons.cloud_outlined),
-                                        onTap: _loadingPaper
-                                            ? null
-                                            : () => _selectOnlinePaper(entry),
+                                Builder(
+                                  builder: (_) {
+                                    final entries = _filteredOnlinePapers;
+                                    if (entries.isEmpty) {
+                                      return SizedBox(
+                                        height: 120,
+                                        child: Center(
+                                          child: Text(
+                                            '正在加载真题题库...',
+                                            style: IosText.footnote(
+                                              color: p.secondaryLabel,
+                                            ),
+                                          ),
+                                        ),
                                       );
-                                    },
-                                  ),
+                                    }
+                                    return Container(
+                                      height: 300,
+                                      clipBehavior: Clip.antiAlias,
+                                      decoration: CelstShape.squircleDecoration(
+                                        radius: IosRadius.md,
+                                        color: p.secondaryFill,
+                                        side: BorderSide(
+                                          color: p.borderSubtle,
+                                          width: 0.5,
+                                        ),
+                                      ),
+                                      child: Scrollbar(
+                                        controller: _desktopListCtrl,
+                                        thumbVisibility: true,
+                                        child: ListView.separated(
+                                          controller: _desktopListCtrl,
+                                          itemCount: entries.length,
+                                          separatorBuilder: (_, __) => Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 44,
+                                            ),
+                                            child: Divider(
+                                              height: 0.5,
+                                              thickness: 0.5,
+                                              color: p.separator,
+                                            ),
+                                          ),
+                                          itemBuilder: (_, i) {
+                                            final entry = entries[i];
+                                            final isLocal =
+                                                entry.url.startsWith('local://');
+                                            final isReal = _isRealPaper(entry);
+                                            final selected =
+                                                _selectedOnline?.id == entry.id;
+                                            return _buildPaperRow(
+                                              title: entry.title,
+                                              subtitle: entry.topic,
+                                              badge: _badgeLabelFor(entry),
+                                              isReal: isReal,
+                                              selected: selected,
+                                              icon: isLocal
+                                                  ? Icons.auto_awesome_outlined
+                                                  : (isReal
+                                                      ? Icons.menu_book_outlined
+                                                      : Icons.cloud_outlined),
+                                              onTap: _loadingPaper
+                                                  ? null
+                                                  : () =>
+                                                      _selectOnlinePaper(entry),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                              );
-                            },
-                          ),
-                          if (_statusMessage != null) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              _statusMessage!,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: p.accentDark,
-                                fontWeight: FontWeight.w600,
-                              ),
+                                if (_statusMessage != null) ...[
+                                  const SizedBox(height: IosSpacing.s12),
+                                  Text(
+                                    _statusMessage!,
+                                    style: IosText.caption1(color: p.accentDark)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ],
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
@@ -1001,74 +1164,73 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback? onTap,
   }) {
     final p = CelstColors.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(IosRadius.sm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        decoration: CelstShape.squircleDecoration(
-          radius: IosRadius.sm,
-          color: selected ? p.accentSoft : p.fill.withValues(alpha: 0.45),
-          side: BorderSide(
-            color: selected ? p.accent : Colors.transparent,
-            width: selected ? 1.2 : 0.0,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected ? p.accent : p.secondaryLabel,
-            ),
-            if (badge != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isReal ? p.accentSoft : p.fill,
-                  borderRadius: BorderRadius.circular(IosRadius.capsule),
-                ),
-                child: Text(
-                  badge,
-                  style: IosText.caption2(
-                    color: isReal ? p.accentDark : p.secondaryLabel,
-                  ).copyWith(fontWeight: FontWeight.w700),
-                ),
+    return Material(
+      color: selected ? p.accentSoft : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected ? p.accent : p.secondaryLabel,
               ),
-            ],
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.footnote(
-                      color: selected ? p.accentDark : p.label,
+              if (badge != null) ...[
+                const SizedBox(width: IosSpacing.s8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isReal ? p.accentSoft : p.fill,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  ),
+                  child: Text(
+                    badge,
+                    style: IosText.caption2(
+                      color: isReal ? p.accentDark : p.secondaryLabel,
                     ).copyWith(
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: IosText.tabular,
                     ),
                   ),
-                  if (subtitle != null && subtitle.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        subtitle.trim(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: IosText.caption2(color: p.secondaryLabel),
+                ),
+              ],
+              const SizedBox(width: IosSpacing.s8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: IosText.footnote(
+                        color: selected ? p.accentDark : p.label,
+                      ).copyWith(
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
                       ),
                     ),
-                ],
+                    if (subtitle != null && subtitle.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          subtitle.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.caption2(color: p.secondaryLabel),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (selected)
-              Icon(Icons.check_circle_rounded, size: 18, color: p.accent),
-          ],
+              if (selected)
+                Icon(Icons.check_rounded, size: 19, color: p.accent),
+            ],
+          ),
         ),
       ),
     );
@@ -1076,6 +1238,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildMobileBody() {
     return SingleChildScrollView(
+      controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
         alignment: Alignment.topCenter,
@@ -1085,11 +1248,11 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildHomeHeroCard(desktop: false),
-              const SizedBox(height: 14),
+              const SizedBox(height: IosSpacing.s12),
               _buildStructureList(compact: true),
-              const SizedBox(height: 12),
+              const SizedBox(height: IosSpacing.s12),
               _buildMobilePaperCard(),
-              const SizedBox(height: 14),
+              const SizedBox(height: IosSpacing.s16),
               SizedBox(
                 width: double.infinity,
                 height: 50,
@@ -1100,10 +1263,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? null
                         : _enterSoundCheck,
                     icon: const Icon(Icons.mic_none_rounded, size: 20),
-                    label: const Text(
+                    label: Text(
                       '进入考试',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                      style: IosText.callout(color: Colors.white)
+                          .copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
                 ),
@@ -1132,7 +1295,9 @@ class _HomeScreenState extends State<HomeScreen> {
       sheen: false,
       elevated: false,
       padding: EdgeInsets.symmetric(
-          horizontal: compact ? 14 : 18, vertical: compact ? 10 : 12),
+        horizontal: compact ? 14 : 18,
+        vertical: compact ? 10 : 12,
+      ),
       child: Column(
         children: List.generate(items.length, (i) {
           final (code, name, score) = items[i];
@@ -1144,7 +1309,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 3),
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
                         color: p.accentSoft,
                         borderRadius: BorderRadius.circular(IosRadius.capsule),
@@ -1155,7 +1322,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             .copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: IosSpacing.s12),
                     Expanded(
                       child: Text(
                         name,
@@ -1182,23 +1349,57 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildMobileSecondaryActionButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    final p = CelstColors.of(context);
+    return SizedBox(
+      height: IosSpacing.s44,
+      child: PressableScale(
+        enabled: onPressed != null,
+        child: OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s12),
+            minimumSize: const Size(IosSpacing.s44, IosSpacing.s44),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17),
+              const SizedBox(width: 6),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: IosText.subheadline(color: p.accent)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMobilePaperCard() {
     final p = CelstColors.of(context);
     final filtered = _filteredOnlinePapers;
-    final dropdownItems = <OnlinePaperEntry>[
-      ...filtered,
-      if (_selectedOnline != null &&
-          !filtered.any((e) => e.id == _selectedOnline!.id))
-        _selectedOnline!,
-    ];
-    final activeEntry = dropdownItems.isEmpty
-        ? null
-        : dropdownItems.firstWhere(
-            (e) => e.id == _selectedOnline?.id,
-            orElse: () => dropdownItems.first,
-          );
+    final activeEntry = _selectedOnline ??
+        (filtered.isNotEmpty
+            ? filtered.first
+            : (_onlinePapers.isNotEmpty ? _onlinePapers.first : null));
+    final isCatalogLoading = _onlinePapers.isEmpty;
 
     return GlassSurface(
+      key: HomeScreen.mobilePaperCardKey,
       material: GlassMaterial.regular,
       shape: CelstShape.squircle(
         IosRadius.lg,
@@ -1207,107 +1408,347 @@ class _HomeScreenState extends State<HomeScreen> {
       backdrop: false,
       sheen: false,
       elevated: false,
-      padding: const EdgeInsets.all(IosSpacing.s16),
+      padding: const EdgeInsets.symmetric(vertical: IosSpacing.s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '当前试卷',
-            style: IosText.footnote(color: p.secondaryLabel)
-                .copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          _buildFilterChips(compact: true),
-          const SizedBox(height: 12),
-          if (dropdownItems.isNotEmpty && activeEntry != null)
-            DropdownButtonFormField<OnlinePaperEntry>(
-              key: ValueKey('mobile-paper-$_selectedYear-${activeEntry.id}-${dropdownItems.length}'),
-              initialValue: activeEntry,
-              isExpanded: true,
-              menuMaxHeight: 380,
-              dropdownColor: p.dialogBg,
-              decoration: InputDecoration(
-                labelText: '选择在线试卷',
-                isDense: true,
-                filled: true,
-                fillColor: p.fill.withValues(alpha: 0.55),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(IosRadius.sm),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-              items: dropdownItems
-                  .map((e) => DropdownMenuItem(
-                        value: e,
-                        child: Text(
-                          e.topic != null && e.topic!.isNotEmpty
-                              ? '${e.title} · ${e.topic}'
-                              : e.title,
-                          overflow: TextOverflow.ellipsis,
-                          style: IosText.footnote(color: p.label),
-                        ),
-                      ))
-                  .toList(),
-              onChanged: _loadingPaper
-                  ? null
-                  : (v) {
-                      if (v != null) _selectOnlinePaper(v);
-                    },
-            )
-          else
-            InputDecorator(
-              decoration: InputDecoration(
-                labelText: '选择在线试卷',
-                isDense: true,
-                filled: true,
-                fillColor: p.fill.withValues(alpha: 0.55),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(IosRadius.sm),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-              child: Text(
-                '正在加载真题题库...',
-                style: IosText.footnote(color: p.secondaryLabel),
-              ),
-            ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: (_generatingPaper || _loadingPaper)
-                      ? null
-                      : _openAiGenerateDialog,
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                  label: const Text('AI 生成新卷',
-                      style: TextStyle(fontSize: 13.5)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: (_loadingPaper || _generatingPaper)
-                      ? null
-                      : _importZipPaper,
-                  icon: const Icon(Icons.folder_open_rounded, size: 17),
-                  label: const Text('导入试卷', style: TextStyle(fontSize: 13.5)),
-                ),
-              ),
-            ],
-          ),
-          if (_loadingPaper) ...[
-            const SizedBox(height: 12),
-            LinearProgressIndicator(color: p.accent),
-          ],
-          if (_statusMessage != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _statusMessage!,
-              style: IosText.caption1(color: p.accentDark)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
+            child: Text(
+              '当前试卷',
+              style: IosText.footnote(color: p.secondaryLabel)
                   .copyWith(fontWeight: FontWeight.w600),
             ),
-          ],
+          ),
+          const SizedBox(height: IosSpacing.s4),
+          _buildFilterChips(compact: true, horizontalPadding: IosSpacing.s16),
+          const SizedBox(height: IosSpacing.s8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Material(
+                  color: Colors.transparent,
+                  child: ClipPath(
+                    clipper: ShapeBorderClipper(
+                      shape: CelstShape.squircle(IosRadius.sm),
+                    ),
+                    child: DecoratedBox(
+                      decoration: CelstShape.squircleDecoration(
+                        radius: IosRadius.sm,
+                        color: p.secondaryFill,
+                      ),
+                      child: CelstGroupedRow(
+                        title: '选择在线试卷',
+                        subtitle: activeEntry != null
+                            ? _displayTitleFor(activeEntry)
+                            : '正在加载真题题库...',
+                        subtitleMaxLines: 1,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        trailing: isCatalogLoading
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: p.accent,
+                                ),
+                              )
+                            : Icon(
+                                Icons.unfold_more_rounded,
+                                size: 20,
+                                color: p.secondaryLabel,
+                              ),
+                        onTap: (isCatalogLoading || _loadingPaper)
+                            ? null
+                            : _openPaperPickerSheet,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: IosSpacing.s16),
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final textScale = MediaQuery.textScalerOf(ctx).scale(14.0) / 14.0;
+                    final stackVertically = constraints.maxWidth < 276 ||
+                        (constraints.maxWidth < 340 && textScale >= 1.25);
+                    final aiBtn = _buildMobileSecondaryActionButton(
+                      icon: Icons.auto_awesome_rounded,
+                      label: 'AI 生成新卷',
+                      onPressed: (_generatingPaper || _loadingPaper)
+                          ? null
+                          : _openAiGenerateDialog,
+                    );
+                    final importBtn = _buildMobileSecondaryActionButton(
+                      icon: Icons.folder_open_rounded,
+                      label: '导入试卷',
+                      onPressed: (_loadingPaper || _generatingPaper)
+                          ? null
+                          : _importZipPaper,
+                    );
+                    if (stackVertically) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          aiBtn,
+                          const SizedBox(height: 10),
+                          importBtn,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: aiBtn),
+                        const SizedBox(width: 10),
+                        Expanded(child: importBtn),
+                      ],
+                    );
+                  },
+                ),
+                if (_loadingPaper) ...[
+                  const SizedBox(height: IosSpacing.s12),
+                  LinearProgressIndicator(color: p.accent),
+                ],
+                if (_statusMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _statusMessage!,
+                    style: IosText.caption1(color: p.accentDark)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaperGroup {
+  final String key;
+  final String title;
+  final List<OnlinePaperEntry> entries;
+
+  const _PaperGroup({
+    required this.key,
+    required this.title,
+    required this.entries,
+  });
+}
+
+/// iOS bottom sheet displaying year-grouped inset paper lists + search box.
+class _PaperPickerSheet extends StatefulWidget {
+  final List<OnlinePaperEntry> papers;
+  final String? selectedPaperId;
+  final String initialYearKey;
+
+  const _PaperPickerSheet({
+    required this.papers,
+    required this.selectedPaperId,
+    required this.initialYearKey,
+  });
+
+  @override
+  State<_PaperPickerSheet> createState() => _PaperPickerSheetState();
+}
+
+class _PaperPickerSheetState extends State<_PaperPickerSheet> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  final Map<String, GlobalKey> _groupKeys = {};
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialYearKey != 'all') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _groupKeys[widget.initialYearKey]?.currentContext;
+        if (ctx != null && mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.0,
+            duration: Duration.zero,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<_PaperGroup> _buildGroups() {
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.papers
+        : widget.papers.where((e) {
+            final hay =
+                '${e.title} ${e.topic ?? ''} ${e.year ?? ''} ${e.id}'.toLowerCase();
+            return hay.contains(q);
+          }).toList();
+
+    final locals = <OnlinePaperEntry>[];
+    final byYear = <int, List<OnlinePaperEntry>>{};
+    final others = <OnlinePaperEntry>[];
+
+    for (final e in filtered) {
+      if (e.url.startsWith('local://')) {
+        locals.add(e);
+      } else if (e.year != null && e.year! > 2000) {
+        byYear.putIfAbsent(e.year!, () => []).add(e);
+      } else {
+        others.add(e);
+      }
+    }
+
+    final groups = <_PaperGroup>[];
+    if (locals.isNotEmpty) {
+      groups.add(_PaperGroup(key: 'local', title: '本地 / AI 模拟卷', entries: locals));
+    }
+    final sortedYears = byYear.keys.toList()..sort((a, b) => b.compareTo(a));
+    for (final y in sortedYears) {
+      groups.add(_PaperGroup(key: '$y', title: '$y 年真题', entries: byYear[y]!));
+    }
+    if (others.isNotEmpty) {
+      groups.add(_PaperGroup(key: 'other', title: '其他试卷', entries: others));
+    }
+    return groups;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    final screenH = MediaQuery.sizeOf(context).height;
+    final sheetHeight = math.min(560.0, screenH * 0.76);
+    final groups = _buildGroups();
+
+    return SizedBox(
+      height: sheetHeight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 12, 8),
+            child: Row(
+              children: [
+                Text('选择在线试卷', style: IosText.headline(color: p.label)),
+                const Spacer(),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: p.secondaryLabel,
+                  ),
+                  tooltip: '关闭',
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Container(
+              height: 38,
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.sm,
+                color: p.tertiaryFill,
+              ),
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _query = v),
+                style: IosText.subheadline(color: p.label),
+                decoration: InputDecoration(
+                  hintText: '搜索年份、卷别或话题',
+                  hintStyle: IosText.subheadline(color: p.tertiaryLabel),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 18,
+                    color: p.secondaryLabel,
+                  ),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: Icon(
+                            Icons.cancel_rounded,
+                            size: 16,
+                            color: p.tertiaryLabel,
+                          ),
+                        )
+                      : null,
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: groups.isEmpty
+                ? Center(
+                    child: Text(
+                      '未找到匹配的试卷',
+                      style: IosText.footnote(color: p.secondaryLabel),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var gIdx = 0; gIdx < groups.length; gIdx++) ...[
+                          Container(
+                            key: _groupKeys.putIfAbsent(
+                              groups[gIdx].key,
+                              GlobalKey.new,
+                            ),
+                            child: CelstGroupedList(
+                              header: groups[gIdx].title,
+                              dividerIndent: IosSpacing.s16,
+                              children: groups[gIdx].entries.map((entry) {
+                                final selected =
+                                    entry.id == widget.selectedPaperId;
+                                return CelstGroupedRow(
+                                  title: entry.title,
+                                  subtitle: entry.topic,
+                                  subtitleMaxLines: 1,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: IosSpacing.s16,
+                                    vertical: 10,
+                                  ),
+                                  trailing: selected
+                                      ? Icon(
+                                          Icons.check_rounded,
+                                          size: 20,
+                                          color: p.accent,
+                                        )
+                                      : null,
+                                  onTap: () {
+                                    triggerIosHaptic(selection: true);
+                                    Navigator.of(context).pop(entry);
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                          if (gIdx < groups.length - 1)
+                            const SizedBox(height: IosSpacing.s16),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
         ],
       ),
     );

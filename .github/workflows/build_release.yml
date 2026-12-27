@@ -47,6 +47,7 @@ jobs:
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
           python3 tools/apply_brand_icons.py --root . --platforms web android ios macos windows linux --verify
+      - run: python3 tools/check_font_coverage.py
       - run: python3 -m unittest discover -s tools -p "test_*.py" -v
       - run: python3 -m unittest discover -s server -p "test_*.py" -v
       - run: flutter pub get
@@ -88,6 +89,13 @@ jobs:
           html = ensure_web_shell_chrome(idx.read_text(encoding="utf-8"))
           idx.write_text(html, encoding="utf-8")
           PY
+      - name: Cache self-hosted CanvasKit fallback fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/opencelst/fallback-fonts
+          key: fallback-fonts-v1-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            fallback-fonts-v1-
       - run: flutter pub get
       - name: Build Web for GitHub Pages
         env:
@@ -104,6 +112,9 @@ jobs:
             --web-dir build/web \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --verify
+          python3 tools/mirror_fallback_fonts.py \
+            --web-dir build/web \
+            --cache-dir "$HOME/.cache/opencelst/fallback-fonts"
           cat > build/web/_headers <<'EOF'
           /
             Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
@@ -164,6 +175,12 @@ jobs:
           /main.dart.js
             Cache-Control: no-cache, must-revalidate
             Cloudflare-CDN-Cache-Control: no-cache
+
+          /fonts/fallback/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /assets/assets/fonts/*
+            Cache-Control: public, max-age=31536000, immutable
           EOF
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then
@@ -219,6 +236,9 @@ jobs:
             --web-dir build/web \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --verify
+          python3 tools/mirror_fallback_fonts.py \
+            --web-dir build/web \
+            --cache-dir "$HOME/.cache/opencelst/fallback-fonts"
           cat > build/web/_headers <<'EOF'
           /
             Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
@@ -279,6 +299,12 @@ jobs:
           /main.dart.js
             Cache-Control: no-cache, must-revalidate
             Cloudflare-CDN-Cache-Control: no-cache
+
+          /fonts/fallback/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /assets/assets/fonts/*
+            Cache-Control: public, max-age=31536000, immutable
           EOF
           if [ -d papers ]; then cp -r papers build/web/papers; fi
           if [ -d docs/intro ]; then

@@ -7,35 +7,38 @@ import 'package:opencelst/ui/theme/squircle.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
 
 void main() {
-  testWidgets('GlassSurface renders in light, dark, and reduced transparency modes',
+  testWidgets(
+      'GlassSurface renders in light, dark, and OS high-contrast reduced transparency modes',
       (tester) async {
     for (final spec in [
-      (theme: CelstColors.theme(), reduce: false, label: 'light-full'),
-      (theme: CelstColors.darkTheme(), reduce: false, label: 'dark-full'),
-      (theme: CelstColors.theme(), reduce: true, label: 'light-reduced'),
-      (theme: CelstColors.darkTheme(), reduce: true, label: 'dark-reduced'),
+      (theme: CelstColors.theme(), highContrast: false, label: 'light-full'),
+      (theme: CelstColors.darkTheme(), highContrast: false, label: 'dark-full'),
+      (theme: CelstColors.theme(), highContrast: true, label: 'light-reduced'),
+      (theme: CelstColors.darkTheme(), highContrast: true, label: 'dark-reduced'),
     ]) {
       final ctrl = ThemeController(
         initialMode: spec.theme.brightness == Brightness.dark
             ? ThemeMode.dark
             : ThemeMode.light,
-        initialReduceTransparency: spec.reduce,
       );
       addTearDown(ctrl.dispose);
 
       await tester.pumpWidget(
         MaterialApp(
           theme: spec.theme,
-          home: ThemeControllerScope(
-            controller: ctrl,
-            child: Scaffold(
-              body: Center(
-                child: GlassSurface(
-                  material: GlassMaterial.regular,
-                  shape: CelstShape.squircle(IosRadius.lg),
-                  glow: CelstColors.bluePrimary.withValues(alpha: 0.2),
-                  padding: const EdgeInsets.all(16),
-                  child: const Text('玻璃卡片'),
+          home: MediaQuery(
+            data: MediaQueryData(highContrast: spec.highContrast),
+            child: ThemeControllerScope(
+              controller: ctrl,
+              child: Scaffold(
+                body: Center(
+                  child: GlassSurface(
+                    material: GlassMaterial.regular,
+                    shape: CelstShape.squircle(IosRadius.lg),
+                    glow: CelstColors.bluePrimary.withValues(alpha: 0.2),
+                    padding: const EdgeInsets.all(16),
+                    child: const Text('玻璃卡片'),
+                  ),
                 ),
               ),
             ),
@@ -47,13 +50,14 @@ void main() {
       expect(find.text('玻璃卡片'), findsOneWidget, reason: spec.label);
       expect(
         find.byType(BackdropFilter),
-        spec.reduce ? findsNothing : findsOneWidget,
+        spec.highContrast ? findsNothing : findsOneWidget,
         reason: spec.label,
       );
     }
   });
 
-  testWidgets('CelstAmbientBackground stays static when disableAnimations or animate=false',
+  testWidgets(
+      'CelstAmbientBackground stays static when disableAnimations or animate=false',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -126,7 +130,43 @@ void main() {
     expect(find.widgetWithText(TextButton, '禁用'), findsOneWidget);
   });
 
-  testWidgets('CelstGroupedList, CelstSegmentedControl, and CelstAlertDialog render cleanly',
+  testWidgets('CelstChipStrip renders ChoiceChips and updates selection cleanly',
+      (tester) async {
+    var selected = 'all';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: StatefulBuilder(
+          builder: (ctx, setState) => Scaffold(
+            body: SizedBox(
+              width: 320,
+              child: CelstChipStrip(
+                items: const [
+                  CelstChipItem(id: 'all', label: '全部 (48)'),
+                  CelstChipItem(id: '2026', label: '2026'),
+                  CelstChipItem(id: '2025', label: '2025'),
+                  CelstChipItem(id: '2024', label: '2024'),
+                  CelstChipItem(id: '2023', label: '2023'),
+                ],
+                selectedId: selected,
+                onSelected: (v) => setState(() => selected = v),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.widgetWithText(ChoiceChip, '全部 (48)'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, '2025'));
+    await tester.pumpAndSettle();
+    expect(selected, '2025');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'CelstGroupedList, CelstSegmentedControl, and CelstAlertDialog render cleanly',
       (tester) async {
     var selected = 'a';
     await tester.pumpWidget(
@@ -136,9 +176,9 @@ void main() {
           builder: (ctx, setState) => Scaffold(
             body: Column(
               children: [
-                CelstGroupedList(
+                const CelstGroupedList(
                   header: '通用',
-                  children: const [
+                  children: [
                     CelstGroupedRow(
                       icon: Icons.palette_rounded,
                       title: '外观',
@@ -146,8 +186,8 @@ void main() {
                       showChevron: true,
                     ),
                     CelstGroupedRow(
-                      icon: Icons.blur_off_rounded,
-                      title: '减少透明度',
+                      icon: Icons.language_rounded,
+                      title: '语言',
                     ),
                   ],
                 ),

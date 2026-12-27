@@ -235,6 +235,38 @@ class StampWebBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "shell chrome"):
                 mod.verify_stamped_web_bundle(web_dir, 91)
 
+    def test_font_fallback_base_url_and_preload_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            web_dir = self._create_web_dir(td, b"font-preload-test")
+            (web_dir / "flutter_bootstrap.js").write_text(
+                SAMPLE_BOOTSTRAP
+                + '_flutter.loader.load({\n  serviceWorkerSettings: { serviceWorkerVersion: "1" }\n});\n',
+                encoding="utf-8",
+            )
+            font_dir = web_dir / "assets" / "assets" / "fonts"
+            font_dir.mkdir(parents=True, exist_ok=True)
+            (font_dir / "NotoSansSC-Core-Regular.otf").write_bytes(b"OTTO")
+            (font_dir / "NotoSansSC-Core-Bold.otf").write_bytes(b"OTTO")
+            (font_dir / "NotoSansSymbols-Core.ttf").write_bytes(b"\x00\x01\x00\x00")
+
+            mod.stamp_web_bundle(web_dir, 99)
+            mod.verify_stamped_web_bundle(web_dir, 99)
+
+            bootstrap = (web_dir / "flutter_bootstrap.js").read_text(encoding="utf-8")
+            index_html = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('fontFallbackBaseUrl: "/fonts/fallback/"', bootstrap)
+            self.assertIn('href="assets/assets/fonts/NotoSansSC-Core-Regular.otf"', index_html)
+            self.assertIn('href="assets/assets/fonts/NotoSansSC-Core-Bold.otf"', index_html)
+            self.assertIn('href="assets/assets/fonts/NotoSansSymbols-Core.ttf"', index_html)
+
+            # Re-stamping stays idempotent
+            mod.stamp_web_bundle(web_dir, 100)
+            bootstrap2 = (web_dir / "flutter_bootstrap.js").read_text(encoding="utf-8")
+            index_html2 = (web_dir / "index.html").read_text(encoding="utf-8")
+            self.assertEqual(bootstrap2.count("fontFallbackBaseUrl"), 1)
+            self.assertEqual(index_html2.count("data-oc-font-preload"), 3)
+            mod.verify_stamped_web_bundle(web_dir, 100)
+
 
 if __name__ == "__main__":
     unittest.main()
