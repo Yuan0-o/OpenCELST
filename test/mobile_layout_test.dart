@@ -2202,7 +2202,7 @@ void main() {
   });
 
   testWidgets(
-      'AI generate dialog keeps identical width, height, line count (2 lines) and thumb alignment across all 4 difficulty tiers',
+      'AI generate dialog keeps identical width, height, line count (2 lines) and four-segment thumb progression across all 4 difficulty tiers',
       (tester) async {
     for (final sz in const [Size(360, 640), Size(390, 844), Size(1280, 720)]) {
       await setViewport(tester, sz);
@@ -2225,8 +2225,10 @@ void main() {
 
       Size? baselineDialogSize;
       int? baselineLineCount;
+      double? prevThumbCenterX;
 
-      for (final d in ExamDifficulty.values) {
+      for (var i = 0; i < ExamDifficulty.values.length; i++) {
+        final d = ExamDifficulty.values[i];
         await tester.tap(find.text(d.label));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -2266,14 +2268,24 @@ void main() {
           expect(lineCount, baselineLineCount, reason: '$sz ${d.code} line count must match');
         }
 
-        // Verify slider thumb center X aligns with active difficulty label center X (< 1.0px)
+        // Verify 4-segment bar thumb advances monotonically and stays within bar bounds
+        final barRect = tester.getRect(find.byType(DifficultySpectrumBar));
         final thumbRect = tester.getRect(find.byKey(DifficultySpectrumBar.thumbKey));
-        final labelRect = tester.getRect(find.text(d.label));
+        final fillRatio = (i + 1) / ExamDifficulty.values.length;
+        final expectedCenterX =
+            barRect.left + thumbRect.width / 2 + (barRect.width - thumbRect.width) * fillRatio;
         expect(
-          (thumbRect.center.dx - labelRect.center.dx).abs(),
+          (thumbRect.center.dx - expectedCenterX).abs(),
           lessThan(1.0),
-          reason: '$sz ${d.code} thumb center (${thumbRect.center.dx}) vs label (${labelRect.center.dx})',
+          reason:
+              '$sz ${d.code} thumb center (${thumbRect.center.dx}) vs expected ($expectedCenterX)',
         );
+        expect(thumbRect.left, greaterThanOrEqualTo(barRect.left - 0.5));
+        expect(thumbRect.right, lessThanOrEqualTo(barRect.right + 0.5));
+        if (prevThumbCenterX != null) {
+          expect(thumbRect.center.dx, greaterThan(prevThumbCenterX));
+        }
+        prevThumbCenterX = thumbRect.center.dx;
       }
 
       await tester.tap(find.text('取消'));

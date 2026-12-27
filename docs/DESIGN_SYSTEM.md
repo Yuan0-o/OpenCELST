@@ -78,5 +78,5 @@ When updating UI styles, preserve these structures relied upon by widget tests:
 - `CelstTopBar` total heights: `96` (portrait) / `80` (landscape) with `Icons.arrow_back_ios_new`, `pause_rounded`, `play_arrow_rounded`, `volume_up_rounded`, `skip_next_rounded`; `CelstTopBar.inlineTitleKey` starts at opacity `0.0` on top-level tabs at rest.
 - `FloatingGlassNavBar`: height `64`, **exactly 1 `BackdropFilter`**, **4 `MouseRegion`s**.
 - `CelstTabHeroCard`: identical outer geometry across all 4 tabs.
-- `AI 生成模拟卷`: identical dialog width, height, and 2-line description count across all 4 difficulty tiers; `DifficultySpectrumBar.thumbKey` center aligns with active tier label (`< 1px`).
+- `AI 生成模拟卷`: identical dialog width, height, and 2-line description count across all 4 difficulty tiers; 4-segment flowing-gradient `DifficultySpectrumBar.thumbKey` advances monotonically across segments within bar bounds.
 - Part B 3-2-1 countdown uses `CelstColors.red`.
