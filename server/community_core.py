@@ -108,6 +108,52 @@ def _parse_iso(iso: str) -> Optional[_dt.datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=_dt.timezone.utc)
 
 
+def effective_release_time(release: Optional[Mapping[str, Any]]) -> str:
+    """推导滚动 release 的真实发布时间。
+
+    滚动更新 `latest` release 时，GitHub 不会刷新 release.published_at，但会刷新每个
+    asset 的 updated_at / created_at。若存在有效 asset 时间戳，则取 assets 与
+    published_at 中的最新值（忽略仅改说明文字导致的 release.updated_at 变化）；
+    无 asset 时间戳时再回退到 release.updated_at / published_at / created_at。
+    """
+    if not isinstance(release, Mapping):
+        return ""
+
+    best_iso = ""
+    best_dt: Optional[_dt.datetime] = None
+    has_asset_ts = False
+
+    def consider(raw: Any) -> bool:
+        nonlocal best_iso, best_dt
+        if not isinstance(raw, str):
+            return False
+        s = raw.strip()
+        if not s:
+            return False
+        dt = _parse_iso(s)
+        if dt is None:
+            return False
+        if best_dt is None or dt > best_dt:
+            best_dt = dt
+            best_iso = s
+        return True
+
+    assets = release.get("assets")
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, Mapping):
+                continue
+            ts = asset.get("updated_at") or asset.get("created_at")
+            if consider(ts):
+                has_asset_ts = True
+
+    consider(release.get("published_at"))
+    if not has_asset_ts:
+        consider(release.get("updated_at"))
+        consider(release.get("created_at"))
+    return best_iso
+
+
 def extract_entries(commits: Iterable[dict]) -> list[dict]:
     """把 GitHub /commits 返回值转成可展示条目（已过滤）。"""
     out: list[dict] = []

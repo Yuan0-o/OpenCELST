@@ -584,30 +584,59 @@ var DET = detect();
 function fmtSize(n){ return n ? (n / 1048576).toFixed(1) + ' MB' : ''; }
 function fmtDate(iso){
   if (!iso) return '';
-  var d = new Date(iso), o = {month:'long', day:'numeric'};
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var o = {month:'long', day:'numeric'};
   if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
   try { return new Intl.DateTimeFormat('zh-CN', o).format(d); } catch (e) { return iso.slice(0, 10); }
+}
+function effectiveReleaseTime(rel){
+  if (!rel) return '';
+  var bestIso = '', bestMs = -Infinity, hasAssetTs = false;
+  function consider(iso){
+    if (!iso) return;
+    var ms = Date.parse(iso);
+    if (!isNaN(ms) && ms > bestMs) { bestMs = ms; bestIso = iso; }
+  }
+  (rel.assets || []).forEach(function(a){
+    if (!a) return;
+    var ts = a.updated_at || a.created_at;
+    if (ts && !isNaN(Date.parse(ts))) { hasAssetTs = true; consider(ts); }
+  });
+  consider(rel.published_at);
+  if (!hasAssetTs) {
+    consider(rel.updated_at);
+    consider(rel.created_at);
+  }
+  return bestIso || rel.released_at || rel.updated_at || rel.published_at || rel.created_at || '';
 }
 function triggerDownload(url){
   var a = document.createElement('a'); a.href = url; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
 }
+var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 2;
 async function loadRelease(){
   if (Q.get('offline') === '1') return { fallback:true };
   var nocache = Q.get('nocache') === '1', cache = null;
-  if (!nocache) { try { cache = JSON.parse(localStorage.getItem('oc-release') || 'null'); } catch (e) {} }
+  if (!nocache) {
+    try {
+      var raw = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null');
+      if (raw && raw.v === RELEASE_CACHE_VER && raw.data) cache = raw;
+    } catch (e) {}
+  }
   if (cache && cache.data && Date.now() - cache.t < 600000) return { data:cache.data };
   var ctl = new AbortController(), to = setTimeout(function(){ ctl.abort(); }, 8000);
   try {
     var h = { Accept:'application/vnd.github+json' };
     if (cache && cache.etag) h['If-None-Match'] = cache.etag;
     var r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers:h, signal:ctl.signal });
-    if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem('oc-release', JSON.stringify(cache)); } catch (e) {} return { data:cache.data }; }
+    if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cache)); } catch (e) {} return { data:cache.data }; }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     var j = await r.json();
     var data = { name:j.name, tag_name:j.tag_name, html_url:j.html_url, published_at:j.published_at,
-      assets:(j.assets || []).map(function(a){ return { name:a.name, size:a.size, digest:a.digest, browser_download_url:a.browser_download_url }; }) };
-    try { localStorage.setItem('oc-release', JSON.stringify({ t:Date.now(), etag:r.headers.get('ETag'), data:data })); } catch (e) {}
+      updated_at:j.updated_at || '', created_at:j.created_at || '', released_at:effectiveReleaseTime(j),
+      assets:(j.assets || []).map(function(a){ return { name:a.name, size:a.size, digest:a.digest, updated_at:a.updated_at || a.created_at || '', browser_download_url:a.browser_download_url }; }) };
+    try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:r.headers.get('ETag'), data:data })); } catch (e) {}
     return { data:data };
   } catch (e) {
     if (cache && cache.data) return { data:cache.data };
@@ -615,8 +644,8 @@ async function loadRelease(){
   } finally { clearTimeout(to); }
 }
 function fallbackData(){
-  return { name:'', tag_name:'', html_url:'https://github.com/' + REPO + '/releases/latest', published_at:'',
-    assets:KNOWN.map(function(n){ return { name:n, size:0, digest:'', browser_download_url:'https://github.com/' + REPO + '/releases/latest/download/' + n }; }) };
+  return { name:'', tag_name:'', html_url:'https://github.com/' + REPO + '/releases/latest', published_at:'', updated_at:'', released_at:'',
+    assets:KNOWN.map(function(n){ return { name:n, size:0, digest:'', updated_at:'', browser_download_url:'https://github.com/' + REPO + '/releases/latest/download/' + n }; }) };
 }
 
 // ---------- options ----------
@@ -648,14 +677,14 @@ function renderStatus(){
   el.removeAttribute('aria-label');
   if (S.fallback) { el.className = 'status warn'; el.innerHTML = '<i></i><span>无法获取版本信息，将直接从 GitHub 下载最新版</span>'; return; }
   var d = S.data, m = /v\d+\.\d+\.\d+/.exec(d.name || '') || /v?\d+\.\d+\.\d+/.exec(d.tag_name || '');
-  var ver = m ? (m[0][0] === 'v' ? m[0] : 'v' + m[0]) : '', date = fmtDate(d.published_at);
+  var ver = m ? (m[0][0] === 'v' ? m[0] : 'v' + m[0]) : '', date = fmtDate(d.released_at || effectiveReleaseTime(d));
   el.className = 'status ok';
   el.innerHTML = '<i></i><span>最新稳定版 ' + (ver ? '<b>' + esc(ver) + '</b>' : '') + (ver && date ? ' · ' : '') + (date ? esc(date) + '发布' : '') +
     ' · <a href="https://changelog.opencelst.cv">更新日志</a></span>';
 }
 function verText(){
   if (!S.data || S.fallback) return '';
-  var m = /v\d+\.\d+\.\d+/.exec(S.data.name || ''), date = fmtDate(S.data.published_at);
+  var m = /v\d+\.\d+\.\d+/.exec(S.data.name || ''), date = fmtDate(S.data.released_at || effectiveReleaseTime(S.data));
   return (m ? m[0] : '') + (m && date ? ' · ' : '') + (date ? date + '发布' : '');
 }
 function cardHtml(p){

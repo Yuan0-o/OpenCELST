@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -496,6 +497,35 @@ server {{
                 )
             self.assertFalse((avail / "opencelst-license.conf").exists())
             self.assertFalse((enabled / "opencelst-license.conf").exists())
+
+    def test_download_page_uses_effective_release_time_and_versioned_cache(self) -> None:
+        dl_html = (ROOT_DIR / "landing" / "download.html").read_text(encoding="utf-8")
+        self.assertIn("function effectiveReleaseTime(rel)", dl_html)
+        self.assertIn("RELEASE_CACHE_VER = 2", dl_html)
+        self.assertIn("raw.v === RELEASE_CACHE_VER", dl_html)
+        self.assertIn("updated_at:j.updated_at || ''", dl_html)
+        self.assertIn("released_at:effectiveReleaseTime(j)", dl_html)
+        self.assertIn("updated_at:a.updated_at || a.created_at || ''", dl_html)
+        self.assertIn("fmtDate(d.released_at || effectiveReleaseTime(d))", dl_html)
+        self.assertIn("fmtDate(S.data.released_at || effectiveReleaseTime(S.data))", dl_html)
+        self.assertNotIn("fmtDate(d.published_at)", dl_html)
+        self.assertNotIn("fmtDate(S.data.published_at)", dl_html)
+
+        node = shutil.which("node")
+        if node:
+            m = re.search(r"function effectiveReleaseTime\(rel\)\{.*?\n\}", dl_html, re.S)
+            self.assertIsNotNone(m, "Could not extract effectiveReleaseTime from download.html")
+            js = (
+                m.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(effectiveReleaseTime({published_at:'2026-12-25T23:52:39Z',updated_at:'2026-12-30T00:00:00Z',assets:[{created_at:'2026-12-27T00:51:01Z',updated_at:'2026-12-27T00:51:06Z'},{created_at:'2026-12-27T00:51:16Z',updated_at:'2026-12-27T00:51:30Z'}]}),'2026-12-27T00:51:30Z');\n"
+                + "assert.strictEqual(effectiveReleaseTime({published_at:'2026-12-28T01:00:00Z',assets:[{updated_at:'2026-12-28T00:55:00Z'}]}),'2026-12-28T01:00:00Z');\n"
+                + "assert.strictEqual(effectiveReleaseTime({created_at:'2026-12-24T00:00:00Z',published_at:'2026-12-25T00:00:00Z',updated_at:'2026-12-27T08:00:00Z',assets:[]}),'2026-12-27T08:00:00Z');\n"
+                + "assert.strictEqual(effectiveReleaseTime(null),'');\n"
+                + "console.log('node effectiveReleaseTime OK');\n"
+            )
+            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
 
 
 if __name__ == "__main__":

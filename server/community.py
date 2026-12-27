@@ -296,7 +296,7 @@ async def _refresh_release() -> None:
     try:
         r = await gh("GET", f"/repos/{public_repo()}/releases/latest", token=await _read_token())
         if r.status_code == 200:
-            _cl["release_at"] = r.json().get("published_at") or ""
+            _cl["release_at"] = core.effective_release_time(r.json())
         _cl["release_fetched"] = time.time()
     except Exception:  # noqa: BLE001
         _cl["release_fetched"] = time.time() - RELEASE_TTL + 120

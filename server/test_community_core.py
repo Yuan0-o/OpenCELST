@@ -87,6 +87,72 @@ class ChangelogTests(unittest.TestCase):
         self.assertEqual([g["category"] for g in days[1]["groups"]], ["feature", "fix"])
         self.assertIsNone(core.group_changelog(entries, "")[0]["released"])
 
+    def test_effective_release_time(self):
+        # Rolling release: published_at stays old, assets updated_at moves forward
+        self.assertEqual(
+            core.effective_release_time(
+                {
+                    "published_at": "2026-12-25T23:52:39Z",
+                    "updated_at": "2026-12-27T00:51:30Z",
+                    "assets": [
+                        {"created_at": "2026-12-27T00:51:01Z", "updated_at": "2026-12-27T00:51:06Z"},
+                        {"created_at": "2026-12-27T00:51:16Z", "updated_at": "2026-12-27T00:51:30Z"},
+                    ],
+                }
+            ),
+            "2026-12-27T00:51:30Z",
+        )
+        # New release: published_at newer than asset updated_at
+        self.assertEqual(
+            core.effective_release_time(
+                {
+                    "published_at": "2026-12-28T01:00:00Z",
+                    "assets": [{"updated_at": "2026-12-28T00:55:00Z"}],
+                }
+            ),
+            "2026-12-28T01:00:00Z",
+        )
+        # Asset with only created_at
+        self.assertEqual(
+            core.effective_release_time(
+                {
+                    "published_at": "2026-12-25T00:00:00Z",
+                    "assets": [{"created_at": "2026-12-26T12:00:00Z"}],
+                }
+            ),
+            "2026-12-26T12:00:00Z",
+        )
+        # Manual notes edit on release with assets must not advance release timestamp
+        self.assertEqual(
+            core.effective_release_time(
+                {
+                    "published_at": "2026-12-25T23:52:39Z",
+                    "updated_at": "2026-12-30T10:00:00Z",
+                    "assets": [{"updated_at": "2026-12-27T00:51:30Z"}],
+                }
+            ),
+            "2026-12-27T00:51:30Z",
+        )
+        # No assets: falls back to max(updated_at, published_at, created_at)
+        self.assertEqual(
+            core.effective_release_time(
+                {
+                    "created_at": "2026-12-24T00:00:00Z",
+                    "published_at": "2026-12-25T00:00:00Z",
+                    "updated_at": "2026-12-27T08:00:00Z",
+                    "assets": [],
+                }
+            ),
+            "2026-12-27T08:00:00Z",
+        )
+        # Empty / invalid / None inputs
+        self.assertEqual(core.effective_release_time(None), "")
+        self.assertEqual(core.effective_release_time({}), "")
+        self.assertEqual(
+            core.effective_release_time({"published_at": "not-a-date", "assets": [{"updated_at": "bad"}]}),
+            "",
+        )
+
     def test_spark_prompt_and_parse(self):
         items = [
             {"sha": "a" * 40, "category": "fix", "scopes": ["eval"], "raw": "remove null op"},
@@ -234,6 +300,8 @@ class CommunityContractTests(unittest.TestCase):
         self.assertIn("call_openai_compat", src)
         self.assertNotIn("call_gemini", src)
         self.assertNotIn("generate_with_failover", src)
+        self.assertIn("core.effective_release_time", src)
+        self.assertNotIn('.get("published_at")', src)
 
     def test_app_mounts_community_router(self):
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
