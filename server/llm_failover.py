@@ -109,6 +109,7 @@ class ProviderSpec:
     candidate_models: tuple[str, ...] = ()
     auto_discover_models: bool = False
     lowercase_retry: bool = False
+    disable_thinking: bool = False
     extra_headers: tuple[tuple[str, str], ...] = ()
 
 
@@ -123,6 +124,7 @@ class OpenAICompatPreset:
     display_prefix: str = ""
     auto_discover_models: bool = False
     lowercase_retry: bool = False
+    disable_thinking: bool = False
     require_explicit_base_url: bool = False
 
 
@@ -137,6 +139,7 @@ BUILTIN_OPENAI_PRESETS: dict[str, OpenAICompatPreset] = {
         display_prefix="spark",
         auto_discover_models=False,
         lowercase_retry=True,
+        disable_thinking=True,
     ),
     "coarena": OpenAICompatPreset(
         provider_id="coarena",
@@ -586,6 +589,14 @@ def _build_openai_specs_from_preset(
         source.get(f"{prefix}_AUTO_DISCOVER", ""),
         default=preset.auto_discover_models or model.lower() == "auto",
     )
+    raw_enable_thinking = str(source.get(f"{prefix}_ENABLE_THINKING", "") or "").strip()
+    if raw_enable_thinking:
+        disable_thinking = not _parse_bool(raw_enable_thinking, default=not preset.disable_thinking)
+    else:
+        disable_thinking = _parse_bool(
+            source.get(f"{prefix}_DISABLE_THINKING", ""),
+            default=preset.disable_thinking,
+        )
     display_prefix = preset.display_prefix or preset.provider_id
     single = len(keys) == 1
     out: list[ProviderSpec] = []
@@ -605,6 +616,7 @@ def _build_openai_specs_from_preset(
                 candidate_models=tuple(candidate_models),
                 auto_discover_models=auto_discover,
                 lowercase_retry=preset.lowercase_retry,
+                disable_thinking=disable_thinking,
             )
         )
     return out
@@ -759,6 +771,7 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
                     candidate_models=tuple(candidate_models),
                     auto_discover_models=auto_discover,
                     lowercase_retry=_parse_bool(entry.get("lowercase_retry"), default=False),
+                    disable_thinking=_parse_bool(entry.get("disable_thinking"), default=False),
                     extra_headers=tuple(extra_headers),
                 )
             )
@@ -1170,6 +1183,8 @@ async def call_openai_compat(
     }
     if spec.max_tokens is not None:
         payload["max_tokens"] = spec.max_tokens
+    if spec.disable_thinking:
+        payload["enable_thinking"] = False
     token = normalize_bearer_token(spec.api_key)
     headers: dict[str, str] = {
         "Authorization": f"Bearer {token}",
@@ -1177,38 +1192,65 @@ async def call_openai_compat(
     }
     for hk, hv in spec.extra_headers:
         headers[hk] = hv
+
+    def _raise_http_error(resp: Any) -> None:
+        resp_headers = _lower_headers(getattr(resp, "headers", None))
+        body_text = resp.text or ""
+        quota = is_quota_error(resp.status_code, body_text)
+        switched_off = is_model_api_off_error(resp.status_code, body_text, resp_headers)
+        model_unavailable = (not switched_off) and is_model_unavailable_error(resp.status_code, body_text)
+        msg = _compact_provider_error(resp.status_code, body_text, (spec.api_key,))
+        raise ProviderCallError(
+            msg,
+            provider=spec.name,
+            status_code=resp.status_code,
+            is_quota=quota,
+            error_code=_extract_error_code(body_text),
+            switched_off=switched_off,
+            model_unavailable=model_unavailable,
+        )
+
+    def _extract_choice_fields(resp_data: Mapping[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+        choices_list = resp_data.get("choices") or []
+        if not choices_list:
+            raise ProviderCallError("empty choices", provider=spec.name)
+        choice0_obj = choices_list[0] or {}
+        msg_obj = choice0_obj.get("message") or {}
+        raw_text = str(msg_obj.get("content") or "")
+        reasoning = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "")
+        return choice0_obj, raw_text, reasoning, strip_thinking_tags(raw_text).strip()
+
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
         if r.status_code in (400, 404) and spec.model != spec.model.lower():
             lower_body = (r.text or "").lower()
             if spec.lowercase_retry or "10404" in lower_body or "no category route" in lower_body:
-                retry_payload = {**payload, "model": spec.model.lower()}
-                r = await client.post(url, json=retry_payload, headers=headers)
-    resp_headers = _lower_headers(getattr(r, "headers", None))
-    if r.status_code >= 400:
-        body_text = r.text or ""
-        quota = is_quota_error(r.status_code, body_text)
-        switched_off = is_model_api_off_error(r.status_code, body_text, resp_headers)
-        model_unavailable = (not switched_off) and is_model_unavailable_error(r.status_code, body_text)
-        msg = _compact_provider_error(r.status_code, body_text, (spec.api_key,))
-        raise ProviderCallError(
-            msg,
-            provider=spec.name,
-            status_code=r.status_code,
-            is_quota=quota,
-            error_code=_extract_error_code(body_text),
-            switched_off=switched_off,
-            model_unavailable=model_unavailable,
-        )
-    data = r.json()
-    choices = data.get("choices") or []
-    if not choices:
-        raise ProviderCallError("empty choices", provider=spec.name)
-    raw_content = ((choices[0] or {}).get("message") or {}).get("content") or ""
-    cleaned = strip_thinking_tags(raw_content).strip()
+                payload = {**payload, "model": spec.model.lower()}
+                r = await client.post(url, json=payload, headers=headers)
+        if r.status_code in (400, 422) and "enable_thinking" in payload:
+            payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+            r = await client.post(url, json=payload, headers=headers)
+        if r.status_code >= 400:
+            _raise_http_error(r)
+        data = r.json()
+        choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
+        if not cleaned and spec.disable_thinking and (reasoning_text or "<think>" in raw_content.lower()):
+            alt_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+            alt_payload["thinking"] = {"type": "disabled"}
+            alt_payload["chat_template_kwargs"] = {"enable_thinking": False}
+            r = await client.post(url, json=alt_payload, headers=headers)
+            if r.status_code >= 400:
+                _raise_http_error(r)
+            data = r.json()
+            choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
     if not cleaned:
-        raise ProviderCallError("empty message content", provider=spec.name)
+        finish_reason = choice0.get("finish_reason")
+        comp_tokens = (data.get("usage") or {}).get("completion_tokens")
+        raise ProviderCallError(
+            f"empty message content (finish_reason={finish_reason}, raw_len={len(raw_content)}, reasoning_len={len(reasoning_text)}, completion_tokens={comp_tokens})",
+            provider=spec.name,
+        )
     return cleaned
 
 
@@ -1328,6 +1370,7 @@ def _spec_with_model(spec: ProviderSpec, model: str) -> ProviderSpec:
         candidate_models=spec.candidate_models,
         auto_discover_models=spec.auto_discover_models,
         lowercase_retry=spec.lowercase_retry,
+        disable_thinking=spec.disable_thinking,
         extra_headers=spec.extra_headers,
     )
 
@@ -1744,7 +1787,7 @@ async def probe_all_providers(
                 except Exception as exc:
                     entry["ping_ok"] = False
                     entry["ok"] = False
-                    entry["error"] = sanitize_error_text(str(exc), all_secrets)
+                    entry["error"] = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
         else:
             disc = await discover_openai_models(first, timeout=timeout, force_refresh=True)
             entry["ok"] = bool(disc.get("ok"))
@@ -1785,7 +1828,7 @@ async def probe_all_providers(
                         entry["ping_ok"] = False
                         if isinstance(exc, ProviderCallError) and exc.switched_off:
                             entry["switched_off"] = True
-                        entry["error"] = sanitize_error_text(str(exc), all_secrets)
+                        entry["error"] = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
                 else:
                     entry["ping_ok"] = False
                     if not entry["error"]:

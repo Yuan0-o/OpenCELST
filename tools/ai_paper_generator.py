@@ -218,6 +218,10 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    is_spark = "xf-yun.com" in base_url.lower() or "spark-x2" in model.lower()
+    spark_thinking_on = os.environ.get("SPARK_ENABLE_THINKING", "").strip().lower() in ("1", "true", "yes", "on")
+    if is_spark and not spark_thinking_on:
+        payload["enable_thinking"] = False
     body = json.dumps(payload).encode("utf-8")
     token = normalize_bearer_token(api_key)
     req = urllib.request.Request(
@@ -247,6 +251,20 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
         ):
             retry_payload = dict(payload)
             retry_payload["model"] = model.lower()
+            retry_req = urllib.request.Request(
+                url,
+                data=json.dumps(retry_payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {token}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(retry_req, timeout=300) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"]
+        if e.code in (400, 422) and "enable_thinking" in payload:
+            retry_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
             retry_req = urllib.request.Request(
                 url,
                 data=json.dumps(retry_payload).encode("utf-8"),

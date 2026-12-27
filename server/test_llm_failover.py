@@ -140,6 +140,7 @@ class FailoverBehaviorTests(unittest.TestCase):
         self.assertEqual(spark_call["json"]["model"], "spark-x2.6-4b")
         self.assertIs(spark_call["json"]["stream"], False)
         self.assertEqual(spark_call["json"]["max_tokens"], 8192)
+        self.assertIs(spark_call["json"]["enable_thinking"], False)
         self.assertEqual(res.provider, "spark:spark-x2.6-4b")
         self.assertIsNone(res.fallback_from)
         self.assertIsNone(res.fallback_reason)
@@ -997,6 +998,7 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
 
         def post_handler(url, payload, headers):
             self.assertEqual(payload["model"], "spark-x2.6-4b")
+            self.assertIs(payload["enable_thinking"], False)
             return _FakeResponse(200, body={"choices": [{"message": {"content": '{"ok":true}'}}]})
 
         fake_httpx, _ = _make_fake_httpx(post_handler, get_handler=get_handler)
@@ -1008,6 +1010,86 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertEqual(report[0]["error"], "")
         self.assertEqual(report[0]["models"], ["spark-x2.6-4b"])
         self.assertEqual(report[0]["model_count"], 1)
+
+    def test_call_openai_compat_retries_alt_disable_thinking_and_reports_diagnostics(self) -> None:
+        spec = lf.ProviderSpec(
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
+            kind="openai_compat",
+            api_key="ak-spark-think-test",
+            model="spark-x2.6-4b",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            max_tokens=8192,
+            disable_thinking=True,
+        )
+        seen_payloads: list[dict] = []
+
+        def handler_retry_ok(url, payload, headers):
+            seen_payloads.append(dict(payload))
+            if len(seen_payloads) == 1:
+                self.assertIs(payload.get("enable_thinking"), False)
+                return _FakeResponse(
+                    200,
+                    body={
+                        "choices": [
+                            {
+                                "finish_reason": "length",
+                                "message": {"content": "", "reasoning_content": "thinking..."},
+                            }
+                        ],
+                        "usage": {"completion_tokens": 8192},
+                    },
+                )
+            self.assertNotIn("enable_thinking", payload)
+            self.assertEqual(payload.get("thinking"), {"type": "disabled"})
+            self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": False})
+            return _FakeResponse(
+                200,
+                body={"choices": [{"finish_reason": "stop", "message": {"content": '{"ok":true}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_retry_ok)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            out = asyncio.run(lf.call_openai_compat(spec, prompt_text="p", system_text="s"))
+        self.assertEqual(out, '{"ok":true}')
+        self.assertEqual(len(seen_payloads), 2)
+
+        def handler_still_empty(url, payload, headers):
+            return _FakeResponse(
+                200,
+                body={
+                    "choices": [
+                        {
+                            "finish_reason": "length",
+                            "message": {"content": "", "reasoning_content": "x" * 123},
+                        }
+                    ],
+                    "usage": {"completion_tokens": 8192},
+                },
+            )
+
+        fake_httpx_empty, _ = _make_fake_httpx(handler_still_empty)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx_empty}):
+            with self.assertRaises(lf.ProviderCallError) as ctx:
+                asyncio.run(lf.call_openai_compat(spec, prompt_text="p", system_text="s"))
+        err_msg = str(ctx.exception)
+        self.assertIn("finish_reason=length", err_msg)
+        self.assertIn("reasoning_len=123", err_msg)
+        self.assertIn("completion_tokens=8192", err_msg)
+
+    def test_probe_all_providers_reports_exception_type_when_str_is_empty(self) -> None:
+        env = {"GEMINI_API_KEY": "gem-timeout-empty-str"}
+
+        def post_handler(url, payload, headers):
+            raise TimeoutError()
+
+        fake_httpx, _ = _make_fake_httpx(post_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            report = asyncio.run(lf.probe_all_providers(env=env, live_ping=True))
+        self.assertEqual(len(report), 1)
+        self.assertFalse(report[0]["ok"])
+        self.assertFalse(report[0]["ping_ok"])
+        self.assertEqual(report[0]["error"], "TimeoutError")
 
 
 if __name__ == "__main__":

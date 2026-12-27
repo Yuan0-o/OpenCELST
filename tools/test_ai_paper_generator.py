@@ -109,6 +109,7 @@ class CliFailoverTest(unittest.TestCase):
         body_obj = json.loads(spark_body.decode("utf-8"))
         self.assertEqual(body_obj["model"], "spark-x2.6-4b")
         self.assertIs(body_obj["stream"], False)
+        self.assertIs(body_obj["enable_thinking"], False)
 
     def test_spark_429_falls_back_to_gemini_then_rotates_3_keys_then_openai(self):
         env = {
