@@ -144,7 +144,7 @@ class GlyphGuard {
     if (_extLoaded) return;
     final buf = StringBuffer()
       ..writeln(record.paperTitle)
-      ..writeln(record.partA.statusNote ?? '')
+      ..writeln(record.partA.statusNote)
       ..writeln(record.partC.prompt)
       ..writeln(record.partC.transcript)
       ..writeln(record.partC.feedback)
