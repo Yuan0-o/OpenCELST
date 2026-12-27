@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -206,7 +207,6 @@ void main() {
     test('parseAndValidateAiPaperJson strips brackets and validates counts', () {
       final raw = jsonEncode({
         'manifest': {
-          'schemaVersion': 1,
           'id': 'ai-test-1',
           'title': 'AI 模拟卷',
           'partA': {
@@ -241,7 +241,6 @@ void main() {
         fallbackId: 'fallback',
         topic: '测试',
       );
-      expect(paper.schemaVersion, 3);
       expect(paper.partA.text, 'Hello world .');
       expect(paper.partA.modelAudio, 'media/partA/audio.mp3');
       expect(paper.partB.dialogueAudio, 'media/partB/dialogue.mp3');
@@ -1012,7 +1011,6 @@ Woman：Got it, thanks.
       expect(pa.score20, 0.0);
       expect(pa.exceptInfo, 28689);
       expect(pa.hasError, isTrue);
-      expect(pa.isDemoScore, isFalse);
 
       final pb = await evaluator.evaluateOpenQuestion(
         label: '五答 第 1 题',
@@ -1025,7 +1023,6 @@ Woman：Got it, thanks.
       );
       expect(pb.score, 0.0);
       expect(pb.hasError, isTrue);
-      expect(pb.isDemoScore, isFalse);
       expect(pb.transcript, isEmpty);
 
       final pc = await evaluator.evaluateOpenQuestion(
@@ -1039,7 +1036,6 @@ Woman：Got it, thanks.
       );
       expect(pc.score, 0.0);
       expect(pc.hasError, isTrue);
-      expect(pc.isDemoScore, isFalse);
     });
 
     test('hasAudibleSpeech rejects empty, silence, noise floor, and brief clicks', () {
@@ -1105,7 +1101,7 @@ Woman：Got it, thanks.
       }
     });
 
-    test('CelstEvaluator scores 0 (never demo 1.5/20.5) for empty/silent/click audio in both demo and keyed modes', () async {
+    test('CelstEvaluator scores 0 with honest error when unconfigured or audio silent', () async {
       final paper = buildTestPaper();
       final emptyAudio = RecordedAudio(
         pcmBytes: Uint8List(0),
@@ -1128,18 +1124,17 @@ Woman：Got it, thanks.
         durationMs: 2000,
       );
 
-      final demoEvaluator = CelstEvaluator(XfKeyPool());
+      final unconfiguredEvaluator = CelstEvaluator(XfKeyPool());
       for (final audio in [emptyAudio, silentAudio, clickAudio]) {
-        final pa = await demoEvaluator.evaluatePartA(partA: paper.partA, audio: audio);
+        final pa = await unconfiguredEvaluator.evaluatePartA(partA: paper.partA, audio: audio);
         expect(pa.score20, 0.0);
         expect(pa.isRejected, isTrue);
         expect(pa.exceptInfo, 28689);
-        expect(pa.isDemoScore, isFalse);
         expect(pa.hasError, isTrue);
         expect(pa.words, isEmpty);
         expect(pa.statusNote, contains('未检测到朗读'));
 
-        final pb = await demoEvaluator.evaluateOpenQuestion(
+        final pb = await unconfiguredEvaluator.evaluateOpenQuestion(
           label: '五答 第 1 题',
           taskType: '角色扮演-盲听回答',
           prompt: 'Who invited Tom?',
@@ -1149,12 +1144,11 @@ Woman：Got it, thanks.
           audio: audio,
         );
         expect(pb.score, 0.0);
-        expect(pb.isDemoScore, isFalse);
         expect(pb.hasError, isTrue);
         expect(pb.transcript, isEmpty);
         expect(pb.feedback, contains('未检测到朗读'));
 
-        final pc = await demoEvaluator.evaluateOpenQuestion(
+        final pc = await unconfiguredEvaluator.evaluateOpenQuestion(
           label: 'Part C 故事复述',
           taskType: '故事复述',
           prompt: 'Hint',
@@ -1164,11 +1158,41 @@ Woman：Got it, thanks.
           audio: audio,
         );
         expect(pc.score, 0.0);
-        expect(pc.isDemoScore, isFalse);
         expect(pc.hasError, isTrue);
         expect(pc.transcript, isEmpty);
         expect(pc.feedback, contains('未检测到朗读'));
       }
+
+      // Audible audio without backend or keys returns 0 + hasError (never fake score)
+      final audiblePcm = Uint8List(32000);
+      final aBd = ByteData.sublistView(audiblePcm);
+      for (var i = 0; i < 4800; i++) {
+        aBd.setInt16(i * 2, (sin(2 * pi * 440 * i / 16000) * 3276).round(), Endian.little);
+      }
+      final audibleAudio = RecordedAudio(
+        pcmBytes: audiblePcm,
+        wavBytes: wrapPcm16kMonoAsWav(audiblePcm),
+        durationMs: 1000,
+      );
+      final unconfA = await unconfiguredEvaluator.evaluatePartA(partA: paper.partA, audio: audibleAudio);
+      expect(unconfA.score20, 0.0);
+      expect(unconfA.hasError, isTrue);
+      expect(unconfA.words, isEmpty);
+      expect(unconfA.recordingWav, isNotNull);
+
+      final unconfOpen = await unconfiguredEvaluator.evaluateOpenQuestion(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'Hint',
+        keyPoints: const ['k1'],
+        fullScore: 24.0,
+        referenceAnswer: 'Ref',
+        audio: audibleAudio,
+      );
+      expect(unconfOpen.score, 0.0);
+      expect(unconfOpen.hasError, isTrue);
+      expect(unconfOpen.transcript, isEmpty);
+      expect(unconfOpen.recordingWav, isNotNull);
 
       // Keyed mode with single-click noise floor must also score 0 without hitting network
       final b64 = base64.encode(utf8.encode(jsonEncode([
@@ -1178,7 +1202,6 @@ Woman：Got it, thanks.
       final kpa = await keyedEvaluator.evaluatePartA(partA: paper.partA, audio: clickAudio);
       expect(kpa.score20, 0.0);
       expect(kpa.exceptInfo, 28689);
-      expect(kpa.isDemoScore, isFalse);
       expect(kpa.hasError, isTrue);
 
       final kpc = await keyedEvaluator.evaluateOpenQuestion(
@@ -1191,7 +1214,6 @@ Woman：Got it, thanks.
         audio: clickAudio,
       );
       expect(kpc.score, 0.0);
-      expect(kpc.isDemoScore, isFalse);
       expect(kpc.hasError, isTrue);
     });
 
@@ -1498,7 +1520,6 @@ Woman：Got it, thanks.
 
     test('AiPaperService uses Spark-X2.6-4B single pipeline and supports extensible providers', () async {
       final paperJson = jsonEncode({
-        'schemaVersion': 1,
         'id': 'paper-fixture-1',
         'title': 'AI 模拟卷 · 测试主题',
         'partA': {
@@ -2568,18 +2589,11 @@ Woman：Got it, thanks.
       expect(events.last.progress, 1.0);
     });
 
-    test('ThemeController persists ThemeMode and clears legacy reduce-transparency pref', () async {
-      SharedPreferences.setMockInitialValues({
-        ThemeController.legacyReduceTransparencyPrefsKey: true,
-      });
+    test('ThemeController persists ThemeMode', () async {
+      SharedPreferences.setMockInitialValues({});
       final ctrl = ThemeController();
       expect(ctrl.mode, ThemeMode.system);
       await ctrl.load();
-      final prefsAfterLoad = await SharedPreferences.getInstance();
-      expect(
-        prefsAfterLoad.containsKey(ThemeController.legacyReduceTransparencyPrefsKey),
-        isFalse,
-      );
 
       await ctrl.setMode(ThemeMode.dark);
       expect(ctrl.mode, ThemeMode.dark);
@@ -2605,16 +2619,15 @@ Woman：Got it, thanks.
       await GlyphGuard.ensure('生僻字测试：𠮷𠀀龘靐');
     });
 
-    test('PaperRepository imports Schema v3 zip with media/ layout, flow, prompts, and SRT', () {
+    test('PaperRepository imports unified .zip with media/ layout, flow, prompts, and SRT', () {
       const srt = '''
 1
 00:00:00,000 --> 00:00:03,000
 Welcome to CELST.
 ''';
       final manifest = <String, dynamic>{
-        'schemaVersion': 3,
-        'id': 'v3-demo',
-        'title': 'Schema v3 Demo',
+        'id': 'standard-demo',
+        'title': 'Standard Demo',
         'flow': {
           'partAPrepSec': 60,
           'partBReplyPlayCount': 2,
@@ -2687,8 +2700,7 @@ Welcome to CELST.
       archive.addFile(ArchiveFile('media/partA/subtitles.srt', srtBytes.length, srtBytes));
       final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
-      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'v3-demo.zip');
-      expect(imported.schemaVersion, 3);
+      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'standard-demo.zip');
       expect(imported.partAVideoBytes, fakeMp4);
       expect(imported.partA.modelAudio, isEmpty);
       expect(imported.partA.subtitles.length, 1);
@@ -3081,6 +3093,279 @@ Welcome to CELST.
       );
     });
 
+    test('AuthController sendEmailCode reports client_platform and native platform headers', () async {
+      final cases = <(TargetPlatform, String, String)>[
+        (TargetPlatform.android, 'android', 'Android'),
+        (TargetPlatform.iOS, 'ios', 'iOS'),
+        (TargetPlatform.macOS, 'macos', 'macOS'),
+        (TargetPlatform.windows, 'windows', 'Windows'),
+        (TargetPlatform.linux, 'linux', 'Linux'),
+      ];
+      for (final (targetPlatform, expectedPlatform, expectedLabel) in cases) {
+        Map<String, dynamic>? capturedBody;
+        Map<String, String>? capturedHeaders;
+        final client = MockClient((req) async {
+          capturedBody = jsonDecode(req.body) as Map<String, dynamic>;
+          capturedHeaders = Map<String, String>.from(req.headers);
+          return http.Response(
+            jsonEncode({'ok': true, 'expires_in': 1800, 'resend_cooldown': 60}),
+            200,
+          );
+        });
+        final auth = AuthController(
+          apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+          client: client,
+        );
+        debugDefaultTargetPlatformOverride = targetPlatform;
+        try {
+          await auth.sendEmailCode(
+            email: 'user@example.com',
+            purpose: 'bind_signup',
+          );
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          auth.dispose();
+        }
+        expect(capturedBody?['client_platform'], expectedPlatform);
+        expect(capturedHeaders?['X-OpenCELST-Platform'], expectedPlatform);
+        expect(
+          capturedHeaders?['User-Agent'],
+          'OpenCELST/${AuthController.clientAppVersion} ($expectedLabel)',
+        );
+      }
+    });
+
+    test('AuthController deleteAccount sends password and email_code, clears local state, and surfaces 400', () async {
+      SharedPreferences.setMockInitialValues({
+        'oc_exam_history_v1_12345678': '[{"id":"r1"}]',
+      });
+      Map<String, dynamic>? lastDeleteBody;
+      var shouldFail = true;
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'Alice',
+                'email': 'alice@example.com',
+                'avatar_initial': 'A',
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/account/delete') {
+          lastDeleteBody = jsonDecode(req.body) as Map<String, dynamic>;
+          if (shouldFail) {
+            return http.Response(
+              jsonEncode({'ok': false, 'error': '验证码不正确'}),
+              400,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({'ok': true, 'deleted': true}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+      await auth.refreshMe();
+      expect(auth.isAuthenticated, isTrue);
+
+      await expectLater(
+        () => auth.deleteAccount(password: 'secret1', emailCode: '111111'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 400)
+              .having((e) => e.message, 'message', '验证码不正确'),
+        ),
+      );
+      expect(auth.isAuthenticated, isTrue);
+      expect(lastDeleteBody?['password'], 'secret1');
+      expect(lastDeleteBody?['email_code'], '111111');
+
+      shouldFail = false;
+      await auth.deleteAccount(password: 'secret1', emailCode: '654321');
+      expect(auth.isAuthenticated, isFalse);
+      expect(auth.user, isNull);
+      expect(lastDeleteBody?['email_code'], '654321');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('oc_exam_history_v1_12345678'), isNull);
+    });
+
+    test('AuthController unbindEmail sends purpose unbind_email OTP, surfaces 400, and clears email on success', () async {
+      String? lastSendPurpose;
+      Map<String, dynamic>? lastUnbindBody;
+      var shouldFail = true;
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'Alice',
+                'email': 'alice@example.com',
+                'email_bound_at': 1760000000,
+                'email_rebind_available_at': 1761296000,
+                'avatar_initial': 'A',
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/email/send-code') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          lastSendPurpose = body['purpose']?.toString();
+          return http.Response(
+            jsonEncode({'ok': true, 'expires_in': 1800, 'resend_cooldown': 60}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/account/email/unbind') {
+          lastUnbindBody = jsonDecode(req.body) as Map<String, dynamic>;
+          if (shouldFail) {
+            return http.Response(
+              jsonEncode({'ok': false, 'error': '验证码不正确'}),
+              400,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'Alice',
+                'email': null,
+                'email_bound_at': 1760000000,
+                'email_rebind_available_at': 1761296000,
+                'avatar_initial': 'A',
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+      await auth.refreshMe();
+      expect(auth.user?.hasEmail, isTrue);
+
+      await auth.sendEmailCode(
+        email: 'alice@example.com',
+        purpose: 'unbind_email',
+      );
+      expect(lastSendPurpose, 'unbind_email');
+      expect(auth.emailCodeCooldownRemaining('unbind_email'), inInclusiveRange(58, 60));
+
+      await expectLater(
+        () => auth.unbindEmail(code: '111111'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 400)
+              .having((e) => e.message, 'message', '验证码不正确'),
+        ),
+      );
+      expect(auth.user?.hasEmail, isTrue);
+      expect(lastUnbindBody?['code'], '111111');
+
+      shouldFail = false;
+      final updated = await auth.unbindEmail(code: '654321');
+      expect(updated.hasEmail, isFalse);
+      expect(auth.user?.email, isNull);
+      expect(auth.emailCodeCooldownRemaining('unbind_email'), 0);
+      expect(lastUnbindBody?['code'], '654321');
+    });
+
+    test('AuthController register surfaces exact 409 conflict reason and hides raw 502', () async {
+      var mode = '409_json';
+      final client = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/auth/challenge') {
+          return http.Response(
+            jsonEncode({'ok': true, 'challenge': 'test-ch', 'difficulty': 1}),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/register') {
+          if (mode == '409_json') {
+            return http.Response(
+              jsonEncode({
+                'ok': false,
+                'error': '该用户名已被使用，请换一个昵称',
+                'field': 'username',
+              }),
+              409,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (mode == '409_plain') {
+            return http.Response('Conflict', 409);
+          }
+          return http.Response('<html>Bad Gateway 502</html>', 502);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      await expectLater(
+        () => auth.register(username: 'Alice', password: 'password1'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having((e) => e.message, 'message', '该用户名已被使用，请换一个昵称'),
+        ),
+      );
+
+      mode = '409_plain';
+      await expectLater(
+        () => auth.register(username: 'Alice', password: 'password1'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having((e) => e.message, 'message', '用户名或邮箱已被占用，请更换后重试'),
+        ),
+      );
+
+      mode = '502_html';
+      await expectLater(
+        () => auth.register(username: 'Alice', password: 'password1'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 502)
+              .having((e) => e.message, 'message', '服务响应异常，请稍后重试')
+              .having((e) => e.message.contains('502'), 'contains 502', isFalse),
+        ),
+      );
+    });
+
     test('AiPaperService throws AiProRequiredException on HTTP 403 without falling back to local LLM', () async {
       final client = MockClient((req) async {
         if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
@@ -3128,7 +3413,6 @@ Welcome to CELST.
 
       final archive = Archive();
       final manifest = jsonEncode({
-        'schemaVersion': 3,
         'section': 'part_a',
         'id': 'sec-a-test',
         'title': 'Part A 朗读专项',
@@ -3148,6 +3432,27 @@ Welcome to CELST.
       final paper = PaperRepository.importFromZipBytes(zipBytes, fileName: 'sec_a.zip');
       expect(paper.section, 'part_a');
       expect(paper.partA.text, contains('Morning light'));
+    });
+
+    test('resolveAvatarUrl upgrades http and relative paths safely', () {
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      );
+      addTearDown(auth.dispose);
+      expect(
+        auth.resolveAvatarUrl('/api/account/avatar/12345678?v=2'),
+        'https://api.opencelst.cv/api/account/avatar/12345678?v=2',
+      );
+      expect(
+        auth.resolveAvatarUrl('http://api.opencelst.cv/api/account/avatar/12345678?v=2'),
+        'https://api.opencelst.cv/api/account/avatar/12345678?v=2',
+      );
+      expect(
+        auth.resolveAvatarUrl('http://127.0.0.1:8000/api/account/avatar/12345678?v=3'),
+        'https://api.opencelst.cv/api/account/avatar/12345678?v=3',
+      );
+      expect(auth.resolveAvatarUrl(''), isNull);
+      expect(auth.resolveAvatarUrl(null), isNull);
     });
 
     test('ExamHistoryStore records, computes summary stats, and deletes entries', () async {
@@ -3213,6 +3518,186 @@ Welcome to CELST.
       await store.deleteEntry('rec-sec-a');
       expect(store.entries.length, 1);
       expect(store.entries.first.id, 'rec-full-1');
+    });
+  });
+
+  group('App version helpers and release check API', () {
+    test('formatAppVersionLabel and compareAppVersions handle semver, prerelease, and builds', () {
+      expect(formatAppVersionLabel(version: '0.0.1', buildNumber: 1), 'v0.0.1');
+      expect(
+        formatAppVersionLabel(version: '0.0.1', buildNumber: 42),
+        'v0.0.1 (Build 42)',
+      );
+      expect(
+        formatAppVersionLabel(version: 'v1.2.0', buildNumber: 10),
+        'v1.2.0 (Build 10)',
+      );
+
+      expect(
+        compareAppVersions(
+          currentVersion: '0.0.1',
+          currentBuild: 5,
+          latestVersion: '0.0.1',
+          latestBuild: 5,
+        ),
+        0,
+      );
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.0.1',
+          currentBuild: 5,
+          latestVersion: '0.0.1',
+          latestBuild: 6,
+        ),
+        isTrue,
+      );
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.0.1',
+          currentBuild: 10,
+          latestVersion: '0.0.2',
+          latestBuild: 1,
+        ),
+        isTrue,
+      );
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.1.0-alpha',
+          currentBuild: 1,
+          latestVersion: '0.1.0',
+          latestBuild: 1,
+        ),
+        isTrue,
+      );
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.1.0',
+          currentBuild: 1,
+          latestVersion: '0.1.0-alpha',
+          latestBuild: 2,
+        ),
+        isFalse,
+      );
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.1.0-alpha.2',
+          currentBuild: 1,
+          latestVersion: '0.1.0-alpha.10',
+          latestBuild: 1,
+        ),
+        isTrue,
+      );
+    });
+
+    test('AppReleaseInfo.fromJson parses metadata and picks recommended download URL', () {
+      final stable = AppReleaseInfo.fromJson({
+        'channel': 'stable',
+        'version': '1.2.3',
+        'build_number': 44,
+        'tag_name': 'latest',
+        'name': 'OpenCELST v1.2.3',
+        'published_at': '2026-12-27T08:00:00Z',
+        'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/latest',
+        'download_page_url': 'https://opencelst.cv/download',
+        'changelog_url': 'https://opencelst.cv/changelog',
+        'assets': {
+          'android': 'https://example.com/arm64.apk',
+          'windows': 'https://example.com/setup.exe',
+        },
+      });
+      expect(stable.version, '1.2.3');
+      expect(stable.buildNumber, 44);
+      expect(stable.recommendedDownloadUrl, 'https://opencelst.cv/download');
+      expect(
+        stable.directAssetUrlForPlatform('android'),
+        'https://example.com/arm64.apk',
+      );
+      expect(stable.directAssetUrlForPlatform('macos'), isNull);
+      expect(stable.formattedPublishedDate, isNotEmpty);
+
+      final preview = AppReleaseInfo.fromJson({
+        'channel': 'preview',
+        'version': '1.3.0-alpha',
+        'build_number': 50,
+        'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview',
+        'download_page_url': 'https://opencelst.cv/download',
+      });
+      expect(
+        preview.recommendedDownloadUrl,
+        'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview',
+      );
+    });
+
+    test('AuthController.checkLatestRelease requests release endpoint and preserves auth on 503', () async {
+      var callCount = 0;
+      String? seenPath;
+      Map<String, String>? seenQuery;
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/me') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'user': {
+                  'user_id': '12345678',
+                  'username': 'Tester',
+                  'avatar_initial': 'T',
+                  'created_at': 1760000000,
+                },
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.url.path == '/api/community/release') {
+            callCount++;
+            seenPath = req.url.path;
+            seenQuery = req.url.queryParameters;
+            if (callCount == 1) {
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'channel': 'stable',
+                  'version': '0.0.2',
+                  'build_number': 15,
+                  'tag_name': 'latest',
+                  'name': 'OpenCELST v0.0.2',
+                  'published_at': '2026-12-27T08:00:00Z',
+                  'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/latest',
+                  'download_page_url': 'https://opencelst.cv/download',
+                  'changelog_url': 'https://opencelst.cv/changelog',
+                  'assets': {'linux': 'https://example.com/app.AppImage'},
+                }),
+                200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            return http.Response(
+              jsonEncode({'ok': false, 'error': '暂时无法获取最新版本信息，请稍后重试'}),
+              503,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(jsonEncode({'ok': false}), 404);
+        }),
+      );
+      addTearDown(auth.dispose);
+
+      await auth.refreshMe();
+      expect(auth.isAuthenticated, isTrue);
+
+      final info = await auth.checkLatestRelease(channel: 'stable', force: true);
+      expect(seenPath, '/api/community/release');
+      expect(seenQuery, {'channel': 'stable', 'force': '1'});
+      expect(info.version, '0.0.2');
+      expect(info.buildNumber, 15);
+
+      await expectLater(
+        () => auth.checkLatestRelease(channel: 'stable', force: true),
+        throwsA(isA<AuthApiException>()),
+      );
+      expect(auth.isAuthenticated, isTrue);
     });
   });
 }

@@ -18,7 +18,7 @@ import 'xf_spark_grader.dart';
 /// Unified evaluator that:
 /// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
 /// 2) Uses iFlytek ISE/IAT + Spark-X2.6-4B (with extensible multi-AI grading channel) and XfKeyPool automatic failover
-/// 3) Falls back cleanly to local demo scoring when no keys are configured
+/// 3) Always reports honest errors with preserved local recordings when grading services are unavailable
 class CelstEvaluator {
   static const String noSpeechOpenFeedback =
       '未检测到朗读或有效语音（静音/空录音），本题计 0 分，请检查麦克风权限或调高录音音量后重试';
@@ -305,7 +305,6 @@ class CelstEvaluator {
         isRejected: true,
         exceptInfo: 28689,
         statusNote: describeExceptInfo(28689),
-        isDemoScore: false,
         hasError: true,
         words: const [],
         recordingWav: audio.wavBytes,
@@ -319,22 +318,18 @@ class CelstEvaluator {
       } catch (e) {
         backendErr = _sanitizeGradeError(e, _backendToken);
         if (!keyPool.hasKeys) {
-          return _demoPartA(
-            partA,
+          return _failedPartA(
             audio,
             note: '语音评测代理失败（$backendErr），已暂存本地录音，可点击「重新上传评分」重试',
-            hasError: true,
           );
         }
       }
     }
 
     if (!keyPool.hasKeys) {
-      return _demoPartA(
-        partA,
+      return _failedPartA(
         audio,
-        note: '当前为本地演示评分模式（配置 AI_API_BASE_URL 后端代理或本地讯飞 Key 后自动启用真实评测）',
-        hasError: false,
+        note: '未连接到语音评测服务，录音已暂存本地，请检查网络或评测服务配置后点击「重新上传评分」',
       );
     }
     try {
@@ -379,11 +374,9 @@ class CelstEvaluator {
       }
       return res;
     } catch (e) {
-      return _demoPartA(
-        partA,
+      return _failedPartA(
         audio,
         note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
-        hasError: true,
       );
     }
   }
@@ -586,21 +579,19 @@ class CelstEvaluator {
         keyPointsMissed: keyPoints,
         feedback: noSpeechOpenFeedback,
         referenceAnswer: referenceAnswer,
-        isDemoScore: false,
         hasError: true,
         recordingWav: audio.wavBytes,
       );
     }
     if (_backendBaseUrl.isEmpty && !keyPool.hasKeys) {
-      return _demoOpen(
+      return _failedOpen(
         label: label,
         prompt: prompt,
         keyPoints: keyPoints,
         fullScore: fullScore,
         referenceAnswer: referenceAnswer,
         audio: audio,
-        note: '演示评分模式：配置 AI_API_BASE_URL 后端代理或填入讯飞 Key 后自动启用真实听写与评分',
-        hasError: false,
+        note: '未连接到语音评测服务，录音已暂存本地，请检查网络或评测服务配置后点击「重新上传评分」',
       );
     }
 
@@ -613,7 +604,7 @@ class CelstEvaluator {
       } catch (e) {
         lastIatErr = _sanitizeGradeError(e, _backendToken);
         if (!keyPool.hasKeys) {
-          return _demoOpen(
+          return _failedOpen(
             label: label,
             prompt: prompt,
             keyPoints: keyPoints,
@@ -621,7 +612,6 @@ class CelstEvaluator {
             referenceAnswer: referenceAnswer,
             audio: audio,
             note: '语音听写代理失败（$lastIatErr），录音已保留，可点击「重新上传评分」重试',
-            hasError: true,
           );
         }
       }
@@ -647,7 +637,7 @@ class CelstEvaluator {
         }
         transcript = localTranscript;
       } catch (e) {
-        return _demoOpen(
+        return _failedOpen(
           label: label,
           prompt: prompt,
           keyPoints: keyPoints,
@@ -655,7 +645,6 @@ class CelstEvaluator {
           referenceAnswer: referenceAnswer,
           audio: audio,
           note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
-          hasError: true,
         );
       }
     }
@@ -672,7 +661,6 @@ class CelstEvaluator {
         keyPointsMissed: keyPoints,
         feedback: '未检测到朗读或有效英文语音，本题计 0 分，请检查麦克风后重试',
         referenceAnswer: referenceAnswer,
-        isDemoScore: false,
         hasError: false,
         recordingWav: audio.wavBytes,
       );
@@ -698,7 +686,6 @@ class CelstEvaluator {
         keyPointsMissed: finalGrade.keyPointsMissed,
         feedback: finalGrade.feedback,
         referenceAnswer: referenceAnswer,
-        isDemoScore: false,
         hasError: false,
         recordingWav: audio.wavBytes,
       );
@@ -713,90 +700,29 @@ class CelstEvaluator {
         keyPointsMissed: keyPoints,
         feedback: 'AI 判分失败（$e），录音与转写已保留，可点击「重新上传评分」重试',
         referenceAnswer: referenceAnswer,
-        isDemoScore: false,
         hasError: true,
         recordingWav: audio.wavBytes,
       );
     }
   }
 
-  PartAResult _demoPartA(
-    PartAData partA,
+  PartAResult _failedPartA(
     RecordedAudio audio, {
     required String note,
-    required bool hasError,
   }) {
-    final rawWords = partA.text
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .toList();
-    final totalFrames =
-        audio.durationMs > 0 ? audio.durationMs ~/ 10 : rawWords.length * 42;
-    final perWord =
-        rawWords.isEmpty ? 40 : (totalFrames / rawWords.length).clamp(20, 80).round();
-    final words = <WordEvalResult>[];
-
-    for (var i = 0; i < rawWords.length; i++) {
-      final w = rawWords[i];
-      final clean = w.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
-      final beg = i * perWord;
-      final end = beg + perWord;
-      if (clean == 'history') {
-        words.add(WordEvalResult(
-          word: w,
-          score: 54,
-          dpMessage: 0,
-          begPosFrames: beg,
-          endPosFrames: end,
-          ipaHint: 'HIS-tuh-ree',
-          phonemeNote: '首音 h 送气偏弱，尾音节含糊不清，建议放慢语速重读第一音节。',
-        ));
-      } else if (clean == 'thousands' || clean == 'medicine') {
-        words.add(WordEvalResult(
-          word: w,
-          score: 76,
-          dpMessage: 0,
-          begPosFrames: beg,
-          endPosFrames: end,
-          ipaHint: clean == 'thousands' ? 'THOW-zundz' : 'MED-i-sin',
-          phonemeNote: '基本准确，可进一步打磨重音与尾音清晰度。',
-        ));
-      } else if (clean == 'still' && i > 20) {
-        words.add(WordEvalResult(
-          word: w,
-          score: 0,
-          dpMessage: 16,
-          begPosFrames: beg,
-          endPosFrames: end,
-          ipaHint: 'STIL',
-          phonemeNote: '漏读示例：请完整朗读每个单词。',
-        ));
-      } else {
-        words.add(WordEvalResult(
-          word: w,
-          score: 92,
-          dpMessage: 0,
-          begPosFrames: beg,
-          endPosFrames: end,
-          phonemeNote: '发音饱满清晰。',
-        ));
-      }
-    }
-
     return PartAResult(
-      score20: hasError ? 0.0 : 18.0,
-      accuracy: hasError ? 0.0 : 89.2,
-      fluency: hasError ? 0.0 : 91.5,
-      integrity: hasError ? 0.0 : 94.0,
-      isDemoScore: true,
-      hasError: hasError,
+      score20: 0.0,
+      accuracy: 0.0,
+      fluency: 0.0,
+      integrity: 0.0,
+      hasError: true,
       statusNote: note,
-      words: hasError ? const [] : words,
+      words: const [],
       recordingWav: audio.wavBytes,
     );
   }
 
-  OpenQuestionResult _demoOpen({
+  OpenQuestionResult _failedOpen({
     required String label,
     required String prompt,
     required List<String> keyPoints,
@@ -804,30 +730,18 @@ class CelstEvaluator {
     required String referenceAnswer,
     required RecordedAudio audio,
     required String note,
-    required bool hasError,
   }) {
-    final hitCount = keyPoints.isEmpty
-        ? 0
-        : (keyPoints.length * 0.75).ceil().clamp(1, keyPoints.length);
-    final hit = hasError ? const <String>[] : keyPoints.take(hitCount).toList();
-    final missed = hasError ? keyPoints : keyPoints.skip(hitCount).toList();
-    final score = hasError ? 0.0 : ((fullScore * 0.85) * 2).round() / 2.0;
     return OpenQuestionResult(
       label: label,
       prompt: prompt,
-      transcript: hasError
-          ? ''
-          : (referenceAnswer.isNotEmpty
-              ? '（演示模式示例转写）$referenceAnswer'
-              : '（演示模式：未接入真实听写）'),
-      score: score.clamp(0.0, fullScore),
+      transcript: '',
+      score: 0.0,
       fullScore: fullScore,
-      keyPointsHit: hit,
-      keyPointsMissed: missed,
+      keyPointsHit: const [],
+      keyPointsMissed: keyPoints,
       feedback: note,
       referenceAnswer: referenceAnswer,
-      isDemoScore: true,
-      hasError: hasError,
+      hasError: true,
       recordingWav: audio.wavBytes,
     );
   }

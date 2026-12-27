@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>复制验证码 · OpenCELST</title>
+<style>
+  :root {
+    --bg: #F2F2F7;
+    --mesh-1: rgba(0, 122, 255, 0.20);
+    --mesh-2: rgba(88, 86, 214, 0.16);
+    --mesh-3: rgba(90, 200, 250, 0.16);
+    --card-bg: rgba(255, 255, 255, 0.72);
+    --card-solid: #FFFFFF;
+    --card-border: rgba(255, 255, 255, 0.65);
+    --card-edge: rgba(60, 60, 67, 0.10);
+    --card-shadow: 0 24px 64px -24px rgba(0, 38, 102, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --grouped-bg: rgba(242, 242, 247, 0.76);
+    --grouped-border: rgba(60, 60, 67, 0.12);
+    --label: #000000;
+    --secondary: rgba(60, 60, 67, 0.78);
+    --tertiary: #8E8E93;
+    --accent: #007AFF;
+    --accent-top: #2E8BFF;
+    --accent-2: #5856D6;
+    --accent-tint: rgba(0, 122, 255, 0.11);
+    --accent-border: rgba(0, 122, 255, 0.24);
+    --green: #34C759;
+    --green-bg: rgba(52, 199, 89, 0.14);
+    --green-border: rgba(52, 199, 89, 0.28);
+    --green-text: #1B7F37;
+    --red: #FF3B30;
+    --red-bg: rgba(255, 59, 48, 0.12);
+    --red-border: rgba(255, 59, 48, 0.24);
+    --red-text: #C62828;
+    --glass-btn-bg: rgba(255, 255, 255, 0.62);
+    --glass-btn-border: rgba(60, 60, 67, 0.14);
+    --toast-bg: rgba(28, 28, 30, 0.86);
+    --toast-fg: #FFFFFF;
+    --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+    --mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --mesh-1: rgba(10, 132, 255, 0.26);
+      --mesh-2: rgba(94, 92, 230, 0.22);
+      --mesh-3: rgba(100, 210, 255, 0.12);
+      --card-bg: rgba(28, 28, 30, 0.72);
+      --card-solid: #1C1C1E;
+      --card-border: rgba(255, 255, 255, 0.14);
+      --card-edge: rgba(255, 255, 255, 0.08);
+      --card-shadow: 0 28px 72px -24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      --grouped-bg: rgba(44, 44, 46, 0.78);
+      --grouped-border: rgba(84, 84, 88, 0.52);
+      --label: #FFFFFF;
+      --secondary: rgba(235, 235, 245, 0.80);
+      --tertiary: #98989F;
+      --accent: #0A84FF;
+      --accent-top: #409CFF;
+      --accent-2: #5E5CE6;
+      --accent-tint: rgba(10, 132, 255, 0.18);
+      --accent-border: rgba(10, 132, 255, 0.34);
+      --green: #30D158;
+      --green-bg: rgba(48, 209, 88, 0.18);
+      --green-border: rgba(48, 209, 88, 0.34);
+      --green-text: #5CE67D;
+      --red: #FF453A;
+      --red-bg: rgba(255, 69, 58, 0.18);
+      --red-border: rgba(255, 69, 58, 0.32);
+      --red-text: #FF7B72;
+      --glass-btn-bg: rgba(44, 44, 46, 0.72);
+      --glass-btn-border: rgba(255, 255, 255, 0.14);
+      --toast-bg: rgba(58, 58, 60, 0.92);
+      --toast-fg: #FFFFFF;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent !important;
+    outline: none !important;
+  }
+
+  a, button, input, textarea, [tabindex], [role="button"] {
+    -webkit-tap-highlight-color: transparent !important;
+    outline: none !important;
+  }
+
+  a:focus, a:active, button:focus, button:active, [role="button"]:focus, [role="button"]:active {
+    outline: none !important;
+    box-shadow: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background-color: var(--bg);
+    color: var(--label);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    background-image:
+      url('./noise.png'),
+      radial-gradient(circle at 14% 18%, var(--mesh-1) 0%, transparent 50%),
+      radial-gradient(circle at 86% 20%, var(--mesh-2) 0%, transparent 48%),
+      radial-gradient(circle at 50% 92%, var(--mesh-3) 0%, transparent 52%);
+    background-size: 48px 48px, 100% 100%, 100% 100%, 100% 100%;
+    background-attachment: fixed;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 420px;
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+    border-radius: 28px;
+    padding: 24px 24px 26px;
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 22px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--label);
+  }
+
+  .brand img {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: block;
+    box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.2);
+  }
+
+  .brand-name {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--label);
+    background-color: var(--glass-btn-bg);
+    border: 1px solid var(--glass-btn-border);
+    white-space: nowrap;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+    margin-bottom: 12px;
+    background-color: var(--accent-tint);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+
+  .status-pill.is-copied {
+    background-color: var(--green-bg);
+    border-color: var(--green-border);
+    color: var(--green-text);
+  }
+
+  .status-pill.is-error {
+    background-color: var(--red-bg);
+    border-color: var(--red-border);
+    color: var(--red-text);
+  }
+
+  h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    line-height: 1.25;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--label);
+  }
+
+  .lead {
+    margin: 0 0 18px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--secondary);
+  }
+
+  .code-box {
+    width: 100%;
+    border: 1px solid var(--grouped-border);
+    background-color: var(--grouped-bg);
+    border-radius: 22px;
+    padding: 20px 16px;
+    margin: 0 0 16px;
+    text-align: center;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+    appearance: none;
+    -webkit-appearance: none;
+    display: block;
+    font: inherit;
+    color: inherit;
+  }
+
+  .code-box:active {
+    transform: scale(0.97);
+  }
+
+  .code-box:disabled {
+    cursor: default;
+    transform: none;
+  }
+
+  .code-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--tertiary);
+    margin-bottom: 10px;
+  }
+
+  .code-value {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 38px;
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    padding-left: 0.18em;
+    font-variant-numeric: tabular-nums;
+    background-image: linear-gradient(110deg, var(--accent) 0%, var(--accent-2) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: var(--accent);
+    user-select: all;
+    -webkit-user-select: all;
+  }
+
+  .code-hint {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--tertiary);
+  }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 20px;
+    border-radius: 999px;
+    font-family: var(--sans);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, filter 0.2s ease;
+  }
+
+  .btn:active {
+    transform: scale(0.96);
+  }
+
+  .btn-primary {
+    color: #FFFFFF;
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 20px -8px rgba(0, 122, 255, 0.55);
+  }
+
+  .btn-primary:active {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 12px -6px rgba(0, 122, 255, 0.45);
+  }
+
+  .btn-glass {
+    color: var(--accent);
+    background-color: var(--glass-btn-bg);
+    border-color: var(--glass-btn-border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  .btn-glass:active {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  }
+
+  .foot-hint {
+    margin: 16px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: center;
+    color: var(--tertiary);
+  }
+
+  .site-foot {
+    margin-top: 18px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--tertiary);
+    text-align: center;
+  }
+
+  .site-foot a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: max(24px, env(safe-area-inset-bottom));
+    transform: translate(-50%, 16px);
+    padding: 10px 18px;
+    border-radius: 999px;
+    background-color: var(--toast-bg);
+    color: var(--toast-fg);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    backdrop-filter: blur(18px) saturate(180%);
+    box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.45);
+    transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 20;
+  }
+
+  .toast.is-show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .card {
+      background-color: var(--card-solid);
+      border-color: var(--card-edge);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .toast {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+    .btn:active, .code-box:active {
+      transform: none !important;
+    }
+  }
+
+  @media only screen and (max-width: 420px) {
+    .card {
+      padding: 20px 18px 22px;
+      border-radius: 24px;
+    }
+    .code-value {
+      font-size: 32px;
+      letter-spacing: 0.14em;
+      padding-left: 0.14em;
+    }
+  }
+</style>
+</head>
+<body>
+  <main class="card" aria-live="polite">
+    <div class="head">
+      <a class="brand" href="https://opencelst.cv/" rel="noopener noreferrer">
+        <img src="./logo@2x.png" width="34" height="34" alt="OpenCELST">
+        <span class="brand-name">OpenCELST</span>
+      </a>
+      <span class="badge">验证码复制</span>
+    </div>
+
+    <div class="status-pill" id="statusPill">准备就绪</div>
+    <h1 id="titleText">复制你的 6 位验证码</h1>
+    <p class="lead" id="leadText">点击下方按钮即可将验证码复制到剪贴板，然后返回 OpenCELST 粘贴完成验证。</p>
+
+    <button class="code-box" type="button" id="codeBox" hidden>
+      <div class="code-label">6 位数字验证码</div>
+      <div class="code-value" id="codeValue"></div>
+      <div class="code-hint" id="codeHint">点击数字卡片也可直接复制</div>
+    </button>
+
+    <div class="actions">
+      <button class="btn btn-primary" type="button" id="copyBtn" hidden>点击复制验证码</button>
+      <a class="btn btn-glass" href="https://app.opencelst.cv/" rel="noopener noreferrer">返回 OpenCELST</a>
+    </div>
+
+    <p class="foot-hint" id="footHint">该页面不会上传或记录你的验证码，仅用于在浏览器中协助复制。</p>
+  </main>
+
+  <footer class="site-foot">
+    &copy; <span id="yr">2027</span> OpenCELST &middot; <a href="https://opencelst.cv/" rel="noopener noreferrer">opencelst.cv</a>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      var yrEl = document.getElementById('yr');
+      if (yrEl) {
+        yrEl.textContent = String(Math.max(2027, new Date().getFullYear()));
+      }
+
+      var OTP_RE = /^\d{6}$/;
+      function extractCode() {
+        var raw = '';
+        try {
+          var qs = new URLSearchParams(window.location.search || '');
+          raw = (qs.get('code') || '').trim();
+        } catch (_) {}
+        if (!OTP_RE.test(raw)) {
+          var hash = (window.location.hash || '').replace(/^#/, '').trim();
+          if (hash.indexOf('code=') === 0) {
+            try {
+              var hs = new URLSearchParams(hash);
+              raw = (hs.get('code') || '').trim();
+            } catch (_) {
+              raw = hash.slice(5).trim();
+            }
+          } else {
+            raw = hash;
+          }
+        }
+        return OTP_RE.test(raw) ? raw : '';
+      }
+
+      var code = extractCode();
+      try {
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+      } catch (_) {}
+
+      var statusPill = document.getElementById('statusPill');
+      var titleText = document.getElementById('titleText');
+      var leadText = document.getElementById('leadText');
+      var codeBox = document.getElementById('codeBox');
+      var codeValue = document.getElementById('codeValue');
+      var codeHint = document.getElementById('codeHint');
+      var copyBtn = document.getElementById('copyBtn');
+      var footHint = document.getElementById('footHint');
+      var toastEl = document.getElementById('toast');
+      var toastTimer = null;
+
+      function showToast(msg) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.classList.add('is-show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastEl.classList.remove('is-show');
+        }, 2400);
+      }
+
+      function legacyCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        ta.style.fontSize = '16px';
+        document.body.appendChild(ta);
+        var ok = false;
+        try {
+          ta.focus({ preventScroll: true });
+        } catch (_) {
+          ta.focus();
+        }
+        try {
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          ok = Boolean(document.execCommand && document.execCommand('copy'));
+        } catch (_) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      async function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext && navigator.clipboard.writeText) {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_) {
+            // Fall through to execCommand fallback
+          }
+        }
+        return legacyCopy(text);
+      }
+
+      function setCopiedState(fromUser) {
+        statusPill.textContent = '✓ 已复制到剪贴板';
+        statusPill.className = 'status-pill is-copied';
+        titleText.textContent = '验证码已复制';
+        leadText.textContent = '现在可以关闭此页面，返回 OpenCELST 粘贴验证码完成确认。';
+        copyBtn.textContent = '再次复制验证码';
+        codeHint.textContent = '已复制 · 点击可再次复制';
+        footHint.textContent = '现在可以关闭此页面，返回 OpenCELST 粘贴验证码';
+        if (fromUser) {
+          showToast('✓ 已复制验证码 ' + code);
+        }
+      }
+
+      function setReadyState() {
+        statusPill.textContent = '准备就绪';
+        statusPill.className = 'status-pill';
+        titleText.textContent = '点击复制验证码';
+        leadText.textContent = '你的浏览器拦截了自动复制，请点击下方按钮将 6 位验证码复制到剪贴板。';
+        copyBtn.textContent = '点击复制验证码';
+        codeHint.textContent = '点击数字卡片也可直接复制';
+      }
+
+      function setInvalidState() {
+        statusPill.textContent = '链接无效';
+        statusPill.className = 'status-pill is-error';
+        titleText.textContent = '验证码链接无效或已过期';
+        leadText.textContent = '请回到邮件中重新点击「点击复制验证码」，或直接查看邮件内的 6 位数字并手动复制。';
+        codeBox.hidden = true;
+        copyBtn.hidden = true;
+        footHint.textContent = '如需帮助，请返回 OpenCELST 或联系 support@opencelst.cv';
+      }
+
+      async function triggerCopy(fromUser) {
+        if (!code) return;
+        var ok = await copyText(code);
+        if (ok) {
+          setCopiedState(fromUser);
+        } else {
+          setReadyState();
+          if (fromUser) {
+            showToast('未能自动复制，请长按或双击数字手动复制');
+          }
+        }
+      }
+
+      if (!code) {
+        setInvalidState();
+        return;
+      }
+
+      codeValue.textContent = code;
+      codeBox.hidden = false;
+      copyBtn.hidden = false;
+
+      copyBtn.addEventListener('click', function () {
+        triggerCopy(true);
+      });
+      codeBox.addEventListener('click', function () {
+        triggerCopy(true);
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        if (!code) return;
+        var key = ev.key || '';
+        if ((ev.metaKey || ev.ctrlKey) && key.toLowerCase() === 'c') {
+          var sel = window.getSelection ? String(window.getSelection()) : '';
+          if (!sel) {
+            ev.preventDefault();
+            triggerCopy(true);
+          }
+          return;
+        }
+        var targetTag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+        if ((key === 'Enter' || key === ' ') && targetTag !== 'a' && targetTag !== 'button') {
+          ev.preventDefault();
+          triggerCopy(true);
+        }
+      });
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () {
+          triggerCopy(false);
+        });
+      } else {
+        triggerCopy(false);
+      }
+    })();
+  </script>
+</body>
+</html>

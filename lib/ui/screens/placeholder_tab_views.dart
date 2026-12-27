@@ -4,8 +4,8 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
-import '../theme/theme_controller.dart';
 import '../widgets/tab_hero_card.dart';
+import 'account_tab_view.dart';
 
 class SectionTrainingPlaceholderView extends StatelessWidget {
   final ScrollController? scrollController;
@@ -89,96 +89,8 @@ class AccountPlaceholderView extends StatelessWidget {
       ),
       title: '账号',
       subtitle: '功能开发中，敬请期待',
-      headerExtra: const _AppearanceSettingsSection(),
-    );
-  }
-}
-
-class _AppearanceSettingsSection extends StatelessWidget {
-  const _AppearanceSettingsSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = CelstColors.of(context);
-    final controller = ThemeControllerScope.maybeOf(context);
-    final current = controller?.mode ??
-        (p.isDark ? ThemeMode.dark : ThemeMode.light);
-
-    return GlassSurface(
-      material: GlassMaterial.regular,
-      shape: CelstShape.squircle(
-        IosRadius.md,
-        side: BorderSide(color: p.borderSubtle, width: 0.6),
-      ),
-      backdrop: false,
-      sheen: false,
-      elevated: false,
-      padding: const EdgeInsets.all(IosSpacing.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: CelstShape.squircleDecoration(
-                  radius: IosRadius.xs,
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [p.indigo, p.accent],
-                  ),
-                ),
-                child: const Icon(
-                  Icons.palette_rounded,
-                  size: 17,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(width: IosSpacing.s12),
-              Text(
-                '外观主题',
-                style: IosText.subheadline(color: p.label)
-                    .copyWith(fontWeight: FontWeight.w600),
-              ),
-              const Spacer(),
-              Text(
-                switch (current) {
-                  ThemeMode.system => '跟随系统',
-                  ThemeMode.light => '浅色模式',
-                  ThemeMode.dark => '深色模式',
-                },
-                style: IosText.footnote(color: p.secondaryLabel),
-              ),
-            ],
-          ),
-          const SizedBox(height: IosSpacing.s12),
-          CelstSegmentedControl<ThemeMode>(
-            value: current,
-            onChanged: controller == null
-                ? null
-                : (mode) => controller.setMode(mode),
-            segments: const [
-              CelstSegment(
-                value: ThemeMode.system,
-                label: '跟随系统',
-                icon: Icons.brightness_auto_rounded,
-              ),
-              CelstSegment(
-                value: ThemeMode.light,
-                label: '浅色',
-                icon: Icons.light_mode_rounded,
-              ),
-              CelstSegment(
-                value: ThemeMode.dark,
-                label: '深色',
-                icon: Icons.dark_mode_rounded,
-              ),
-            ],
-          ),
-        ],
+      trailing: const AccountThemeToggleButton(
+        buttonKey: AccountTabView.themeToggleKey,
       ),
     );
   }
@@ -205,7 +117,7 @@ class _PlaceholderTabBody extends StatelessWidget {
   final Widget? leading;
   final String title;
   final String subtitle;
-  final Widget? headerExtra;
+  final Widget? trailing;
   final List<_PlaceholderFeature> features;
 
   const _PlaceholderTabBody({
@@ -213,7 +125,7 @@ class _PlaceholderTabBody extends StatelessWidget {
     this.leading,
     required this.title,
     required this.subtitle,
-    this.headerExtra,
+    this.trailing,
     this.features = const [],
   });
 
@@ -239,11 +151,8 @@ class _PlaceholderTabBody extends StatelessWidget {
                 leading: leading,
                 title: title,
                 subtitle: subtitle,
+                trailing: trailing,
               ),
-              if (headerExtra != null) ...[
-                SizedBox(height: desktop ? 16 : 14),
-                headerExtra!,
-              ],
               if (features.isNotEmpty) ...[
                 SizedBox(height: desktop ? 16 : 14),
                 CelstGroupedList(

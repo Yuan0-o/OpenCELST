@@ -608,11 +608,24 @@ class CelstColors {
       onSurface: p.label,
     );
 
+    const buttonTextStyle = TextStyle(
+      fontFamily: IosText.fontFamily,
+      fontFamilyFallback: IosText.fontFallback,
+      fontSize: 15,
+      height: 1.15,
+      leadingDistribution: TextLeadingDistribution.even,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.2,
+    );
+
     final filledBtnStyle = ButtonStyle(
       elevation: const WidgetStatePropertyAll(0),
+      alignment: Alignment.center,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
       minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        EdgeInsets.symmetric(horizontal: 20, vertical: 0),
       ),
       shape: const WidgetStatePropertyAll(StadiumBorder()),
       foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -631,9 +644,7 @@ class CelstColors {
         }
         return Colors.transparent;
       }),
-      textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: -0.2),
-      ),
+      textStyle: const WidgetStatePropertyAll(buttonTextStyle),
       backgroundBuilder: (context, states, child) {
         final disabled = states.contains(WidgetState.disabled);
         final pressed = states.contains(WidgetState.pressed);
@@ -668,6 +679,7 @@ class CelstColors {
             ),
             child: Stack(
               fit: StackFit.passthrough,
+              alignment: Alignment.center,
               children: [
                 Positioned(
                   top: 0,
@@ -700,9 +712,12 @@ class CelstColors {
 
     final glassBtnStyle = ButtonStyle(
       elevation: const WidgetStatePropertyAll(0),
+      alignment: Alignment.center,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
       minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        EdgeInsets.symmetric(horizontal: 18, vertical: 0),
       ),
       shape: const WidgetStatePropertyAll(StadiumBorder()),
       foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -727,9 +742,7 @@ class CelstColors {
         }
         return Colors.transparent;
       }),
-      textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: -0.2),
-      ),
+      textStyle: const WidgetStatePropertyAll(buttonTextStyle),
       backgroundBuilder: (context, states, child) {
         final spec = GlassSpec.of(GlassMaterial.thin);
         return DecoratedBox(
@@ -739,15 +752,18 @@ class CelstColors {
               side: BorderSide(color: spec.border(isDark: p.isDark), width: 0.7),
             ),
           ),
-          child: child,
+          child: Center(widthFactor: 1.0, heightFactor: 1.0, child: child),
         );
       },
     );
 
     final plainBtnStyle = ButtonStyle(
+      alignment: Alignment.center,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
       minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        EdgeInsets.symmetric(horizontal: 14, vertical: 0),
       ),
       shape: const WidgetStatePropertyAll(StadiumBorder()),
       foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -760,8 +776,8 @@ class CelstColors {
         return p.accent;
       }),
       overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 15, fontWeight: FontWeight.w500, letterSpacing: -0.2),
+      textStyle: WidgetStatePropertyAll(
+        buttonTextStyle.copyWith(fontWeight: FontWeight.w500),
       ),
     );
 

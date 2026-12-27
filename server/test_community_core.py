@@ -385,7 +385,7 @@ class CommunityContractTests(unittest.TestCase):
                         elif dec.func.attr == "post":
                             post_routes.add(dec.args[0].value)
 
-        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/{ticket}"})
+        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/{ticket}", "/release"})
         self.assertNotIn("/issues", get_routes)
         self.assertEqual(post_routes, {"/feedback", "/feedback/{ticket}/reply", "/webhook"})
         self.assertIn("require_current_user", src)
@@ -449,6 +449,127 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(core.summarize_user_agent(win, {"sec-ch-ua-platform-version": '"15.0.0"'}), "Windows 11 · Chrome 159")
         self.assertEqual(core.summarize_user_agent(win, {"sec-ch-ua-platform-version": '"10.0.0"'}), "Windows 10 · Chrome 159")
         self.assertNotEqual(core.hash_ip("1.1.1.1", "a"), core.hash_ip("1.1.1.1", "b"))
+
+
+class ReleaseSummaryTests(unittest.TestCase):
+    def test_extract_version_and_build_number(self):
+        rel = {
+            "tag_name": "latest",
+            "name": "OpenCELST v1.2.3 全平台原生客户端",
+            "body": "Notes (Build #42)\n\n<!-- opencelst-build-number:57 -->",
+        }
+        self.assertEqual(core.extract_release_version(rel), "1.2.3")
+        self.assertEqual(core.extract_release_build_number(rel), 57)
+
+        fallback_rel = {
+            "tag_name": "v0.0.2-alpha",
+            "name": "Preview build",
+            "body": "Preview Build #18 released",
+        }
+        self.assertEqual(core.extract_release_version(fallback_rel), "0.0.2-alpha")
+        self.assertEqual(core.extract_release_build_number(fallback_rel), 18)
+
+        empty_rel = {"tag_name": "latest", "name": "No version", "body": ""}
+        self.assertEqual(core.extract_release_version(empty_rel), "")
+        self.assertEqual(core.extract_release_build_number(empty_rel), 0)
+
+    def test_is_preview_release_ignores_media_only_prerelease(self):
+        media_rel = {
+            "tag_name": "media-2016-2026",
+            "name": "OpenCELST Media Pack",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "media-2016-2026.zip"}],
+        }
+        preview_rel = {
+            "tag_name": "preview",
+            "name": "OpenCELST v0.0.2-alpha 预览版",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        draft_preview = {
+            "tag_name": "preview",
+            "name": "OpenCELST v0.0.3-alpha 预览版",
+            "draft": True,
+            "prerelease": True,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        stable_rel = {
+            "tag_name": "latest",
+            "name": "OpenCELST v0.0.1",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        self.assertFalse(core.is_preview_release(media_rel))
+        self.assertFalse(core.is_preview_release(draft_preview))
+        self.assertFalse(core.is_preview_release(stable_rel))
+        self.assertTrue(core.is_preview_release(preview_rel))
+        picked = core.pick_latest_preview_release([media_rel, draft_preview, stable_rel, preview_rel])
+        self.assertIs(picked, preview_rel)
+        self.assertIsNone(core.pick_latest_preview_release([media_rel, stable_rel]))
+
+    def test_pick_platform_download_urls_and_summarize_release(self):
+        rel = {
+            "tag_name": "latest",
+            "name": "OpenCELST v1.0.0",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/latest",
+            "published_at": "2026-12-27T01:00:00Z",
+            "body": "<!-- opencelst-build-number:99 -->",
+            "assets": [
+                {
+                    "name": "app-armeabi-v7a-release.apk",
+                    "browser_download_url": "https://example.com/v7a.apk",
+                    "updated_at": "2026-12-27T02:00:00Z",
+                },
+                {
+                    "name": "app-arm64-v8a-release.apk",
+                    "browser_download_url": "https://example.com/arm64.apk",
+                    "updated_at": "2026-12-27T02:00:00Z",
+                },
+                {
+                    "name": "OpenCELST-iOS-unsigned.ipa",
+                    "browser_download_url": "https://example.com/app.ipa",
+                },
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "browser_download_url": "https://example.com/setup.exe",
+                },
+                {
+                    "name": "OpenCELST-macOS-Universal.dmg",
+                    "browser_download_url": "https://example.com/app.dmg",
+                },
+                {
+                    "name": "OpenCELST-x86_64.AppImage",
+                    "browser_download_url": "https://example.com/app.AppImage",
+                },
+                {
+                    "name": "insecure.exe",
+                    "browser_download_url": "http://example.com/bad.exe",
+                },
+            ],
+        }
+        urls = core.pick_platform_download_urls(rel)
+        self.assertEqual(
+            urls,
+            {
+                "android": "https://example.com/arm64.apk",
+                "ios": "https://example.com/app.ipa",
+                "windows": "https://example.com/setup.exe",
+                "macos": "https://example.com/app.dmg",
+                "linux": "https://example.com/app.AppImage",
+            },
+        )
+        summary = core.summarize_release(rel, channel="stable")
+        self.assertEqual(summary["channel"], "stable")
+        self.assertEqual(summary["version"], "1.0.0")
+        self.assertEqual(summary["build_number"], 99)
+        self.assertEqual(summary["tag_name"], "latest")
+        self.assertEqual(summary["published_at"], "2026-12-27T02:00:00Z")
+        self.assertEqual(summary["download_page_url"], "https://opencelst.cv/download")
+        self.assertEqual(summary["changelog_url"], "https://opencelst.cv/changelog")
+        self.assertEqual(summary["assets"]["android"], "https://example.com/arm64.apk")
 
 
 if __name__ == "__main__":

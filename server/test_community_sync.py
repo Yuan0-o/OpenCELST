@@ -582,6 +582,159 @@ class CommunitySyncTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_purge_user_feedback_removes_only_target_user_tickets(self) -> None:
+        c = self.community
+        rec_a1 = {"ticket": "OC-AAA22222", "owner_user_id": "10000001", "title": "a1"}
+        rec_a2 = {"ticket": "OC-AAA33333", "owner_user_id": "10000001", "title": "a2"}
+        rec_b1 = {"ticket": "OC-BBB22222", "owner_user_id": "10000002", "title": "b1"}
+        for rec in (rec_a1, rec_a2, rec_b1):
+            (self.feedback_dir / f"{rec['ticket']}.json").write_text(
+                json.dumps(rec, ensure_ascii=False), encoding="utf-8"
+            )
+            c._thread_cache[rec["ticket"]] = (1.0, {"ticket": rec["ticket"]})
+
+        removed = c.purge_user_feedback("10000001")
+        self.assertEqual(removed, 2)
+        self.assertFalse((self.feedback_dir / "OC-AAA22222.json").exists())
+        self.assertFalse((self.feedback_dir / "OC-AAA33333.json").exists())
+        self.assertTrue((self.feedback_dir / "OC-BBB22222.json").exists())
+        self.assertNotIn("OC-AAA22222", c._thread_cache)
+        self.assertNotIn("OC-AAA33333", c._thread_cache)
+        self.assertIn("OC-BBB22222", c._thread_cache)
+
+    def test_get_release_stable_cache_and_force_cooldown(self) -> None:
+        c = self.community
+        c._cl["release_at"] = ""
+        c._cl["release_fetched"] = 0.0
+        c._release_cache["stable"] = {"data": None, "fetched": 0.0}
+        calls: list[str] = []
+
+        async def fake_gh(method, path, **kw):
+            calls.append(f"{method} {path}")
+            return _StubResponse(
+                200,
+                {
+                    "tag_name": "latest",
+                    "name": "OpenCELST v0.0.2 全平台原生客户端",
+                    "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/latest",
+                    "published_at": "2026-12-27T05:00:00Z",
+                    "draft": False,
+                    "prerelease": False,
+                    "body": "<!-- opencelst-build-number:12 -->",
+                    "assets": [
+                        {
+                            "name": "app-arm64-v8a-release.apk",
+                            "browser_download_url": "https://example.com/app-arm64.apk",
+                            "updated_at": "2026-12-27T06:00:00Z",
+                        },
+                        {
+                            "name": "OpenCELST-Setup-x64.exe",
+                            "browser_download_url": "https://example.com/setup.exe",
+                        },
+                    ],
+                },
+            )
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake_gh):
+                r1 = await c.get_release(channel="stable", force=False)
+                self.assertEqual(r1.status_code, 200)
+                body = r1.json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["channel"], "stable")
+                self.assertEqual(body["version"], "0.0.2")
+                self.assertEqual(body["build_number"], 12)
+                self.assertEqual(body["download_page_url"], "https://opencelst.cv/download")
+                self.assertEqual(body["assets"]["android"], "https://example.com/app-arm64.apk")
+                self.assertEqual(body["assets"]["windows"], "https://example.com/setup.exe")
+                self.assertEqual(len(calls), 1)
+
+                # Non-forced call hits cache
+                r2 = await c.get_release(channel="stable", force=False)
+                self.assertEqual(r2.status_code, 200)
+                self.assertEqual(len(calls), 1)
+
+                # Forced call within cooldown window also reuses cache
+                r3 = await c.get_release(channel="stable", force=True)
+                self.assertEqual(r3.status_code, 200)
+                self.assertEqual(r3.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(len(calls), 1)
+
+                # Once cooldown expires, force refresh queries GitHub again
+                c._release_cache["stable"]["fetched"] -= c.FORCE_RELEASE_COOLDOWN + 1.0
+                r4 = await c.get_release(channel="stable", force=True)
+                self.assertEqual(r4.status_code, 200)
+                self.assertEqual(len(calls), 2)
+
+        asyncio.run(run())
+
+    def test_get_release_preview_skips_media_only_prerelease(self) -> None:
+        c = self.community
+        c._release_cache["preview"] = {"data": None, "fetched": 0.0}
+
+        async def fake_gh(method, path, **kw):
+            if path.endswith("/releases/tags/preview"):
+                return _StubResponse(404, {"message": "Not Found"})
+            if path.endswith("/releases"):
+                return _StubResponse(
+                    200,
+                    [
+                        {
+                            "tag_name": "media-2016-2026",
+                            "name": "Media pack",
+                            "draft": False,
+                            "prerelease": True,
+                            "assets": [{"name": "media-2016-2026.zip", "browser_download_url": "https://example.com/m.zip"}],
+                        },
+                        {
+                            "tag_name": "preview",
+                            "name": "OpenCELST v0.0.3-alpha 预览版",
+                            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
+                            "draft": False,
+                            "prerelease": True,
+                            "body": "Build #25",
+                            "assets": [
+                                {
+                                    "name": "OpenCELST-x86_64.AppImage",
+                                    "browser_download_url": "https://example.com/app.AppImage",
+                                }
+                            ],
+                        },
+                    ],
+                )
+            raise AssertionError(f"unexpected {method} {path}")
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake_gh):
+                r = await c.get_release(channel="preview", force=False)
+                self.assertEqual(r.status_code, 200)
+                body = r.json()
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["channel"], "preview")
+                self.assertEqual(body["version"], "0.0.3-alpha")
+                self.assertEqual(body["build_number"], 25)
+                self.assertEqual(body["assets"]["linux"], "https://example.com/app.AppImage")
+
+        asyncio.run(run())
+
+    def test_get_release_returns_503_when_upstream_fails_without_cache(self) -> None:
+        c = self.community
+        c._cl["release_fetched"] = 0.0
+        c._release_cache["stable"] = {"data": None, "fetched": 0.0}
+
+        async def fail_gh(method, path, **kw):
+            raise RuntimeError("network down")
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fail_gh):
+                r = await c.get_release(channel="stable", force=False)
+                self.assertEqual(r.status_code, 503)
+                body = r.json()
+                self.assertFalse(body["ok"])
+                self.assertIn("暂时无法获取", body["error"])
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -49,16 +49,22 @@ AppDeepLink readInitialAppDeepLink() {
   }
 }
 
-void redirectToLogin({String? nextUrl, bool loggedOut = false}) {
+void redirectToLogin({
+  String? nextUrl,
+  bool loggedOut = false,
+  bool accountDeleted = false,
+}) {
   try {
     final base = Uri.parse('https://app.opencelst.cv/login');
     final params = <String, String>{};
-    if (loggedOut) {
+    if (accountDeleted) {
+      params['deleted'] = '1';
+    } else if (loggedOut) {
       params['logged_out'] = '1';
     }
     if (nextUrl != null && nextUrl.isNotEmpty) {
       params['next'] = nextUrl;
-    } else if (!loggedOut) {
+    } else if (!loggedOut && !accountDeleted) {
       params['next'] = web.window.location.href;
     }
     final target = params.isEmpty

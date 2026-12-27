@@ -44,6 +44,7 @@ OVERRIDES_FILE = ROOT_DIR / "docs" / "changelog-overrides.json"
 GH_API = "https://api.github.com"
 CHANGELOG_TTL = 600.0
 RELEASE_TTL = 1800.0
+FORCE_RELEASE_COOLDOWN = 60.0
 THREAD_TTL = 30.0
 PRIVACY_TTL = 600.0
 PRIVACY_FAIL_TTL = 30.0
@@ -256,6 +257,10 @@ _cl: dict[str, Any] = {
     "release_at": "",
     "release_fetched": 0.0,
 }
+_release_cache: dict[str, dict[str, Any]] = {
+    "stable": {"data": None, "fetched": 0.0},
+    "preview": {"data": None, "fetched": 0.0},
+}
 _rewrite_lock = asyncio.Lock()
 _rewrite_state: dict[str, Any] = {"running": False, "attempts": {}}
 
@@ -319,8 +324,12 @@ async def _refresh_commits() -> None:
         _cl.update(fetched=time.time() - CHANGELOG_TTL + 60, stale=True)  # 1 分钟后重试
 
 
-async def _refresh_release() -> None:
-    if time.time() - _cl["release_fetched"] < RELEASE_TTL:
+async def _refresh_release(force: bool = False) -> None:
+    now = time.time()
+    cached = _release_cache["stable"]
+    if not force and now - _cl["release_fetched"] < RELEASE_TTL and cached["data"] is not None:
+        return
+    if force and now - cached["fetched"] < FORCE_RELEASE_COOLDOWN and cached["data"] is not None:
         return
     try:
         token = await _read_token()
@@ -341,9 +350,66 @@ async def _refresh_release() -> None:
                 chosen = core.pick_latest_stable_release(r2.json())
         if chosen is not None:
             _cl["release_at"] = core.effective_release_time(chosen)
-        _cl["release_fetched"] = time.time()
+            _release_cache["stable"] = {
+                "data": core.summarize_release(chosen, channel="stable"),
+                "fetched": now,
+            }
+        _cl["release_fetched"] = now
     except Exception:  # noqa: BLE001
-        _cl["release_fetched"] = time.time() - RELEASE_TTL + 120
+        _cl["release_fetched"] = now - RELEASE_TTL + 120
+
+
+async def _refresh_preview_release(force: bool = False) -> None:
+    now = time.time()
+    cached = _release_cache["preview"]
+    if not force and now - cached["fetched"] < RELEASE_TTL and cached["data"] is not None:
+        return
+    if force and now - cached["fetched"] < FORCE_RELEASE_COOLDOWN and cached["data"] is not None:
+        return
+    try:
+        token = await _read_token()
+        chosen = None
+        r = await gh("GET", f"/repos/{public_repo()}/releases/tags/preview", token=token)
+        if r.status_code == 200:
+            cand = r.json()
+            if core.is_preview_release(cand):
+                chosen = cand
+        if chosen is None and r.status_code in (200, 404):
+            r2 = await gh(
+                "GET",
+                f"/repos/{public_repo()}/releases",
+                token=token,
+                params={"per_page": 30},
+            )
+            if r2.status_code == 200:
+                chosen = core.pick_latest_preview_release(r2.json())
+        if chosen is not None:
+            _release_cache["preview"] = {
+                "data": core.summarize_release(chosen, channel="preview"),
+                "fetched": now,
+            }
+    except Exception:  # noqa: BLE001
+        if cached["data"] is not None:
+            _release_cache["preview"]["fetched"] = now - RELEASE_TTL + 120
+
+
+@router.get("/release")
+async def get_release(
+    channel: str = Query("stable", max_length=16),
+    force: bool = Query(False),
+):
+    ch = "preview" if (channel or "").strip().lower() == "preview" else "stable"
+    if ch == "preview":
+        await _refresh_preview_release(force=force)
+    else:
+        await _refresh_release(force=force)
+    info = _release_cache[ch]["data"]
+    if info is None:
+        return _err("暂时无法获取最新版本信息，请稍后重试", 503)
+    return _json(
+        {"ok": True, **info},
+        cache="no-store" if force else "public, max-age=60, s-maxage=300",
+    )
 
 
 async def _rewrite_pending(entries: list[dict]) -> None:
@@ -1004,4 +1070,27 @@ async def github_webhook(request: Request):
         if isinstance(issue, dict):
             _schedule_webhook_sync(issue)
     return _json({"ok": True, "event": event})
+
+
+def purge_user_feedback(user_id: str) -> int:
+    """删除指定用户所属的本地反馈工单文件并清理缓存，返回删除数量。"""
+    uid = str(user_id or "").strip()
+    if not uid:
+        return 0
+    removed = 0
+    for path in list(_iter_feedback_files()):
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("owner_user_id") or "") != uid:
+            continue
+        ticket = str(rec.get("ticket") or "").strip()
+        if ticket:
+            _thread_cache.pop(ticket, None)
+        try:
+            path.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            pass
+    return removed
 

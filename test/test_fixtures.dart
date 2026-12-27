@@ -4,14 +4,13 @@ import 'package:opencelst/core/models/celst_paper.dart';
 /// Production builds bundle the 48 real Guangdong CELST papers (2016–2026) in `assets/papers/`.
 CelstPaper buildTestPaper() {
   return const CelstPaper(
-    schemaVersion: 1,
     id: 'test-fixture-paper',
     title: '测试用英语听说模拟卷',
     description: '仅用于单元测试与界面布局测试的固定夹具试卷。',
     partA: PartAData(
       title: 'Part A Reading Aloud（模仿朗读）',
       fullScore: 20,
-      modelAudio: 'audio/partA.mp3',
+      modelAudio: 'media/partA/audio.mp3',
       text:
           'Reading every morning helps students build a steady habit. A short passage read aloud improves pronunciation and rhythm over time. Listening closely before speaking makes each phrase sound clearer and more natural.',
       highlightSentence:
@@ -26,7 +25,7 @@ CelstPaper buildTestPaper() {
       scenarioZh:
           '角色：你是学生李华。任务：（1）向同学 Tom 询问学校英语角活动；（2）回答电脑提出的 5 个问题。',
       vocabHints: ['English corner（英语角）', 'practice（练习）'],
-      dialogueAudio: 'audio/partB_dialogue.mp3',
+      dialogueAudio: 'media/partB/dialogue.mp3',
       dialogueTranscript:
           'Tom: Hi Li Hua, I joined the school English corner last month. We meet in the library every Thursday afternoon to discuss short articles.',
       threeQuestions: [
@@ -36,7 +35,7 @@ CelstPaper buildTestPaper() {
           recordSec: 10,
           keyPoints: ['when', 'join', 'corner'],
           references: ['When did you join the English corner?'],
-          computerReplyAudio: 'audio/partB_reply1.mp3',
+          computerReplyAudio: 'media/partB/reply1.mp3',
           computerReplyTranscript: 'I joined it last month.',
         ),
         RolePlayAskItem(
@@ -45,7 +44,7 @@ CelstPaper buildTestPaper() {
           recordSec: 10,
           keyPoints: ['where', 'meet', 'week'],
           references: ['Where do you usually meet every week?'],
-          computerReplyAudio: 'audio/partB_reply2.mp3',
+          computerReplyAudio: 'media/partB/reply2.mp3',
           computerReplyTranscript: 'We usually meet in the school library.',
         ),
         RolePlayAskItem(
@@ -54,13 +53,13 @@ CelstPaper buildTestPaper() {
           recordSec: 10,
           keyPoints: ['how', 'help', 'benefit'],
           references: ['How has the activity helped you?'],
-          computerReplyAudio: 'audio/partB_reply3.mp3',
+          computerReplyAudio: 'media/partB/reply3.mp3',
           computerReplyTranscript: 'It helped me speak more fluently.',
         ),
       ],
       fiveAnswers: [
         RolePlayAnswerItem(
-          questionAudio: 'audio/partB_q1.mp3',
+          questionAudio: 'media/partB/question1.mp3',
           questionEn: 'When did Tom join the English corner?',
           prepareSec: 10,
           recordSec: 10,
@@ -68,7 +67,7 @@ CelstPaper buildTestPaper() {
           references: ['Last month.'],
         ),
         RolePlayAnswerItem(
-          questionAudio: 'audio/partB_q2.mp3',
+          questionAudio: 'media/partB/question2.mp3',
           questionEn: 'Where do the members meet?',
           prepareSec: 10,
           recordSec: 10,
@@ -76,7 +75,7 @@ CelstPaper buildTestPaper() {
           references: ['In the school library.'],
         ),
         RolePlayAnswerItem(
-          questionAudio: 'audio/partB_q3.mp3',
+          questionAudio: 'media/partB/question3.mp3',
           questionEn: 'Which day do they meet every week?',
           prepareSec: 10,
           recordSec: 10,
@@ -84,7 +83,7 @@ CelstPaper buildTestPaper() {
           references: ['Every Thursday afternoon.'],
         ),
         RolePlayAnswerItem(
-          questionAudio: 'audio/partB_q4.mp3',
+          questionAudio: 'media/partB/question4.mp3',
           questionEn: 'What do they discuss together?',
           prepareSec: 10,
           recordSec: 10,
@@ -92,7 +91,7 @@ CelstPaper buildTestPaper() {
           references: ['They discuss short articles.'],
         ),
         RolePlayAnswerItem(
-          questionAudio: 'audio/partB_q5.mp3',
+          questionAudio: 'media/partB/question5.mp3',
           questionEn: 'How did the activity help Tom?',
           prepareSec: 10,
           recordSec: 10,
@@ -113,7 +112,7 @@ CelstPaper buildTestPaper() {
         KeywordHint(en: 'confident', zh: '自信的'),
         KeywordHint(en: 'applause', zh: '掌声'),
       ],
-      storyAudio: 'audio/partC_story.mp3',
+      storyAudio: 'media/partC/story.mp3',
       storyTranscript:
           'Last Friday, Tom entered a school speech contest. Before going on stage, he felt nervous because it was his first time speaking before a large crowd. His classmates smiled and encouraged him to relax. When Tom started speaking, he took a deep breath and spoke clearly. Gradually he became confident and finished his speech smoothly. The audience gave him warm applause.',
       playCount: 2,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,9 +15,7 @@ import 'ios_tokens.dart';
 /// Glass transparency follows OS accessibility settings (`highContrast` /
 /// `prefers-reduced-transparency`) automatically without an in-app switch.
 class ThemeController extends ChangeNotifier {
-  static const String prefsKey = 'opencelst_theme_mode_v1';
-  static const String legacyReduceTransparencyPrefsKey =
-      'opencelst_reduce_transparency_v1';
+  static const String prefsKey = 'opencelst_theme_mode';
 
   ThemeMode _mode;
   Brightness? _lastChromeBrightness;
@@ -56,11 +55,6 @@ class ThemeController extends ChangeNotifier {
     var notified = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      // Actively clear legacy in-app reduce-transparency flag so existing users
-      // are never locked in low-transparency mode after the toggle was removed.
-      try {
-        await prefs.remove(legacyReduceTransparencyPrefsKey);
-      } catch (_) {}
 
       final webPref = readInitialWebThemePreference();
       if (webPref != null) {
@@ -72,6 +66,11 @@ class ThemeController extends ChangeNotifier {
         try {
           await prefs.setString(prefsKey, encodeMode(next));
         } catch (_) {}
+        if (notified) notifyListeners();
+        return;
+      }
+
+      if (kIsWeb) {
         if (notified) notifyListeners();
         return;
       }

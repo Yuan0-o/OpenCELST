@@ -4,20 +4,27 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../auth/account_models.dart';
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
 
-/// Preloads extended CJK glyphs (`NotoSansSC-Ext-Regular.otf`) before dynamic
-/// text enters the UI so rare characters never flash tofu (`.notdef`) boxes.
+/// Preloads Core and extended CJK glyphs (`NotoSansSC` + `NotoSansSymbols`)
+/// before text enters the UI so characters never flash tofu (`.notdef`) boxes.
 ///
 /// Works identically across Web, Android, iOS, Windows, macOS, and Linux.
 class GlyphGuard {
   static const String coreCoverageAsset = 'assets/fonts/core_coverage.bin';
+  static const String coreRegularAsset = 'assets/fonts/NotoSansSC-Core-Regular.otf';
+  static const String coreBoldAsset = 'assets/fonts/NotoSansSC-Core-Bold.otf';
+  static const String coreSymbolsAsset = 'assets/fonts/NotoSansSymbols-Core.ttf';
   static const String extFontAsset = 'assets/fonts/NotoSansSC-Ext-Regular.otf';
   static const String familyName = 'NotoSansSC';
+  static const String symbolsFamilyName = 'NotoSansSymbols';
 
   static Uint8List? _coverageBitmap;
   static Future<void>? _coverageFuture;
+  static bool _coreLoaded = false;
+  static Future<void>? _coreFuture;
   static bool _extLoaded = false;
   static Future<void>? _extFuture;
   static bool _idleScheduled = false;
@@ -26,6 +33,8 @@ class GlyphGuard {
   static void resetForTesting() {
     _coverageBitmap = null;
     _coverageFuture = null;
+    _coreLoaded = false;
+    _coreFuture = null;
     _extLoaded = false;
     _extFuture = null;
     _idleScheduled = false;
@@ -33,6 +42,34 @@ class GlyphGuard {
 
   /// Visible for testing: returns whether the extended CJK font has been loaded.
   static bool get isExtLoaded => _extLoaded;
+
+  /// Preloads Core CJK (Regular + Bold) and Symbols fonts plus coverage bitmap
+  /// before the first frame renders so Chinese text paints cleanly with zero tofu flash.
+  static Future<void> preloadCoreFonts() {
+    if (_coreLoaded || _isFlutterTestBinding) return Future<void>.value();
+    return _coreFuture ??= () async {
+      try {
+        await Future.wait([
+          () async {
+            final scLoader = FontLoader(familyName)
+              ..addFont(rootBundle.load(coreRegularAsset))
+              ..addFont(rootBundle.load(coreBoldAsset));
+            await scLoader.load();
+          }(),
+          () async {
+            final symLoader = FontLoader(symbolsFamilyName)
+              ..addFont(rootBundle.load(coreSymbolsAsset));
+            await symLoader.load();
+          }(),
+          _ensureCoverageLoaded(),
+        ]);
+        _coreLoaded = true;
+      } catch (_) {
+        // Keep startup resilient if font assets are absent in isolated tests.
+        _coreFuture = null;
+      }
+    }();
+  }
 
   /// Loads `assets/fonts/core_coverage.bin` once (8 KiB BMP bitset).
   static Future<void> _ensureCoverageLoaded() {
@@ -104,6 +141,12 @@ class GlyphGuard {
     if (needsExtForText(text)) {
       await ensureExtLoaded();
     }
+  }
+
+  /// Ensures all characters in [user] profile text have ready glyphs before painting UI.
+  static Future<void> ensureUserAccount(UserAccount user) async {
+    if (_extLoaded) return;
+    await ensure('${user.username} ${user.email ?? ''} ${user.avatarInitial}');
   }
 
   /// Ensures all text fields of [paper] have ready glyphs before displaying it.

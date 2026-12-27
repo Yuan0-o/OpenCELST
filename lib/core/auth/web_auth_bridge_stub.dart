@@ -13,7 +13,11 @@ String? currentWebUrl() => null;
 
 AppDeepLink readInitialAppDeepLink() => const AppDeepLink();
 
-void redirectToLogin({String? nextUrl, bool loggedOut = false}) {}
+void redirectToLogin({
+  String? nextUrl,
+  bool loggedOut = false,
+  bool accountDeleted = false,
+}) {}
 
 void broadcastAuthEvent(String type, {String userId = ''}) {}
 

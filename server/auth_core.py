@@ -33,6 +33,8 @@ EMAIL_CODE_TTL_SEC = 30 * 60  # 30 分钟
 EMAIL_CODE_RESEND_COOLDOWN_SEC = 60  # 60 秒后可再次发送
 EMAIL_REBIND_COOLDOWN_SEC = 15 * 86400  # 15 天
 EMAIL_ALREADY_BOUND_MSG = "该邮箱已被其他账号绑定，一个邮箱仅可对应一个账号和 ID"
+USERNAME_ALREADY_TAKEN_MSG = "该用户名已被使用，请换一个昵称"
+USERNAME_AND_EMAIL_TAKEN_MSG = "该用户名已被使用，且该邮箱已被其他账号绑定（一个邮箱仅可对应一个账号和 ID）"
 PASSWORD_CHANGE_COOLDOWN_SEC = 7 * 86400  # 7 天
 SESSION_DEFAULT_TTL_SEC = 30 * 86400  # 30 天
 CHALLENGE_TTL_SEC = 300  # 5 分钟
@@ -41,7 +43,7 @@ MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
 MAX_CODE_ATTEMPTS = 5
 
 # Pro 会员与免费配额常量
-PERMANENT_PRO_USERNAMES: frozenset[str] = frozenset({"zzy", "lzd"})
+PERMANENT_PRO_USERNAMES: frozenset[str] = frozenset({"ZZY", "LZD"})
 FREE_REAL_PAPER_IDS: frozenset[str] = frozenset({"2026-A", "2026-B"})
 FREE_AI_GEN_LIMIT = 1
 FREE_DAILY_EXAM_LIMIT = 2
@@ -511,34 +513,97 @@ def _get_header_ci(headers: Optional[Mapping[str, str]], name: str) -> str:
     return ""
 
 
-def summarize_device_from_ua(ua: str, hints: Optional[Mapping[str, str]] = None) -> str:
-    """将 User-Agent 与可选 Client Hints 格式化为简洁的设备描述。"""
+_NATIVE_PLATFORM_LABELS: dict[str, str] = {
+    "android": "Android",
+    "ios": "iOS",
+    "ipados": "iPadOS",
+    "ipad": "iPadOS",
+    "macos": "macOS",
+    "darwin": "macOS",
+    "osx": "macOS",
+    "windows": "Windows",
+    "win": "Windows",
+    "win32": "Windows",
+    "linux": "Linux",
+    "harmonyos": "HarmonyOS",
+    "ohos": "HarmonyOS",
+    "openharmony": "HarmonyOS",
+    "fuchsia": "Fuchsia",
+}
+
+_NATIVE_UA_PLATFORM_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:iPadOS|iPad)\b", re.IGNORECASE), "iPadOS"),
+    (re.compile(r"\b(?:iOS|iPhone|iPod)\b", re.IGNORECASE), "iOS"),
+    (re.compile(r"\b(?:macOS|Mac OS(?:\s*X)?|Macintosh|Darwin)\b", re.IGNORECASE), "macOS"),
+    (re.compile(r"\b(?:HarmonyOS|OpenHarmony|OHOS)\b", re.IGNORECASE), "HarmonyOS"),
+    (re.compile(r"\bAndroid\b", re.IGNORECASE), "Android"),
+    (re.compile(r"\b(?:Windows|Win64|Win32)\b", re.IGNORECASE), "Windows"),
+    (re.compile(r"\bLinux\b", re.IGNORECASE), "Linux"),
+    (re.compile(r"\bFuchsia\b", re.IGNORECASE), "Fuchsia"),
+)
+
+
+def _extract_native_platform_from_ua(ua_s: str) -> str:
+    for pattern, label in _NATIVE_UA_PLATFORM_PATTERNS:
+        if pattern.search(ua_s):
+            return label
+    return ""
+
+
+def _device_icon(device: str) -> str:
+    d = str(device or "").strip()
+    if not d:
+        return "🖥"
+    if d.startswith("Web") or "浏览器" in d:
+        return "🌐"
+    d_lower = d.lower()
+    if any(k in d_lower for k in ("android", "ios", "ipados", "harmonyos", "移动端", "平板")):
+        return "📱"
+    if any(k in d_lower for k in ("windows", "macos", "linux", "chromeos", "桌面端")):
+        return "💻"
+    return "🖥"
+
+
+def summarize_device_from_ua(
+    ua: str,
+    hints: Optional[Mapping[str, str]] = None,
+    *,
+    client_platform: str = "",
+) -> str:
+    """将客户端平台、User-Agent 与可选 Client Hints 格式化为简洁的设备描述。"""
     ua_s = str(ua or "")
-    if "OpenCELST" in ua_s or "Dart/" in ua_s:
-        return "OpenCELST 客户端"
+    raw_plat = str(client_platform or "").strip() or _get_header_ci(hints, "x-opencelst-platform")
+    plat_token = re.sub(r"[\s_-]+", "", raw_plat).lower()
+    is_explicit_web = plat_token in ("web", "browser")
+    explicit_native = _NATIVE_PLATFORM_LABELS.get(plat_token, "")
+
+    if explicit_native:
+        return f"{explicit_native} 客户端"
+    if ("OpenCELST" in ua_s or "Dart/" in ua_s) and not is_explicit_web:
+        ua_native = _extract_native_platform_from_ua(ua_s)
+        return f"{ua_native} 客户端" if ua_native else "OpenCELST 客户端"
 
     plat_hint = _get_header_ci(hints, "sec-ch-ua-platform").strip('"').strip()
     plat_lower = plat_hint.lower()
     mobile_hint = _get_header_ci(hints, "sec-ch-ua-mobile") == "?1"
 
-    form_factor = ""
     os_name = ""
-    if "iPad" in ua_s:
-        form_factor, os_name = "平板", "iPadOS"
+    if "OpenHarmony" in ua_s or "HarmonyOS" in ua_s or plat_lower in ("harmonyos", "openharmony", "ohos"):
+        os_name = "HarmonyOS"
+    elif "iPad" in ua_s:
+        os_name = "iPadOS"
     elif "iPhone" in ua_s or "iPod" in ua_s:
-        form_factor, os_name = "移动端", "iOS"
+        os_name = "iOS"
     elif plat_lower == "android" or "Android" in ua_s:
-        form_factor, os_name = "移动端", "Android"
+        os_name = "Android"
     elif plat_lower == "windows" or "Windows" in ua_s:
-        form_factor, os_name = ("移动端" if mobile_hint else "桌面端"), "Windows"
+        os_name = "Windows"
     elif plat_lower in ("macos", "mac os x") or "Mac OS X" in ua_s or "Macintosh" in ua_s:
-        form_factor, os_name = "桌面端", "macOS"
+        os_name = "macOS"
     elif plat_lower in ("chrome os", "chromeos") or "CrOS" in ua_s:
-        form_factor, os_name = "桌面端", "ChromeOS"
+        os_name = "ChromeOS"
     elif plat_lower == "linux" or "Linux" in ua_s:
-        form_factor, os_name = ("移动端" if mobile_hint else "桌面端"), "Linux"
-    elif mobile_hint:
-        form_factor = "移动端"
+        os_name = "Linux"
 
     browser = ""
     if "MicroMessenger/" in ua_s:
@@ -547,6 +612,8 @@ def summarize_device_from_ua(ua: str, hints: Optional[Mapping[str, str]] = None)
         browser = "QQ 内置浏览器"
     elif "Edg/" in ua_s or "EdgA/" in ua_s or "EdgiOS/" in ua_s:
         browser = "Microsoft Edge"
+    elif "OPR/" in ua_s or "Opera/" in ua_s:
+        browser = "Opera"
     elif "Firefox/" in ua_s or "FxiOS/" in ua_s:
         browser = "Firefox"
     elif "Chrome/" in ua_s or "CriOS/" in ua_s:
@@ -554,8 +621,310 @@ def summarize_device_from_ua(ua: str, hints: Optional[Mapping[str, str]] = None)
     elif "Safari/" in ua_s:
         browser = "Safari"
 
-    parts = [p for p in (form_factor, browser, os_name) if p]
-    return " · ".join(parts)[:120]
+    if os_name or browser:
+        parts = ["Web", *[p for p in (os_name, browser) if p]]
+        return " · ".join(parts)[:120]
+    if is_explicit_web or mobile_hint:
+        return "Web 浏览器"
+    return ""
+
+
+_ISO_COUNTRY_NAMES_ZH: dict[str, str] = {
+    "AD": "安道尔",
+    "AE": "阿联酋",
+    "AF": "阿富汗",
+    "AG": "安提瓜和巴布达",
+    "AI": "安圭拉",
+    "AL": "阿尔巴尼亚",
+    "AM": "亚美尼亚",
+    "AO": "安哥拉",
+    "AQ": "南极洲",
+    "AR": "阿根廷",
+    "AS": "美属萨摩亚",
+    "AT": "奥地利",
+    "AU": "澳大利亚",
+    "AW": "阿鲁巴",
+    "AX": "奥兰群岛",
+    "AZ": "阿塞拜疆",
+    "BA": "波斯尼亚和黑塞哥维那",
+    "BB": "巴巴多斯",
+    "BD": "孟加拉国",
+    "BE": "比利时",
+    "BF": "布基纳法索",
+    "BG": "保加利亚",
+    "BH": "巴林",
+    "BI": "布隆迪",
+    "BJ": "贝宁",
+    "BL": "圣巴泰勒米",
+    "BM": "百慕大",
+    "BN": "文莱",
+    "BO": "玻利维亚",
+    "BQ": "荷属加勒比区",
+    "BR": "巴西",
+    "BS": "巴哈马",
+    "BT": "不丹",
+    "BV": "布韦岛",
+    "BW": "博茨瓦纳",
+    "BY": "白俄罗斯",
+    "BZ": "伯利兹",
+    "CA": "加拿大",
+    "CC": "科科斯（基林）群岛",
+    "CD": "刚果（金）",
+    "CF": "中非",
+    "CG": "刚果（布）",
+    "CH": "瑞士",
+    "CI": "科特迪瓦",
+    "CK": "库克群岛",
+    "CL": "智利",
+    "CM": "喀麦隆",
+    "CN": "中国",
+    "CO": "哥伦比亚",
+    "CR": "哥斯达黎加",
+    "CU": "古巴",
+    "CV": "佛得角",
+    "CW": "库拉索",
+    "CX": "圣诞岛",
+    "CY": "塞浦路斯",
+    "CZ": "捷克",
+    "DE": "德国",
+    "DJ": "吉布提",
+    "DK": "丹麦",
+    "DM": "多米尼克",
+    "DO": "多米尼加",
+    "DZ": "阿尔及利亚",
+    "EC": "厄瓜多尔",
+    "EE": "爱沙尼亚",
+    "EG": "埃及",
+    "EH": "西撒哈拉",
+    "ER": "厄立特里亚",
+    "ES": "西班牙",
+    "ET": "埃塞俄比亚",
+    "FI": "芬兰",
+    "FJ": "斐济",
+    "FK": "福克兰群岛",
+    "FM": "密克罗尼西亚",
+    "FO": "法罗群岛",
+    "FR": "法国",
+    "GA": "加蓬",
+    "GB": "英国",
+    "GD": "格林纳达",
+    "GE": "格鲁吉亚",
+    "GF": "法属圭亚那",
+    "GG": "根西岛",
+    "GH": "加纳",
+    "GI": "直布罗陀",
+    "GL": "格陵兰",
+    "GM": "冈比亚",
+    "GN": "几内亚",
+    "GP": "瓜德罗普",
+    "GQ": "赤道几内亚",
+    "GR": "希腊",
+    "GS": "南乔治亚和南桑威奇群岛",
+    "GT": "危地马拉",
+    "GU": "关岛",
+    "GW": "几内亚比绍",
+    "GY": "圭亚那",
+    "HK": "中国香港",
+    "HM": "赫德岛和麦克唐纳群岛",
+    "HN": "洪都拉斯",
+    "HR": "克罗地亚",
+    "HT": "海地",
+    "HU": "匈牙利",
+    "ID": "印度尼西亚",
+    "IE": "爱尔兰",
+    "IL": "以色列",
+    "IM": "马恩岛",
+    "IN": "印度",
+    "IO": "英属印度洋领地",
+    "IQ": "伊拉克",
+    "IR": "伊朗",
+    "IS": "冰岛",
+    "IT": "意大利",
+    "JE": "泽西岛",
+    "JM": "牙买加",
+    "JO": "约旦",
+    "JP": "日本",
+    "KE": "肯尼亚",
+    "KG": "吉尔吉斯斯坦",
+    "KH": "柬埔寨",
+    "KI": "基里巴斯",
+    "KM": "科摩罗",
+    "KN": "圣基茨和尼维斯",
+    "KP": "朝鲜",
+    "KR": "韩国",
+    "KW": "科威特",
+    "KY": "开曼群岛",
+    "KZ": "哈萨克斯坦",
+    "LA": "老挝",
+    "LB": "黎巴嫩",
+    "LC": "圣卢西亚",
+    "LI": "列支敦士登",
+    "LK": "斯里兰卡",
+    "LR": "利比里亚",
+    "LS": "莱索托",
+    "LT": "立陶宛",
+    "LU": "卢森堡",
+    "LV": "拉脱维亚",
+    "LY": "利比亚",
+    "MA": "摩洛哥",
+    "MC": "摩纳哥",
+    "MD": "摩尔多瓦",
+    "ME": "黑山",
+    "MF": "法属圣马丁",
+    "MG": "马达加斯加",
+    "MH": "马绍尔群岛",
+    "MK": "北马其顿",
+    "ML": "马里",
+    "MM": "缅甸",
+    "MN": "蒙古",
+    "MO": "中国澳门",
+    "MP": "北马里亚纳群岛",
+    "MQ": "马提尼克",
+    "MR": "毛里塔尼亚",
+    "MS": "蒙特塞拉特",
+    "MT": "马耳他",
+    "MU": "毛里求斯",
+    "MV": "马尔代夫",
+    "MW": "马拉维",
+    "MX": "墨西哥",
+    "MY": "马来西亚",
+    "MZ": "莫桑比克",
+    "NA": "纳米比亚",
+    "NC": "新喀里多尼亚",
+    "NE": "尼日尔",
+    "NF": "诺福克岛",
+    "NG": "尼日利亚",
+    "NI": "尼加拉瓜",
+    "NL": "荷兰",
+    "NO": "挪威",
+    "NP": "尼泊尔",
+    "NR": "瑙鲁",
+    "NU": "纽埃",
+    "NZ": "新西兰",
+    "OM": "阿曼",
+    "PA": "巴拿马",
+    "PE": "秘鲁",
+    "PF": "法属波利尼西亚",
+    "PG": "巴布亚新几内亚",
+    "PH": "菲律宾",
+    "PK": "巴基斯坦",
+    "PL": "波兰",
+    "PM": "圣皮埃尔和密克隆",
+    "PN": "皮特凯恩群岛",
+    "PR": "波多黎各",
+    "PS": "巴勒斯坦",
+    "PT": "葡萄牙",
+    "PW": "帕劳",
+    "PY": "巴拉圭",
+    "QA": "卡塔尔",
+    "RE": "留尼汪",
+    "RO": "罗马尼亚",
+    "RS": "塞尔维亚",
+    "RU": "俄罗斯",
+    "RW": "卢旺达",
+    "SA": "沙特阿拉伯",
+    "SB": "所罗门群岛",
+    "SC": "塞舌尔",
+    "SD": "苏丹",
+    "SE": "瑞典",
+    "SG": "新加坡",
+    "SH": "圣赫勒拿",
+    "SI": "斯洛文尼亚",
+    "SJ": "斯瓦尔巴和扬马延",
+    "SK": "斯洛伐克",
+    "SL": "塞拉利昂",
+    "SM": "圣马力诺",
+    "SN": "塞内加尔",
+    "SO": "索马里",
+    "SR": "苏里南",
+    "SS": "南苏丹",
+    "ST": "圣多美和普林西比",
+    "SV": "萨尔瓦多",
+    "SX": "荷属圣马丁",
+    "SY": "叙利亚",
+    "SZ": "斯威士兰",
+    "TC": "特克斯和凯科斯群岛",
+    "TD": "乍得",
+    "TF": "法属南部领地",
+    "TG": "多哥",
+    "TH": "泰国",
+    "TJ": "塔吉克斯坦",
+    "TK": "托克劳",
+    "TL": "东帝汶",
+    "TM": "土库曼斯坦",
+    "TN": "突尼斯",
+    "TO": "汤加",
+    "TR": "土耳其",
+    "TT": "特立尼达和多巴哥",
+    "TV": "图瓦卢",
+    "TW": "中国台湾",
+    "TZ": "坦桑尼亚",
+    "UA": "乌克兰",
+    "UG": "乌干达",
+    "UM": "美国本土外小岛屿",
+    "US": "美国",
+    "UY": "乌拉圭",
+    "UZ": "乌兹别克斯坦",
+    "VA": "梵蒂冈",
+    "VC": "圣文森特和格林纳丁斯",
+    "VE": "委内瑞拉",
+    "VG": "英属维尔京群岛",
+    "VI": "美属维尔京群岛",
+    "VN": "越南",
+    "VU": "瓦努阿图",
+    "WF": "瓦利斯和富图纳",
+    "WS": "萨摩亚",
+    "XK": "科索沃",
+    "YE": "也门",
+    "YT": "马约特",
+    "ZA": "南非",
+    "ZM": "赞比亚",
+    "ZW": "津巴布韦",
+}
+
+_UNKNOWN_COUNTRY_CODES: frozenset[str] = frozenset({"XX", "T1"})
+
+
+def format_country_code(code: str) -> str:
+    """将 ISO 3166-1 alpha-2 代码格式化为「中文名（缩写）」，如「日本（JP）」。"""
+    upper = _clean_email_field(code, 16).upper()
+    if not upper or upper in _UNKNOWN_COUNTRY_CODES:
+        return ""
+    name = _ISO_COUNTRY_NAMES_ZH.get(upper)
+    if name:
+        return f"{name}（{upper}）"
+    return upper
+
+
+def format_email_location(country_code: str = "", city_or_region: str = "") -> str:
+    """将国家/地区代码与可选城市格式化为邮件位置文案，如「日本（JP） · Shibuya City」。"""
+    country_label = format_country_code(country_code)
+    if not country_label:
+        return ""
+    clean_city = _clean_email_field(city_or_region, 96)
+    if clean_city:
+        return _clean_email_field(f"{country_label} · {clean_city}", 120)
+    return country_label
+
+
+def normalize_email_location(location: str) -> str:
+    """将裸国家缩写或旧格式位置字符串归一化为「中文名（缩写）」格式，对已格式化文案保持幂等。"""
+    clean = _clean_email_field(location, 120)
+    if not clean:
+        return ""
+    if clean.upper() in _UNKNOWN_COUNTRY_CODES:
+        return ""
+    if re.fullmatch(r"[A-Za-z]{2}", clean):
+        return format_country_code(clean)
+    m = re.match(r"^([A-Za-z0-9]{2})\s*[,，·]\s*(.+)$", clean)
+    if m:
+        code = m.group(1).upper()
+        rest = m.group(2).strip()
+        if code in _UNKNOWN_COUNTRY_CODES:
+            return ""
+        if code in _ISO_COUNTRY_NAMES_ZH:
+            return format_email_location(code, rest)
+    return clean
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +1014,7 @@ _EMAIL_TOKENS: dict[str, Any] = {
 
 _EMAIL_LINK_RESET = "-webkit-tap-highlight-color: transparent; outline: none;"
 _PREHEADER_PAD = "&zwnj;&nbsp;" * 64
+_MAIL_OTP_CODE_RE = re.compile(r"^\d{6}$")
 
 
 def _mail_asset_base() -> str:
@@ -654,15 +1024,25 @@ def _mail_asset_base() -> str:
     return MAIL_ASSET_BASE
 
 
+def _build_mail_copy_url(code: str) -> str:
+    clean = str(code or "").strip()
+    if not _MAIL_OTP_CODE_RE.match(clean):
+        return ""
+    return f"{_mail_asset_base()}/copy.html?code={clean}"
+
+
 def _mail_code_in_subject() -> bool:
     raw = os.environ.get("MAIL_CODE_IN_SUBJECT", "1").strip().lower()
     return raw not in ("0", "false", "no", "off")
 
 
 def _safe_mail_url(url: str) -> str:
-    if url not in _EMAIL_ALLOWED_URLS:
-        raise ValueError(f"Unsupported mail URL: {url!r}")
-    return _html.escape(url, quote=True)
+    if url in _EMAIL_ALLOWED_URLS:
+        return _html.escape(url, quote=True)
+    copy_prefix = f"{_mail_asset_base()}/copy.html?code="
+    if url.startswith(copy_prefix) and _MAIL_OTP_CODE_RE.match(url[len(copy_prefix):]):
+        return _html.escape(url, quote=True)
+    raise ValueError(f"Unsupported mail URL: {url!r}")
 
 
 def _email_styles() -> str:
@@ -700,6 +1080,17 @@ def _email_styles() -> str:
   }}
   .oc-btn-secondary-td {{
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.70);
+  }}
+  .oc-copy-btn-td {{
+    background-color: #E5F1FF;
+    background-image: linear-gradient(180deg, rgba(255,255,255,0.72) 0%, {lt["accent_tint"]} 100%);
+    border: 1px solid {lt["accent_border"]};
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.82), 0 4px 12px -6px rgba(0,122,255,0.28);
+  }}
+  .oc-copy-btn {{
+    color: {lt["accent"]};
+    -webkit-tap-highlight-color: transparent !important;
+    outline: none !important;
   }}
   @supports (-webkit-background-clip: text) {{
     .oc-code-value {{
@@ -816,6 +1207,13 @@ def _email_styles() -> str:
       box-shadow: none !important;
     }}
     .oc-btn-secondary {{ color: {dk["accent"]} !important; }}
+    .oc-copy-btn-td {{
+      background-color: #16263A !important;
+      background-image: none !important;
+      border-color: {dk["accent_border"]} !important;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.10) !important;
+    }}
+    .oc-copy-btn {{ color: {dk["accent"]} !important; }}
     .oc-avatar-ring {{ border-color: {dk["grouped"]} !important; }}
   }}
   [data-ogsc] .oc-outer, [data-ogsb] .oc-outer {{ background-color: {dk["bg"]} !important; }}
@@ -826,6 +1224,8 @@ def _email_styles() -> str:
   [data-ogsc] .oc-text {{ color: {dk["secondary"]} !important; }}
   [data-ogsc] .oc-muted {{ color: {dk["tertiary"]} !important; }}
   [data-ogsc] .oc-accent, [data-ogsc] .oc-link, [data-ogsc] .oc-code-value {{ color: {dk["accent"]} !important; }}
+  [data-ogsc] .oc-copy-btn-td, [data-ogsb] .oc-copy-btn-td {{ background-color: #16263A !important; border-color: {dk["accent_border"]} !important; }}
+  [data-ogsc] .oc-copy-btn {{ color: {dk["accent"]} !important; }}
   [data-ogsc] .oc-avatar-ring, [data-ogsb] .oc-avatar-ring {{ border-color: {dk["grouped"]} !important; }}
 </style>"""
 
@@ -899,6 +1299,8 @@ def _email_code_card(
     animate: bool = True,
     font_size: int = 40,
     letter_spacing: str = "0.18em",
+    copy_url: str = "",
+    copy_label: str = "点击复制验证码",
 ) -> str:
     lt = _EMAIL_TOKENS["light"]
     mono = _EMAIL_TOKENS["font_mono"]
@@ -913,6 +1315,28 @@ def _email_code_card(
             f'background-color:{lt["warning_tint"]};color:{lt["warning_text"]};font-size:12px;font-weight:600;'
             f'line-height:1.2;white-space:nowrap;">{_html.escape(badge_text, quote=True)}</span>'
             "</td>"
+        )
+    copy_btn_html = ""
+    if copy_url:
+        safe_copy_url = _safe_mail_url(copy_url)
+        safe_copy_label = _html.escape(copy_label, quote=True)
+        copy_btn_html = (
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" '
+            'style="margin:2px auto 12px;border-collapse:separate;">'
+            "<tr>"
+            f'<td align="center" bgcolor="#E5F1FF" class="oc-copy-btn-td" '
+            f'style="background-color:#E5F1FF;border:1px solid {lt["accent_border"]};border-radius:999px;text-align:center;">'
+            f'<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" '
+            f'xmlns:w="urn:schemas-microsoft-com:office:word" href="{safe_copy_url}" '
+            f'style="height:44px;v-text-anchor:middle;width:196px;" arcsize="50%" '
+            f'strokecolor="{lt["accent"]}" strokeweight="1pt" fillcolor="#E5F1FF">'
+            f'<w:anchorlock/><center style="color:{lt["accent"]};font-family:sans-serif;font-size:14px;font-weight:bold;">'
+            f"{safe_copy_label}</center></v:roundrect><![endif]-->"
+            f'<!--[if !mso]><!--><a class="oc-copy-btn" href="{safe_copy_url}" target="_blank" rel="noopener noreferrer" '
+            f'style="display:inline-block;padding:0 22px;font-size:14px;font-weight:600;line-height:44px;min-height:44px;'
+            f'color:{lt["accent"]};text-decoration:none;border-radius:999px;white-space:nowrap;{_EMAIL_LINK_RESET}">'
+            f"{safe_copy_label}</a><!--<![endif]-->"
+            "</td></tr></table>"
         )
     code_cls = "oc-code-value oc-code-sheen" if animate else "oc-code-value"
     return (
@@ -932,6 +1356,7 @@ def _email_code_card(
         f'line-height:1.15;font-weight:700;letter-spacing:{letter_spacing};padding-left:{letter_spacing};'
         f'color:{lt["accent"]};font-variant-numeric:tabular-nums;-webkit-user-select:all;user-select:all;">'
         f"{safe_val}</span></div>"
+        f"{copy_btn_html}"
         f'<div class="oc-muted" style="font-size:13px;line-height:1.45;color:{lt["tertiary"]};text-align:center;margin:0;">'
         f"{safe_hint}</div>"
         "</td></tr></table>"
@@ -1011,7 +1436,7 @@ def _email_footer(*, note_lines: list[str], extra_links: Optional[list[tuple[str
         '</tr></table>'
         f'<div class="oc-muted" style="font-size:12px;line-height:1.6;color:{lt["tertiary"]};margin:4px 0 10px;">{link_html}</div>'
         f"{notes_html}"
-        f'<div class="oc-muted" style="font-size:11px;line-height:1.5;color:{lt["tertiary"]};margin:10px 0 0;">&copy; 2026 OpenCELST &middot; MIT License</div>'
+        f'<div class="oc-muted" style="font-size:11px;line-height:1.5;color:{lt["tertiary"]};margin:10px 0 0;">&copy; 2027 OpenCELST &middot; MIT License</div>'
         "</td>"
         "</tr>"
     )
@@ -1129,6 +1554,16 @@ def render_verification_email(
         cta_url = "https://app.opencelst.cv/"
         existing_account = True
         is_password_reset = False
+    elif purpose == "unbind_email":
+        conservative_subject = "确认解绑你的 OpenCELST 邮箱"
+        badge = "邮箱解绑验证"
+        headline = "确认解绑你的邮箱"
+        action_label = "解绑邮箱"
+        lead = "我们收到了将此邮箱与你的 OpenCELST 账号解除绑定的请求。解绑后，你将无法再通过该邮箱登录账号或找回密码；你的账号本身、历史成绩与 Pro 权益不会受到影响。请先确认是你本人操作。"
+        cta_label = "管理账号安全"
+        cta_url = "https://app.opencelst.cv/"
+        existing_account = True
+        is_password_reset = False
     elif purpose == "bind_signup":
         conservative_subject = "完成 OpenCELST 注册 · 邮箱验证"
         badge = "欢迎注册"
@@ -1138,6 +1573,20 @@ def render_verification_email(
         cta_label = "访问 OpenCELST"
         cta_url = "https://opencelst.cv/"
         existing_account = False
+        is_password_reset = False
+    elif purpose == "delete_account":
+        conservative_subject = "确认注销你的 OpenCELST 账号"
+        badge = "账号注销验证"
+        headline = "确认注销你的账号"
+        action_label = "永久注销账号"
+        lead = (
+            "我们收到了你注销 OpenCELST 账号的申请。一经验证确认，账号身份、云端练习档案、"
+            "AI 模拟卷记录与关联的 Pro 权益都将被永久清除，无法找回。若这确是你深思熟虑后的决定，"
+            "请使用下方验证码完成最后一步确认。"
+        )
+        cta_label = "管理账号安全"
+        cta_url = "https://app.opencelst.cv/"
+        existing_account = True
         is_password_reset = False
     else:
         conservative_subject = "确认你的 OpenCELST 邮箱验证"
@@ -1151,7 +1600,10 @@ def render_verification_email(
         is_password_reset = False
 
     subject = f"OpenCELST 验证码：{clean_code}" if _mail_code_in_subject() else conservative_subject
-    preheader = f"{clean_code} 是你的 OpenCELST 验证码，30 分钟内有效。请勿转发给任何人。"
+    if purpose == "unbind_email":
+        preheader = f"{clean_code} 是你的 OpenCELST 解绑邮箱验证码，30 分钟内有效。请勿转发给任何人。"
+    else:
+        preheader = f"{clean_code} 是你的 OpenCELST 验证码，30 分钟内有效。请勿转发给任何人。"
     instruction = "只需复制下方临时 6 位数字验证码，并粘贴到 OpenCELST 验证页面即可完成确认。"
     expiry_note = "该验证码将在请求发出后 30 分钟 过期，请勿向他人泄露。"
 
@@ -1160,7 +1612,7 @@ def render_verification_email(
     clean_email = _clean_email_field(email, 120)
     clean_uid = _clean_email_field(user_id, 32)
     clean_device = _clean_email_field(device, 120)
-    clean_location = _clean_email_field(location, 120)
+    clean_location = normalize_email_location(location)
     raw_ip = _clean_email_field(ip, 64)
     clean_ip = "" if raw_ip.lower() == "unknown" else raw_ip
 
@@ -1173,7 +1625,7 @@ def render_verification_email(
         account_rows.append(("邮箱", clean_email, False, ""))
     account_rows.append(("时间", when_label, True, ""))
     if clean_device:
-        account_rows.append(("设备", clean_device, False, "🖥"))
+        account_rows.append(("设备", clean_device, False, _device_icon(clean_device)))
     if clean_location:
         account_rows.append(("位置", clean_location, False, "📍"))
     if clean_ip:
@@ -1187,8 +1639,15 @@ def render_verification_email(
         f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
     )
     if existing_account:
-        extra_pw_html = "你的当前密码仍然有效，不会被更改。" if is_password_reset else ""
-        extra_pw_text = "你的当前密码仍然有效，不会被更改。" if is_password_reset else ""
+        if purpose == "delete_account":
+            extra_pw_html = "未经本次验证码确认，你的账号不会被注销。"
+            extra_pw_text = "未经本次验证码确认，你的账号不会被注销。"
+        elif purpose == "unbind_email":
+            extra_pw_html = "未经本次验证码确认，你的邮箱不会被解绑。"
+            extra_pw_text = "未经本次验证码确认，你的邮箱不会被解绑。"
+        else:
+            extra_pw_html = "你的当前密码仍然有效，不会被更改。" if is_password_reset else ""
+            extra_pw_text = "你的当前密码仍然有效，不会被更改。" if is_password_reset else ""
         not_you_html = (
             f'如果你未曾发起此请求，<strong class="oc-title" style="color:{lt["label"]};">可能有人正在尝试访问你的账号</strong>。'
             f"请直接忽略此邮件（验证码 30 分钟 后自动失效），{extra_pw_html}并建议尽快修改登录密码以保障账号安全。"
@@ -1222,6 +1681,8 @@ def render_verification_email(
         else ""
     )
 
+    copy_url = _build_mail_copy_url(clean_code)
+
     text_lines = [
         headline,
         "",
@@ -1231,6 +1692,7 @@ def render_verification_email(
         instruction,
         "",
         f"验证码：{clean_code}",
+        *([f"一键复制：{copy_url}"] if copy_url else []),
         expiry_note,
         "",
         "账号信息",
@@ -1263,10 +1725,12 @@ def render_verification_email(
         clean_code,
         label="验证码",
         badge_text="30 分钟内有效",
-        hint="长按或双击即可复制",
+        hint="点击上方按钮一键复制，也可双击或长按数字选中复制" if copy_url else "长按或双击即可复制",
         animate=True,
         font_size=40,
         letter_spacing="0.18em",
+        copy_url=copy_url,
+        copy_label="点击复制验证码",
     )
     rows_table_html = _email_grouped_rows(account_rows)
     btn_primary_html = _email_btn(cta_label, cta_url, variant="primary", full_width=True)
@@ -1354,7 +1818,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
     )
     p_about = (
         "OpenCELST 是一个基于 MIT 协议开源的非营利性非公益项目，专注一件事：让广东高考英语听说（CELST）的备考更高效。"
-        "它由两位独立开发者发起并持续维护，与任何商业机构或官方考试机构均无隶属关系。"
+        "它由几位独立开发者发起并持续维护，与任何商业机构或官方考试机构均无隶属关系。"
         "我们想做的，是一个简洁、顺手、值得信赖的练习工具。"
     )
     p_exam_lead = "从入场倒计时到交卷，完整复刻人机对话考试的每一个环节。"
@@ -1389,11 +1853,16 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         "所以我们把它做成开源、免费、跨平台的样子，交到每一位考生手里。"
     )
     p_letter_2 = "希望它能陪你把每一次练习都变成底气。祝备考顺利，考场上自信开口。"
-    signature_line = "Evander Y. Zhao、Kevin Lin"
     signature_role = "OpenCELST 创始人"
+    founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founders = (
+        ("Evander Y. Zhao", signature_role, founder1_url, lt["accent"]),
+        ("Kevin Lin", signature_role, founder2_url, lt["accent_2"]),
+    )
 
     text = (
-        f"欢迎加入，{clean_nick}。\n\n"
+        f"欢迎加入，{clean_nick}！\n\n"
         f"{p_hero_sub}\n"
         f"{p_welcome}\n"
         f"专属用户 ID：{clean_uid}\n"
@@ -1408,8 +1877,8 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         f"05 全平台，一个账号\n{p_platform}\n\n"
         f"06 一起把它做得更好\n{p_feedback}\n\n"
         f"创始人来信\n{p_letter_1}\n{p_letter_2}\n\n"
-        f"{signature_line}\n"
-        f"{signature_role}\n\n"
+        + "\n".join(f"{name} · {role}" for name, role, _, _ in founders)
+        + "\n\n"
         "OpenCELST, Shantou, Guangdong\n"
         "https://opencelst.cv · https://app.opencelst.cv · support@opencelst.cv\n"
         "这是一封因你绑定邮箱而自动发送的系统欢迎邮件，不会用于营销推送，无需退订。\n"
@@ -1429,7 +1898,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
 
     hero_extra_html = f"""
                 <div style="padding-top:22px;">
-                  <h1 class="oc-title oc-hero-title" style="margin:0 0 10px;font-size:34px;line-height:1.18;font-weight:700;letter-spacing:-0.025em;color:{lt["label"]};">欢迎加入，{safe_nick}。</h1>
+                  <h1 class="oc-title oc-hero-title" style="margin:0 0 10px;font-size:34px;line-height:1.18;font-weight:700;letter-spacing:-0.025em;color:{lt["label"]};">欢迎加入，{safe_nick}！</h1>
                   <p class="oc-text" style="margin:0 0 8px;font-size:15px;line-height:1.6;font-weight:500;color:{lt["secondary"]};">{_html.escape(p_hero_sub, quote=True)}</p>
                   <p class="oc-muted" style="margin:0 0 20px;font-size:14px;line-height:1.6;color:{lt["tertiary"]};">{_html.escape(p_welcome, quote=True)}</p>
                   <div style="margin:0 0 18px;">{uid_card_html}</div>
@@ -1546,8 +2015,23 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         f'style="color:{lt["accent"]};text-decoration:none;font-weight:600;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
     )
 
-    founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
-    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founder_rows_parts: list[str] = []
+    for idx, (f_name, f_role, f_url, f_bg) in enumerate(founders):
+        row_pad = "padding-bottom:12px;" if idx < len(founders) - 1 else "padding-bottom:0;"
+        safe_f_name = _html.escape(f_name, quote=True)
+        safe_f_role = _html.escape(f_role, quote=True)
+        founder_rows_parts.append(
+            f"""                      <tr>
+                        <td valign="middle" style="padding-right:12px;{row_pad}white-space:nowrap;">
+                          <img class="oc-avatar-ring" src="{f_url}" width="40" height="40" alt="{safe_f_name}" style="display:block;width:40px;height:40px;border-radius:999px;object-fit:cover;background-color:{f_bg};color:#FFFFFF;font-size:12px;font-weight:700;line-height:40px;text-align:center;border:2px solid {lt["grouped"]};outline:none;text-decoration:none;">
+                        </td>
+                        <td valign="middle" style="{row_pad}">
+                          <div class="oc-title" style="font-size:15px;line-height:1.35;font-weight:700;color:{lt["label"]};">{safe_f_name}</div>
+                          <div class="oc-muted" style="font-size:13px;line-height:1.4;color:{lt["tertiary"]};margin-top:2px;">{safe_f_role}</div>
+                        </td>
+                      </tr>"""
+        )
+    founders_rows_html = "\n".join(founder_rows_parts)
     founders_letter_html = f"""
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-letter-card" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-left:3px solid {lt["accent"]};border-radius:16px;border-collapse:separate;margin:32px 0 0;">
                 <tr>
@@ -1556,15 +2040,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
                     <p class="oc-text" style="margin:0 0 12px;font-size:16px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_letter_1, quote=True)}</p>
                     <p class="oc-text" style="margin:0 0 20px;font-size:16px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_letter_2, quote=True)}</p>
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
-                      <tr>
-                        <td valign="middle" style="padding-right:12px;white-space:nowrap;">
-                          <img class="oc-avatar-ring" src="{founder1_url}" width="40" height="40" alt="Evander Y. Zhao" style="display:inline-block;width:40px;height:40px;border-radius:999px;object-fit:cover;background-color:{lt["accent"]};color:#FFFFFF;font-size:12px;font-weight:700;line-height:40px;text-align:center;border:2px solid {lt["grouped"]};vertical-align:middle;outline:none;text-decoration:none;"><img class="oc-avatar-ring" src="{founder2_url}" width="40" height="40" alt="Kevin Lin" style="display:inline-block;width:40px;height:40px;border-radius:999px;object-fit:cover;background-color:{lt["accent_2"]};color:#FFFFFF;font-size:12px;font-weight:700;line-height:40px;text-align:center;border:2px solid {lt["grouped"]};margin-left:-8px;vertical-align:middle;outline:none;text-decoration:none;">
-                        </td>
-                        <td valign="middle">
-                          <div class="oc-title" style="font-size:15px;line-height:1.35;font-weight:700;color:{lt["label"]};">{_html.escape(signature_line, quote=True)}</div>
-                          <div class="oc-muted" style="font-size:13px;line-height:1.4;color:{lt["tertiary"]};margin-top:2px;">{_html.escape(signature_role, quote=True)}</div>
-                        </td>
-                      </tr>
+{founders_rows_html}
                     </table>
                   </td>
                 </tr>
@@ -1621,6 +2097,262 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         preheader=preheader,
         badge="欢迎加入",
         hero_extra_html=hero_extra_html,
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_account_deleted_email(
+    nickname: str,
+    user_id: str,
+    email: str,
+    *,
+    deleted_ts: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """账号永久注销完成后自动发送的确认邮件（温和、体面、风险告知清晰，含双创始人署名）。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    clean_email = _clean_email_field(email, 120)
+    ts = now_ts() if deleted_ts is None else int(deleted_ts)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+
+    subject = "你的 OpenCELST 账号已注销"
+    preheader = f"账号 {clean_nick}（ID {clean_uid}）及云端数据已永久清除，感谢这段并肩前行的时光。"
+    p_lead = (
+        "按你的确认请求，你的 OpenCELST 账号现已完成永久注销。"
+        "相关的身份信息、云端练习记录、AI 模拟卷与问题反馈工单均已清除，绑定的邮箱亦已解除并释放。"
+    )
+    p_farewell_1 = (
+        "一段备考的旅程或许暂时告一段落，又或许你正准备换一种方式轻装上阵。"
+        "无论走向何处，我们都由衷感谢你曾把这方小小的练习场当作同行的一站。"
+    )
+    p_farewell_2 = (
+        "愿你往后在每一次开口时都能从容笃定，愿所有安静积攒的时光，终会在考场与更远的路上发光。"
+        "若未来某天你仍需要我们，OpenCELST 依然在这里，随时欢迎重新相逢。"
+    )
+    support_link = (
+        f'<a class="oc-link" href="{_safe_mail_url("mailto:support@opencelst.cv")}" '
+        f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
+    )
+    p_not_you = (
+        "如果此次注销并非由你本人发起，请尽快写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+    )
+
+    rows: list[tuple[str, str, bool, str]] = [
+        ("操作状态", "账号已永久注销", False, ""),
+        ("原用户名", clean_nick, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("原用户 ID", clean_uid, True, ""))
+    if clean_email:
+        rows.append(("已解绑邮箱", clean_email, False, ""))
+    rows.append(("注销时间", when_label, True, ""))
+
+    founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founders = (
+        ("Evander Y. Zhao", "OpenCELST 创始人", founder1_url, lt["accent"]),
+        ("Kevin Lin", "OpenCELST 创始人", founder2_url, lt["accent_2"]),
+    )
+
+    text_lines = [
+        "你的 OpenCELST 账号已注销",
+        "",
+        f"你好，{clean_nick}：",
+        p_lead,
+        "",
+        "注销回执",
+        *[f"{label}：{value}" for label, value, _, _ in rows],
+        "",
+        p_farewell_1,
+        p_farewell_2,
+        "",
+        *[f"{name} · {role}" for name, role, _, _ in founders],
+        "",
+        "若非本人操作",
+        p_not_you,
+        "",
+        "OpenCELST, Shantou, Guangdong",
+        "https://opencelst.cv · support@opencelst.cv",
+        "这是一封因账号完成注销而自动发送的系统确认邮件，无需回复。",
+    ]
+    text = "\n".join(text_lines)
+
+    rows_html = _email_grouped_rows(rows)
+    founder_rows_parts: list[str] = []
+    for idx, (f_name, f_role, f_url, f_bg) in enumerate(founders):
+        row_pad = "padding-bottom:12px;" if idx < len(founders) - 1 else "padding-bottom:0;"
+        safe_f_name = _html.escape(f_name, quote=True)
+        safe_f_role = _html.escape(f_role, quote=True)
+        founder_rows_parts.append(
+            f"""                      <tr>
+                        <td valign="middle" style="padding-right:12px;{row_pad}white-space:nowrap;">
+                          <img class="oc-avatar-ring" src="{f_url}" width="40" height="40" alt="{safe_f_name}" style="display:block;width:40px;height:40px;border-radius:999px;object-fit:cover;background-color:{f_bg};color:#FFFFFF;font-size:12px;font-weight:700;line-height:40px;text-align:center;border:2px solid {lt["grouped"]};outline:none;text-decoration:none;">
+                        </td>
+                        <td valign="middle" style="{row_pad}">
+                          <div class="oc-title" style="font-size:15px;line-height:1.35;font-weight:700;color:{lt["label"]};">{safe_f_name}</div>
+                          <div class="oc-muted" style="font-size:13px;line-height:1.4;color:{lt["tertiary"]};margin-top:2px;">{safe_f_role}</div>
+                        </td>
+                      </tr>"""
+        )
+
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 18px;font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">账号已永久注销</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">注销回执</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 28px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-letter-card" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-left:3px solid {lt["accent"]};border-radius:16px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:20px 22px 22px;text-align:left;">
+                    <div class="oc-accent" style="font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.06em;color:{lt["accent"]};margin:0 0 10px;">临别寄语</div>
+                    <p class="oc-text" style="margin:0 0 12px;font-size:15px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_farewell_1, quote=True)}</p>
+                    <p class="oc-text" style="margin:0 0 18px;font-size:15px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_farewell_2, quote=True)}</p>
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+{chr(10).join(founder_rows_parts)}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;">
+                <tr>
+                  <td style="padding:14px 16px;text-align:left;">
+                    <p class="oc-text" style="margin:0;font-size:13px;line-height:1.6;color:{lt["secondary"]};">若此次注销并非由你本人发起，请尽快写信至 {support_link} 并附上原用户 ID，我们会第一时间协助核查。</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>"""
+
+    footer_html = _email_footer(
+        note_lines=["这是一封因账号完成注销而自动发送的系统确认邮件，无需回复。"],
+        extra_links=[("opencelst.cv", "https://opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="注销确认",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_email_unbound_email(
+    nickname: str,
+    user_id: str,
+    email: str,
+    *,
+    unbound_ts: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """成功解绑邮箱后自动发送的安全通知邮件。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    clean_email = _clean_email_field(email, 120)
+    ts = now_ts() if unbound_ts is None else int(unbound_ts)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+
+    subject = "你的 OpenCELST 账号已解绑此邮箱"
+    preheader = f"账号 {clean_nick}（ID {clean_uid}）已与 {clean_email} 解除绑定，账号数据仍安全保留。"
+    p_lead = (
+        "按你的验证请求，此邮箱已与对应的 OpenCELST 账号解除绑定。"
+        "此后你将无法再通过该邮箱登录或重置密码；你的账号身份、云端成绩记录与 Pro 权益均保持不变，"
+        "仍可使用用户名或 8 位用户 ID 登录。"
+    )
+    support_link = (
+        f'<a class="oc-link" href="{_safe_mail_url("mailto:support@opencelst.cv")}" '
+        f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
+    )
+    p_not_you = (
+        "若此次解绑并非由你本人操作，请立即登录账号修改密码并重新绑定安全邮箱，"
+        "或写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+    )
+
+    rows: list[tuple[str, str, bool, str]] = [
+        ("操作状态", "邮箱已解绑", False, ""),
+        ("用户名", clean_nick, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("用户 ID", clean_uid, True, ""))
+    if clean_email:
+        rows.append(("已解绑邮箱", clean_email, False, ""))
+    rows.append(("解绑时间", when_label, True, ""))
+
+    text_lines = [
+        "邮箱已解除绑定",
+        "",
+        f"你好，{clean_nick}：",
+        p_lead,
+        "",
+        "解绑回执",
+        *[f"{label}：{value}" for label, value, _, _ in rows],
+        "",
+        "若非本人操作",
+        p_not_you,
+        "",
+        "管理账号安全：https://app.opencelst.cv/",
+        "联系支持团队：mailto:support@opencelst.cv",
+        "",
+        "OpenCELST, Shantou, Guangdong",
+        "https://opencelst.cv · support@opencelst.cv",
+        "这是一封因邮箱解除绑定而自动发送的系统安全通知，无需回复。",
+    ]
+    text = "\n".join(text_lines)
+
+    rows_html = _email_grouped_rows(rows)
+    btn_primary_html = _email_btn("管理账号安全", "https://app.opencelst.cv/", variant="primary", full_width=True)
+    btn_secondary_html = _email_btn("联系支持团队", "mailto:support@opencelst.cv", variant="secondary", full_width=True)
+
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 18px;font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">邮箱已解除绑定</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">解绑回执</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">&#9888;&#65039;&nbsp;若非本人操作</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">若此次解绑并非由你本人操作，请立即登录账号修改密码并重新绑定安全邮箱，或写信至 {support_link} 并附上你的用户 ID，我们会第一时间协助核查。</p>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">
+                <tr>
+                  <td style="padding:0 0 12px 0;">{btn_primary_html}</td>
+                </tr>
+                <tr>
+                  <td>{btn_secondary_html}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>"""
+
+    footer_html = _email_footer(
+        note_lines=["这是一封因邮箱解除绑定而自动发送的系统安全通知，无需回复。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="安全通知",
+        hero_extra_html="",
         body_html=body_html,
         footer_html=footer_html,
     )
@@ -1715,8 +2447,8 @@ class AccountStore:
                 """
                 CREATE TABLE IF NOT EXISTS users (
                     user_id TEXT PRIMARY KEY,
-                    username TEXT NOT NULL,
-                    username_lower TEXT NOT NULL UNIQUE,
+                    username TEXT NOT NULL UNIQUE,
+                    username_lower TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     email TEXT,
                     email_lower TEXT UNIQUE,
@@ -1820,14 +2552,94 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN pro_permanent INTEGER NOT NULL DEFAULT 0")
             if "pro_expires_at" not in user_cols:
                 self._conn.execute("ALTER TABLE users ADD COLUMN pro_expires_at INTEGER")
-            # 确保测试账号（ZZY、LZD）始终为永久 Pro
+            # 迁移旧库：将用户名唯一约束从 username_lower 切换为区分大小写的 username
+            self._migrate_users_username_case_sensitive_locked()
+            # 确保测试账号（ZZY、LZD）始终为永久 Pro（严格区分大小写）
             if PERMANENT_PRO_USERNAMES:
                 placeholders = ",".join("?" for _ in PERMANENT_PRO_USERNAMES)
                 self._conn.execute(
-                    f"UPDATE users SET pro_permanent = 1 WHERE username_lower IN ({placeholders}) AND pro_permanent != 1",
+                    f"UPDATE users SET pro_permanent = 1 WHERE username IN ({placeholders}) AND pro_permanent != 1",
                     tuple(PERMANENT_PRO_USERNAMES),
                 )
             self._conn.commit()
+
+    def _migrate_users_username_case_sensitive_locked(self) -> None:
+        has_username_lower_unique = False
+        has_username_unique = False
+        for idx_row in self._conn.execute("PRAGMA index_list(users)").fetchall():
+            if not idx_row["unique"]:
+                continue
+            idx_name = str(idx_row["name"]).replace('"', '""')
+            cols = tuple(
+                str(r["name"])
+                for r in self._conn.execute(f'PRAGMA index_info("{idx_name}")').fetchall()
+            )
+            if cols == ("username_lower",):
+                has_username_lower_unique = True
+            elif cols == ("username",):
+                has_username_unique = True
+
+        if has_username_lower_unique:
+            # PRAGMA foreign_keys 必须在事务外切换，避免 DROP TABLE users 触发 ON DELETE CASCADE
+            self._conn.commit()
+            self._conn.execute("PRAGMA foreign_keys=OFF;")
+            try:
+                self._conn.execute("DROP TABLE IF EXISTS users_new")
+                self._conn.execute(
+                    """
+                    CREATE TABLE users_new (
+                        user_id TEXT PRIMARY KEY,
+                        username TEXT NOT NULL UNIQUE,
+                        username_lower TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        email TEXT,
+                        email_lower TEXT UNIQUE,
+                        email_bound_at INTEGER,
+                        password_changed_at INTEGER,
+                        avatar_file TEXT,
+                        avatar_version INTEGER NOT NULL DEFAULT 0,
+                        pro_permanent INTEGER NOT NULL DEFAULT 0,
+                        pro_expires_at INTEGER,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    )
+                    """
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO users_new (
+                        user_id, username, username_lower, password_hash,
+                        email, email_lower, email_bound_at, password_changed_at,
+                        avatar_file, avatar_version, pro_permanent, pro_expires_at,
+                        created_at, updated_at
+                    )
+                    SELECT
+                        user_id, username, username_lower, password_hash,
+                        email, email_lower, email_bound_at, password_changed_at,
+                        avatar_file, avatar_version, pro_permanent, pro_expires_at,
+                        created_at, updated_at
+                    FROM users
+                    """
+                )
+                self._conn.execute("DROP TABLE users")
+                self._conn.execute("ALTER TABLE users_new RENAME TO users")
+                self._conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique "
+                    "ON users(email_lower) WHERE email_lower IS NOT NULL"
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                self._conn.execute("PRAGMA foreign_keys=ON;")
+            fk_issues = self._conn.execute("PRAGMA foreign_key_check").fetchall()
+            if fk_issues:
+                raise RuntimeError(f"Foreign key check failed after users migration: {fk_issues[:5]}")
+        elif not has_username_unique:
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_unique ON users(username)"
+            )
 
     def is_row_pro(
         self,
@@ -1839,10 +2651,8 @@ class AccountStore:
         keys = set(row.keys())
         raw_perm = row["pro_permanent"] if "pro_permanent" in keys else 0
         raw_exp = row["pro_expires_at"] if "pro_expires_at" in keys else None
-        username_lower = str(
-            row["username_lower"] if "username_lower" in keys else str(row["username"] or "").lower()
-        ).lower()
-        is_permanent = bool(raw_perm) or username_lower in PERMANENT_PRO_USERNAMES
+        username = str(row["username"] or "")
+        is_permanent = bool(raw_perm) or username in PERMANENT_PRO_USERNAMES
         exp_ts = int(raw_exp) if raw_exp is not None else None
         is_pro = is_permanent or (exp_ts is not None and exp_ts > ts)
         return is_pro, is_permanent, exp_ts
@@ -1974,6 +2784,14 @@ class AccountStore:
         with self._lock:
             return self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
 
+    def find_user_by_username(self, username: str) -> Optional[sqlite3.Row]:
+        clean = _USERNAME_CTRL_RE.sub("", str(username or "")).strip()
+        clean = re.sub(r"\s+", " ", clean)
+        if not clean:
+            return None
+        with self._lock:
+            return self._conn.execute("SELECT * FROM users WHERE username = ?", (clean,)).fetchone()
+
     def find_user_by_identifier(self, identifier: str) -> Optional[sqlite3.Row]:
         ident = str(identifier or "").strip()
         if not ident:
@@ -1987,7 +2805,7 @@ class AccountStore:
                 row = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (ident.lower(),)).fetchone()
                 if row:
                     return row
-            return self._conn.execute("SELECT * FROM users WHERE username_lower = ?", (ident.lower(),)).fetchone()
+            return self._conn.execute("SELECT * FROM users WHERE username = ?", (ident,)).fetchone()
 
     def find_user_by_email(self, email: str) -> Optional[sqlite3.Row]:
         em = str(email or "").strip().lower()
@@ -2014,7 +2832,7 @@ class AccountStore:
         user_id: Optional[str] = None,
         current_ts: Optional[int] = None,
     ) -> str:
-        if purpose not in ("bind_signup", "bind_account", "reset_password"):
+        if purpose not in ("bind_signup", "bind_account", "unbind_email", "reset_password", "delete_account"):
             raise AuthError("无效的验证码用途")
         clean_email = validate_email(email)
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -2033,6 +2851,32 @@ class AccountStore:
                     "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
                 ).fetchone():
                     raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+            elif purpose == "unbind_email":
+                if not user_id:
+                    raise UnauthorizedError()
+                user = self._conn.execute(
+                    "SELECT * FROM users WHERE user_id = ?", (str(user_id),)
+                ).fetchone()
+                if not user:
+                    raise UnauthorizedError()
+                bound_email = str(user["email_lower"] or "").strip()
+                if not bound_email:
+                    raise AuthError("当前账号尚未绑定邮箱")
+                if bound_email != clean_email:
+                    raise AuthError("邮箱与当前账号绑定邮箱不一致")
+            elif purpose == "delete_account":
+                if not user_id:
+                    raise UnauthorizedError()
+                user = self._conn.execute(
+                    "SELECT * FROM users WHERE user_id = ?", (str(user_id),)
+                ).fetchone()
+                if not user:
+                    raise UnauthorizedError()
+                bound_email = str(user["email_lower"] or "").strip()
+                if not bound_email:
+                    raise AuthError("当前账号未绑定邮箱，无需发送邮箱验证码")
+                if bound_email != clean_email:
+                    raise AuthError("邮箱与当前账号绑定邮箱不一致")
             # 作废同一邮箱同用途的旧未使用验证码
             self._conn.execute(
                 "UPDATE email_codes SET consumed_at = ? WHERE email_lower = ? AND purpose = ? AND consumed_at IS NULL",
@@ -2088,6 +2932,32 @@ class AccountStore:
 
     # ---- 注册 / 登录 / 会话 ----
 
+    def _check_register_conflicts_locked(self, clean_name: str, clean_email: Optional[str]) -> None:
+        username_taken = (
+            self._conn.execute("SELECT 1 FROM users WHERE username = ?", (clean_name,)).fetchone()
+            is not None
+        )
+        email_taken = bool(
+            clean_email
+            and self._conn.execute("SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)).fetchone()
+            is not None
+        )
+        if username_taken and email_taken:
+            raise ConflictError(
+                USERNAME_AND_EMAIL_TAKEN_MSG,
+                extra={"code": "username_and_email_taken", "fields": ["username", "email"]},
+            )
+        if username_taken:
+            raise ConflictError(
+                USERNAME_ALREADY_TAKEN_MSG,
+                extra={"code": "username_taken", "field": "username"},
+            )
+        if email_taken:
+            raise ConflictError(
+                EMAIL_ALREADY_BOUND_MSG,
+                extra={"code": "email_taken", "field": "email"},
+            )
+
     def register_user(
         self,
         *,
@@ -2101,30 +2971,28 @@ class AccountStore:
         clean_pw = validate_password(password)
         ts = now_ts() if current_ts is None else int(current_ts)
         clean_email: Optional[str] = None
+        clean_code: Optional[str] = None
         if email and str(email).strip():
             clean_email = validate_email(email)
             if not email_code or not str(email_code).strip():
                 raise AuthError("请输入邮箱收到的 6 位验证码")
+            clean_code = validate_otp_code(email_code)
+        # 在执行高开销密码哈希前先检查唯一性冲突，避免 1C1G VPS 浪费内存/CPU
+        with self._lock:
+            self._check_register_conflicts_locked(clean_name, clean_email)
         pw_hash = hash_password(clean_pw)
         with self._lock:
-            if self._conn.execute(
-                "SELECT 1 FROM users WHERE username_lower = ?", (clean_name.lower(),)
-            ).fetchone():
-                raise ConflictError("该用户名已被使用，请换一个昵称")
+            self._check_register_conflicts_locked(clean_name, clean_email)
             if clean_email:
-                if self._conn.execute(
-                    "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
-                ).fetchone():
-                    raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
                 self._consume_email_code_locked(
                     email_lower=clean_email,
                     purpose="bind_signup",
-                    code=str(email_code),
+                    code=str(clean_code),
                     user_id=None,
                     current_ts=ts,
                 )
             user_id = self._allocate_user_id_locked()
-            pro_perm = 1 if clean_name.lower() in PERMANENT_PRO_USERNAMES else 0
+            pro_perm = 1 if clean_name in PERMANENT_PRO_USERNAMES else 0
             try:
                 self._conn.execute(
                     """
@@ -2157,13 +3025,15 @@ class AccountStore:
                         (ts, clean_email),
                     )
                 self._conn.commit()
-            except sqlite3.IntegrityError:
+            except sqlite3.IntegrityError as exc:
                 self._conn.rollback()
-                if clean_email and self._conn.execute(
-                    "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
-                ).fetchone():
-                    raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
-                raise ConflictError("该用户名已被使用，请换一个昵称")
+                self._check_register_conflicts_locked(clean_name, clean_email)
+                msg = str(exc).lower()
+                if "email" in msg:
+                    raise ConflictError(EMAIL_ALREADY_BOUND_MSG, extra={"code": "email_taken", "field": "email"})
+                if "username" in msg:
+                    raise ConflictError(USERNAME_ALREADY_TAKEN_MSG, extra={"code": "username_taken", "field": "username"})
+                raise ConflictError("用户名或邮箱已被占用，请更换后重试", extra={"code": "conflict"})
             row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
             assert row is not None
             return row
@@ -2302,6 +3172,51 @@ class AccountStore:
             assert row is not None
             return row
 
+    def unbind_email(
+        self,
+        *,
+        user_id: str,
+        code: str,
+        current_ts: Optional[int] = None,
+    ) -> tuple[sqlite3.Row, str]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        with self._lock:
+            user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise UnauthorizedError()
+            bound_email = str(user["email_lower"] or "").strip()
+            if not bound_email:
+                raise AuthError("当前账号尚未绑定邮箱", status_code=400)
+            old_email = str(user["email"] or bound_email)
+            self._consume_email_code_locked(
+                email_lower=bound_email,
+                purpose="unbind_email",
+                code=code,
+                user_id=uid,
+                current_ts=ts,
+            )
+            # 刻意保留 email_bound_at，避免通过解绑绕过 15 天换绑冷却
+            self._conn.execute(
+                """
+                UPDATE users
+                SET email = NULL, email_lower = NULL, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (ts, uid),
+            )
+            self._conn.execute(
+                """
+                UPDATE email_codes SET consumed_at = ?
+                WHERE email_lower = ? AND purpose IN ('unbind_email', 'reset_password', 'delete_account') AND consumed_at IS NULL
+                """,
+                (ts, bound_email),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            assert row is not None
+            return row, old_email
+
     # ---- 修改昵称 ----
 
     def change_username(
@@ -2320,16 +3235,20 @@ class AccountStore:
             if str(user["username"]) == clean_name:
                 raise AuthError("新昵称与当前昵称相同", status_code=400)
             taken = self._conn.execute(
-                "SELECT 1 FROM users WHERE username_lower = ? AND user_id != ?",
-                (clean_name.lower(), str(user_id)),
+                "SELECT 1 FROM users WHERE username = ? AND user_id != ?",
+                (clean_name, str(user_id)),
             ).fetchone()
             if taken:
-                raise ConflictError("该昵称已被其他用户使用，请换一个")
-            self._conn.execute(
-                "UPDATE users SET username = ?, username_lower = ?, updated_at = ? WHERE user_id = ?",
-                (clean_name, clean_name.lower(), ts, str(user_id)),
-            )
-            self._conn.commit()
+                raise ConflictError("该昵称已被其他用户使用，请换一个", extra={"code": "username_taken", "field": "username"})
+            try:
+                self._conn.execute(
+                    "UPDATE users SET username = ?, username_lower = ?, updated_at = ? WHERE user_id = ?",
+                    (clean_name, clean_name.lower(), ts, str(user_id)),
+                )
+                self._conn.commit()
+            except sqlite3.IntegrityError:
+                self._conn.rollback()
+                raise ConflictError("该昵称已被其他用户使用，请换一个", extra={"code": "username_taken", "field": "username"})
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             assert updated is not None
             return updated
@@ -2407,6 +3326,54 @@ class AccountStore:
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user["user_id"]),)).fetchone()
             assert updated is not None
             return updated
+
+    # ---- 注销账号（校验当前密码 + 已绑定邮箱时强制校验 OTP + 彻底清理数据）----
+
+    def delete_account(
+        self,
+        *,
+        user_id: str,
+        password: str,
+        email_code: Optional[str] = None,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        with self._lock:
+            user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise UnauthorizedError()
+            if not password or not verify_password(password, str(user["password_hash"])):
+                raise AuthError("当前密码不正确", status_code=400)
+            bound_email = str(user["email_lower"] or "").strip()
+            if bound_email:
+                if not email_code or not str(email_code).strip():
+                    raise AuthError("该账号已绑定邮箱，请输入 6 位邮箱验证码", status_code=400)
+                self._consume_email_code_locked(
+                    email_lower=bound_email,
+                    purpose="delete_account",
+                    code=str(email_code),
+                    user_id=uid,
+                    current_ts=ts,
+                )
+            old_avatar = user["avatar_file"]
+            deleted_info: dict[str, Any] = {
+                "user_id": uid,
+                "username": str(user["username"]),
+                "email": user["email"] or None,
+            }
+            self._conn.execute("DELETE FROM email_codes WHERE user_id = ?", (uid,))
+            if bound_email:
+                self._conn.execute("DELETE FROM email_codes WHERE email_lower = ?", (bound_email,))
+            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM users WHERE user_id = ?", (uid,))
+            self._conn.commit()
+        if old_avatar:
+            try:
+                (self.avatar_dir / Path(str(old_avatar)).name).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return deleted_info
 
     # ---- 头像 ----
 
@@ -2788,7 +3755,7 @@ class AccountStore:
             cur_perm = int(user["pro_permanent"] or 0)
             cur_exp = int(user["pro_expires_at"]) if user["pro_expires_at"] is not None else None
             if clear:
-                if str(user["username_lower"] or "").lower() in PERMANENT_PRO_USERNAMES:
+                if str(user["username"] or "") in PERMANENT_PRO_USERNAMES:
                     raise AuthError("测试账号 ZZY/LZD 为内置永久 Pro，不可清除")
                 new_perm = 0
                 new_exp: Optional[int] = None

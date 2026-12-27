@@ -911,7 +911,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             const SizedBox(height: 6),
             Text('参考：${q.referenceAnswer}', style: TextStyle(fontSize: 12, color: p.greenText, fontWeight: FontWeight.w600)),
           ],
-          if (q.feedback.trim().isNotEmpty && (q.hasError || !q.isDemoScore)) ...[
+          if (q.feedback.trim().isNotEmpty) ...[
             const SizedBox(height: 6),
             Builder(builder: (_) {
               final isWarn =

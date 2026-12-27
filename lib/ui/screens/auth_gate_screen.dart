@@ -5,12 +5,15 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../theme/theme_controller.dart';
 import '../widgets/verification_code_button.dart';
 
 /// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
 /// Web 端已由 `app.opencelst.cv/login` / `app.opencelst.cv/signup` 承担门禁，
 /// 该页面同时作为退出登录后禁止返回上一个账户的隔离屏障。
 class AuthGateScreen extends StatefulWidget {
+  static const Key themeToggleKey = ValueKey('auth-gate-theme-toggle');
+
   final AuthController authController;
 
   const AuthGateScreen({super.key, required this.authController});
@@ -307,6 +310,69 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     );
   }
 
+  Widget _buildThemeToggle(BuildContext context, CelstPalette p) {
+    final controller = ThemeControllerScope.maybeOf(context);
+    final isDark = p.isDark;
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final tooltip = isDark ? '切换到浅色模式' : '切换到深色模式';
+    final icon = isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded;
+    final iconColor = isDark ? p.orange : p.indigo;
+
+    return PressableScale(
+      enabled: controller != null,
+      child: GlassSurface(
+        material: GlassMaterial.thin,
+        backdrop: false,
+        elevated: false,
+        shape: CircleBorder(
+          side: BorderSide(color: p.borderSubtle, width: 0.7),
+        ),
+        child: SizedBox(
+          width: IosSpacing.s44,
+          height: IosSpacing.s44,
+          child: Material(
+            type: MaterialType.transparency,
+            child: IconButton(
+              key: AuthGateScreen.themeToggleKey,
+              tooltip: tooltip,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(
+                width: IosSpacing.s44,
+                height: IosSpacing.s44,
+              ),
+              hoverColor: p.tertiaryFill,
+              focusColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              splashColor: Colors.transparent,
+              onPressed: controller == null
+                  ? null
+                  : () {
+                      controller.setMode(
+                        isDark ? ThemeMode.light : ThemeMode.dark,
+                      );
+                    },
+              icon: AnimatedSwitcher(
+                duration: disableAnim
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                transitionBuilder: (child, anim) => RotationTransition(
+                  turns: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  icon,
+                  key: ValueKey<bool>(isDark),
+                  size: 20,
+                  color: iconColor,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -326,11 +392,14 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                     IosRadius.xl,
                     side: BorderSide(color: p.borderSubtle, width: 0.7),
                   ),
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  child: Stack(
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                       Center(
                         child: Container(
                           width: 60,
@@ -408,7 +477,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           ),
                         ),
                       ] else ...[
-                        _iosField(p, _regNameCtrl, '用户名（昵称，2–24 位）', maxLength: 24),
+                        _iosField(p, _regNameCtrl, '用户名（昵称，2–24 位，区分大小写）', maxLength: 24),
                         const SizedBox(height: 10),
                         _iosField(p, _regPwCtrl, '密码（6–72 位）', obscureText: true, maxLength: 72),
                         const SizedBox(height: 10),
@@ -499,6 +568,14 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           ),
                         ),
                       ],
+                    ],
+                        ),
+                      ),
+                      Positioned(
+                        top: IosSpacing.s16,
+                        right: IosSpacing.s16,
+                        child: _buildThemeToggle(context, p),
+                      ),
                     ],
                   ),
                 ),

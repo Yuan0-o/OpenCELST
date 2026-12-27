@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 import smtplib
+import sqlite3
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Optional
@@ -44,6 +45,8 @@ LIMIT_OTP_IP_1H = core.SlidingWindowLimiter(8, 3600)
 LIMIT_REDEEM_USER_10M = core.SlidingWindowLimiter(6, 600)
 LIMIT_REDEEM_IP_10M = core.SlidingWindowLimiter(12, 600)
 LIMIT_USERNAME_USER_10M = core.SlidingWindowLimiter(6, 600)
+LIMIT_DELETE_FAIL_USER = core.SlidingWindowLimiter(5, 900)
+LIMIT_DELETE_FAIL_IP = core.SlidingWindowLimiter(10, 900)
 REPLAY_GUARD = core.ChallengeReplayGuard()
 
 _STORE: Optional[core.AccountStore] = None
@@ -113,12 +116,8 @@ def _client_ip(request: Request) -> str:
 def _request_location(request: Request) -> str:
     h = request.headers
     country = (h.get("cf-ipcountry") or "").strip().upper()
-    if country in ("XX", "T1"):
-        country = ""
     city_or_region = (h.get("cf-ipcity") or h.get("cf-region") or "").strip()
-    if country and city_or_region:
-        return f"{country}, {city_or_region}"
-    return country
+    return core.format_email_location(country, city_or_region)
 
 
 def _is_https(request: Request) -> bool:
@@ -195,6 +194,13 @@ def _public_api_base(request: Request) -> str:
         return env_base.rstrip("/")
     proto = "https" if _is_https(request) else request.url.scheme
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    host_only = host.split(":")[0].lower()
+    if host_only == "opencelst.cv" or host_only.endswith(".opencelst.cv"):
+        return f"https://{host}"
+    if host_only in ("127.0.0.1", "localhost"):
+        origin = (request.headers.get("origin") or request.headers.get("referer") or "").lower()
+        if "opencelst.cv" in origin:
+            return "https://api.opencelst.cv"
     if host:
         return f"{proto}://{host}"
     return "https://api.opencelst.cv"
@@ -309,6 +315,34 @@ def _schedule_welcome_email(to_email: str, nickname: str, user_id: str) -> None:
         pass
 
 
+def _schedule_account_deleted_email(to_email: str, nickname: str, user_id: str) -> None:
+    subject, html_body, text_body = core.render_account_deleted_email(nickname, user_id, to_email)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+def _schedule_email_unbound_email(to_email: str, nickname: str, user_id: str) -> None:
+    subject, html_body, text_body = core.render_email_unbound_email(nickname, user_id, to_email)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # FastAPI 鉴权依赖
 # ---------------------------------------------------------------------------
@@ -369,7 +403,7 @@ async def send_email_code(request: Request):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     purpose = str(payload.get("purpose") or "bind_signup").strip()
-    if purpose not in ("bind_signup", "bind_account", "reset_password"):
+    if purpose not in ("bind_signup", "bind_account", "unbind_email", "reset_password", "delete_account"):
         return _err("无效的验证码用途", 400)
 
     store = get_store()
@@ -378,23 +412,57 @@ async def send_email_code(request: Request):
     nickname = ""
 
     try:
-        email = core.validate_email(payload.get("email"))
-        if purpose == "bind_account":
+        if purpose in ("delete_account", "unbind_email"):
             if not current_user:
-                return _err("请先登录后再绑定邮箱", 401)
-            target_uid = str(current_user["user_id"])
-            nickname = str(current_user["username"])
-            store.check_email_bind_allowed(target_uid, email)
-        elif purpose == "bind_signup":
-            if store.find_user_by_email(email):
-                return _err(core.EMAIL_ALREADY_BOUND_MSG, 409)
-            nickname = str(payload.get("username") or "").strip()[:24]
-        elif purpose == "reset_password":
-            found = store.find_user_by_email(email)
-            if not found:
-                return _err("该邮箱未绑定任何账号", 404)
-            target_uid = str(found["user_id"])
-            nickname = str(found["username"])
+                return _err("请先登录后再操作", 401)
+            user_row = store.get_user_row(str(current_user["user_id"]))
+            if not user_row:
+                return _err("请先登录", 401)
+            bound_email = str(user_row["email_lower"] or "").strip()
+            if not bound_email:
+                msg = (
+                    "当前账号未绑定邮箱，无需发送邮箱验证码"
+                    if purpose == "delete_account"
+                    else "当前账号尚未绑定邮箱，无需解绑"
+                )
+                return _err(msg, 400)
+            raw_email = str(payload.get("email") or "").strip()
+            if raw_email:
+                validated = core.validate_email(raw_email)
+                if validated != bound_email:
+                    return _err("邮箱与当前账号绑定邮箱不一致", 400)
+            email = bound_email
+            target_uid = str(user_row["user_id"])
+            nickname = str(user_row["username"])
+        else:
+            email = core.validate_email(payload.get("email"))
+            if purpose == "bind_account":
+                if not current_user:
+                    return _err("请先登录后再绑定邮箱", 401)
+                target_uid = str(current_user["user_id"])
+                nickname = str(current_user["username"])
+                store.check_email_bind_allowed(target_uid, email)
+            elif purpose == "bind_signup":
+                raw_username = str(payload.get("username") or "").strip()[:24]
+                email_taken = bool(store.find_user_by_email(email))
+                username_taken = bool(raw_username and store.find_user_by_username(raw_username))
+                if username_taken and email_taken:
+                    return _err(
+                        core.USERNAME_AND_EMAIL_TAKEN_MSG,
+                        409,
+                        {"code": "username_and_email_taken", "fields": ["username", "email"]},
+                    )
+                if email_taken:
+                    return _err(core.EMAIL_ALREADY_BOUND_MSG, 409, {"code": "email_taken", "field": "email"})
+                if username_taken:
+                    return _err(core.USERNAME_ALREADY_TAKEN_MSG, 409, {"code": "username_taken", "field": "username"})
+                nickname = raw_username
+            elif purpose == "reset_password":
+                found = store.find_user_by_email(email)
+                if not found:
+                    return _err("该邮箱未绑定任何账号", 404)
+                target_uid = str(found["user_id"])
+                nickname = str(found["username"])
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
@@ -406,8 +474,18 @@ async def send_email_code(request: Request):
     if not LIMIT_OTP_IP_1H.hit(iph):
         return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
 
-    code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
-    device = core.summarize_device_from_ua(request.headers.get("user-agent", ""), request.headers)
+    try:
+        code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
+    except core.AuthError as exc:
+        LIMIT_OTP_EMAIL_60S.release_last(email)
+        LIMIT_OTP_EMAIL_1H.release_last(email)
+        LIMIT_OTP_IP_1H.release_last(iph)
+        return _err(str(exc), exc.status_code, exc.extra)
+    device = core.summarize_device_from_ua(
+        request.headers.get("user-agent", ""),
+        request.headers,
+        client_platform=str(payload.get("client_platform") or ""),
+    )
     location = _request_location(request)
     subject, html_body, text_body = core.render_verification_email(
         code,
@@ -422,7 +500,7 @@ async def send_email_code(request: Request):
     sent = await send_email(email, subject, html_body, text_body)
     if not sent:
         LIMIT_OTP_EMAIL_60S.release_last(email)
-        return _err("验证码邮件发送失败，请稍后重试", 502)
+        return _err("验证码邮件发送失败，请稍后重试", 503)
     return _json(
         {
             "ok": True,
@@ -450,28 +528,44 @@ async def register(request: Request):
     if not LIMIT_REG_IP_10M.hit(iph):
         return _err("注册过于频繁，请 10 分钟后再试", 429)
     if not LIMIT_REG_IP_24H.hit(iph):
+        LIMIT_REG_IP_10M.release_last(iph)
         return _err("当前网络今日注册次数已达上限", 429)
     if not LIMIT_REG_GLOBAL_1H.hit("global"):
+        LIMIT_REG_IP_10M.release_last(iph)
+        LIMIT_REG_IP_24H.release_last(iph)
         return _err("当前注册人数较多，请稍后再试", 429)
 
+    def _release_reg_limiters(*, include_10m: bool = False) -> None:
+        if include_10m:
+            LIMIT_REG_IP_10M.release_last(iph)
+        LIMIT_REG_IP_24H.release_last(iph)
+        LIMIT_REG_GLOBAL_1H.release_last("global")
+
     if not await _turnstile_ok(str(payload.get("turnstile") or ""), ip):
+        _release_reg_limiters(include_10m=False)
         return _err("人机验证失败，请刷新后重试", 403)
 
     challenge = str(payload.get("challenge") or "").strip()
     nonce = str(payload.get("nonce") or "").strip()
     if not core.verify_challenge(_auth_secret(), challenge, nonce, replay_guard=REPLAY_GUARD):
+        _release_reg_limiters(include_10m=False)
         return _err("安全校验未通过，请刷新页面后重试", 403)
 
     store = get_store()
     try:
-        row = store.register_user(
+        row = await asyncio.to_thread(
+            store.register_user,
             username=str(payload.get("username") or ""),
             password=str(payload.get("password") or ""),
             email=payload.get("email"),
             email_code=payload.get("email_code"),
         )
     except core.AuthError as exc:
+        _release_reg_limiters(include_10m=True)
         return _err(str(exc), exc.status_code, exc.extra)
+    except sqlite3.IntegrityError:
+        _release_reg_limiters(include_10m=True)
+        return _err("用户名或邮箱已被占用，请更换后重试", 409, {"code": "conflict"})
 
     old_tok = _extract_token(request)
     token = store.create_session(
@@ -506,10 +600,10 @@ async def login(request: Request):
 
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    acct_key = identifier.lower()[:64]
+    acct_key = (identifier.lower() if "@" in identifier else identifier)[:64]
     store = get_store()
     try:
-        row = store.verify_login(identifier, password)
+        row = await asyncio.to_thread(store.verify_login, identifier, password)
     except core.UnauthorizedError as exc:
         if not LIMIT_LOGIN_FAIL_ACCT.hit(acct_key) or not LIMIT_LOGIN_FAIL_IP.hit(iph):
             return _err("登录失败次数过多，请 15 分钟后再试", 429)
@@ -555,7 +649,8 @@ async def password_reset(request: Request):
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
     try:
-        get_store().reset_password_with_email(
+        await asyncio.to_thread(
+            get_store().reset_password_with_email,
             email=str(payload.get("email") or ""),
             code=str(payload.get("code") or ""),
             new_password=str(payload.get("new_password") or ""),
@@ -595,6 +690,28 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
     return _json({"ok": True, "user": updated})
 
 
+@router.post("/api/account/email/unbind")
+async def account_unbind_email(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        row, old_email = get_store().unbind_email(
+            user_id=str(user["user_id"]),
+            code=str(payload.get("code") or ""),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    if old_email:
+        _schedule_email_unbound_email(old_email, str(updated["username"]), str(updated["user_id"]))
+    return _json({"ok": True, "user": updated})
+
+
 @router.post("/api/account/username")
 async def account_change_username(request: Request, user: dict[str, Any] = Depends(require_current_user)):
     try:
@@ -627,7 +744,8 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
         return _err("请求格式错误", 400)
     store = get_store()
     try:
-        row = store.change_password(
+        row = await asyncio.to_thread(
+            store.change_password,
             user_id=str(user["user_id"]),
             current_password=str(payload.get("current_password") or ""),
             new_password=str(payload.get("new_password") or ""),
@@ -646,6 +764,50 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
     updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
     resp = _json({"ok": True, "user": updated, "token": token})
     _set_auth_cookies(resp, token, request)
+    return resp
+
+
+@router.post("/api/account/delete")
+async def account_delete(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    uid = str(user["user_id"])
+    iph = core.hash_ip(_client_ip(request), _auth_secret())
+    if LIMIT_DELETE_FAIL_USER.retry_after(uid) > 0 or LIMIT_DELETE_FAIL_IP.retry_after(iph) > 0:
+        return _err("验证失败次数过多，请 15 分钟后再试", 429)
+
+    try:
+        deleted_info = get_store().delete_account(
+            user_id=uid,
+            password=str(payload.get("password") or ""),
+            email_code=payload.get("email_code"),
+        )
+    except core.AuthError as exc:
+        LIMIT_DELETE_FAIL_USER.hit(uid)
+        LIMIT_DELETE_FAIL_IP.hit(iph)
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    try:
+        from server import community as _community
+
+        _community.purge_user_feedback(uid)
+    except Exception:  # noqa: BLE001
+        log.warning("failed to purge feedback records for deleted user")
+
+    if deleted_info.get("email"):
+        _schedule_account_deleted_email(
+            str(deleted_info["email"]),
+            str(deleted_info.get("username") or ""),
+            str(deleted_info.get("user_id") or uid),
+        )
+
+    resp = _json({"ok": True, "deleted": True})
+    _clear_auth_cookies(resp, request)
     return resp
 
 
@@ -676,7 +838,7 @@ async def account_delete_avatar(request: Request, user: dict[str, Any] = Depends
 
 
 @router.get("/api/account/avatar/{user_id}")
-async def account_get_avatar(user_id: str):
+async def account_get_avatar(user_id: str, request: Request):
     path = get_store().get_avatar_path(user_id)
     if not path:
         return _err("头像不存在", 404)
@@ -685,11 +847,14 @@ async def account_get_avatar(user_id: str):
         media = "image/jpeg"
     elif path.suffix.lower() == ".webp":
         media = "image/webp"
-    return FileResponse(
-        path,
-        media_type=media,
-        headers={"Cache-Control": "public, max-age=86400"},
-    )
+    headers = {
+        "Cache-Control": "public, max-age=86400",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Origin",
+    }
+    if not (request.headers.get("origin") or "").strip():
+        headers["Access-Control-Allow-Origin"] = "*"
+    return FileResponse(path, media_type=media, headers=headers)
 
 
 @router.get("/api/account/history")

@@ -1,12 +1,12 @@
-# OpenCELST 试卷包格式规范（Schema v3）
+# OpenCELST 试卷包格式规范
 
-本文档定义 OpenCELST `.zip` 试卷包的标准格式（**Schema v3**），与 [`CELST流程规格.md`](../../CELST流程规格.md) 中核实的广东高考英语听说考试（CELST）完整流程一一对应。
+本文档定义 OpenCELST `.zip` 试卷包的唯一标准格式，与 [`CELST流程规格.md`](../../CELST流程规格.md) 中核实的广东高考英语听说考试（CELST）完整流程一一对应。
 
 - 扩展名：统一使用纯 **`.zip`**（严禁使用历史双扩展名）。
 - 编码：所有 JSON 与字幕文本必须为 **UTF-8**。
-- 兼容性：客户端与 `tools/validate_pack.py` 同时完整兼容 **Schema v1 / v2**（旧版 `audio/`、`video/` 目录布局）与 **Schema v3**（新版 `media/` 目录布局）。
+- 标准布局：仅采用统一 `media/` 目录布局，不保留历史版本兼容分支。
 
-## 1. 推荐目录结构（Schema v3）
+## 1. 标准目录结构
 
 ```text
 my-paper.zip
@@ -32,16 +32,15 @@ my-paper.zip
         └── *.mp3
 ```
 
-> 音频建议编码：MP3 单声道、64kbps、24kHz（响度标准化 `-11 LUFS`）。若 ZIP 内存在 `media/partA/video.mp4`、`media/partA/subtitles.srt` 或 `media/partA/subtitles.vtt`（也兼容旧版 `video/partA.mp4`、`video/partA.srt`、`subtitles/partA.srt`），即使未在 `manifest.json` 中显式填写路径，客户端也会自动绑定与解析。
+> 音频建议编码：MP3 单声道、64kbps、24kHz（响度标准化 `-11 LUFS`）。若 ZIP 内存在 `media/partA/video.mp4`、`media/partA/subtitles.srt` 或 `media/partA/subtitles.vtt`，即使未在 `manifest.json` 中显式填写路径，客户端也会自动绑定与解析。
 
-## 2. `manifest.json` 完整示例（Schema v3）
+## 2. `manifest.json` 完整示例
 
 ```json
 {
-  "schemaVersion": 3,
-  "id": "celst-sample-v3",
+  "id": "celst-sample-01",
   "title": "自定义模拟卷 · 校园环保",
-  "description": "按 Schema v3 封装的广东高考英语听说模拟卷",
+  "description": "按 OpenCELST 统一标准封装的广东高考英语听说模拟卷",
   "flow": {
     "partAPrepSec": 60,
     "partAListenAgainCountdownSec": 5,
@@ -179,14 +178,13 @@ my-paper.zip
 - `partC_intro`：Part C 题型说明（含 "based on what you have heard."）
 - `partC_retell`：Part C 复述指令（"Now please get ready. When you hear a beep, begin to retell it."）
 
-## 5. 强校验规则与 v1/v2 兼容
+## 5. 强校验规则
 
 - `manifest.json` 必须位于 ZIP 根目录且根节点为 JSON 对象。
-- `schemaVersion` 须为 `1`、`2` 或 `3`（缺省按 `1` 处理）。
 - `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**。
 - `partA.text` 与 `partC.storyTranscript` 禁止包含 `()` `[]`。
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
-- `schemaVersion: 3` 且已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`。
+- 已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`。
 - `flow`、`videoTimeline`、`subtitles` 内数值必须为有限非负数（拒绝 `NaN` / `Infinity`）。
 - 校验命令：`python3 tools/validate_pack.py my-paper.zip`。
 

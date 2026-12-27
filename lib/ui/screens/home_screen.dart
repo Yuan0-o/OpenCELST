@@ -132,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   HomeTab _activeTab = HomeTab.home;
   ExamSection _trainingSection = ExamSection.partA;
+  int _trainingDetailSeq = 0;
   ExamHistoryStore? _localHistoryStore;
   final double _volume = 1.0;
 
@@ -842,6 +843,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       keyPool: widget.keyPool,
                       authController: widget.authController,
                       initialSection: _trainingSection,
+                      openDetailSeq: _trainingDetailSeq,
                       onSectionChanged: (s) => _trainingSection = s,
                       isPaperLocked: _isPaperLocked,
                       onStartTraining: (paper, section) {
@@ -866,6 +868,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTrainSection: (sec) {
                         setState(() {
                           _trainingSection = sec;
+                          _trainingDetailSeq++;
                           _activeTab = HomeTab.sectionTraining;
                         });
                       },

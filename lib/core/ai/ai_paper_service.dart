@@ -601,7 +601,6 @@ class AiPaperService {
 
 严格遵循以下字段名：
 {
-  "schemaVersion": 3,
   "id": "celst-ai-gen",
   "title": "AI 模拟卷 · <主题>",
   "description": "由 OpenCELST 内嵌大模型实时生成（对标 40 套广东高考真题规律）",
@@ -1120,7 +1119,6 @@ class AiPaperService {
         !rawVideoUrl.startsWith('//')) {
       final resolved = '$base$rawVideoUrl';
       return CelstPaper(
-        schemaVersion: paper.schemaVersion,
         id: paper.id,
         title: paper.title,
         description: paper.description,
@@ -1874,7 +1872,6 @@ class AiPaperService {
       );
       if (audioAssets.isEmpty) return paper;
       return CelstPaper(
-        schemaVersion: paper.schemaVersion,
         id: paper.id,
         title: paper.title,
         description: paper.description,
@@ -1960,7 +1957,7 @@ class AiPaperService {
         ? Map<String, dynamic>.from(decoded['manifest'] as Map<String, dynamic>)
         : Map<String, dynamic>.from(decoded);
 
-    manifest['schemaVersion'] = 3;
+    manifest.remove('schemaVersion');
     manifest['id'] = (manifest['id'] as String?)?.trim().isNotEmpty == true
         ? manifest['id']
         : fallbackId;

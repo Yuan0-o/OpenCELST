@@ -392,4 +392,46 @@ void main() {
     expect(tapped, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('GlassButton and ElevatedButton.icon center labels horizontally and vertically',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: IosSpacing.s44,
+                  child: ElevatedButton.icon(
+                    onPressed: () {},
+                    icon: const Icon(Icons.mic_none_rounded, size: 18),
+                    label: const Text('前往首页模考'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GlassButton(
+                  onPressed: () {},
+                  variant: GlassButtonVariant.filled,
+                  child: const Text('居中测试'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final iconBtnRect =
+        tester.getRect(find.widgetWithText(ElevatedButton, '前往首页模考'));
+    final iconTextRect = tester.getRect(find.text('前往首页模考'));
+    expect((iconBtnRect.center.dy - iconTextRect.center.dy).abs(), lessThanOrEqualTo(2.0));
+
+    final glassRect = tester.getRect(find.widgetWithText(ElevatedButton, '居中测试'));
+    final glassTextRect = tester.getRect(find.text('居中测试'));
+    expect((glassRect.center.dx - glassTextRect.center.dx).abs(), lessThanOrEqualTo(2.0));
+    expect((glassRect.center.dy - glassTextRect.center.dy).abs(), lessThanOrEqualTo(2.0));
+  });
 }

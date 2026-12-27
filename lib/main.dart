@@ -29,7 +29,7 @@ import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/pro_redeem_dialog.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     if (!kIsWeb &&
@@ -49,6 +49,7 @@ void main() {
   try {
     MediaKit.ensureInitialized(libmpv: resolveBundledLibmpvPath());
   } catch (_) {}
+  await GlyphGuard.preloadCoreFonts();
   runApp(const OpenCelstApp());
 }
 
@@ -130,6 +131,8 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       final uid = _authController.user?.userId;
       if (uid != null && uid.isNotEmpty) {
         unawaited(_historyStore.bindUser(uid, syncRemote: true));
+      } else {
+        _historyStore.clearInMemory();
       }
     }
     if (mounted) setState(() {});
@@ -202,13 +205,20 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
           final animateBg = _route == _AppRoute.home;
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: celstSystemUiOverlayStyle(brightness),
-            child: ThemeControllerScope(
-              controller: _themeController,
-              child: ScrollConfiguration(
-                behavior: const CelstScrollBehavior(),
-                child: CelstAmbientBackground(
-                  animate: animateBg,
-                  child: child ?? const SizedBox.shrink(),
+            child: DefaultTextHeightBehavior(
+              textHeightBehavior: const TextHeightBehavior(
+                applyHeightToFirstAscent: false,
+                applyHeightToLastDescent: false,
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
+              child: ThemeControllerScope(
+                controller: _themeController,
+                child: ScrollConfiguration(
+                  behavior: const CelstScrollBehavior(),
+                  child: CelstAmbientBackground(
+                    animate: animateBg,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),

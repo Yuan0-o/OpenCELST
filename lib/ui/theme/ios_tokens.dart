@@ -300,14 +300,16 @@ class GlassSpec {
             sheenDark: Color(0x1AFFFFFF),
           ),
         GlassMaterial.thick => const GlassSpec(
-            blurSigma: 36,
-            saturate: 1.8,
-            tintLight: Color(0xCCFFFFFF), // 80%
-            tintDark: Color(0xC71C1C1E), // 78%
-            borderLight: Color(0x99FFFFFF),
-            borderDark: Color(0x1FFFFFFF),
-            sheenLight: Color(0x73FFFFFF),
-            sheenDark: Color(0x1AFFFFFF),
+            blurSigma: 38,
+            saturate: 1.9,
+            tintLight: Color(0xC7FFFFFF), // 78% luminous frosted glass
+            tintDark: Color(0xBF1C1C20), // 75%
+            borderLight: Color(0xD9FFFFFF),
+            borderDark: Color(0x33FFFFFF),
+            sheenLight: Color(0x94FFFFFF),
+            sheenDark: Color(0x24FFFFFF),
+            shadowLight: Color(0x1E000000),
+            shadowDark: Color(0x8C000000),
           ),
         GlassMaterial.chrome => const GlassSpec(
             blurSigma: 30,
@@ -320,14 +322,16 @@ class GlassSpec {
             sheenDark: Color(0x14FFFFFF),
           ),
         GlassMaterial.modal => const GlassSpec(
-            blurSigma: 40,
-            saturate: 1.8,
-            tintLight: Color(0xF0FFFFFF), // 94% high-legibility frosted modal
-            tintDark: Color(0xF01C1C1E), // 94%
-            borderLight: Color(0xCCFFFFFF),
-            borderDark: Color(0x2BFFFFFF),
-            sheenLight: Color(0x66FFFFFF),
-            sheenDark: Color(0x1AFFFFFF),
+            blurSigma: 44,
+            saturate: 1.9,
+            tintLight: Color(0xCCFFFFFF), // 80% liquid frosted glass modal
+            tintDark: Color(0xC21C1C20), // 76%
+            borderLight: Color(0xDBFFFFFF),
+            borderDark: Color(0x38FFFFFF),
+            sheenLight: Color(0x99FFFFFF),
+            sheenDark: Color(0x26FFFFFF),
+            shadowLight: Color(0x22000000),
+            shadowDark: Color(0x99000000),
           ),
       };
 }

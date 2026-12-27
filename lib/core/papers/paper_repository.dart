@@ -11,12 +11,6 @@ import '../models/celst_paper.dart';
 /// Unified paper source adapter: bundled 48 real papers (2016–2026, `assets/papers/`),
 /// HTTP `papers/index.json` fallback, and strict `.zip` import.
 class PaperRepository {
-  static const Set<String> _deprecatedSampleIds = {
-    'celst-demo-01',
-    'celst-ai-001',
-    'celst-ai-002',
-    'celst-ai-003',
-  };
   static const String _nativePapersBaseUrl = String.fromEnvironment(
     'ONLINE_PAPERS_BASE_URL',
     defaultValue: 'https://app.opencelst.cv/',
@@ -173,20 +167,14 @@ class PaperRepository {
         }
       } else {
         assets[normalizedName] = data;
-        for (final prefix in const ['media/', 'audio/', 'video/', 'subtitles/']) {
-          final idx = normalizedName.indexOf(prefix);
-          if (idx != -1) {
-            assets[normalizedName.substring(idx)] = data;
-          }
+        final mediaIdx = normalizedName.indexOf('media/');
+        if (mediaIdx != -1) {
+          assets[normalizedName.substring(mediaIdx)] = data;
         }
         if (normalizedName == 'media/partA/subtitles.srt' ||
             normalizedName.endsWith('/media/partA/subtitles.srt') ||
             normalizedName == 'media/partA/subtitles.vtt' ||
-            normalizedName.endsWith('/media/partA/subtitles.vtt') ||
-            normalizedName == 'video/partA.srt' ||
-            normalizedName.endsWith('/video/partA.srt') ||
-            normalizedName == 'subtitles/partA.srt' ||
-            normalizedName.endsWith('/subtitles/partA.srt')) {
+            normalizedName.endsWith('/media/partA/subtitles.vtt')) {
           try {
             srtContent = utf8.decode(data);
           } catch (_) {
@@ -199,17 +187,6 @@ class PaperRepository {
     if (manifest == null) {
       throw const FormatException('题库包缺少根目录 manifest.json');
     }
-
-    final rawSchema = manifest['schemaVersion'];
-    final int schemaVersion;
-    if (rawSchema == null) {
-      schemaVersion = 1;
-    } else if (rawSchema is int && rawSchema >= 1 && rawSchema <= 3) {
-      schemaVersion = rawSchema;
-    } else {
-      throw const FormatException('manifest.json 的 schemaVersion 不受支持（仅支持 1、2 或 3）');
-    }
-    final isV3 = schemaVersion >= 3;
 
     // Optional flow validation
     final rawFlow = manifest['flow'];
@@ -295,8 +272,6 @@ class PaperRepository {
       if (existingVideoAsset.isEmpty) {
         if (assets['media/partA/video.mp4']?.isNotEmpty ?? false) {
           partA['videoAsset'] = 'media/partA/video.mp4';
-        } else if (assets['video/partA.mp4']?.isNotEmpty ?? false) {
-          partA['videoAsset'] = 'video/partA.mp4';
         }
       } else {
         _requireAsset(assets, existingVideoAsset, 'Part A 视频');
@@ -305,13 +280,11 @@ class PaperRepository {
           (assets[(partA['videoAsset'] as String).trim()]?.isNotEmpty ?? false);
 
       final rawModelAudio = (partA['modelAudio'] as String?)?.trim() ?? '';
-      if (isV3 && rawModelAudio.isEmpty && hasEmbeddedVideo) {
-        // Schema v3 allows video-only Part A when videoAsset is embedded with its audio track.
+      if (rawModelAudio.isEmpty && hasEmbeddedVideo) {
         partA['modelAudio'] = '';
       } else {
-        final partAAudio = rawModelAudio.isNotEmpty
-            ? rawModelAudio
-            : (isV3 ? 'media/partA/audio.mp3' : 'audio/partA.mp3');
+        final partAAudio =
+            rawModelAudio.isNotEmpty ? rawModelAudio : 'media/partA/audio.mp3';
         partA['modelAudio'] = partAAudio;
         _requireAsset(assets, partAAudio, 'Part A 示范音频');
       }
@@ -385,7 +358,7 @@ class PaperRepository {
       }
       final dialogueAudio = (partB['dialogueAudio'] as String?)?.trim().isNotEmpty == true
           ? (partB['dialogueAudio'] as String).trim()
-          : (isV3 ? 'media/partB/dialogue.mp3' : 'audio/partB_dialogue.mp3');
+          : 'media/partB/dialogue.mp3';
       partB['dialogueAudio'] = dialogueAudio;
       _requireAsset(assets, dialogueAudio, 'Part B 对话音频');
 
@@ -450,7 +423,7 @@ class PaperRepository {
       }
       final storyAudio = (partC['storyAudio'] as String?)?.trim().isNotEmpty == true
           ? (partC['storyAudio'] as String).trim()
-          : (isV3 ? 'media/partC/story.mp3' : 'audio/partC_story.mp3');
+          : 'media/partC/story.mp3';
       partC['storyAudio'] = storyAudio;
       _requireAsset(assets, storyAudio, 'Part C 故事音频');
 
@@ -477,7 +450,7 @@ class PaperRepository {
             const [];
     return list
         .map((e) => OnlinePaperEntry.fromJson(e as Map<String, dynamic>))
-        .where((e) => e.url.isNotEmpty && !_deprecatedSampleIds.contains(e.id))
+        .where((e) => e.url.isNotEmpty)
         .toList();
   }
 

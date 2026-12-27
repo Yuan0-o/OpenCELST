@@ -48,15 +48,27 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIsNone(pub1["email"])
         self.assertIsNone(pub1["avatar_url"])
 
-        # Login by username (case-insensitive) and 8-digit user_id
-        self.assertEqual(self.store.verify_login("zzy", "88888888")["user_id"], r1["user_id"])
+        # Login by username (case-sensitive) and 8-digit user_id
+        self.assertEqual(self.store.verify_login("ZZY", "88888888")["user_id"], r1["user_id"])
         self.assertEqual(self.store.verify_login(r1["user_id"], "88888888")["user_id"], r1["user_id"])
+        with self.assertRaises(ac.UnauthorizedError):
+            self.store.verify_login("zzy", "88888888")
         with self.assertRaises(ac.UnauthorizedError):
             self.store.verify_login("ZZY", "wrongpass")
 
-        # Reject duplicate username (case-insensitive)
-        with self.assertRaises(ac.ConflictError):
-            self.store.register_user(username="zzy", password="88888888")
+        # Reject exact-case duplicate username with specific message & field
+        with self.assertRaises(ac.ConflictError) as dup_ctx:
+            self.store.register_user(username="ZZY", password="88888888")
+        self.assertEqual(str(dup_ctx.exception), "该用户名已被使用，请换一个昵称")
+        self.assertEqual(dup_ctx.exception.extra.get("field"), "username")
+
+        # Different casing is allowed as a distinct account
+        r3 = self.store.register_user(username="zzy", password="99999999")
+        self.assertNotEqual(r3["user_id"], r1["user_id"])
+        self.assertEqual(self.store.verify_login("ZZY", "88888888")["user_id"], r1["user_id"])
+        self.assertEqual(self.store.verify_login("zzy", "99999999")["user_id"], r3["user_id"])
+        with self.assertRaises(ac.UnauthorizedError):
+            self.store.verify_login("zzy", "88888888")
 
         # Reject pure 8-digit usernames to avoid colliding with user_id
         with self.assertRaises(ac.AuthError):
@@ -195,7 +207,9 @@ class AuthCoreTests(unittest.TestCase):
         cases = (
             ("bind_signup", "欢迎注册"),
             ("bind_account", "绑定"),
+            ("unbind_email", "解绑"),
             ("reset_password", "重置"),
+            ("delete_account", "注销"),
         )
         for purpose, keyword in cases:
             subj, html_b, txt = ac.render_verification_email("123456", nickname="ZZY", purpose=purpose)
@@ -208,6 +222,8 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertIn("泄露", body)
                 self.assertIn("忽略", body)
                 self.assertIn("OpenCELST, Shantou, Guangdong", body)
+            self.assertIn("&copy; 2027 OpenCELST &middot; MIT License", html_b)
+            self.assertNotIn("&copy; 2026 OpenCELST", html_b)
 
         _, xss_html, _ = ac.render_verification_email("654321", nickname="<script>alert(1)</script>", purpose="bind_signup")
         self.assertNotIn("<script>alert(1)</script>", xss_html)
@@ -231,13 +247,19 @@ class AuthCoreTests(unittest.TestCase):
             self.assertIn("反馈", body)
             self.assertIn("support@opencelst.cv", body)
             self.assertIn("Evander Y. Zhao", body)
-            self.assertIn("Evander Y. Zhao、Kevin Lin", body)
+            self.assertNotIn("Evander Y. Zhao、Kevin Lin", body)
             self.assertNotIn("Evander Y.Zhao", body)
             self.assertNotIn("Evander Zhao", body)
             self.assertNotIn("Lucien Zhao", body)
             self.assertIn("Kevin Lin", body)
             self.assertIn("OpenCELST 创始人", body)
             self.assertIn("OpenCELST, Shantou, Guangdong", body)
+
+        self.assertIn("Evander Y. Zhao · OpenCELST 创始人\nKevin Lin · OpenCELST 创始人", w_txt)
+        self.assertIn("&copy; 2027 OpenCELST &middot; MIT License", w_html)
+        self.assertNotIn("&copy; 2026 OpenCELST", w_html)
+        self.assertEqual(w_html.count("OpenCELST 创始人"), 2)
+        self.assertNotIn("margin-left:-8px", w_html)
 
         text_paragraphs = [p for p in w_txt.strip().split("\n\n") if p.strip()]
         self.assertGreaterEqual(len(text_paragraphs), 6)
@@ -252,7 +274,9 @@ class AuthCoreTests(unittest.TestCase):
         cases = (
             ("bind_signup", "确认你的注册邮箱", "注册账号验证", "访问 OpenCELST", "未经验证码确认"),
             ("bind_account", "确认你的绑定邮箱", "绑定邮箱", "管理账号安全", "可能有人正在尝试访问你的账号"),
+            ("unbind_email", "确认解绑你的邮箱", "解绑邮箱", "管理账号安全", "未经本次验证码确认，你的邮箱不会被解绑"),
             ("reset_password", "重置你的账号密码", "重置登录密码", "管理账号安全", "可能有人正在尝试访问你的账号"),
+            ("delete_account", "确认注销你的账号", "永久注销账号", "管理账号安全", "未经本次验证码确认，你的账号不会被注销"),
         )
         for purpose, headline, action_label, cta_label, alert_phrase in cases:
             subj, html_b, txt = ac.render_verification_email(
@@ -281,7 +305,7 @@ class AuthCoreTests(unittest.TestCase):
                     "yuan@example.com",
                     expected_when,
                     "移动端 · Google Chrome · Android",
-                    "JP, Shibuya City",
+                    "日本（JP） · Shibuya City",
                     "*位置信息基于本次请求的 IP 地址估算。",
                     "162.120.201.60",
                     "如果不是你本人操作",
@@ -343,7 +367,7 @@ class AuthCoreTests(unittest.TestCase):
         # 1. 默认开启 MAIL_CODE_IN_SUBJECT：验证码直接放进主题且不带【】
         old_flag = os.environ.pop("MAIL_CODE_IN_SUBJECT", None)
         try:
-            for purpose in ("bind_signup", "bind_account", "reset_password"):
+            for purpose in ("bind_signup", "bind_account", "unbind_email", "reset_password", "delete_account"):
                 subj, html_b, txt = ac.render_verification_email(
                     "694572",
                     nickname="ZZY",
@@ -366,20 +390,46 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertIn("https://opencelst.cv/mail/noise.png", html_b)
                 self.assertIn("694572", txt)
                 self.assertIn("694572", html_b)
+                self.assertIn("点击复制验证码", html_b)
+                self.assertIn("https://opencelst.cv/mail/copy.html?code=694572", html_b)
+                self.assertIn("一键复制：https://opencelst.cv/mail/copy.html?code=694572", txt)
                 self.assertNotIn("oc-banner", html_b)
+
+            # 非 6 位数字或含特殊字符时不生成一键复制链接，避免 XSS / 放宽 allowlist
+            _, bad_html, bad_txt = ac.render_verification_email('12<34"56', nickname="ZZY", purpose="bind_signup")
+            self.assertNotIn("copy.html", bad_html)
+            self.assertNotIn("点击复制验证码", bad_html)
+            self.assertNotIn("copy.html", bad_txt)
+            self.assertEqual(ac._safe_mail_url("https://opencelst.cv/mail/copy.html?code=123456"), "https://opencelst.cv/mail/copy.html?code=123456")
+            for invalid_url in (
+                "https://opencelst.cv/mail/copy.html?code=12345",
+                "https://opencelst.cv/mail/copy.html?code=abcdef",
+                "https://opencelst.cv/mail/copy.html?code=123456&x=1",
+                "https://evil.example/mail/copy.html?code=123456",
+            ):
+                with self.assertRaises(ValueError):
+                    ac._safe_mail_url(invalid_url)
 
             # 2. 关闭 MAIL_CODE_IN_SUBJECT=0：使用保守主题，不含验证码和【】
             os.environ["MAIL_CODE_IN_SUBJECT"] = "0"
             expected_conservative = {
                 "bind_signup": "完成 OpenCELST 注册 · 邮箱验证",
                 "bind_account": "确认绑定 OpenCELST 邮箱",
+                "unbind_email": "确认解绑你的 OpenCELST 邮箱",
                 "reset_password": "重置你的 OpenCELST 密码",
+                "delete_account": "确认注销你的 OpenCELST 账号",
             }
+            seen_subjects: set[str] = set()
+            seen_texts: set[str] = set()
             for purpose, expected_subj in expected_conservative.items():
-                subj, _, _ = ac.render_verification_email("694572", nickname="ZZY", purpose=purpose)
+                subj, _, txt = ac.render_verification_email("694572", nickname="ZZY", purpose=purpose)
                 self.assertEqual(subj, expected_subj)
                 self.assertNotIn("694572", subj)
                 self.assertNotIn("【", subj)
+                self.assertNotIn(subj, seen_subjects)
+                self.assertNotIn(txt, seen_texts)
+                seen_subjects.add(subj)
+                seen_texts.add(txt)
         finally:
             if old_flag is None:
                 os.environ.pop("MAIL_CODE_IN_SUBJECT", None)
@@ -389,6 +439,10 @@ class AuthCoreTests(unittest.TestCase):
         # 3. 欢迎邮件：深色模式、去点击蓝框、无 SVG/script、体积 < 90KB、双人维护与创始人来信
         w_subj, w_html, w_txt = ac.render_welcome_email("ZZY", "12345678")
         self.assertEqual(w_subj, "欢迎加入 OpenCELST，ZZY！")
+        self.assertIn("欢迎加入，ZZY！</h1>", w_html)
+        self.assertIn("欢迎加入，ZZY！\n", w_txt)
+        self.assertNotIn("欢迎加入，ZZY。", w_html)
+        self.assertNotIn("欢迎加入，ZZY。", w_txt)
         self.assertLess(len(w_html.encode("utf-8")), 90 * 1024)
         self.assertNotIn("<svg", w_html.lower())
         self.assertNotIn("<script", w_html.lower())
@@ -396,8 +450,8 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("[data-ogsc]", w_html)
         self.assertIn("-webkit-tap-highlight-color: transparent", w_html)
         self.assertIn("outline: none", w_html)
-        self.assertIn("由两位独立开发者发起并持续维护", w_html)
-        self.assertIn("由两位独立开发者发起并持续维护", w_txt)
+        self.assertIn("由几位独立开发者发起并持续维护", w_html)
+        self.assertIn("由几位独立开发者发起并持续维护", w_txt)
         self.assertIn("创始人来信", w_html)
         self.assertIn("founder1.jpg", w_html)
         self.assertIn("https://opencelst.cv/mail/founder1.jpg", w_html)
@@ -468,58 +522,245 @@ class AuthCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
             manifest = preview_emails.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 4)
+            self.assertEqual(len(manifest), 8)
             self.assertTrue((out_dir / "index.html").is_file())
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
             self.assertTrue((out_dir / "assets" / "noise.png").is_file())
             self.assertTrue((out_dir / "assets" / "founder1.jpg").is_file())
             self.assertTrue((out_dir / "assets" / "founder2.jpg").is_file())
+            self.assertTrue((out_dir / "assets" / "copy.html").is_file())
             welcome_light = (out_dir / "welcome.light.html").read_text(encoding="utf-8")
             self.assertIn("assets/founder1.jpg", welcome_light)
             self.assertIn("assets/founder2.jpg", welcome_light)
             self.assertNotIn("https://opencelst.cv/mail/founder1.jpg", welcome_light)
             self.assertNotIn("https://opencelst.cv/mail/founder2.jpg", welcome_light)
+            verify_light = (out_dir / "verification_bind_signup.light.html").read_text(encoding="utf-8")
+            self.assertIn("assets/copy.html?code=694572", verify_light)
+            self.assertNotIn("https://opencelst.cv/mail/copy.html?code=694572", verify_light)
             for item in manifest:
                 self.assertTrue((out_dir / item["light"]).is_file())
                 self.assertTrue((out_dir / item["dark"]).is_file())
                 self.assertTrue((out_dir / item["text"]).is_file())
 
     def test_summarize_device_from_ua(self) -> None:
+        # Web browsers
         self.assertEqual(
             ac.summarize_device_from_ua(
                 "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"
             ),
-            "移动端 · Google Chrome · Android",
+            "Web · Android · Google Chrome",
         )
         self.assertEqual(
             ac.summarize_device_from_ua(
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1"
             ),
-            "移动端 · Safari · iOS",
+            "Web · iOS · Safari",
+        )
+        self.assertEqual(
+            ac.summarize_device_from_ua(
+                "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Safari/604.1"
+            ),
+            "Web · iPadOS · Safari",
         )
         self.assertEqual(
             ac.summarize_device_from_ua(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0"
             ),
-            "桌面端 · Microsoft Edge · Windows",
+            "Web · Windows · Microsoft Edge",
         )
         self.assertEqual(
             ac.summarize_device_from_ua(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
             ),
-            "桌面端 · Google Chrome · macOS",
+            "Web · macOS · Google Chrome",
         )
+        self.assertEqual(
+            ac.summarize_device_from_ua(
+                "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+            ),
+            "Web · Linux · Firefox",
+        )
+        self.assertEqual(
+            ac.summarize_device_from_ua(
+                "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 Chrome/114.0.0.0 Mobile Safari/537.36"
+            ),
+            "Web · HarmonyOS · Google Chrome",
+        )
+        self.assertEqual(
+            ac.summarize_device_from_ua(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 MicroMessenger/8.0.50 Mobile/15E148 Safari/604.1"
+            ),
+            "Web · iOS · 微信内置浏览器",
+        )
+        self.assertEqual(
+            ac.summarize_device_from_ua(
+                "Mozilla/5.0 Chrome/126.0.0.0 Safari/537.36",
+                hints={"Sec-CH-UA-Platform": '"Windows"', "Sec-CH-UA-Mobile": "?0"},
+            ),
+            "Web · Windows · Google Chrome",
+        )
+        self.assertEqual(ac.summarize_device_from_ua("", client_platform="web"), "Web 浏览器")
+        self.assertEqual(
+            ac.summarize_device_from_ua("Dart/3.5 (dart:io)", client_platform="web"),
+            "Web 浏览器",
+        )
+
+        # Native clients via client_platform / X-OpenCELST-Platform / User-Agent
+        for raw_plat, expected in (
+            ("android", "Android 客户端"),
+            ("ios", "iOS 客户端"),
+            ("ipados", "iPadOS 客户端"),
+            ("macos", "macOS 客户端"),
+            ("windows", "Windows 客户端"),
+            ("linux", "Linux 客户端"),
+            ("harmonyos", "HarmonyOS 客户端"),
+        ):
+            self.assertEqual(
+                ac.summarize_device_from_ua("Dart/3.5 (dart:io)", client_platform=raw_plat),
+                expected,
+            )
+            self.assertEqual(
+                ac.summarize_device_from_ua("Dart/3.5 (dart:io)", hints={"X-OpenCELST-Platform": raw_plat}),
+                expected,
+            )
+        for ua, expected in (
+            ("OpenCELST/0.0.1 (Android)", "Android 客户端"),
+            ("OpenCELST/0.0.1 (iOS)", "iOS 客户端"),
+            ("OpenCELST/0.0.1 (iPadOS)", "iPadOS 客户端"),
+            ("OpenCELST/0.0.1 (macOS)", "macOS 客户端"),
+            ("OpenCELST/0.0.1 (Windows)", "Windows 客户端"),
+            ("OpenCELST/0.0.1 (Linux)", "Linux 客户端"),
+        ):
+            self.assertEqual(ac.summarize_device_from_ua(ua), expected)
+
+        # Legacy native client fallback & invalid/empty handling (no injection)
         self.assertEqual(ac.summarize_device_from_ua("Dart/3.5 (dart:io)"), "OpenCELST 客户端")
         self.assertEqual(ac.summarize_device_from_ua("OpenCELST/0.0.1"), "OpenCELST 客户端")
+        self.assertEqual(ac.summarize_device_from_ua("", client_platform="<script>alert(1)</script>"), "")
+        self.assertEqual(ac.summarize_device_from_ua("curl/8.5.0", client_platform="evil-os"), "")
         self.assertEqual(ac.summarize_device_from_ua(""), "")
+
+    def test_verification_email_device_icons_by_platform(self) -> None:
+        cases = (
+            ("Web · iOS · Safari", "🌐"),
+            ("Web 浏览器", "🌐"),
+            ("Android 客户端", "📱"),
+            ("iOS 客户端", "📱"),
+            ("iPadOS 客户端", "📱"),
+            ("Windows 客户端", "💻"),
+            ("macOS 客户端", "💻"),
+            ("Linux 客户端", "💻"),
+            ("OpenCELST 客户端", "🖥"),
+        )
+        for device, icon in cases:
+            _, html_b, _ = ac.render_verification_email(
+                "123456",
+                nickname="ZZY",
+                purpose="bind_signup",
+                device=device,
+            )
+            self.assertIn(f"{icon}&nbsp;{device}", html_b, msg=f"wrong icon for {device}")
 
     def test_auth_send_email_code_passes_metadata(self) -> None:
         auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
         fn_start = auth_src.index("async def send_email_code(")
         fn_end = auth_src.index("\n\n@router.", fn_start)
         fn_body = auth_src[fn_start:fn_end]
-        for kw in ("email=email", "user_id=target_uid", "ip=ip", "device=device", "location=location"):
+        for kw in (
+            "email=email",
+            "user_id=target_uid",
+            "ip=ip",
+            "device=device",
+            "location=location",
+            "client_platform=",
+        ):
             self.assertIn(kw, fn_body, msg=f"send_email_code missing {kw}")
+
+        login_html = (ROOT_DIR / "landing" / "login" / "index.html").read_text(encoding="utf-8")
+        signup_html = (ROOT_DIR / "landing" / "signup" / "index.html").read_text(encoding="utf-8")
+        ctrl_dart = (ROOT_DIR / "lib" / "core" / "auth" / "auth_controller.dart").read_text(encoding="utf-8")
+        self.assertIn("client_platform:'web'", login_html)
+        self.assertIn("client_platform:'web'", signup_html)
+        self.assertIn("'client_platform': currentClientPlatform()", ctrl_dart)
+        self.assertIn("X-OpenCELST-Platform", ctrl_dart)
+
+    def test_email_location_formatting(self) -> None:
+        from pathlib import Path
+
+        # 常见国家/地区代码（全角括号）
+        expected_cases = {
+            "JP": "日本（JP）",
+            "jp": "日本（JP）",
+            "  CN  ": "中国（CN）",
+            "US": "美国（US）",
+            "GB": "英国（GB）",
+            "HK": "中国香港（HK）",
+            "MO": "中国澳门（MO）",
+            "TW": "中国台湾（TW）",
+            "SG": "新加坡（SG）",
+        }
+        for raw, expected in expected_cases.items():
+            self.assertEqual(ac.format_country_code(raw), expected)
+
+        # 特殊与未知代码
+        self.assertEqual(ac.format_country_code(""), "")
+        self.assertEqual(ac.format_country_code("XX"), "")
+        self.assertEqual(ac.format_country_code("T1"), "")
+        self.assertEqual(ac.format_country_code("ZZ"), "ZZ")
+
+        # format_email_location 带/不带城市及 XX/T1 忽略
+        self.assertEqual(ac.format_email_location("JP", ""), "日本（JP）")
+        self.assertEqual(ac.format_email_location("JP", "Shibuya City"), "日本（JP） · Shibuya City")
+        self.assertEqual(ac.format_email_location("CN", "Shantou, Guangdong"), "中国（CN） · Shantou, Guangdong")
+        self.assertEqual(ac.format_email_location("XX", "Nowhere"), "")
+        self.assertEqual(ac.format_email_location("T1", "Tor"), "")
+        self.assertEqual(ac.format_email_location("", "Tokyo"), "")
+
+        # normalize_email_location 兼容性与幂等性
+        self.assertEqual(ac.normalize_email_location("JP"), "日本（JP）")
+        self.assertEqual(ac.normalize_email_location("JP, Shibuya City"), "日本（JP） · Shibuya City")
+        self.assertEqual(ac.normalize_email_location("CN, Shantou, Guangdong"), "中国（CN） · Shantou, Guangdong")
+        self.assertEqual(ac.normalize_email_location("日本（JP）"), "日本（JP）")
+        self.assertEqual(ac.normalize_email_location("日本（JP） · Shibuya City"), "日本（JP） · Shibuya City")
+        self.assertEqual(ac.normalize_email_location("XX"), "")
+        self.assertEqual(ac.normalize_email_location("T1, Tor"), "")
+        self.assertEqual(ac.normalize_email_location("<img src=x>"), "<img src=x>")
+
+        # 邮件渲染：裸缩写 JP -> 日本（JP）；XX -> 省略位置行和位置脚注
+        _, html_jp, txt_jp = ac.render_verification_email(
+            "694572", nickname="ZZY", purpose="bind_signup", location="JP"
+        )
+        for body in (html_jp, txt_jp):
+            self.assertIn("日本（JP）", body)
+            self.assertIn("*位置信息基于本次请求的 IP 地址估算。", body)
+
+        _, html_xx, txt_xx = ac.render_verification_email(
+            "694572", nickname="ZZY", purpose="bind_signup", location="XX"
+        )
+        for body in (html_xx, txt_xx):
+            self.assertNotIn("位置", body)
+            self.assertNotIn("*位置信息基于本次请求的 IP 地址估算。", body)
+
+        # 覆盖系统 iso3166.tab 中的全部 ISO 3166-1 alpha-2 代码
+        iso_tab = Path("/usr/share/zoneinfo/iso3166.tab")
+        if iso_tab.is_file():
+            codes: list[str] = []
+            for line in iso_tab.read_text(encoding="utf-8").splitlines():
+                if not line or line.startswith("#"):
+                    continue
+                code = line.split("\t", 1)[0].strip().upper()
+                if len(code) == 2:
+                    codes.append(code)
+            self.assertGreaterEqual(len(codes), 240)
+            missing = [c for c in codes if not ac._ISO_COUNTRY_NAMES_ZH.get(c)]
+            self.assertEqual(missing, [], msg=f"Missing Chinese names for ISO codes: {missing}")
+
+        # 源码检查：auth.py 中 _request_location 调用 core.format_email_location
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        fn_start = auth_src.index("def _request_location(")
+        fn_end = auth_src.index("\n\ndef ", fn_start)
+        fn_body = auth_src[fn_start:fn_end]
+        self.assertIn("core.format_email_location(", fn_body)
 
     def test_avatar_upload_replace_and_delete(self) -> None:
         u = self.store.register_user(username="Ava", password="password1")
@@ -572,13 +813,17 @@ class AuthCoreTests(unittest.TestCase):
     def test_test_accounts_zzy_and_lzd_are_permanent_pro_and_legacy_db_migrates(self) -> None:
         import sqlite3
 
-        # 1. 新注册 ZZY / LZD（含小写）自动永久 Pro
-        u_zzy = self.store.register_user(username="zzy", password="password1")
+        # 1. 新注册 ZZY / LZD（严格区分大小写）自动永久 Pro，小写 zzy / lzd 为普通免费账号
+        u_zzy = self.store.register_user(username="ZZY", password="password1")
         u_lzd = self.store.register_user(username="LZD", password="password1")
+        u_zzy_lower = self.store.register_user(username="zzy", password="password1")
+        u_lzd_lower = self.store.register_user(username="lzd", password="password1")
         u_std = self.store.register_user(username="NormalUser", password="password1")
 
         pub_zzy = self.store.public_user_dict(u_zzy)
         pub_lzd = self.store.public_user_dict(u_lzd)
+        pub_zzy_lower = self.store.public_user_dict(u_zzy_lower)
+        pub_lzd_lower = self.store.public_user_dict(u_lzd_lower)
         pub_std = self.store.public_user_dict(u_std)
 
         self.assertTrue(pub_zzy["is_pro"])
@@ -591,6 +836,11 @@ class AuthCoreTests(unittest.TestCase):
         self.assertTrue(pub_lzd["is_pro"])
         self.assertTrue(pub_lzd["pro_permanent"])
         self.assertEqual(pub_lzd["pro_status"], "permanent")
+
+        self.assertFalse(pub_zzy_lower["is_pro"])
+        self.assertFalse(pub_zzy_lower["pro_permanent"])
+        self.assertFalse(pub_lzd_lower["is_pro"])
+        self.assertFalse(pub_lzd_lower["pro_permanent"])
 
         self.assertFalse(pub_std["is_pro"])
         self.assertFalse(pub_std["pro_permanent"])
@@ -632,6 +882,50 @@ class AuthCoreTests(unittest.TestCase):
                 INSERT INTO users VALUES ('10000001', 'ZZY', 'zzy', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
                 INSERT INTO users VALUES ('10000002', 'LZD', 'lzd', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
                 INSERT INTO users VALUES ('10000003', 'Alice', 'alice', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
+                CREATE TABLE sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    ip_hash TEXT,
+                    ua TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE TABLE exam_records (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    paper_id TEXT NOT NULL,
+                    paper_title TEXT NOT NULL,
+                    score_20 REAL NOT NULL DEFAULT 0,
+                    score_60 REAL NOT NULL DEFAULT 0,
+                    part_a REAL NOT NULL DEFAULT 0,
+                    part_b REAL NOT NULL DEFAULT 0,
+                    part_c REAL NOT NULL DEFAULT 0,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE TABLE ai_paper_generations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    paper_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE TABLE exam_attempts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    paper_id TEXT NOT NULL,
+                    day_key TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                INSERT INTO sessions VALUES ('tok-keep-1', '10000003', 1000, 9999999999, 'ip', 'ua');
+                INSERT INTO exam_records VALUES ('rec-keep-1', '10000003', '2026-A', '2026 A', 18, 54, 18, 18, 18, '{}', '2026-12-01T00:00:00Z');
+                INSERT INTO ai_paper_generations (user_id, paper_id, status, created_at, updated_at) VALUES ('10000003', 'ai-keep-1', 'succeeded', 1000, 1000);
+                INSERT INTO exam_attempts (user_id, paper_id, day_key, created_at) VALUES ('10000003', '2026-A', '2026-12-01', 1000);
                 """
             )
             conn.commit()
@@ -646,6 +940,21 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertTrue(p_l["pro_permanent"])
                 self.assertFalse(p_a["is_pro"])
                 self.assertFalse(p_a["pro_permanent"])
+
+                # Child rows survive migration intact (no ON DELETE CASCADE wipe)
+                with migrated._lock:
+                    self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
+                    self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM exam_records").fetchone()[0], 1)
+                    self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM ai_paper_generations").fetchone()[0], 1)
+                    self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM exam_attempts").fetchone()[0], 1)
+
+                # Case-sensitive uniqueness is active after migration
+                m_zzy_lower = migrated.register_user(username="zzy", password="password1")
+                m_alice_lower = migrated.register_user(username="alice", password="password1")
+                self.assertNotEqual(m_zzy_lower["user_id"], "10000001")
+                self.assertNotEqual(m_alice_lower["user_id"], "10000003")
+                with self.assertRaises(ac.ConflictError):
+                    migrated.register_user(username="ZZY", password="password1")
             finally:
                 migrated.close()
 
@@ -894,13 +1203,18 @@ class AuthCoreTests(unittest.TestCase):
         u2 = self.store.register_user(username="Alice", password="password2")
         self.assertEqual(u1["pro_permanent"], 1)
 
-        # Duplicate name rejected (case-insensitive)
+        # Exact-case duplicate name rejected
         with self.assertRaises(ac.ConflictError):
-            self.store.change_username(user_id=u1["user_id"], new_username="alice")
+            self.store.change_username(user_id=u1["user_id"], new_username="Alice")
 
         # Same name rejected
         with self.assertRaises(ac.AuthError):
             self.store.change_username(user_id=u1["user_id"], new_username="ZZY")
+
+        # Different casing of another user's name succeeds
+        renamed_lower = self.store.change_username(user_id=u1["user_id"], new_username="alice")
+        self.assertEqual(renamed_lower["username"], "alice")
+        self.assertEqual(renamed_lower["pro_permanent"], 1)
 
         # Pure 8-digit name rejected
         with self.assertRaises(ac.AuthError):
@@ -994,6 +1308,374 @@ class AuthCoreTests(unittest.TestCase):
         for src in (auth_gate_src, signup_html):
             self.assertNotIn("系统将自动生成唯一", src)
             self.assertNotIn("自动生成唯一 8 位数字", src)
+
+    def test_delete_account_unbound_cascades_and_preserves_redeemed_code(self) -> None:
+        t0 = 1_760_000_000
+        u = self.store.register_user(username="DelUnbound", password="password1", current_ts=t0)
+        uid = u["user_id"]
+        tok = self.store.create_session(uid, current_ts=t0)
+        self.store.set_avatar(uid, _TINY_PNG_B64, current_ts=t0)
+        av_path = self.store.get_avatar_path(uid)
+        self.assertIsNotNone(av_path)
+        self.assertTrue(av_path.is_file())
+
+        self.store.save_exam_record(
+            uid, {"id": "rec-del-1", "paper_id": "2026-A", "paper_title": "2026 A", "score_20": 17}
+        )
+        gen_id = self.store.reserve_ai_paper_generation(user_id=uid, paper_id="ai-del-1", current_ts=t0)
+        self.store.finish_ai_paper_generation(gen_id, status="succeeded", current_ts=t0)
+        self.store.check_and_record_exam_start(user_id=uid, paper_id="2026-A", current_ts=t0)
+        code_item = self.store.create_redeem_codes(count=1, duration_days=30, current_ts=t0)[0]
+        self.store.redeem_pro_code(user_id=uid, code=code_item["code"], current_ts=t0)
+
+        # Wrong / empty password rejected without deleting
+        with self.assertRaises(ac.AuthError):
+            self.store.delete_account(user_id=uid, password="", current_ts=t0 + 10)
+        with self.assertRaises(ac.AuthError):
+            self.store.delete_account(user_id=uid, password="wrong", current_ts=t0 + 10)
+        self.assertIsNotNone(self.store.get_user_row(uid))
+
+        # Cannot request delete_account OTP when no email is bound
+        with self.assertRaises(ac.AuthError):
+            self.store.create_email_code(
+                email="nobody@example.com", purpose="delete_account", user_id=uid, current_ts=t0 + 10
+            )
+
+        info = self.store.delete_account(user_id=uid, password="password1", current_ts=t0 + 20)
+        self.assertEqual(info["user_id"], uid)
+        self.assertEqual(info["username"], "DelUnbound")
+        self.assertIsNone(info["email"])
+        self.assertIsNone(self.store.get_user_row(uid))
+        self.assertIsNone(self.store.get_user_by_session(tok, current_ts=t0 + 25))
+        self.assertEqual(self.store.list_exam_records(uid), [])
+        self.assertFalse(av_path.exists())
+
+        with self.store._lock:
+            self.assertEqual(
+                self.store._conn.execute("SELECT COUNT(*) FROM ai_paper_generations WHERE user_id = ?", (uid,)).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                self.store._conn.execute("SELECT COUNT(*) FROM exam_attempts WHERE user_id = ?", (uid,)).fetchone()[0],
+                0,
+            )
+            code_row = self.store._conn.execute(
+                "SELECT redeemed_by, redeemed_at FROM pro_redeem_codes WHERE code_hash = ?",
+                (ac.hash_redeem_code(ac.normalize_redeem_code(code_item["code"])),),
+            ).fetchone()
+            self.assertIsNone(code_row["redeemed_by"])
+            self.assertIsNotNone(code_row["redeemed_at"])
+
+        # Username freed and redeemed code remains unusable
+        u_new = self.store.register_user(username="DelUnbound", password="password2", current_ts=t0 + 30)
+        self.assertNotEqual(u_new["user_id"], uid)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=u_new["user_id"], code=code_item["code"], current_ts=t0 + 35)
+
+    def test_delete_account_bound_email_requires_matching_otp_and_frees_email(self) -> None:
+        t0 = 1_760_000_000
+        signup_code = self.store.create_email_code(
+            email="delme@example.com", purpose="bind_signup", current_ts=t0
+        )
+        u = self.store.register_user(
+            username="DelBound",
+            password="password1",
+            email="delme@example.com",
+            email_code=signup_code,
+            current_ts=t0,
+        )
+        uid = u["user_id"]
+
+        # Mismatched email rejected when requesting OTP
+        with self.assertRaises(ac.AuthError):
+            self.store.create_email_code(
+                email="other@example.com", purpose="delete_account", user_id=uid, current_ts=t0 + 10
+            )
+
+        # Missing email_code rejected
+        with self.assertRaises(ac.AuthError):
+            self.store.delete_account(user_id=uid, password="password1", current_ts=t0 + 10)
+
+        # Wrong-purpose OTP (reset_password) rejected
+        reset_code = self.store.create_email_code(
+            email="delme@example.com", purpose="reset_password", user_id=uid, current_ts=t0 + 10
+        )
+        with self.assertRaises(ac.AuthError):
+            self.store.delete_account(
+                user_id=uid, password="password1", email_code=reset_code, current_ts=t0 + 15
+            )
+
+        # Valid delete_account OTP with wrong code rejected first
+        del_code = self.store.create_email_code(
+            email="delme@example.com", purpose="delete_account", user_id=uid, current_ts=t0 + 20
+        )
+        bad_code = "000000" if del_code != "000000" else "111111"
+        with self.assertRaises(ac.AuthError):
+            self.store.delete_account(
+                user_id=uid, password="password1", email_code=bad_code, current_ts=t0 + 25
+            )
+        self.assertIsNotNone(self.store.get_user_row(uid))
+
+        # Valid password + delete_account OTP deletes account and cleans email_codes
+        info = self.store.delete_account(
+            user_id=uid, password="password1", email_code=del_code, current_ts=t0 + 30
+        )
+        self.assertEqual(info["email"], "delme@example.com")
+        self.assertIsNone(self.store.get_user_row(uid))
+        self.assertIsNone(self.store.find_user_by_email("delme@example.com"))
+        with self.store._lock:
+            self.assertEqual(
+                self.store._conn.execute(
+                    "SELECT COUNT(*) FROM email_codes WHERE user_id = ? OR email_lower = ?",
+                    (uid, "delme@example.com"),
+                ).fetchone()[0],
+                0,
+            )
+
+        # Email can be used to register a brand new account afterwards
+        signup_code2 = self.store.create_email_code(
+            email="delme@example.com", purpose="bind_signup", current_ts=t0 + 40
+        )
+        u2 = self.store.register_user(
+            username="DelBoundNew",
+            password="password2",
+            email="delme@example.com",
+            email_code=signup_code2,
+            current_ts=t0 + 40,
+        )
+        self.assertNotEqual(u2["user_id"], uid)
+
+    def test_delete_account_route_and_send_code_wiring(self) -> None:
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertIn('@router.post("/api/account/delete")', auth_src)
+        self.assertIn("purge_user_feedback(uid)", auth_src)
+        self.assertIn("LIMIT_DELETE_FAIL_USER", auth_src)
+        self.assertIn("LIMIT_DELETE_FAIL_IP", auth_src)
+        self.assertIn('"delete_account"', auth_src)
+        self.assertIn("_schedule_account_deleted_email", auth_src)
+        self.assertIn("_clear_auth_cookies(resp, request)", auth_src)
+        self.assertIn('"Cross-Origin-Resource-Policy": "cross-origin"', auth_src)
+
+        subj, html_b, txt = ac.render_account_deleted_email(
+            "Alice", "10002026", "alice@example.com", deleted_ts=1_760_000_000
+        )
+        self.assertIn("注销", subj)
+        self.assertIn("Alice", txt)
+        self.assertIn("10002026", txt)
+        self.assertIn("alice@example.com", txt)
+        self.assertIn("Evander Y. Zhao", html_b)
+        self.assertIn("Kevin Lin", html_b)
+
+        login_html = (ROOT_DIR / "landing" / "login" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Q.get('deleted') === '1'", login_html)
+        self.assertIn("账号已永久注销", login_html)
+
+    def test_unbind_email_requires_matching_otp_preserves_cooldown_and_releases_email(self) -> None:
+        t0 = 1_760_000_000
+        # Unbound account cannot request unbind OTP or unbind
+        unbound_user = self.store.register_user(
+            username="UnbindNoMail",
+            password="password1",
+            current_ts=t0,
+        )
+        with self.assertRaises(ac.AuthError):
+            self.store.create_email_code(
+                email="nobody@example.com",
+                purpose="unbind_email",
+                user_id=unbound_user["user_id"],
+                current_ts=t0 + 5,
+            )
+        with self.assertRaises(ac.AuthError):
+            self.store.unbind_email(
+                user_id=unbound_user["user_id"],
+                code="123456",
+                current_ts=t0 + 5,
+            )
+
+        # Bound account
+        signup_code = self.store.create_email_code(
+            email="unbindme@example.com", purpose="bind_signup", current_ts=t0
+        )
+        u = self.store.register_user(
+            username="UnbindUser",
+            password="password1",
+            email="unbindme@example.com",
+            email_code=signup_code,
+            current_ts=t0,
+        )
+        uid = u["user_id"]
+
+        # Mismatched email rejected when requesting unbind OTP
+        with self.assertRaises(ac.AuthError):
+            self.store.create_email_code(
+                email="other@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 10
+            )
+
+        # Wrong-purpose OTPs rejected
+        for wrong_purpose in ("bind_account", "reset_password", "delete_account"):
+            if wrong_purpose == "bind_account":
+                target_email = "another@example.com"
+                wrong_code = self.store.create_email_code(
+                    email=target_email, purpose=wrong_purpose, user_id=uid, current_ts=t0 + 15 * 86400 + 10
+                )
+            else:
+                wrong_code = self.store.create_email_code(
+                    email="unbindme@example.com", purpose=wrong_purpose, user_id=uid, current_ts=t0 + 10
+                )
+            with self.assertRaises(ac.AuthError):
+                self.store.unbind_email(user_id=uid, code=wrong_code, current_ts=t0 + 15)
+
+        # Wrong code rejected
+        unbind_code = self.store.create_email_code(
+            email="unbindme@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 20
+        )
+        bad_code = "000000" if unbind_code != "000000" else "111111"
+        with self.assertRaises(ac.AuthError):
+            self.store.unbind_email(user_id=uid, code=bad_code, current_ts=t0 + 25)
+        self.assertEqual(self.store.get_user_row(uid)["email"], "unbindme@example.com")
+
+        # Valid unbind_email OTP succeeds, releases email, clears sensitive OTPs, preserves email_bound_at cooldown
+        updated, old_email = self.store.unbind_email(user_id=uid, code=unbind_code, current_ts=t0 + 30)
+        self.assertEqual(old_email, "unbindme@example.com")
+        self.assertIsNone(updated["email"])
+        self.assertIsNone(updated["email_lower"])
+        self.assertEqual(int(updated["email_bound_at"]), t0)
+        self.assertIsNone(self.store.find_user_by_email("unbindme@example.com"))
+        with self.assertRaises(ac.UnauthorizedError):
+            self.store.verify_login("unbindme@example.com", "password1")
+        with self.store._lock:
+            self.assertEqual(
+                self.store._conn.execute(
+                    """
+                    SELECT COUNT(*) FROM email_codes
+                    WHERE email_lower = ? AND purpose IN ('unbind_email', 'reset_password', 'delete_account')
+                      AND consumed_at IS NULL
+                    """,
+                    ("unbindme@example.com",),
+                ).fetchone()[0],
+                0,
+            )
+
+        # Same user still blocked by 15-day rebind cooldown
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "newmail@example.com", current_ts=t0 + 14 * 86400)
+
+        # Another account can register with the released email
+        signup_code2 = self.store.create_email_code(
+            email="unbindme@example.com", purpose="bind_signup", current_ts=t0 + 40
+        )
+        u2 = self.store.register_user(
+            username="UnbindNewOwner",
+            password="password2",
+            email="unbindme@example.com",
+            email_code=signup_code2,
+            current_ts=t0 + 40,
+        )
+        self.assertNotEqual(u2["user_id"], uid)
+
+        # After 15 days, original user can bind a new email again
+        t_after = t0 + 15 * 86400 + 1
+        rebind_code = self.store.create_email_code(
+            email="newmail@example.com", purpose="bind_account", user_id=uid, current_ts=t_after
+        )
+        u_rebound = self.store.bind_email(user_id=uid, email="newmail@example.com", code=rebind_code, current_ts=t_after)
+        self.assertEqual(u_rebound["email"], "newmail@example.com")
+
+    def test_unbind_email_route_and_receipt_email(self) -> None:
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertIn('@router.post("/api/account/email/unbind")', auth_src)
+        self.assertIn('"unbind_email"', auth_src)
+        self.assertIn("_schedule_email_unbound_email", auth_src)
+        self.assertIn("当前账号尚未绑定邮箱，无需解绑", auth_src)
+
+        subj, html_b, txt = ac.render_email_unbound_email(
+            "Alice", "10002026", "alice@example.com", unbound_ts=1_760_000_000
+        )
+        self.assertIn("解绑", subj)
+        self.assertNotIn("注销", subj)
+        self.assertNotIn("欢迎加入", subj)
+        for body in (html_b, txt):
+            self.assertIn("邮箱已解除绑定", body)
+            self.assertIn("Alice", body)
+            self.assertIn("10002026", body)
+            self.assertIn("alice@example.com", body)
+            self.assertIn("若非本人操作", body)
+            self.assertIn("support@opencelst.cv", body)
+            self.assertIn("OpenCELST, Shantou, Guangdong", body)
+        self.assertIn("@media (prefers-color-scheme: dark)", html_b)
+        self.assertIn("-webkit-tap-highlight-color: transparent", html_b)
+        self.assertIn("outline: none", html_b)
+        self.assertIn("&copy; 2027 OpenCELST &middot; MIT License", html_b)
+        self.assertNotIn("<svg", html_b.lower())
+        self.assertNotIn("<script", html_b.lower())
+        self.assertLess(len(html_b.encode("utf-8")), 90 * 1024)
+
+    def test_register_conflict_specific_reasons_and_no_502(self) -> None:
+        from unittest import mock
+
+        t0 = 1_760_000_000
+        code = self.store.create_email_code(email="taken@example.com", purpose="bind_signup", current_ts=t0)
+        self.store.register_user(
+            username="TakenName",
+            password="password1",
+            email="taken@example.com",
+            email_code=code,
+            current_ts=t0,
+        )
+
+        # Conflict checks run before expensive password hashing
+        with mock.patch.object(ac, "hash_password", side_effect=AssertionError("hash_password should not be called")):
+            with self.assertRaises(ac.ConflictError) as ctx_user:
+                self.store.register_user(username="TakenName", password="password2", current_ts=t0 + 1)
+            self.assertEqual(ctx_user.exception.status_code, 409)
+            self.assertEqual(str(ctx_user.exception), ac.USERNAME_ALREADY_TAKEN_MSG)
+            self.assertEqual(ctx_user.exception.extra.get("field"), "username")
+
+            with self.assertRaises(ac.ConflictError) as ctx_email:
+                self.store.register_user(
+                    username="FreshName",
+                    password="password2",
+                    email="TAKEN@example.com",
+                    email_code="123456",
+                    current_ts=t0 + 2,
+                )
+            self.assertEqual(ctx_email.exception.status_code, 409)
+            self.assertEqual(str(ctx_email.exception), ac.EMAIL_ALREADY_BOUND_MSG)
+            self.assertEqual(ctx_email.exception.extra.get("field"), "email")
+
+            with self.assertRaises(ac.ConflictError) as ctx_both:
+                self.store.register_user(
+                    username="TakenName",
+                    password="password2",
+                    email="taken@example.com",
+                    email_code="123456",
+                    current_ts=t0 + 3,
+                )
+            self.assertEqual(ctx_both.exception.status_code, 409)
+            self.assertEqual(str(ctx_both.exception), ac.USERNAME_AND_EMAIL_TAKEN_MSG)
+            self.assertEqual(ctx_both.exception.extra.get("fields"), ["username", "email"])
+
+        # Backend route never emits HTTP 502, offloads hashing, checks conflicts on OTP, and releases limiters
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertNotIn(", 502", auth_src)
+        self.assertNotIn("status_code=502", auth_src)
+        self.assertNotIn("status=502", auth_src)
+        self.assertIn("asyncio.to_thread(\n            store.register_user,", auth_src)
+        self.assertIn("store.find_user_by_username(raw_username)", auth_src)
+        self.assertIn("LIMIT_OTP_EMAIL_60S.release_last(email)", auth_src)
+        self.assertIn("_release_reg_limiters", auth_src)
+        self.assertIn("sqlite3.IntegrityError", auth_src)
+
+        # Web signup & Flutter client handle error/detail and avoid exposing raw 502
+        signup_html = (ROOT_DIR / "landing" / "signup" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("j.error || j.detail", signup_html)
+        self.assertIn("用户名或邮箱已被占用，请更换后重试", signup_html)
+        self.assertIn("服务响应异常，请稍后重试", signup_html)
+        self.assertIn("区分大小写", signup_html)
+
+        ctrl_dart = (ROOT_DIR / "lib" / "core" / "auth" / "auth_controller.dart").read_text(encoding="utf-8")
+        self.assertIn("502 || 503 || 504 => '服务响应异常，请稍后重试'", ctrl_dart)
+        self.assertIn("409 => '用户名或邮箱已被占用，请更换后重试'", ctrl_dart)
 
 
 if __name__ == "__main__":

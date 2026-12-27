@@ -75,24 +75,41 @@ class GlassSurface extends StatelessWidget {
     final useBackdrop = backdrop && quality == GlassQuality.full;
     final reducedTint = !useBackdrop || quality == GlassQuality.reduced;
 
-    final resolvedShape = shape ??
-        CelstShape.squircle(
-          IosRadius.lg,
-          side: borderSide ??
-              BorderSide(
-                color: spec.border(isDark: isDark),
-                width: 0.7,
-              ),
+    final defaultBorder = borderSide ??
+        BorderSide(
+          color: spec.border(isDark: isDark),
+          width: 0.75,
         );
+    final ShapeBorder resolvedShape;
+    if (shape == null) {
+      resolvedShape = CelstShape.squircle(IosRadius.lg, side: defaultBorder);
+    } else if (shape is ContinuousRectangleBorder &&
+        (shape as ContinuousRectangleBorder).side == BorderSide.none) {
+      final s = shape as ContinuousRectangleBorder;
+      resolvedShape = s.copyWith(side: defaultBorder);
+    } else if (shape is RoundedRectangleBorder &&
+        (shape as RoundedRectangleBorder).side == BorderSide.none) {
+      final s = shape as RoundedRectangleBorder;
+      resolvedShape = s.copyWith(side: defaultBorder);
+    } else {
+      resolvedShape = shape!;
+    }
 
     final shadows = <BoxShadow>[
-      if (elevated)
+      if (elevated) ...[
+        BoxShadow(
+          color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.06),
+          blurRadius: 10,
+          spreadRadius: -2,
+          offset: const Offset(0, 3),
+        ),
         BoxShadow(
           color: spec.shadow(isDark: isDark),
-          blurRadius: 24,
+          blurRadius: 34,
           spreadRadius: -6,
-          offset: const Offset(0, 8),
+          offset: const Offset(0, 14),
         ),
+      ],
       if (glow != null)
         BoxShadow(
           color: glow!,
@@ -114,7 +131,7 @@ class GlassSurface extends StatelessWidget {
             top: 0,
             left: 0,
             right: 0,
-            height: 44,
+            height: 52,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -124,6 +141,27 @@ class GlassSurface extends StatelessWidget {
                     colors: [
                       spec.sheen(isDark: isDark),
                       spec.sheen(isDark: isDark).withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 14,
+            right: 14,
+            height: 1,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.white.withValues(alpha: 0.0),
+                      Colors.white.withValues(alpha: isDark ? 0.34 : 0.85),
+                      Colors.white.withValues(alpha: 0.0),
                     ],
                   ),
                 ),

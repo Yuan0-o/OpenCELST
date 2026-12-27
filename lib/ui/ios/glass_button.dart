@@ -104,15 +104,30 @@ class GlassButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     final accent = tintColor ?? p.accent;
+    final hPad = size == GlassButtonSize.small ? 14.0 : 20.0;
+    final centeredChild = DefaultTextHeightBehavior(
+      textHeightBehavior: const TextHeightBehavior(
+        applyHeightToFirstAscent: false,
+        applyHeightToLastDescent: false,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+      child: child,
+    );
     final button = switch (variant) {
       GlassButtonVariant.filled => ElevatedButton(
           onPressed: onPressed,
           style: tintColor == null
               ? ElevatedButton.styleFrom(
+                  alignment: Alignment.center,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   minimumSize: Size(44, _height),
+                  padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 0),
                 )
               : ElevatedButton.styleFrom(
+                  alignment: Alignment.center,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   minimumSize: Size(44, _height),
+                  padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 0),
                   backgroundColor: accent,
                   foregroundColor: Colors.white,
                 ).copyWith(
@@ -145,28 +160,38 @@ class GlassButton extends StatelessWidget {
                                   ),
                                 ],
                         ),
-                        child: c,
+                        child: Center(
+                          widthFactor: 1.0,
+                          heightFactor: 1.0,
+                          child: c,
+                        ),
                       ),
                     );
                   },
                 ),
-          child: child,
+          child: centeredChild,
         ),
       GlassButtonVariant.glass => OutlinedButton(
           onPressed: onPressed,
           style: OutlinedButton.styleFrom(
+            alignment: Alignment.center,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             minimumSize: Size(44, _height),
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 0),
             foregroundColor: accent,
           ),
-          child: child,
+          child: centeredChild,
         ),
       GlassButtonVariant.plain => TextButton(
           onPressed: onPressed,
           style: TextButton.styleFrom(
+            alignment: Alignment.center,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             minimumSize: Size(44, _height),
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 0),
             foregroundColor: accent,
           ),
-          child: child,
+          child: centeredChild,
         ),
     };
 

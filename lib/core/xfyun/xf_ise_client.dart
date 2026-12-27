@@ -288,7 +288,6 @@ PartAResult parseIseXmlResult(
     statusNote: rejectedZero
         ? describeExceptInfo(exceptInfo == 0 ? 28676 : exceptInfo)
         : describeExceptInfo(exceptInfo),
-    isDemoScore: false,
     words: rejectedZero ? const [] : words,
     recordingWav: recordingWav,
   );

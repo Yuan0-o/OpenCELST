@@ -111,6 +111,115 @@ def _parse_iso(iso: str) -> Optional[_dt.datetime]:
 _PREVIEW_TAG_RE = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly)(?:[-_.\d]|$)", re.I)
 _PREVIEW_NAME_RE = re.compile(r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)", re.I)
 _NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|msix|dmg|pkg|AppImage|deb|rpm|tar\.gz)$", re.I)
+_RELEASE_SEMVER_RE = re.compile(r"\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b")
+_BUILD_MARKER_RE = re.compile(r"<!--\s*opencelst-build-number:(\d+)\s*-->")
+_BUILD_FALLBACK_RE = re.compile(r"\bBuild\s*#(\d+)\b", re.I)
+
+
+def extract_release_version(release: Optional[Mapping[str, Any]]) -> str:
+    """从 GitHub Release 的 name 或 tag_name 中提取语义化版本号。"""
+    if not isinstance(release, Mapping):
+        return ""
+    for field in ("name", "tag_name"):
+        raw = str(release.get(field) or "").strip()
+        if not raw:
+            continue
+        m = _RELEASE_SEMVER_RE.search(raw)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def extract_release_build_number(release: Optional[Mapping[str, Any]]) -> int:
+    """从 GitHub Release 正文中解析单调递增的构建号。"""
+    if not isinstance(release, Mapping):
+        return 0
+    body = str(release.get("body") or "")
+    if not body:
+        return 0
+    matches = [int(x) for x in _BUILD_MARKER_RE.findall(body)]
+    if matches:
+        return max(matches)
+    fallback = [int(x) for x in _BUILD_FALLBACK_RE.findall(body)]
+    if fallback:
+        return max(fallback)
+    return 0
+
+
+def is_preview_release(release: Optional[Mapping[str, Any]]) -> bool:
+    """判断 GitHub Release 是否为包含原生安装包的预览版（排除 draft 与纯资源预发布如 media-*）。"""
+    if not isinstance(release, Mapping):
+        return False
+    if release.get("draft"):
+        return False
+    if not _has_native_asset(release):
+        return False
+    tag = str(release.get("tag_name") or "").strip()
+    name = str(release.get("name") or "").strip()
+    return bool(
+        release.get("prerelease")
+        or (tag and _PREVIEW_TAG_RE.search(tag))
+        or (name and _PREVIEW_NAME_RE.search(name))
+    )
+
+
+def pick_latest_preview_release(releases: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """从 /releases 列表中选出最新包含原生安装包的预览版。"""
+    for rel in releases or []:
+        if is_preview_release(rel):
+            return rel
+    return None
+
+
+def pick_platform_download_urls(release: Optional[Mapping[str, Any]]) -> dict[str, str]:
+    """从 Release assets 中提取各平台原生安装包 HTTPS 下载链接。"""
+    if not isinstance(release, Mapping):
+        return {}
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return {}
+    urls: dict[str, str] = {}
+    fallback_apk = ""
+    for asset in assets:
+        if not isinstance(asset, Mapping):
+            continue
+        name = str(asset.get("name") or "").strip()
+        url = str(asset.get("browser_download_url") or "").strip()
+        if not name or not url.startswith("https://"):
+            continue
+        low = name.lower()
+        if low.endswith(".apk"):
+            if "arm64-v8a" in low:
+                urls.setdefault("android", url)
+            elif not fallback_apk:
+                fallback_apk = url
+        elif low.endswith(".ipa"):
+            urls.setdefault("ios", url)
+        elif low.endswith(".exe") or low.endswith(".msi"):
+            urls.setdefault("windows", url)
+        elif low.endswith(".dmg"):
+            urls.setdefault("macos", url)
+        elif name.endswith(".AppImage") or low.endswith(".appimage"):
+            urls.setdefault("linux", url)
+    if "android" not in urls and fallback_apk:
+        urls["android"] = fallback_apk
+    return urls
+
+
+def summarize_release(release: Mapping[str, Any], *, channel: str = "stable") -> dict[str, Any]:
+    """构造 /api/community/release 返回的精简版本元数据。"""
+    return {
+        "channel": channel,
+        "version": extract_release_version(release),
+        "build_number": extract_release_build_number(release),
+        "tag_name": str(release.get("tag_name") or ""),
+        "name": str(release.get("name") or ""),
+        "published_at": effective_release_time(release),
+        "release_url": str(release.get("html_url") or ""),
+        "download_page_url": "https://opencelst.cv/download",
+        "changelog_url": "https://opencelst.cv/changelog",
+        "assets": pick_platform_download_urls(release),
+    }
 
 
 def is_stable_release(release: Optional[Mapping[str, Any]]) -> bool:

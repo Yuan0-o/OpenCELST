@@ -127,11 +127,10 @@ class ValidatePackTest(unittest.TestCase):
             ("listenStartSec", "listenEndSec", "recStartSec", "recEndSec"), nan)
         self.assertTrue(self.run_pack(m))
 
-    def test_schema_v3_media_paths_flow_and_prompts(self):
+    def test_media_paths_flow_and_prompts(self):
         m = {
-            "schemaVersion": 3,
-            "id": "v3-pack",
-            "title": "Schema v3 Test",
+            "id": "standard-pack",
+            "title": "Standard Pack Test",
             "flow": {"partAPrepSec": 60, "partBReplyPlayCount": 2, "partBReplyGapMs": 2700},
             "prompts": {"partA_prep": "media/prompts/partA_prep.mp3"},
             "partA": {"text": "Hello world.", "modelAudio": "media/partA/audio.mp3"},
@@ -180,10 +179,9 @@ class ValidatePackTest(unittest.TestCase):
                 z.writestr(name, b"x" * 1025)
         self.assertHas(validate_pack.validate(str(self.path)), "media/prompts/partA_prep.mp3")
 
-    def test_schema_v3_video_only_part_a_and_invalid_version(self):
+    def test_video_only_part_a_and_invalid_flow(self):
         m = {
-            "schemaVersion": 3,
-            "id": "v3-vid-only",
+            "id": "vid-only",
             "title": "Video Only Part A",
             "partA": {"text": "Hello world.", "videoAsset": "media/partA/video.mp4"},
             "partB": {
@@ -220,17 +218,7 @@ class ValidatePackTest(unittest.TestCase):
             z.writestr("media/partA/video.mp4", b"v" * 10241)
         self.assertEqual(validate_pack.validate(str(self.path)), [])
 
-        # schemaVersion 4 rejected
-        m["schemaVersion"] = 4
-        with zipfile.ZipFile(self.path, "w") as z:
-            z.writestr("manifest.json", json.dumps(m))
-            for name in validate_pack.referenced_audio(m):
-                z.writestr(name, b"x" * 1025)
-            z.writestr("media/partA/video.mp4", b"v" * 10241)
-        self.assertHas(validate_pack.validate(str(self.path)), "schemaVersion")
-
         # NaN in flow rejected
-        m["schemaVersion"] = 3
         m["flow"] = {"partAPrepSec": float("nan")}
         with zipfile.ZipFile(self.path, "w") as z:
             z.writestr("manifest.json", json.dumps(m))
@@ -242,7 +230,6 @@ class ValidatePackTest(unittest.TestCase):
     def test_section_only_packs_validate_cleanly(self):
         # part_a only
         ma = {
-            "schemaVersion": 3,
             "section": "part_a",
             "id": "sec-a-1",
             "title": "Part A 专项",
@@ -255,7 +242,6 @@ class ValidatePackTest(unittest.TestCase):
 
         # part_b only
         mb = {
-            "schemaVersion": 3,
             "section": "part_b",
             "id": "sec-b-1",
             "title": "Part B 专项",
@@ -280,7 +266,6 @@ class ValidatePackTest(unittest.TestCase):
 
         # part_c only
         mc = {
-            "schemaVersion": 3,
             "section": "part_c",
             "id": "sec-c-1",
             "title": "Part C 专项",

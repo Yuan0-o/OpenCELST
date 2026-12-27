@@ -28,7 +28,7 @@ def between(s: str, start: str, end: str, *, include_end: bool = True) -> str:
 
 def extract(src: str) -> dict:
     favicon = re.search(r'<link rel="icon"[^>]*>', src).group(0)
-    head_script = re.search(r"<script>\(function\(\)\{var k='oc-theme'.*?</script>", src, re.S).group(0)
+    head_script = re.search(r'<script id="oc-theme-boot">.*?</script>', src, re.S).group(0)
     css_base = between(src, "html[data-theme=dark]{", "/* hero */", include_end=False)
     css_foot = between(src, "footer{border-top", ".foot-bottom{border-top:1px solid var(--line);padding-top:20px;text-align:center;color:var(--dim);line-height:1.7}")
     css_toast = between(src, "/* toast */", ".toast span.fn{word-break:break-all}")
@@ -109,7 +109,18 @@ async function api(path, opts){
   try {
     var r = await fetch(API + path, { method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body, signal: ctl.signal, credentials: opts.credentials || 'omit', cache: opts.cache || 'default' });
     var j = null; try { j = await r.json(); } catch (e) {}
-    if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; err.data = j; if (j && typeof j.retry_after === 'number') err.retryAfter = j.retry_after; throw err; }
+    if (!r.ok || !j || j.ok === false) {
+      var serverMsg = j && (j.error || j.detail);
+      var fallbackMsg;
+      if (r.status === 409) fallbackMsg = '用户名或邮箱已被占用，请更换后重试';
+      else if (r.status === 429) fallbackMsg = '操作过于频繁，请稍后再试';
+      else if (r.status === 502 || r.status === 503 || r.status === 504) fallbackMsg = '服务响应异常，请稍后重试';
+      else fallbackMsg = '请求失败，请稍后重试（' + r.status + '）';
+      var err = new Error(serverMsg || fallbackMsg);
+      err.status = r.status; err.data = j;
+      if (j && typeof j.retry_after === 'number') err.retryAfter = j.retry_after;
+      throw err;
+    }
     return j;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('网络超时，请稍后再试');
@@ -886,6 +897,10 @@ LOGIN_BODY = r"""<main>
 LOGIN_JS = AUTH_JS_HELPERS + r"""
 $('toSignup').href = withNext('https://app.opencelst.cv/signup');
 $('continueBtn').href = NEXT_URL;
+if (Q.get('deleted') === '1') {
+  toast('<span class="ck">✓</span><span>账号已永久注销，感谢曾使用 OpenCELST</span>');
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+}
 
 function showActive(user){
   $('loginForm').hidden = true;
@@ -960,7 +975,7 @@ $('rsSend').addEventListener('click', async function(){
     var res = await api('/api/auth/email/send-code', {
       method:'POST',
       headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ email: email, purpose:'reset_password' }),
+      body: JSON.stringify({ email: email, purpose:'reset_password', client_platform:'web' }),
       credentials:'include',
       cache:'no-store'
     });
@@ -1035,7 +1050,7 @@ SIGNUP_BODY = r"""<main>
 
         <form class="auth-form" id="signupForm" novalidate>
           <div class="auth-field">
-            <label for="username">用户名（昵称）<small>2–24 位</small></label>
+            <label for="username">用户名（昵称）<small>2–24 位 · 区分大小写</small></label>
             <input class="auth-input" type="text" id="username" autocomplete="nickname" maxlength="24" required>
           </div>
           <div class="auth-field">
@@ -1094,6 +1109,7 @@ $('toLogin').href = withNext('https://app.opencelst.cv/login');
 $('continueBtn').href = NEXT_URL;
 
 var tsToken = '';
+var tsWidget = null;
 var cachedChallenge = null;
 
 function refreshChallenge(){
@@ -1110,7 +1126,7 @@ api('/api/auth/config').then(function(c){
     s.async = true;
     s.onload = function(){
       if (window.turnstile) {
-        window.turnstile.render('#ts', {
+        tsWidget = window.turnstile.render('#ts', {
           sitekey: c.turnstile_site_key,
           callback: function(t){ tsToken = t; },
           'expired-callback': function(){ tsToken = ''; }
@@ -1155,7 +1171,7 @@ $('sendCodeBtn').addEventListener('click', async function(){
     var res = await api('/api/auth/email/send-code', {
       method:'POST',
       headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ email: email, purpose:'bind_signup', username: $('username').value.trim() }),
+      body: JSON.stringify({ email: email, purpose:'bind_signup', username: $('username').value.trim(), client_platform:'web' }),
       credentials:'include',
       cache:'no-store'
     });
@@ -1208,6 +1224,10 @@ async function doSignup(){
   } catch (ex) {
     $('err').textContent = ex.message || '注册失败，请重试';
     btn.disabled = false; btn.textContent = '注册并登录';
+    if (tsWidget !== null && window.turnstile) { try { window.turnstile.reset(tsWidget); } catch (e2) {} }
+    tsToken = '';
+    if (ex && ex.data && ex.data.field === 'username') { $('username').focus(); }
+    else if (ex && ex.data && ex.data.field === 'email') { $('email').focus(); }
     refreshChallenge();
   }
 }

@@ -11,6 +11,140 @@ String _formatProDate(int ts) {
   return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 }
 
+/// Shows a modern iOS Liquid Glass thank-you modal with founder signature
+/// immediately after a successful Pro code redemption.
+Future<void> showProThankYouDialog(
+  BuildContext context, {
+  required int durationDays,
+  int? proExpiresAt,
+}) async {
+  final expText =
+      proExpiresAt != null ? '有效期至 ${_formatProDate(proExpiresAt)}' : '已生效';
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (ctx) {
+      final p = CelstColors.of(ctx);
+      return CelstAlertDialog(
+        maxWidth: 380,
+        material: GlassMaterial.modal,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.md,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [p.orange, p.pink],
+                ),
+                shadows: [
+                  BoxShadow(
+                    color: p.orange.withValues(alpha: p.isDark ? 0.38 : 0.28),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.favorite_rounded,
+                size: 28,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: IosSpacing.s12),
+            Text(
+              '感谢你的支持',
+              style: IosText.title3(color: p.label).copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: p.greenBg,
+                borderRadius: BorderRadius.circular(IosRadius.capsule),
+                border: Border.all(color: p.greenBorder, width: 0.6),
+              ),
+              child: Text(
+                durationDays > 0
+                    ? 'Pro 已增加 $durationDays 天 · $expText'
+                    : 'Pro 权益 · $expText',
+                style: IosText.caption2(color: p.greenText).copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: IosText.tabular,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '谢谢你愿意为 OpenCELST 添上一束光。每一份支持，都会落进服务器、语音评测与模型接口的日常运转里，让这方考场稳稳陪你走过备考的日夜。',
+              textAlign: TextAlign.center,
+              style: IosText.footnote(color: p.textBody).copyWith(height: 1.6),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '愿你在一次次跟读、问答与复述里积攒底气，走上考场时从容开口，不负热爱。',
+              textAlign: TextAlign.center,
+              style: IosText.footnote(color: p.textBody).copyWith(height: 1.6),
+            ),
+            const SizedBox(height: IosSpacing.s16),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: IosSpacing.s16,
+                vertical: IosSpacing.s12,
+              ),
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.md,
+                color: p.isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.white.withValues(alpha: 0.55),
+                side: BorderSide(color: p.borderSubtle, width: 0.7),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Evander Y. Zhao & Kevin Lin',
+                    textAlign: TextAlign.center,
+                    style: IosText.subheadline(color: p.label).copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'OpenCELST 创始人',
+                    textAlign: TextAlign.center,
+                    style: IosText.caption1(color: p.secondaryLabel),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          CelstAlertAction(
+            label: const Text('开始练习'),
+            isDefault: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 /// Modern iOS frosted-glass dialog for upgrading or renewing Pro via a one-time
 /// redemption code. Returns `true` if redemption succeeded.
 Future<bool> showProRedeemDialog(
@@ -23,6 +157,7 @@ Future<bool> showProRedeemDialog(
   final codeCtrl = TextEditingController();
   String? errorText;
   bool submitting = false;
+  ({int durationDays, int? proExpiresAt})? redeemedInfo;
 
   try {
     final result = await showDialog<bool>(
@@ -32,7 +167,7 @@ Future<bool> showProRedeemDialog(
         builder: (ctx, setLocal) {
           final p = CelstColors.of(ctx);
           return CelstAlertDialog(
-            maxWidth: 380,
+            maxWidth: 390,
             material: GlassMaterial.modal,
             title: Row(
               mainAxisSize: MainAxisSize.min,
@@ -45,7 +180,7 @@ Future<bool> showProRedeemDialog(
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  isRenew ? '续费 Pro 会员' : '升级 Pro 会员',
+                  isRenew ? '续费 OpenCELST Pro' : '开通 OpenCELST Pro',
                   style: IosText.headline(color: p.label),
                 ),
               ],
@@ -83,13 +218,35 @@ Future<bool> showProRedeemDialog(
                 _ProBenefitRow(
                   icon: Icons.check_circle_rounded,
                   color: p.green,
-                  text: '无限次 AI 生成全新模拟卷',
+                  text: '无限次 AI 生成全新模拟卷与专项特训',
                 ),
                 const SizedBox(height: 6),
                 _ProBenefitRow(
                   icon: Icons.check_circle_rounded,
                   color: p.green,
-                  text: '每日模考不限次数（非 Pro 每日 2 次）',
+                  text: '每日模考不限次数（免费版每日 2 次）',
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: IosSpacing.s12,
+                    vertical: 9,
+                  ),
+                  decoration: CelstShape.squircleDecoration(
+                    radius: IosRadius.sm,
+                    color: p.orangeBg,
+                    side: BorderSide(color: p.orangeBorder, width: 0.6),
+                  ),
+                  child: Text(
+                    '非营利项目分摊服务器与 API 成本：¥12 / 有效期至 2027.3.31\n'
+                    '联系获取兑换码：support@opencelst.cv\n'
+                    '开发者微信：13417147621 / Kevin：13417093336',
+                    textAlign: TextAlign.center,
+                    style: IosText.caption2(color: p.orangeText).copyWith(
+                      height: 1.5,
+                      fontFeatures: IosText.tabular,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 TextField(
@@ -103,23 +260,10 @@ Future<bool> showProRedeemDialog(
                     letterSpacing: 0.6,
                     fontFeatures: IosText.tabular,
                   ),
-                  decoration: InputDecoration(
+                  decoration: celstGlassInputDecoration(
+                    p,
                     labelText: '一次性 Pro 兑换码',
                     hintText: 'PRO-XXXX-XXXX-XXXX',
-                    filled: true,
-                    fillColor: p.tertiaryFill,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(IosRadius.sm),
-                      borderSide: BorderSide(color: p.borderSubtle, width: 0.6),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(IosRadius.sm),
-                      borderSide: BorderSide(color: p.borderSubtle, width: 0.6),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(IosRadius.sm),
-                      borderSide: BorderSide(color: p.accent, width: 1.2),
-                    ),
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -163,20 +307,12 @@ Future<bool> showProRedeemDialog(
                         try {
                           final res =
                               await authController.redeemProCode(rawCode);
+                          redeemedInfo = (
+                            durationDays: res.durationDays,
+                            proExpiresAt: res.proExpiresAt,
+                          );
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop(true);
-                          }
-                          if (context.mounted) {
-                            final expText = res.proExpiresAt != null
-                                ? '，有效期至 ${_formatProDate(res.proExpiresAt!)}'
-                                : '';
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '兑换成功！已增加 ${res.durationDays} 天 Pro 权益$expText',
-                                ),
-                              ),
-                            );
                           }
                         } on AuthApiException catch (e) {
                           if (ctx.mounted) {
@@ -200,6 +336,13 @@ Future<bool> showProRedeemDialog(
         },
       ),
     );
+    if (result == true && context.mounted && redeemedInfo != null) {
+      await showProThankYouDialog(
+        context,
+        durationDays: redeemedInfo!.durationDays,
+        proExpiresAt: redeemedInfo!.proExpiresAt,
+      );
+    }
     return result == true;
   } finally {
     codeCtrl.dispose();

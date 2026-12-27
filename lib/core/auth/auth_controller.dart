@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_version.dart';
+import '../fonts/glyph_guard.dart';
 import '../models/exam_result.dart';
 import 'account_models.dart';
 import 'auth_http_client.dart';
@@ -34,14 +36,39 @@ class AuthApiException implements Exception {
 
 class AuthController extends ChangeNotifier {
   static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
+  static const String clientAppVersion = kAppVersion;
   static const String _nativeTokenKey = 'oc_native_session_token_v1';
   static const int emailCodeResendCooldownSec = 60;
+
+  static String currentClientPlatform() {
+    if (kIsWeb) return 'web';
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.windows => 'windows',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.fuchsia => 'fuchsia',
+    };
+  }
+
+  static String _uaPlatformLabel(String platform) => switch (platform) {
+        'android' => 'Android',
+        'ios' => 'iOS',
+        'windows' => 'Windows',
+        'macos' => 'macOS',
+        'linux' => 'Linux',
+        'fuchsia' => 'Fuchsia',
+        _ => platform,
+      };
 
   final String Function()? _apiBaseUrlProvider;
   final http.Client _client;
 
   AuthStatus _status = AuthStatus.checking;
   UserAccount? _user;
+  Uint8List? _avatarBytes;
+  String? _avatarBytesUrl;
   String? _nativeToken;
   int _sessionGeneration = 0;
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
@@ -56,9 +83,102 @@ class AuthController extends ChangeNotifier {
 
   AuthStatus get status => _status;
   UserAccount? get user => _user;
+  Uint8List? get avatarBytes => _avatarBytes;
   int get sessionGeneration => _sessionGeneration;
   bool get isAuthenticated =>
       _status == AuthStatus.authenticated && _user != null;
+
+  /// Normalizes server-returned avatar URLs so Web/native clients never hit
+  /// relative paths, http:// mixed-content URLs, or stale localhost origins.
+  String? resolveAvatarUrl(String? rawUrl) {
+    final trimmed = rawUrl?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final apiUri = Uri.tryParse(apiBaseUrl);
+    if (trimmed.startsWith('/')) {
+      return '$apiBaseUrl$trimmed';
+    }
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null || !parsed.hasScheme) return null;
+    final hostLower = parsed.host.toLowerCase();
+    if (parsed.scheme == 'http' &&
+        (hostLower == 'opencelst.cv' || hostLower.endsWith('.opencelst.cv'))) {
+      return parsed.replace(scheme: 'https').toString();
+    }
+    if (apiUri != null &&
+        apiUri.hasScheme &&
+        (hostLower == '127.0.0.1' || hostLower == 'localhost')) {
+      final apiHost = apiUri.host.toLowerCase();
+      if (apiHost != '127.0.0.1' && apiHost != 'localhost') {
+        return parsed
+            .replace(
+              scheme: apiUri.scheme,
+              host: apiUri.host,
+              port: apiUri.hasPort ? apiUri.port : null,
+            )
+            .toString();
+      }
+    }
+    return parsed.toString();
+  }
+
+  static bool _looksLikeImageBytes(Uint8List bytes) {
+    if (bytes.length < 12) return false;
+    // PNG
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true;
+    }
+    // JPEG
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true;
+    }
+    // WebP (RIFF....WEBP)
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    return false;
+  }
+
+  void _clearAvatarCache() {
+    _avatarBytes = null;
+    _avatarBytesUrl = null;
+  }
+
+  Future<void> _prefetchAvatarBytes(String? rawUrl) async {
+    final resolved = resolveAvatarUrl(rawUrl);
+    if (resolved == null) {
+      if (_avatarBytes != null || _avatarBytesUrl != null) {
+        _clearAvatarCache();
+        _safeNotify();
+      }
+      return;
+    }
+    if (_avatarBytesUrl == resolved && _avatarBytes != null) return;
+    final uri = Uri.tryParse(resolved);
+    if (uri == null) return;
+    try {
+      final resp = await _client
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 15));
+      if (_disposed) return;
+      final currentResolved = resolveAvatarUrl(_user?.avatarUrl);
+      if (currentResolved != resolved) return;
+      if (resp.statusCode == 200 && _looksLikeImageBytes(resp.bodyBytes)) {
+        _avatarBytes = resp.bodyBytes;
+        _avatarBytesUrl = resolved;
+        _safeNotify();
+      }
+    } catch (_) {}
+  }
 
   String get apiBaseUrl {
     final provided = _apiBaseUrlProvider?.call().trim() ?? '';
@@ -81,8 +201,14 @@ class AuthController extends ChangeNotifier {
   Map<String, String> _headers({bool jsonBody = false}) {
     final h = <String, String>{};
     if (jsonBody) h['Content-Type'] = 'application/json';
-    if (!kIsWeb && _nativeToken != null && _nativeToken!.isNotEmpty) {
-      h['Authorization'] = 'Bearer $_nativeToken';
+    if (!kIsWeb) {
+      final platform = currentClientPlatform();
+      h['User-Agent'] =
+          'OpenCELST/$clientAppVersion (${_uaPlatformLabel(platform)})';
+      h['X-OpenCELST-Platform'] = platform;
+      if (_nativeToken != null && _nativeToken!.isNotEmpty) {
+        h['Authorization'] = 'Bearer $_nativeToken';
+      }
     }
     return h;
   }
@@ -136,6 +262,7 @@ class AuthController extends ChangeNotifier {
   Future<void> _handleForcedUnauth({bool loggedOut = false}) async {
     await _persistNativeToken(null);
     clearWebUserSessionArtifacts();
+    _clearAvatarCache();
     _user = null;
     _status = AuthStatus.unauthenticated;
     _sessionGeneration++;
@@ -187,9 +314,14 @@ class AuthController extends ChangeNotifier {
     }
 
     if (resp.statusCode < 200 || resp.statusCode >= 300 || data['ok'] == false) {
+      final rawErr = (data['error'] ?? data['detail'] ?? '').toString().trim();
+      final fallbackMsg = switch (resp.statusCode) {
+        409 => '用户名或邮箱已被占用，请更换后重试',
+        502 || 503 || 504 => '服务响应异常，请稍后重试',
+        _ => '请求失败（${resp.statusCode}）',
+      };
       throw AuthApiException(
-        (data['error'] ?? data['detail'] ?? '请求失败（${resp.statusCode}）')
-            .toString(),
+        rawErr.isNotEmpty ? rawErr : fallbackMsg,
         statusCode: resp.statusCode,
         availableAt: (data['available_at'] as num?)?.toInt(),
         code: data['code']?.toString(),
@@ -208,14 +340,22 @@ class AuthController extends ChangeNotifier {
       );
       final rawUser = data['user'];
       if (rawUser is Map) {
-        _user = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+        final nextUser = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+        await GlyphGuard.ensureUserAccount(nextUser);
+        if (_user?.userId != nextUser.userId ||
+            resolveAvatarUrl(nextUser.avatarUrl) != _avatarBytesUrl) {
+          _clearAvatarCache();
+        }
+        _user = nextUser;
         _status = AuthStatus.authenticated;
         _safeNotify();
+        unawaited(_prefetchAvatarBytes(nextUser.avatarUrl));
         return true;
       }
     } on AuthApiException catch (e) {
       if (e.statusCode == 401) {
         await _persistNativeToken(null);
+        _clearAvatarCache();
         _user = null;
         _status = AuthStatus.unauthenticated;
         _sessionGeneration++;
@@ -224,6 +364,7 @@ class AuthController extends ChangeNotifier {
         return false;
       }
     }
+    _clearAvatarCache();
     _user = null;
     _status = AuthStatus.unauthenticated;
     _safeNotify();
@@ -276,11 +417,14 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    await GlyphGuard.ensureUserAccount(user);
+    _clearAvatarCache();
     _user = user;
     _status = AuthStatus.authenticated;
     _sessionGeneration++;
     broadcastAuthEvent('login', userId: user.userId);
     _safeNotify();
+    unawaited(_prefetchAvatarBytes(user.avatarUrl));
     return user;
   }
 
@@ -318,10 +462,14 @@ class AuthController extends ChangeNotifier {
         body: {
           'email': email.trim(),
           'purpose': purpose,
+          'client_platform': currentClientPlatform(),
           if (username != null && username.trim().isNotEmpty)
             'username': username.trim(),
         },
-        authFailureLogsOut: purpose == 'bind_account',
+        authFailureLogsOut:
+            purpose == 'bind_account' ||
+            purpose == 'unbind_email' ||
+            purpose == 'delete_account',
       );
       final rawCooldown = (data['resend_cooldown'] as num?)?.toInt();
       final cooldown = (rawCooldown != null && rawCooldown > 0)
@@ -373,11 +521,14 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    await GlyphGuard.ensureUserAccount(user);
+    _clearAvatarCache();
     _user = user;
     _status = AuthStatus.authenticated;
     _sessionGeneration++;
     broadcastAuthEvent('login', userId: user.userId);
     _safeNotify();
+    unawaited(_prefetchAvatarBytes(user.avatarUrl));
     return user;
   }
 
@@ -415,6 +566,23 @@ class AuthController extends ChangeNotifier {
     return user;
   }
 
+  Future<UserAccount> unbindEmail({
+    required String code,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/account/email/unbind',
+      body: {'code': code.trim()},
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _emailCodeCooldownUntil.remove('unbind_email');
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
   Future<UserAccount> updateUsername(String newUsername) async {
     final data = await _request(
       'POST',
@@ -424,6 +592,7 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    await GlyphGuard.ensureUserAccount(user);
     _user = user;
     _safeNotify();
     return user;
@@ -463,6 +632,10 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    if (_looksLikeImageBytes(bytes)) {
+      _avatarBytes = bytes;
+      _avatarBytesUrl = resolveAvatarUrl(user.avatarUrl);
+    }
     _safeNotify();
     return user;
   }
@@ -472,6 +645,7 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearAvatarCache();
     _user = user;
     _safeNotify();
     return user;
@@ -487,6 +661,7 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
     await _persistNativeToken(null);
     clearWebUserSessionArtifacts();
+    _clearAvatarCache();
     _user = null;
     _status = AuthStatus.unauthenticated;
     _sessionGeneration++;
@@ -494,6 +669,40 @@ class AuthController extends ChangeNotifier {
     _safeNotify();
     if (isHostedWebApp) {
       redirectToLogin(loggedOut: true);
+    }
+  }
+
+  Future<void> deleteAccount({
+    required String password,
+    String? emailCode,
+  }) async {
+    final deletedUid = _user?.userId;
+    await _request(
+      'POST',
+      '/api/account/delete',
+      body: {
+        'password': password,
+        if (emailCode != null && emailCode.trim().isNotEmpty)
+          'email_code': emailCode.trim(),
+      },
+    );
+    if (deletedUid != null && deletedUid.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('oc_exam_history_v1_$deletedUid');
+      } catch (_) {}
+    }
+    _emailCodeCooldownUntil.clear();
+    await _persistNativeToken(null);
+    clearWebUserSessionArtifacts();
+    _clearAvatarCache();
+    _user = null;
+    _status = AuthStatus.unauthenticated;
+    _sessionGeneration++;
+    broadcastAuthEvent('logout');
+    _safeNotify();
+    if (isHostedWebApp) {
+      redirectToLogin(accountDeleted: true);
     }
   }
 
@@ -549,6 +758,22 @@ class AuthController extends ChangeNotifier {
       body: {'text': text.trim()},
     );
     return FeedbackThread.fromJson(data);
+  }
+
+  Future<AppReleaseInfo> checkLatestRelease({
+    String channel = kAppReleaseChannel,
+    bool force = true,
+  }) async {
+    final data = await _request(
+      'GET',
+      '/api/community/release',
+      query: {
+        'channel': channel,
+        if (force) 'force': '1',
+      },
+      authFailureLogsOut: false,
+    );
+    return AppReleaseInfo.fromJson(data);
   }
 
   // ---- Pro 会员兑换与模考配额 ----

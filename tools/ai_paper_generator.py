@@ -66,7 +66,6 @@ SYSTEM_PROMPT = """你是一名资深广东省高考英语听说考试（CELST�
 JSON 结构（字段名必须完全一致）：
 {
   "manifest": {
-    "schemaVersion": 3,
     "id": "<试卷ID>",
     "title": "AI 模拟卷 · <主题>",
     "description": "由 OpenCELST AI 出卷流水线生成（对标 2016–2025 广东高考真题规律）",
@@ -873,7 +872,7 @@ def main():
     print(f"已通过 {provider} 完成出卷 JSON 生成。")
     manifest = result["manifest"]
     dialogue_lines = result["dialogueLines"]
-    manifest["schemaVersion"] = 3
+    manifest.pop("schemaVersion", None)
     manifest["id"] = args.paper_id
     manifest.setdefault("flow", {
         "partAPrepSec": 60,
@@ -895,7 +894,7 @@ def main():
         "partCRetellCountdownSec": 5,
         "partCRecordSec": 120,
     })
-    # 规范化 Schema v3 音频路径，避免模型编号出错导致题目与音频错配
+    # 规范化统一音频路径，避免模型编号出错导致题目与音频错配
     manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
     manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
     manifest["partB"]["dialoguePlayCount"] = 1

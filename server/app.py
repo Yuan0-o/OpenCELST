@@ -105,8 +105,9 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
         headers["Access-Control-Allow-Origin"] = origin
         headers["Access-Control-Allow-Credentials"] = "true"
         headers["Vary"] = "Origin"
+    msg = paper_job_store.sanitize_error_text(exc)
     return JSONResponse(
-        {"detail": paper_job_store.sanitize_error_text(exc)},
+        {"ok": False, "error": msg, "detail": msg},
         status_code=500,
         headers=headers,
     )
@@ -1250,7 +1251,6 @@ async def _run_section_generation(
 
             _emit("contract_check", "running", "正在校验专项结构与词数...")
             manifest: dict = {
-                "schemaVersion": 3,
                 "section": section,
                 "id": paper_id,
                 "title": f"{_section_label_zh(section)} · {topic}",
@@ -1470,8 +1470,8 @@ async def _run_paper_generation(
             current_step = "contract_check"
             _emit(current_step, "running", "正在校验真题结构与各题词数...")
             _emit_prog(current_step, 0.25, "正在规范化试卷结构与字段...")
-            # Normalize Schema v3 paths, title, flow timings, Part C 2min record time & sanitize forbidden brackets
-            manifest["schemaVersion"] = 3
+            # Normalize unified media paths, title, flow timings, Part C 2min record time & sanitize forbidden brackets
+            manifest.pop("schemaVersion", None)
             manifest["id"] = paper_id
             manifest["title"] = f"AI 模拟卷 · {topic}"
             manifest.setdefault("flow", {

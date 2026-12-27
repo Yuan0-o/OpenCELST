@@ -305,6 +305,7 @@ server {
             "founder2.jpg",
             "bimi-logo.svg",
             "support-avatar.png",
+            "copy.html",
         ):
             p = mail_dir / fn
             self.assertTrue(p.is_file(), f"Missing mail asset: {p}")
@@ -313,6 +314,36 @@ server {
         wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
         self.assertIn("landing/mail", deploy_sh)
         self.assertIn("landing/mail", wf)
+        self.assertIn("landing/mail/copy.html", wf)
+
+        copy_html = (mail_dir / "copy.html").read_text(encoding="utf-8")
+        for token in (
+            "-webkit-tap-highlight-color: transparent !important",
+            "outline: none !important",
+            "prefers-color-scheme: dark",
+            "prefers-reduced-motion",
+            "prefers-reduced-transparency",
+            "noindex, nofollow",
+            "no-referrer",
+            r"/^\d{6}$/",
+            "navigator.clipboard",
+            "execCommand",
+            "history.replaceState",
+            '<span id="yr">2027</span>',
+        ):
+            self.assertIn(token, copy_html, f"copy.html missing {token!r}")
+        self.assertNotIn("outline:2px solid", copy_html)
+        if shutil.which("node"):
+            m_script = re.search(r"<script>([\s\S]*?)</script>", copy_html)
+            self.assertIsNotNone(m_script, "Missing inline script in landing/mail/copy.html")
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                tf.write(m_script.group(1))
+                js_path = tf.name
+            try:
+                proc = subprocess.run(["node", "--check", js_path], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, f"copy.html JS syntax error: {proc.stderr}")
+            finally:
+                os.unlink(js_path)
 
     def test_no_legacy_celst_zip_extension_anywhere(self) -> None:
         forbidden = ".celst" + ".zip"

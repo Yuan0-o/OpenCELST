@@ -130,5 +130,12 @@
   CDN-Cache-Control: no-store
   Pragma: no-cache
 
+/mail/copy.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+  Referrer-Policy: no-referrer
+
 /mail/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800

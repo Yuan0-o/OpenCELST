@@ -23,7 +23,10 @@ import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
 import 'package:opencelst/ui/ios/glass_button.dart';
+import 'package:opencelst/ui/ios/glass_surface.dart';
+import 'package:opencelst/ui/screens/about_screen.dart';
 import 'package:opencelst/ui/screens/account_tab_view.dart';
+import 'package:opencelst/ui/screens/auth_gate_screen.dart';
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
 import 'package:opencelst/ui/screens/history_tab_view.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
@@ -298,7 +301,6 @@ void main() {
           accuracy: 89,
           fluency: 92,
           integrity: 94,
-          isDemoScore: true,
           words: [
             WordEvalResult(word: 'Tea', score: 92),
             WordEvalResult(
@@ -704,7 +706,6 @@ void main() {
     ExamRecord buildRecord({
       required List<WordEvalResult> words,
       required String partBFeedback,
-      required bool partBIsDemo,
     }) {
       return ExamRecord(
         id: 'rec-sync',
@@ -728,7 +729,6 @@ void main() {
             fullScore: 2,
             keyPointsHit: const ['when', 'join'],
             feedback: partBFeedback,
-            isDemoScore: partBIsDemo,
             referenceAnswer: 'When did you join the club?',
           ),
         ],
@@ -746,15 +746,13 @@ void main() {
       words: const [
         WordEvalResult(word: 'OldWord', score: 45, phonemeNote: '旧词错误提示'),
       ],
-      partBFeedback: '演示评分模式提示不应展示',
-      partBIsDemo: true,
+      partBFeedback: '',
     );
     final retried = buildRecord(
       words: const [
         WordEvalResult(word: 'NewWord', score: 52, phonemeNote: '新词重评提示'),
       ],
       partBFeedback: '疑问句语序正确，时态准确。',
-      partBIsDemo: false,
     );
 
     await tester.pumpWidget(
@@ -1748,8 +1746,9 @@ void main() {
           of: find.byType(AccountPlaceholderView),
           matching: find.text('外观主题'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.byKey(AccountTabView.themeToggleKey), findsOneWidget);
       for (final removed in const ['云端数据同步', '个性化学习偏好', '关于 OpenCELST']) {
         expect(find.text(removed), findsNothing);
       }
@@ -1858,16 +1857,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(FloatingGlassNavBar), findsOneWidget);
 
-    // Switch to 账号 tab and toggle theme to light, then back to system
+    // Switch to 账号 tab and toggle theme via top-right circular button
     await tester.tap(find.descendant(of: find.byType(FloatingGlassNavBar), matching: find.text('账号')));
     await tester.pumpAndSettle();
-    expect(find.text('外观主题'), findsOneWidget);
-    await tester.tap(find.text('浅色'));
+    expect(find.text('外观主题'), findsNothing);
+    await tester.tap(find.byKey(AccountTabView.themeToggleKey));
     await tester.pumpAndSettle();
     expect(themeCtrl.mode, ThemeMode.light);
-    await tester.tap(find.text('跟随系统'));
+    await tester.tap(find.byKey(AccountTabView.themeToggleKey));
     await tester.pumpAndSettle();
-    expect(themeCtrl.mode, ThemeMode.system);
+    expect(themeCtrl.mode, ThemeMode.dark);
     expect(tester.takeException(), isNull);
 
     // SoundCheckScreen in dark theme
@@ -2875,7 +2874,7 @@ void main() {
   });
 
   testWidgets(
-      'AccountTabView puts 账号与安全 on top, removes 头像设置 row, swaps avatar dialog buttons, and edits nickname on tap',
+      'AccountTabView puts Pro first, hides 永久 Pro, navigates to subpages, swaps avatar buttons, and shows thank-you dialog on redeem',
       (tester) async {
     final mockClient = MockClient((req) async {
       if (req.url.path == '/api/auth/me') {
@@ -2888,6 +2887,26 @@ void main() {
               'avatar_initial': 'A',
               'is_pro': false,
               'pro_permanent': false,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/pro/redeem') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'duration_days': 90,
+            'pro_expires_at': 1893456000,
+            'user': {
+              'user_id': '12345678',
+              'username': 'Alice',
+              'avatar_initial': 'A',
+              'is_pro': true,
+              'pro_permanent': false,
+              'pro_expires_at': 1893456000,
               'created_at': 1760000000,
             },
           }),
@@ -2914,30 +2933,338 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // 账号与安全 appears above 会员与权益
+    // Top-right theme toggle exists and old 外观主题 section is gone
+    expect(find.byKey(AccountTabView.themeToggleKey), findsOneWidget);
+    expect(find.text('外观主题'), findsNothing);
+    expect(find.textContaining('永久 Pro'), findsNothing);
+
+    // Pro sits above 账号与安全, and 注销账号 sits below 退出登录
+    final proTop = tester.getRect(find.text('OpenCELST Pro')).top;
     final securityTop = tester.getRect(find.text('账号与安全')).top;
-    final memberTop = tester.getRect(find.text('会员与权益')).top;
-    expect(securityTop, lessThan(memberTop));
+    final logoutTop = tester.getRect(find.text('退出登录')).top;
+    final deleteTop = tester.getRect(find.text('注销账号')).top;
+    expect(proTop, lessThan(securityTop));
+    expect(logoutTop, lessThan(deleteTop));
 
-    // No separate 头像设置 row
-    expect(find.text('头像设置'), findsNothing);
-
-    // Tapping avatar opens dialog with 取消 before 上传新头像
+    // Tapping avatar opens dialog with 取消 on the left and 上传头像 on the right
     await tester.tap(find.byKey(CelstTabHeroCard.leadingKey));
     await tester.pumpAndSettle();
     expect(find.text('头像设置'), findsOneWidget);
     final cancelLeft = tester.getRect(find.text('取消')).left;
-    final uploadLeft = tester.getRect(find.text('上传新头像')).left;
+    final uploadLeft = tester.getRect(find.text('上传头像')).left;
     expect(cancelLeft, lessThan(uploadLeft));
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    // Tapping nickname opens 修改昵称 dialog
-    await tester.tap(find.text('Alice'));
+    // Tapping OpenCELST Pro opens ProMembershipPage with pricing & contacts
+    await tester.tap(find.text('OpenCELST Pro'));
     await tester.pumpAndSettle();
-    expect(find.text('修改昵称'), findsOneWidget);
-    await tester.tap(find.text('取消'));
+    expect(find.text('12'), findsOneWidget);
+    expect(find.textContaining('2027'), findsWidgets);
+    expect(find.text('support@opencelst.cv'), findsOneWidget);
+    expect(find.text('13417147621'), findsOneWidget);
+    expect(find.text('13417093336'), findsOneWidget);
+
+    // Redeeming a code opens the Liquid Glass thank-you dialog with founder signature
+    await tester.scrollUntilVisible(find.text('输入兑换码开通 Pro'), 200);
+    await tester.tap(find.text('输入兑换码开通 Pro'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'PRO-TEST-CODE-1234');
+    await tester.tap(find.text('立即兑换'));
+    await tester.pumpAndSettle();
+    expect(find.text('感谢你的支持'), findsOneWidget);
+    expect(find.text('Evander Y. Zhao & Kevin Lin'), findsOneWidget);
+    await tester.tap(find.text('开始练习'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('剩余'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AccountTabView delete account flow shows Pro warning, auto-sends OTP, and verifies password + email',
+      (tester) async {
+    Map<String, dynamic>? deletePayload;
+    bool sentDeleteOtp = false;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10002026',
+              'username': 'ProEmailUser',
+              'email': 'pro@example.com',
+              'avatar_initial': 'P',
+              'is_pro': true,
+              'pro_permanent': false,
+              'pro_expires_at': 1893456000,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/auth/email/send-code') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        if (body['purpose'] == 'delete_account') sentDeleteOtp = true;
+        return http.Response(
+          jsonEncode({'ok': true, 'resend_cooldown': 60}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/delete') {
+        deletePayload = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({'ok': true, 'deleted': true}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(body: AccountTabView(authController: auth)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('注销账号'), 200);
+    await tester.tap(find.text('注销账号'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('此操作永久生效且不可撤销'), findsOneWidget);
+    expect(find.textContaining('Pro'), findsWidgets);
+
+    // 继续验证 disabled until acknowledged
+    await tester.tap(find.text('继续验证'));
+    await tester.pumpAndSettle();
+    expect(find.text('验证身份以注销账号'), findsNothing);
+
+    await tester.tap(find.text('我已阅读并知晓上述风险，确认永久注销此账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续验证'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('验证身份以注销账号'), findsOneWidget);
+    expect(sentDeleteOtp, isTrue);
+    expect(find.textContaining('pro@example.com'), findsWidgets);
+
+    await tester.enterText(find.byType(TextField).at(0), 'pass1234');
+    await tester.enterText(find.byType(TextField).at(1), 'pro@example.com');
+    await tester.enterText(find.byType(TextField).at(2), '654321');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认永久注销'));
+    await tester.pumpAndSettle();
+
+    expect(deletePayload, isNotNull);
+    expect(deletePayload!['password'], 'pass1234');
+    expect(deletePayload!['email_code'], '654321');
+    expect(auth.isAuthenticated, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AccountTabView delete account hides email verification controls when no email is bound',
+      (tester) async {
+    Map<String, dynamic>? deletePayload;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10002027',
+              'username': 'NoEmailUser',
+              'avatar_initial': 'N',
+              'is_pro': false,
+              'pro_permanent': false,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/delete') {
+        deletePayload = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({'ok': true, 'deleted': true}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(body: AccountTabView(authController: auth)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('注销账号'), 200);
+    await tester.tap(find.text('注销账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我已阅读并知晓上述风险，确认永久注销此账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续验证'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('验证身份以注销账号'), findsOneWidget);
+    expect(find.text('发送验证码'), findsNothing);
+    expect(find.text('6 位邮箱验证码'), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, 'pass1234');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认永久注销'));
+    await tester.pumpAndSettle();
+
+    expect(deletePayload, isNotNull);
+    expect(deletePayload!['password'], 'pass1234');
+    expect(deletePayload!.containsKey('email_code'), isFalse);
+    expect(auth.isAuthenticated, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AccountSecurityPage unbind email requires unbind_email OTP and updates UI on success',
+      (tester) async {
+    String? sentPurpose;
+    Map<String, dynamic>? unbindPayload;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10002028',
+              'username': 'BoundEmailUser',
+              'email': 'bound@example.com',
+              'email_bound_at': 1760000000,
+              'email_rebind_available_at': 1761296000,
+              'avatar_initial': 'B',
+              'is_pro': false,
+              'pro_permanent': false,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/auth/email/send-code') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sentPurpose = body['purpose']?.toString();
+        return http.Response(
+          jsonEncode({'ok': true, 'resend_cooldown': 60}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/email/unbind') {
+        unbindPayload = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10002028',
+              'username': 'BoundEmailUser',
+              'email': null,
+              'email_bound_at': 1760000000,
+              'email_rebind_available_at': 1761296000,
+              'avatar_initial': 'B',
+              'is_pro': false,
+              'pro_permanent': false,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: AccountSecurityPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('解绑邮箱'), findsOneWidget);
+    expect(find.text('换绑邮箱'), findsOneWidget);
+
+    await tester.tap(find.text('解绑邮箱'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('6 位解绑验证码'), findsOneWidget);
+    expect(find.textContaining('bound@example.com'), findsWidgets);
+
+    // Not auto-sent on dialog open
+    expect(sentPurpose, isNull);
+
+    // Confirm button disabled before 6 digits
+    await tester.tap(find.text('确认解绑'));
+    await tester.pumpAndSettle();
+    expect(unbindPayload, isNull);
+
+    await tester.tap(find.text('发送验证码'));
+    await tester.pumpAndSettle();
+    expect(sentPurpose, 'unbind_email');
+    expect(find.textContaining('解绑验证码已发送至当前绑定邮箱'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '654321');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认解绑'));
+    await tester.pumpAndSettle();
+
+    expect(unbindPayload, isNotNull);
+    expect(unbindPayload!['code'], '654321');
+    expect(auth.user?.hasEmail, isFalse);
+    expect(find.text('解绑邮箱'), findsNothing);
+    expect(find.text('绑定邮箱'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -2997,15 +3324,16 @@ void main() {
           theme: spec.theme,
           home: Scaffold(
             body: SectionTrainingTabView(
-              catalogPapers: const [
-                OnlinePaperEntry(
-                  id: '2026-A',
-                  title: '2026年广东高考英语听说考试 A卷',
-                  url: 'papers/real/2026-A.json',
-                  topic: '油纸伞',
-                  year: 2026,
-                  isRealExam: true,
-                ),
+              catalogPapers: [
+                for (var i = 0; i < 8; i++)
+                  OnlinePaperEntry(
+                    id: '2026-$i',
+                    title: '2026年广东高考英语听说考试 模拟$i卷',
+                    url: 'papers/real/2026-A.json',
+                    topic: '话题$i',
+                    year: 2026,
+                    isRealExam: true,
+                  ),
               ],
               paperCache: const {},
               sessionGeneratedAiPaperIds: <String>{},
@@ -3016,9 +3344,238 @@ void main() {
           ),
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'training-${spec.label}');
-      expect(find.text('AI 生成 Part A 专项'), findsOneWidget);
+      expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
+      await tester.tap(find.text('Part A · 模仿朗读特训'));
+      await tester.pumpAndSettle();
+      expect(find.text('随机抽题'), findsNothing);
+      expect(find.textContaining('查看全部'), findsNothing);
+      final startBtnW = tester
+          .getRect(find.widgetWithText(ElevatedButton, '开始Part A特训'))
+          .width;
+      final aiBtnW = tester
+          .getRect(find.widgetWithText(OutlinedButton, 'AI 生成 Part A 专项'))
+          .width;
+      expect((startBtnW - aiBtnW).abs(), lessThan(1.0));
+      final listRect =
+          tester.getRect(find.byKey(SectionTrainingDetailPage.sliceListKey));
+      expect(
+        listRect.height,
+        lessThanOrEqualTo(
+          SectionTrainingDetailPage.maxVisibleRows *
+                  (SectionTrainingDetailPage.sliceRowHeight +
+                      SectionTrainingDetailPage.sliceDividerHeight) +
+              1.0,
+        ),
+      );
+    }
+  });
+
+  testWidgets('AuthGateScreen top-right theme toggle switches light and dark mode',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final themeCtrl = ThemeController(initialMode: ThemeMode.dark);
+    addTearDown(themeCtrl.dispose);
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({'ok': false}),
+          401,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        ),
+      ),
+    );
+    addTearDown(auth.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: themeCtrl,
+        builder: (context, _) => MaterialApp(
+          theme: CelstColors.theme(),
+          darkTheme: CelstColors.darkTheme(),
+          themeMode: themeCtrl.mode,
+          builder: (context, child) => ThemeControllerScope(
+            controller: themeCtrl,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: AuthGateScreen(authController: auth),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    final toggleFinder = find.byKey(AuthGateScreen.themeToggleKey);
+    expect(toggleFinder, findsOneWidget);
+    expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
+
+    final cardRect = tester.getRect(find.byType(GlassSurface).first);
+    final toggleRect = tester.getRect(toggleFinder);
+    expect(toggleRect.width, greaterThanOrEqualTo(44));
+    expect(toggleRect.height, greaterThanOrEqualTo(44));
+    expect(toggleRect.top, greaterThanOrEqualTo(cardRect.top));
+    expect(toggleRect.right, lessThanOrEqualTo(cardRect.right));
+    expect(toggleRect.center.dx, greaterThan(cardRect.center.dx));
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    expect(themeCtrl.mode, ThemeMode.light);
+    expect(find.byIcon(Icons.dark_mode_rounded), findsOneWidget);
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+    expect(themeCtrl.mode, ThemeMode.dark);
+    expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AccountTabView hides About and version info on Web builds',
+      (tester) async {
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'WebUser',
+                'avatar_initial': 'W',
+                'is_pro': false,
+                'pro_permanent': false,
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      }),
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(
+          body: AccountTabView(
+            authController: auth,
+            isWebOverride: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('关于 OpenCELST'), findsNothing);
+    expect(find.text('v0.0.1'), findsNothing);
+    expect(find.text('版本号'), findsNothing);
+    expect(find.text('检查新版本'), findsNothing);
+  });
+
+  testWidgets(
+      'AccountTabView shows About entry on native clients and AboutScreen checks updates in light and dark themes',
+      (tester) async {
+    var hasUpdate = false;
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'NativeUser',
+                'avatar_initial': 'N',
+                'is_pro': false,
+                'pro_permanent': false,
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/community/release') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'channel': 'stable',
+              'version': hasUpdate ? '0.0.2' : '0.0.1',
+              'build_number': hasUpdate ? 12 : 1,
+              'tag_name': 'latest',
+              'name': hasUpdate ? 'OpenCELST v0.0.2' : 'OpenCELST v0.0.1',
+              'published_at': '2026-12-27T08:00:00Z',
+              'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/latest',
+              'download_page_url': 'https://opencelst.cv/download',
+              'changelog_url': 'https://opencelst.cv/changelog',
+              'assets': const {},
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      }),
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    for (final theme in [CelstColors.theme(), CelstColors.darkTheme()]) {
+      hasUpdate = false;
+      await setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(theme.brightness),
+          theme: theme,
+          home: Scaffold(
+            body: AccountTabView(
+              authController: auth,
+              isWebOverride: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('关于 OpenCELST'), findsOneWidget);
+      expect(find.text('v0.0.1'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('关于 OpenCELST'));
+      await tester.tap(find.text('关于 OpenCELST'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AboutScreen), findsOneWidget);
+      expect(find.byKey(AboutScreen.versionBadgeKey), findsOneWidget);
+      expect(find.text('v0.0.1'), findsWidgets);
+      expect(find.text('检查新版本'), findsOneWidget);
+
+      // First check: already up to date
+      await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
+      await tester.pumpAndSettle();
+      expect(find.text('已是最新'), findsOneWidget);
+      expect(find.text('当前已是最新版本'), findsOneWidget);
+
+      // Second check: newer version available
+      hasUpdate = true;
+      await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
+      await tester.pumpAndSettle();
+      expect(find.text('发现新版本'), findsWidgets);
+      expect(find.text('有新版本'), findsOneWidget);
+      expect(find.text('前往下载'), findsWidgets);
+
+      // Dismiss alert dialog
+      await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     }
   });
 }

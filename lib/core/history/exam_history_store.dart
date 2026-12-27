@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/auth_controller.dart';
+import '../fonts/glyph_guard.dart';
 import '../models/exam_result.dart';
 
 enum ScoreTier {
@@ -492,6 +493,14 @@ class ExamHistoryStore extends ChangeNotifier {
     return _entries.where((e) => e.section == filter).toList();
   }
 
+  void clearInMemory() {
+    _boundUserId = 'local';
+    _entries = const [];
+    _loaded = false;
+    _lastError = null;
+    _safeNotify();
+  }
+
   Future<void> bindUser(String userId, {bool syncRemote = true}) async {
     final normalized = userId.trim().isEmpty ? 'local' : userId.trim();
     if (_boundUserId == normalized && _loaded) {
@@ -524,6 +533,11 @@ class ExamHistoryStore extends ChangeNotifier {
               .toList()
             ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
           _entries = parsed;
+          if (parsed.isNotEmpty) {
+            await GlyphGuard.ensure(
+              parsed.map((e) => e.paperTitle).join(' '),
+            );
+          }
         }
       }
     } catch (_) {}
@@ -567,6 +581,11 @@ class ExamHistoryStore extends ChangeNotifier {
 
       _entries = merged.values.toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      if (_entries.isNotEmpty) {
+        await GlyphGuard.ensure(
+          _entries.map((e) => e.paperTitle).join(' '),
+        );
+      }
       await _persistLocal();
 
       // Best-effort backfill of any local-only records

@@ -37,7 +37,6 @@ class PartAResult {
   final bool isRejected;
   final int exceptInfo;
   final String statusNote;
-  final bool isDemoScore;
   final bool hasError;
   final List<WordEvalResult> words;
   final Uint8List? recordingWav;
@@ -50,7 +49,6 @@ class PartAResult {
     this.isRejected = false,
     this.exceptInfo = 0,
     this.statusNote = '',
-    this.isDemoScore = false,
     this.hasError = false,
     this.words = const [],
     this.recordingWav,
@@ -67,7 +65,6 @@ class OpenQuestionResult {
   final List<String> keyPointsMissed;
   final String feedback;
   final String referenceAnswer;
-  final bool isDemoScore;
   final bool hasError;
   final Uint8List? recordingWav;
 
@@ -81,7 +78,6 @@ class OpenQuestionResult {
     this.keyPointsMissed = const [],
     this.feedback = '',
     this.referenceAnswer = '',
-    this.isDemoScore = false,
     this.hasError = false,
     this.recordingWav,
   });
@@ -231,9 +227,4 @@ class ExamRecord {
   static int computeGaokaoScore20(double rawTotal60) {
     return (rawTotal60 / 3.0).round().clamp(0, 20);
   }
-
-  bool get hasDemoScore =>
-      partA.isDemoScore ||
-      partC.isDemoScore ||
-      partBQuestions.any((q) => q.isDemoScore);
 }

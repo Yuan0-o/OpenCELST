@@ -614,6 +614,9 @@ jobs:
           flutter build apk --release --split-per-abi \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Verify APK package name, release certificate & overwrite upgrade
@@ -684,6 +687,9 @@ jobs:
           flutter build windows --release `
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" `
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" `
+            --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" `
+            --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" `
+            --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Build single-file Windows installer (Inno Setup)
@@ -949,6 +955,9 @@ jobs:
           flutter build linux --release \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
@@ -1051,6 +1060,9 @@ jobs:
           flutter build ios --release --no-codesign \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-iOS-unsigned.ipa
@@ -1095,6 +1107,9 @@ jobs:
           flutter build macos --release \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-macOS-Universal.dmg (with overwrite upgrade)
@@ -1316,6 +1331,7 @@ jobs:
             landing/mail/founder2.jpg \
             landing/mail/bimi-logo.svg \
             landing/mail/support-avatar.png \
+            landing/mail/copy.html \
             landing/_headers \
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \

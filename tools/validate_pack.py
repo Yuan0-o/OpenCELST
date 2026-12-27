@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""校验 .zip 题库包是否符合 Schema v3（兼容 v1 / v2）契约。
+"""校验 .zip 题库包是否符合 OpenCELST 统一试卷包契约。
 
 检查项：
   - zip 可正常解压且根目录包含 manifest.json（根节点必须为 JSON 对象）
-  - schemaVersion 若存在须为 1、2 或 3
   - partB.threeQuestions 长度 == 3、partB.fiveAnswers 长度 == 5
   - manifest.json 引用的每一个音频文件在 zip 中真实存在且 > 1KB
-    （schemaVersion >= 3 且包含 videoAsset 时，允许省略 partA.modelAudio）
+    （包含 videoAsset 时，允许省略 partA.modelAudio）
   - manifest.json 若含 flow / prompts 字段须合法，prompts 引用的音频须存在且 > 1KB
   - partA.text、partC.storyTranscript 不包含括号 ( ) [ ]
   - videoTimeline、subtitles、flow 数值必须为有限非负数（拒绝 NaN / Inf）
@@ -14,7 +13,7 @@
 全部通过退出码 0，否则打印明确错误并返回非 0。
 
 用法：
-  python tools/validate_pack.py papers/celst-ai-001.zip [更多题包...]
+  python tools/validate_pack.py papers/sample.zip [更多题包...]
 """
 import json
 import math
@@ -38,14 +37,13 @@ def _normalize_section(manifest):
 
 
 def referenced_audio(manifest, section="full"):
-    schema = manifest.get("schemaVersion", 1)
     paths = []
     if section in ("full", "part_a"):
         part_a = manifest["partA"]
         model_audio = part_a.get("modelAudio")
         if isinstance(model_audio, str) and model_audio.strip():
             paths.append(model_audio.strip())
-        elif not (isinstance(schema, int) and schema >= 3 and str(part_a.get("videoAsset") or "").strip()):
+        elif not str(part_a.get("videoAsset") or "").strip():
             paths.append(part_a["modelAudio"])
     if section in ("full", "part_b"):
         part_b = manifest["partB"]
@@ -80,15 +78,6 @@ def validate(path):
 
     if not isinstance(manifest, dict):
         return ["manifest.json 根节点必须为 JSON 对象"]
-
-    raw_schema = manifest.get("schemaVersion")
-    if raw_schema is None:
-        schema_version = 1
-    elif isinstance(raw_schema, int) and not isinstance(raw_schema, bool) and 1 <= raw_schema <= 3:
-        schema_version = raw_schema
-    else:
-        errors.append(f"manifest.json 的 schemaVersion 不受支持（仅支持 1、2 或 3）：{raw_schema!r}")
-        schema_version = 1
 
     if not str(manifest.get("id") or "").strip():
         errors.append("manifest.json 缺少 id")
@@ -211,8 +200,8 @@ def validate(path):
                 errors.append(f"缺少视频文件 {video_asset}")
             elif names[video_asset] <= 10240:
                 errors.append(f"视频文件 {video_asset} 过小（{names[video_asset]} 字节，须 > 10KB）")
-        elif schema_version >= 3 and not str(part_a.get("modelAudio") or "").strip():
-            errors.append("schemaVersion 3 下 partA.modelAudio 与 partA.videoAsset 不能同时为空")
+        elif not str(part_a.get("modelAudio") or "").strip():
+            errors.append("partA.modelAudio 与 partA.videoAsset 不能同时为空")
 
     subtitles = part_a.get("subtitles") if section in ("full", "part_a") else None
     if subtitles is not None:

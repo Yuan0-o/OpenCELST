@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 4 封邮件（注册/绑定/重置密码/欢迎）× 浅色/深色预览页到 server/generated_mail_preview/。"""
+"""生成 8 封邮件（注册/绑定/解绑/重置密码/注销账号验证码 + 解绑通知/注销确认/欢迎）× 浅色/深色预览页到 server/generated_mail_preview/。"""
 from __future__ import annotations
 
 import argparse
@@ -37,7 +37,7 @@ def _force_dark_html(raw_html: str) -> str:
 
 def _rewrite_assets_for_local(raw_html: str) -> str:
     base = ac._mail_asset_base()
-    for fn in ("logo@2x.png", "noise.png", "founder1.jpg", "founder2.jpg"):
+    for fn in ("logo@2x.png", "noise.png", "founder1.jpg", "founder2.jpg", "copy.html"):
         raw_html = raw_html.replace(f"{base}/{fn}", f"assets/{fn}")
     return raw_html
 
@@ -48,7 +48,7 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
         assets_dir = out_dir / "assets"
         assets_dir.mkdir(parents=True, exist_ok=True)
         mail_src_dir = ROOT_DIR / "landing" / "mail"
-        for fn in ("logo@2x.png", "noise.png", "founder1.jpg", "founder2.jpg"):
+        for fn in ("logo@2x.png", "noise.png", "founder1.jpg", "founder2.jpg", "copy.html"):
             src = mail_src_dir / fn
             if src.is_file():
                 shutil.copy2(src, assets_dir / fn)
@@ -65,7 +65,7 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
                 purpose="bind_signup",
                 email="yuan@example.com",
                 ip="162.120.201.60",
-                device="移动端 · Safari · iOS",
+                device="Web · iOS · Safari",
                 location="CN, Shantou, Guangdong",
                 request_ts=fixed_ts,
             ),
@@ -80,9 +80,34 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
                 email="yuan@example.com",
                 user_id="10002026",
                 ip="162.120.201.60",
-                device="移动端 · Google Chrome · Android",
-                location="JP, Shibuya City",
+                device="Android 客户端",
+                location="JP",
                 request_ts=fixed_ts,
+            ),
+        ),
+        (
+            "verification_unbind_email",
+            "验证码 · 解绑邮箱 (unbind_email)",
+            ac.render_verification_email(
+                "694572",
+                nickname="Yuan123abc",
+                purpose="unbind_email",
+                email="yuan@example.com",
+                user_id="10002026",
+                ip="162.120.201.60",
+                device="iOS 客户端",
+                location="CN, Shantou, Guangdong",
+                request_ts=fixed_ts,
+            ),
+        ),
+        (
+            "email_unbound",
+            "邮箱解绑安全通知 (email_unbound)",
+            ac.render_email_unbound_email(
+                "Yuan123abc",
+                "10002026",
+                "yuan@example.com",
+                unbound_ts=fixed_ts,
             ),
         ),
         (
@@ -95,9 +120,34 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
                 email="yuan@example.com",
                 user_id="10002026",
                 ip="162.120.201.60",
-                device="桌面端 · Microsoft Edge · Windows",
+                device="Windows 客户端",
                 location="CN, Guangzhou, Guangdong",
                 request_ts=fixed_ts,
+            ),
+        ),
+        (
+            "verification_delete_account",
+            "验证码 · 注销账号 (delete_account)",
+            ac.render_verification_email(
+                "694572",
+                nickname="Yuan123abc",
+                purpose="delete_account",
+                email="yuan@example.com",
+                user_id="10002026",
+                ip="162.120.201.60",
+                device="iOS 客户端",
+                location="CN, Shantou, Guangdong",
+                request_ts=fixed_ts,
+            ),
+        ),
+        (
+            "account_deleted",
+            "账号注销确认邮件 (account_deleted)",
+            ac.render_account_deleted_email(
+                "Yuan123abc",
+                "10002026",
+                "yuan@example.com",
+                deleted_ts=fixed_ts,
             ),
         ),
         (
@@ -184,7 +234,7 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
 </head>
 <body>
   <h1>OpenCELST 邮件视觉预览</h1>
-  <p class="sub">共 4 封邮件（3 种验证码 + 欢迎邮件）× 浅色 / 深色对比。可通过环境变量 <code>MAIL_CODE_IN_SUBJECT=0</code> 测试保守主题。</p>
+  <p class="sub">共 8 封邮件（5 种验证码 + 解绑通知 + 注销确认 + 欢迎邮件）× 浅色 / 深色对比。可通过环境变量 <code>MAIL_CODE_IN_SUBJECT=0</code> 测试保守主题。</p>
   {"".join(cards_html)}
 </body>
 </html>"""

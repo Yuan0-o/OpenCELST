@@ -116,7 +116,6 @@ class CelstFlowConfig {
 }
 
 class CelstPaper {
-  final int schemaVersion;
   final String section;
   final String id;
   final String title;
@@ -128,11 +127,10 @@ class CelstPaper {
   final PartCData partC;
 
   /// Extracted in-memory audio & video files keyed by relative path inside .zip
-  /// e.g. "media/partA/audio.mp3" -> Uint8List (or legacy "audio/partA.mp3")
+  /// e.g. "media/partA/audio.mp3" -> Uint8List
   final Map<String, Uint8List> audioAssets;
 
   const CelstPaper({
-    this.schemaVersion = 1,
     this.section = 'full',
     required this.id,
     required this.title,
@@ -150,12 +148,8 @@ class CelstPaper {
     if (key != null && key.isNotEmpty && audioAssets[key]?.isNotEmpty == true) {
       return audioAssets[key];
     }
-    final v3 = audioAssets['media/partA/video.mp4'];
-    if (v3 != null && v3.isNotEmpty) {
-      return v3;
-    }
-    final fallback = audioAssets['video/partA.mp4'];
-    return (fallback != null && fallback.isNotEmpty) ? fallback : null;
+    final standard = audioAssets['media/partA/video.mp4'];
+    return (standard != null && standard.isNotEmpty) ? standard : null;
   }
 
   /// Resolves how many times a Part B three-question computer reply should be played.
@@ -376,7 +370,6 @@ class CelstPaper {
     final rawPartB = json['partB'];
     final rawPartC = json['partC'];
     return CelstPaper(
-      schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 1,
       section: section,
       id: json['id'] as String? ?? 'custom-paper',
       title: json['title'] as String? ?? '未命名模拟卷',
@@ -409,12 +402,11 @@ class CelstPaper {
   }
 
   Map<String, dynamic> toJson() => {
-        'schemaVersion': schemaVersion,
         if (section != 'full') 'section': section,
         'id': id,
         'title': title,
         if (description != null) 'description': description,
-        if (schemaVersion >= 3) 'flow': flow.toJson(),
+        'flow': flow.toJson(),
         if (prompts.isNotEmpty) 'prompts': prompts,
         'partA': partA.toJson(),
         'partB': partB.toJson(),
@@ -530,7 +522,7 @@ class PartAData {
   factory PartAData.fromJson(Map<String, dynamic> j) => PartAData(
         title: j['title'] as String? ?? 'Part A Reading Aloud',
         fullScore: (j['fullScore'] as num?)?.toDouble() ?? 20,
-        modelAudio: j['modelAudio'] as String? ?? 'audio/partA.mp3',
+        modelAudio: j['modelAudio'] as String? ?? 'media/partA/audio.mp3',
         videoAsset: j['videoAsset'] as String?,
         videoUrl: j['videoUrl'] as String?,
         sourceBvid: j['sourceBvid'] as String?,
@@ -626,7 +618,7 @@ class PartBData {
                 ?.map((e) => e.toString())
                 .toList() ??
             const [],
-        dialogueAudio: j['dialogueAudio'] as String? ?? 'audio/partB_dialogue.mp3',
+        dialogueAudio: j['dialogueAudio'] as String? ?? 'media/partB/dialogue.mp3',
         audioUrls: (j['audioUrls'] as List<dynamic>?)
                 ?.map((e) => e.toString().trim())
                 .where((s) => s.isNotEmpty)
@@ -856,7 +848,7 @@ class PartCData {
         keywords: (j['keywords'] as List<dynamic>? ?? [])
             .map(KeywordHint.fromDynamic)
             .toList(),
-        storyAudio: j['storyAudio'] as String? ?? 'audio/partC_story.mp3',
+        storyAudio: j['storyAudio'] as String? ?? 'media/partC/story.mp3',
         audioUrls: (j['audioUrls'] as List<dynamic>?)
                 ?.map((e) => e.toString().trim())
                 .where((s) => s.isNotEmpty)
