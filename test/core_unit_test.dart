@@ -2591,10 +2591,13 @@ Welcome to CELST.
       await expectLater(
         () => svc.generatePaper(difficulty: ExamDifficulty.challenge),
         throwsA(
-          isA<TimeoutException>().having(
+          isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('云端出卷任务超时'),
+            allOf(
+              contains('TimeoutException'),
+              contains('云端出卷任务超时'),
+            ),
           ),
         ),
       );
