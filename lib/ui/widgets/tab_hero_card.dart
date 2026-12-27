@@ -167,7 +167,6 @@ class CelstTabHeroBadge extends StatelessWidget {
           decoration: CelstShape.squircleDecoration(
             radius: CelstTabHeroCard.leadingRadius,
             color: p.secondaryGroupedBg,
-            side: BorderSide(color: p.borderSubtle, width: 0.6),
             shadows: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: p.isDark ? 0.36 : 0.08),
@@ -175,6 +174,10 @@ class CelstTabHeroBadge extends StatelessWidget {
                 offset: const Offset(0, 4),
               ),
             ],
+          ),
+          foregroundDecoration: CelstShape.squircleDecoration(
+            radius: CelstTabHeroCard.leadingRadius,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
           ),
           child: _child,
         );
