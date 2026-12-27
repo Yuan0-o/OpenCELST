@@ -791,7 +791,11 @@ server {{
         self.assertIn("chat-body", issue_html)
         self.assertIn("chat-row in", issue_html)
         self.assertIn("chat-row out", issue_html)
+        self.assertIn(".chat-row{display:flex;align-items:flex-start;", issue_html)
+        self.assertIn("margin-top:2px}", issue_html)
+        self.assertNotIn("margin-bottom:2px}", issue_html)
         self.assertIn("bubble in", issue_html)
+        self.assertIn(".bubble.in{border-radius:6px 18px 18px 18px;", issue_html)
         self.assertIn("bubble out", issue_html)
         self.assertIn("chat-composer", issue_html)
         self.assertIn("chat-input", issue_html)
@@ -986,6 +990,28 @@ server {{
             )
             proc2 = subprocess.run([node, "-e", behavior_js], capture_output=True, text=True, check=False)
             self.assertEqual(proc2.returncode, 0, f"setThreadChrome behavior check failed: {proc2.stderr}")
+
+    def test_issue_page_official_badge_centering_and_logo_avatar(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        m_tag = re.search(r"\.chat-meta \.tag\{([^}]*)\}", issue_html)
+        self.assertIsNotNone(m_tag, "Could not locate .chat-meta .tag CSS rule")
+        tag_css = m_tag.group(1)
+        for token in (
+            "display:inline-flex",
+            "align-items:center",
+            "justify-content:center",
+            "height:18px",
+            "line-height:1",
+            "text-align:center",
+        ):
+            self.assertIn(token, tag_css, token)
+        self.assertNotIn("var(--mono)", tag_css)
+
+        self.assertIn('<div class="chat-av" aria-hidden="true"><span class="logo"></span></div>', issue_html)
+        self.assertNotIn('<div class="chat-av" aria-hidden="true">官</div>', issue_html)
+        self.assertIn("margin-top:2px}", issue_html)
+        self.assertIn("html[data-theme=light] .chat-av", issue_html)
+        self.assertIn(".chat-av .logo{width:100%;height:100%", issue_html)
 
 
 if __name__ == "__main__":
