@@ -2986,6 +2986,7 @@ Welcome to CELST.
               'code': 'pro_required_daily_limit',
             }),
             403,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         return http.Response('not found', 404);
@@ -3030,6 +3031,7 @@ Welcome to CELST.
               'retry_after': 42,
             }),
             429,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         return http.Response('not found', 404);
@@ -3089,6 +3091,7 @@ Welcome to CELST.
               'code': 'pro_required_ai_gen',
             }),
             403,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           );
         }
         return http.Response('unexpected', 500);

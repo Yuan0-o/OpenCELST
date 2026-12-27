@@ -109,94 +109,18 @@ class AccountTabView extends StatelessWidget {
   Future<void> _openChangeNicknameDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null) return;
-    final ctrl = TextEditingController(text: user.username);
-    String? err;
-    bool submitting = false;
-
-    await showDialog<void>(
+    final updated = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final p = CelstColors.of(ctx);
-          return CelstAlertDialog(
-            title: Text('修改昵称', style: IosText.headline(color: p.label)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '2–24 个字符，支持中英文、数字、空格、下划线、短横线与点号。',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption1(color: p.secondaryLabel),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrl,
-                  maxLength: 24,
-                  autofocus: true,
-                  style: IosText.subheadline(color: p.label),
-                  decoration: const InputDecoration(
-                    labelText: '新昵称',
-                    counterText: '',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (err != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    err!,
-                    textAlign: TextAlign.center,
-                    style: IosText.caption1(color: p.red),
-                  ),
-                ],
-              ],
-            ),
-            actions: [
-              CelstAlertAction(
-                label: const Text('取消'),
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-              CelstAlertAction(
-                label: Text(submitting ? '保存中' : '保存'),
-                isDefault: true,
-                onPressed: submitting
-                    ? () {}
-                    : () async {
-                        final nextName = ctrl.text.trim();
-                        if (nextName.length < 2 || nextName.length > 24) {
-                          setLocal(() => err = '昵称需为 2–24 个字符');
-                          return;
-                        }
-                        if (nextName == user.username) {
-                          setLocal(() => err = '新昵称与当前昵称相同');
-                          return;
-                        }
-                        setLocal(() {
-                          submitting = true;
-                          err = null;
-                        });
-                        try {
-                          await authController.updateUsername(nextName);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('昵称已更新')),
-                            );
-                          }
-                        } on AuthApiException catch (e) {
-                          setLocal(() {
-                            submitting = false;
-                            err = e.message;
-                          });
-                        }
-                      },
-              ),
-            ],
-          );
-        },
+      builder: (_) => _ChangeNicknameDialog(
+        authController: authController,
+        currentUsername: user.username,
       ),
     );
-    ctrl.dispose();
+    if (updated == true && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('昵称已更新')),
+      );
+    }
   }
 
   Future<void> _openBindEmailDialog(BuildContext context) async {
@@ -735,6 +659,114 @@ class AccountTabView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _ChangeNicknameDialog extends StatefulWidget {
+  final AuthController authController;
+  final String currentUsername;
+
+  const _ChangeNicknameDialog({
+    required this.authController,
+    required this.currentUsername,
+  });
+
+  @override
+  State<_ChangeNicknameDialog> createState() => _ChangeNicknameDialogState();
+}
+
+class _ChangeNicknameDialogState extends State<_ChangeNicknameDialog> {
+  late final TextEditingController _ctrl;
+  String? _err;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.currentUsername);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final nextName = _ctrl.text.trim();
+    if (nextName.length < 2 || nextName.length > 24) {
+      setState(() => _err = '昵称需为 2–24 个字符');
+      return;
+    }
+    if (nextName == widget.currentUsername) {
+      setState(() => _err = '新昵称与当前昵称相同');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _err = null;
+    });
+    try {
+      await widget.authController.updateUsername(nextName);
+      if (mounted) Navigator.of(context).pop(true);
+    } on AuthApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+          _err = e.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    return CelstAlertDialog(
+      title: Text('修改昵称', style: IosText.headline(color: p.label)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '2–24 个字符，支持中英文、数字、空格、下划线、短横线与点号。',
+            textAlign: TextAlign.center,
+            style: IosText.caption1(color: p.secondaryLabel),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctrl,
+            maxLength: 24,
+            autofocus: true,
+            style: IosText.subheadline(color: p.label),
+            decoration: const InputDecoration(
+              labelText: '新昵称',
+              counterText: '',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_err != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _err!,
+              textAlign: TextAlign.center,
+              style: IosText.caption1(color: p.red),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        CelstAlertAction(
+          label: const Text('取消'),
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        CelstAlertAction(
+          label: Text(_submitting ? '保存中' : '保存'),
+          isDefault: true,
+          onPressed: _submitting ? () {} : _submit,
+        ),
+      ],
     );
   }
 }
