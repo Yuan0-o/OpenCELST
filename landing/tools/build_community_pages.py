@@ -65,6 +65,7 @@ h1{font-size:clamp(30px,5vw,50px);line-height:1.15;font-weight:700;letter-spacin
 @keyframes sk{to{background-position:-200% 0}}
 .empty{text-align:center;color:var(--muted);padding:40px 0}
 .btn-sm{height:36px;padding:0 14px;font-size:13.5px;border-radius:10px}
+.mail-link{color:var(--cyan);text-decoration:underline;text-underline-offset:2px}
 footer a.cur{color:var(--text)}
 @media (hover:hover) and (pointer:fine){
   .btn-primary:hover{transform:translateY(-1px);box-shadow:0 10px 30px -8px var(--pri-shadow)}
@@ -132,7 +133,7 @@ def footer(current: str) -> str:
         out.append(f'      <a href="{href}"{attrs}>{label}</a>')
     out.append('      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>')
     return (
-        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2026</span> OpenCELST · MIT License</div>\n    <nav>\n"
+        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2026</span> OpenCELST · MIT License · <a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a></div>\n    <nav>\n"
         + "\n".join(out)
         + "\n    </nav>\n  </div>\n</footer>"
     )
@@ -377,8 +378,15 @@ ISSUE_CSS = r"""
 .msg .tag{font:600 10.5px var(--mono);padding:1px 7px;border-radius:99px;background:var(--grad);color:#fff}
 .msg .tx{white-space:pre-wrap;word-break:break-word;font-size:14.5px}
 .reply{margin-top:20px}
+.mail-card{margin:18px auto 0;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--glass-border);backdrop-filter:saturate(180%) blur(28px);-webkit-backdrop-filter:saturate(180%) blur(28px)}
+.mail-card .mc-txt{flex:1;min-width:240px}
+.mail-card h2{font-size:16px;font-weight:650;margin-bottom:4px}
+.mail-card p{font-size:13.5px;color:var(--muted);line-height:1.6}
+.mail-card .mc-act{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mail-card .mc-act .btn{min-width:44px;min-height:44px}
+@media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
 @media (hover:hover) and (pointer:fine){.mine a:hover{border-color:var(--line2)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}}
-@media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.msg{max-width:100%}}
+@media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.msg{max-width:100%}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}}
 """
 
 ISSUE_BODY = r"""<main>
@@ -395,7 +403,7 @@ ISSUE_BODY = r"""<main>
     </nav>
     <div class="priv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
       <div><b>私密提交：只有开发者能看到你的反馈。</b>本站不公开展示任何人的反馈。提交后你会拿到一个工单号和查看密钥，凭它们查看开发者的回复。</div></div>
-    <div class="notice" id="off" hidden>反馈功能暂时关闭，请稍后再来。</div>
+    <div class="notice" id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</div>
 
     <!-- 提交 -->
     <section class="view narrow" id="v-new" hidden>
@@ -462,6 +470,18 @@ ISSUE_BODY = r"""<main>
     <!-- 详情 -->
     <section class="view narrow" id="v-thread" hidden>
       <div class="card" id="thread"></div>
+    </section>
+
+    <!-- 邮件备选 -->
+    <section class="card narrow mail-card" aria-label="邮件联系">
+      <div class="mc-txt">
+        <h2>邮件备选通道</h2>
+        <p>需要附带截图、录音，或有合作与安全相关事宜？可直接发邮件至 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</p>
+      </div>
+      <div class="mc-act">
+        <a class="btn btn-primary" href="mailto:support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg><span>发送邮件</span></a>
+        <button class="btn btn-ghost" type="button" data-cp="support@opencelst.cv" data-cp-label="复制邮箱" data-cp-toast="已复制 support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制邮箱</span></button>
+      </div>
     </section>
   </div>
 </main>"""
@@ -627,7 +647,7 @@ function showDone(t, k){
     '<div class="cred"><div><div class="k">工单号</div><div class="codebox"><code>' + esc(t) + '</code><button class="cp" type="button" data-cp="' + esc(t) + '">复制</button></div></div>' +
     '<div><div class="k">查看密钥</div><div class="codebox"><code>' + esc(k) + '</code><button class="cp" type="button" data-cp="' + esc(k) + '">复制</button></div></div>' +
     '<div><div class="k">专属链接（包含密钥，请勿分享给他人）</div><div class="codebox"><code>' + esc(shareLink(t, k)) + '</code><button class="cp" type="button" data-cp="' + esc(shareLink(t, k)) + '">复制</button></div></div></div>' +
-    '<div class="warnbox">已自动保存在本浏览器。换设备或清除浏览器数据后，需要凭<b>工单号 + 查看密钥</b>才能找回，请截图或复制保存。密钥丢失后无法找回。</div>' +
+    '<div class="warnbox">已自动保存在本浏览器。换设备或清除浏览器数据后，需要凭<b>工单号 + 查看密钥</b>才能找回，请截图或复制保存。密钥丢失后无法找回，如有紧急情况可凭工单号邮件联系 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</div>' +
     '<div class="btns"><a class="btn btn-primary" href="#/t/' + esc(t) + '">查看这条反馈</a><a class="btn btn-ghost" href="#/new" id="again">再提交一条</a></div>';
   $('again').addEventListener('click', function(ev){ ev.preventDefault(); resetForm(); history.replaceState(history.state, '', '#/new'); });
   d.scrollIntoView({ block:'start', behavior: reduce ? 'auto' : 'smooth' });
@@ -635,7 +655,13 @@ function showDone(t, k){
 document.addEventListener('click', function(e){
   var b = e.target.closest && e.target.closest('[data-cp]');
   if (!b) return;
-  copyText(b.dataset.cp).then(function(){ b.textContent = '已复制'; setTimeout(function(){ b.textContent = '复制'; }, 1500); }, function(){ toast('复制失败，请手动选择复制'); });
+  var lbl = b.querySelector('span') || b;
+  var orig = b.dataset.cpLabel || '复制';
+  copyText(b.dataset.cp).then(function(){
+    lbl.textContent = '已复制';
+    if (b.dataset.cpToast) toast('<span class="ck">✓</span> ' + esc(b.dataset.cpToast));
+    setTimeout(function(){ lbl.textContent = orig; }, 1500);
+  }, function(){ toast('复制失败，请手动选择复制'); });
 });
 
 // ---------- mine ----------
@@ -806,7 +832,7 @@ def build_license_body(license_text: str) -> str:
             </ul>
           </div>
         </div>
-        <p class="lic-note">以上摘要与 GitHub 许可证页一致，仅供参考，不构成法律建议；具体条款以完整原文为准。</p>
+        <p class="lic-note">以上摘要与 GitHub 许可证页一致，仅供参考，不构成法律建议；具体条款以完整原文为准。如有版权或授权相关咨询，请联系 <a class="mail-link" href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</p>
       </section>
 
       <section class="card lic-file" aria-label="LICENSE 原文">

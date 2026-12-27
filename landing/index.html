@@ -125,7 +125,9 @@ html[data-theme=dark] #themeBtn .i-sun,html[data-theme=light] #themeBtn .i-moon{
 .m-plats a.is-rec::after{content:"推荐";position:absolute;top:-6px;right:5px;font:600 9.5px/1.2 var(--mono);padding:1.5px 5px;border-radius:99px;background:var(--grad);color:#fff}
 .m-res{display:grid;grid-template-columns:1fr 1fr;gap:4px 6px}
 .m-res a{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:36px;padding:0 10px;border-radius:9px;font-size:13px;color:var(--muted);transition:background .18s,color .18s}
-.m-nav a:active,.m-plats a:not(.is-rec):active,.m-res a:active{background:var(--surface-2)}
+.m-mail{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;margin-top:6px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--muted);transition:background .18s,color .18s,border-color .18s}
+.m-mail code{font:12px var(--mono);color:var(--text)}
+.m-nav a:active,.m-plats a:not(.is-rec):active,.m-res a:active,.m-mail:active{background:var(--surface-2)}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:12px;font-size:15px;font-weight:550;transition:transform .2s,box-shadow .2s,background .2s,border-color .2s;white-space:nowrap;cursor:pointer}
@@ -226,6 +228,8 @@ h2{font-size:clamp(28px,4vw,42px);line-height:1.2;font-weight:700;letter-spacing
 .os li{display:flex;gap:12px;color:var(--os-li);font-size:15px}
 .os li svg{width:18px;height:18px;flex:none;margin-top:3px;stroke:var(--green);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .os .cta{justify-content:flex-start;margin-top:32px}
+.os-mail{margin-top:14px;font-size:13px;color:var(--dim)}
+.os-mail a{color:var(--muted);font-family:var(--mono);transition:color .2s}
 .term{border:1px solid rgba(255,255,255,.14);border-radius:16px;background:#0d1117;overflow:hidden;font:13px/1.85 var(--mono);box-shadow:0 30px 80px -40px rgba(0,0,0,.8);color:#e9edf3}
 html[data-theme=light] .term{box-shadow:0 24px 60px -24px rgba(15,23,42,.3)}
 .term .mock-bar{border-color:rgba(255,255,255,.08)}
@@ -242,6 +246,7 @@ html[data-theme=light] .term{box-shadow:0 24px 60px -24px rgba(15,23,42,.3)}
 
 footer{border-top:1px solid var(--line);padding:36px 0 calc(40px + env(safe-area-inset-bottom));font-size:13px;color:var(--dim)}
 footer .wrap{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px}
+footer .foot-mail{color:var(--muted);transition:color .2s}
 footer nav{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 22px}
 footer nav a{padding:6px 4px}
 footer .fine{font-size:12px}
@@ -262,6 +267,8 @@ footer .fine{font-size:12px}
   .m-plats a:not(.is-rec):hover{background:var(--surface-2);border-color:var(--line2)}
   .m-plats a.is-rec:hover{transform:translateY(-1px)}
   .m-res a:hover{background:var(--surface-2);color:var(--text)}
+  .m-mail:hover{background:var(--surface-2);border-color:var(--line2);color:var(--text)}
+  .os-mail a:hover{color:var(--text)}
   footer a:hover{color:var(--text)}
 }
 
@@ -486,6 +493,7 @@ body{
       <a href="https://license.opencelst.cv">MIT 许可证</a>
       <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>
     </div>
+    <a class="m-mail" href="mailto:support@opencelst.cv"><span>官方邮箱</span><code>support@opencelst.cv</code></a>
   </div>
 </div>
 
@@ -668,7 +676,12 @@ body{
             <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
             Yuan0-o/OpenCELST
           </a>
+          <a class="btn btn-ghost" href="mailto:support@opencelst.cv">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>
+            联系我们
+          </a>
         </div>
+        <p class="os-mail">合作、题库纠错或安全披露：<a href="mailto:support@opencelst.cv">support@opencelst.cv</a></p>
       </div>
       <div class="term rv">
         <div class="mock-bar"><i></i><i></i><i></i><span>terminal</span></div>
@@ -707,7 +720,7 @@ body{
 
 <footer>
   <div class="wrap">
-    <div>© <span id="yr">2026</span> OpenCELST · MIT License<br><span class="fine">本项目为开源学习工具，与广东省教育考试院无关联。</span></div>
+    <div>© <span id="yr">2026</span> OpenCELST · MIT License · <a class="foot-mail" href="mailto:support@opencelst.cv">support@opencelst.cv</a><br><span class="fine">本项目为开源学习工具，与广东省教育考试院无关联。</span></div>
     <nav>
       <a href="https://app.opencelst.cv" target="_blank" rel="noopener">在线测评</a>
       <a href="https://download.opencelst.cv">下载</a>

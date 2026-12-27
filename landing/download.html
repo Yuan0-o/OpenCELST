@@ -132,6 +132,7 @@ h1{font-size:clamp(30px,5vw,54px);line-height:1.15;font-weight:700;letter-spacin
 
 footer{border-top:1px solid var(--line);padding:32px 0 calc(36px + env(safe-area-inset-bottom));font-size:13px;color:var(--dim)}
 footer .wrap{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
+footer .foot-mail{color:var(--muted);transition:color .2s}
 footer nav{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 22px}
 footer nav a{padding:6px 4px}
 
@@ -359,13 +360,13 @@ body{
     <h2 class="sec-title">All platforms</h2>
     <div class="dl-grid" id="grid"></div>
 
-    <p class="foot-note">所有文件直接从 GitHub Releases 下载并可校验 SHA-256。下载慢？可前往 <a href="https://github.com/Yuan0-o/OpenCELST/releases" target="_blank" rel="noopener">GitHub Releases 页面 ↗</a> · 或使用 <a href="https://app.opencelst.cv" target="_blank" rel="noopener">Web 版</a>免安装。</p>
+    <p class="foot-note">所有文件直接从 GitHub Releases 下载并可校验 SHA-256。下载慢？可前往 <a href="https://github.com/Yuan0-o/OpenCELST/releases" target="_blank" rel="noopener">GitHub Releases 页面 ↗</a> · 或使用 <a href="https://app.opencelst.cv" target="_blank" rel="noopener">Web 版</a>免安装。<br>安装遇到问题？可前往 <a href="https://issue.opencelst.cv">问题反馈</a> 或发送邮件至 <a href="mailto:support@opencelst.cv">support@opencelst.cv</a>。</p>
   </div>
 </main>
 
 <footer>
   <div class="wrap">
-    <div>© <span id="yr">2026</span> OpenCELST · MIT License</div>
+    <div>© <span id="yr">2026</span> OpenCELST · MIT License · <a class="foot-mail" href="mailto:support@opencelst.cv">support@opencelst.cv</a></div>
     <nav>
       <a href="https://opencelst.cv" data-home-nav>官网</a>
       <a href="https://changelog.opencelst.cv">更新日志</a>

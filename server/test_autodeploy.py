@@ -563,6 +563,55 @@ server {{
             proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
 
+    def test_support_email_present_across_all_landing_sites(self) -> None:
+        landing_dir = ROOT_DIR / "landing"
+        email = "support@opencelst.cv"
+        mailto = f'href="mailto:{email}"'
+
+        # All 5 static sites expose support@opencelst.cv in <footer>
+        for rel in (
+            "index.html",
+            "download.html",
+            "changelog/index.html",
+            "issue/index.html",
+            "license/index.html",
+        ):
+            page_html = (landing_dir / rel).read_text(encoding="utf-8")
+            m_foot = re.search(r"<footer>(.*?)</footer>", page_html, re.S)
+            self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
+            self.assertIn(mailto, m_foot.group(1), f"landing/{rel} footer missing mailto")
+            self.assertIn(email, m_foot.group(1), f"landing/{rel} footer missing email text")
+
+        # index.html: #opensource button/subtext + menu .m-mail (outside .m-res, no svg)
+        index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
+        self.assertIn(f'<a class="m-mail" {mailto}><span>官方邮箱</span><code>{email}</code></a>', index_html)
+        m_os = re.search(r'<section id="opensource">(.*?)</section>', index_html, re.S)
+        self.assertIsNotNone(m_os, "landing/index.html missing #opensource")
+        self.assertIn(mailto, m_os.group(1))
+        self.assertIn("联系我们", m_os.group(1))
+
+        # download.html: .foot-note includes issue link + support email
+        dl_html = (landing_dir / "download.html").read_text(encoding="utf-8")
+        m_fn = re.search(r'<p class="foot-note">(.*?)</p>', dl_html, re.S)
+        self.assertIsNotNone(m_fn, "landing/download.html missing .foot-note")
+        self.assertIn(mailto, m_fn.group(1))
+        self.assertIn('href="https://issue.opencelst.cv"', m_fn.group(1))
+
+        # issue/index.html: mail-card + copy button + #off fallback + .warnbox fallback
+        issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("邮件备选通道", issue_html)
+        self.assertIn(f'data-cp="{email}"', issue_html)
+        self.assertIn("发送邮件", issue_html)
+        self.assertIn("复制邮箱", issue_html)
+        self.assertIn(f'id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <a class="mail-link" {mailto}>{email}</a>。</div>', issue_html)
+        self.assertIn(f'如有紧急情况可凭工单号邮件联系 <a class="mail-link" {mailto}>{email}</a>', issue_html)
+
+        # license/index.html: .lic-note includes support email
+        lic_html = (landing_dir / "license" / "index.html").read_text(encoding="utf-8")
+        m_ln = re.search(r'<p class="lic-note">(.*?)</p>', lic_html, re.S)
+        self.assertIsNotNone(m_ln, "landing/license/index.html missing .lic-note")
+        self.assertIn(mailto, m_ln.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()
