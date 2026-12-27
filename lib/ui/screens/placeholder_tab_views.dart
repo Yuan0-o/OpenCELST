@@ -182,7 +182,6 @@ class _PlaceholderFeature {
 class _PlaceholderTabBody extends StatelessWidget {
   final ScrollController? scrollController;
   final String title;
-  final String? badge;
   final String subtitle;
   final Widget? headerExtra;
   final List<_PlaceholderFeature> features;
@@ -190,7 +189,6 @@ class _PlaceholderTabBody extends StatelessWidget {
   const _PlaceholderTabBody({
     this.scrollController,
     required this.title,
-    this.badge,
     required this.subtitle,
     this.headerExtra,
     this.features = const [],
@@ -213,7 +211,6 @@ class _PlaceholderTabBody extends StatelessWidget {
             children: [
               CelstTabHeroCard(
                 title: title,
-                badge: badge,
                 subtitle: subtitle,
               ),
               if (headerExtra != null) ...[
