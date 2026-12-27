@@ -367,6 +367,7 @@ class AiPaperService {
   final http.Client? httpClient;
   final Duration pollInterval;
   final Duration backendJobTimeout;
+  String? _cachedClientId;
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
@@ -391,16 +392,25 @@ class AiPaperService {
   });
 
   Future<String> _getOrCreateClientId() async {
+    final cached = _cachedClientId;
+    if (cached != null && cached.isNotEmpty) return cached;
     try {
       final prefs = await SharedPreferences.getInstance();
       final existing = (prefs.getString(_clientIdPrefsKey) ?? '').trim();
-      if (existing.isNotEmpty) return existing;
+      if (existing.isNotEmpty) {
+        _cachedClientId = existing;
+        return existing;
+      }
       final generated =
           'cli-${DateTime.now().millisecondsSinceEpoch}-${_rng.nextInt(0x1000000).toRadixString(16).padLeft(6, '0')}';
       await prefs.setString(_clientIdPrefsKey, generated);
+      _cachedClientId = generated;
       return generated;
     } catch (_) {
-      return 'cli-${DateTime.now().millisecondsSinceEpoch}-${_rng.nextInt(0x10000).toRadixString(16)}';
+      final fallback =
+          'cli-${DateTime.now().millisecondsSinceEpoch}-${_rng.nextInt(0x10000).toRadixString(16)}';
+      _cachedClientId = fallback;
+      return fallback;
     }
   }
 
@@ -1577,7 +1587,7 @@ class AiPaperService {
       exitGuard.dispose();
       final jidToClear = activeJobId;
       if (jidToClear != null && jidToClear.isNotEmpty) {
-        unawaited(_clearActiveJobRef(onlyJobId: jidToClear));
+        await _clearActiveJobRef(onlyJobId: jidToClear);
       }
       if (ownsClient && !clientClosed) {
         clientClosed = true;

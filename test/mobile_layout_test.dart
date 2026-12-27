@@ -95,16 +95,11 @@ void main() {
       expect(find.text('进入考试'), findsOneWidget);
       expect(find.text('开始试音'), findsNothing);
       expect(find.text('AI 生成新卷'), findsOneWidget);
-      expect(find.text('v0.0.1'), findsOneWidget);
+      expect(find.byType(CelstTopBar), findsNothing);
+      expect(find.text('v0.0.1'), findsNothing);
 
-      // Zero exposed API / config UI, zero legacy demo paper, and no top-bar volume button on home
-      expect(
-        find.descendant(
-          of: find.byType(CelstTopBar),
-          matching: find.byIcon(Icons.volume_up_rounded),
-        ),
-        findsNothing,
-      );
+      // Zero exposed API / config UI, zero legacy demo paper, and no top-bar theme toggle on home
+      expect(find.byType(PopupMenuButton<ThemeMode>), findsNothing);
       expect(find.textContaining('配 Key'), findsNothing);
       expect(find.textContaining('密钥池'), findsNothing);
       expect(find.textContaining('AI 配置'), findsNothing);

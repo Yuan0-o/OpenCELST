@@ -2204,12 +2204,12 @@ Woman：Got it, thanks.
         difficulty: ExamDifficulty.standard,
         cancelToken: cancelToken,
       );
-      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(seen, contains('POST /api/generate-paper/jobs'));
       expect(createdPaperId, isNotNull);
 
       cancelToken.cancel();
-      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(seen, contains('POST /api/generate-paper/jobs/cancel'));
       expect(cancelledPaperId, createdPaperId);
 
