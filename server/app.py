@@ -2,9 +2,8 @@
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
 阶段性最终规则（严禁随意改动优先级）：
-  1. 开放题评分：Gemini 55% + 讯飞星火 Spark-X2.6-4B 45% 加权；Gemini 多 Key 轮换，全挂纯星火 100%
-  2. AI 出卷：讯飞星火 Spark-X2.6-4B 主引擎，失败立即切 Gemini 单模型（多 Key 轮换），可选 OpenAI 兼容仅作最后兜底
-  3. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
+  1. 开放题评分与 AI 出卷统一链路：讯飞星火 spark-x2.6-4b 主引擎 → CoArena（auto 动态探测）备用 → Google Gemini（多 Key 轮换）兜底 → 可选扩展/OpenAI 兼容最后兜底
+  2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
   4. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
   5. 内置并发保护（Semaphore(2)）保护 1C1G 小内存 VPS
@@ -234,7 +233,7 @@ def _check_token(x_access_token: Optional[str]) -> None:
 
 
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
-DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
+DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 
 
 def _spark_config() -> tuple[str, str, str]:

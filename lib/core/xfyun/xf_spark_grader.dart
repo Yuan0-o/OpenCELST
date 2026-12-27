@@ -146,7 +146,7 @@ $taskRule
 /// using an `ak-` API key injected via Secrets (`--dart-define`) or runtime config.
 class XfSparkGrader {
   static const String defaultBaseUrl = 'https://maas-api.cn-huabei-1.xf-yun.com/v2';
-  static const String defaultModel = 'Spark-X2.6-4B';
+  static const String defaultModel = 'spark-x2.6-4b';
 
   static const String _envApiKey = String.fromEnvironment('SPARK_API_KEY');
   static const String _envBaseUrl = String.fromEnvironment('SPARK_BASE_URL');

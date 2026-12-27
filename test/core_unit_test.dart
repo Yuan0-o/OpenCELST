@@ -1228,17 +1228,17 @@ Woman：Got it, thanks.
       }
     });
 
-    test('XfSparkGrader uses Spark-X2.6-4B Xingchen MaaS HTTP endpoint and strips think tags', () async {
+    test('XfSparkGrader uses spark-x2.6-4b Xingchen MaaS HTTP endpoint and strips think tags', () async {
       final defaultGrader = XfSparkGrader();
       expect(defaultGrader.baseUrl, 'https://maas-api.cn-huabei-1.xf-yun.com/v2');
-      expect(defaultGrader.model, 'Spark-X2.6-4B');
+      expect(defaultGrader.model, 'spark-x2.6-4b');
       expect(
         defaultGrader.buildEndpointUri().toString(),
         'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
       );
 
       final payload = defaultGrader.buildRequestPayload(prompt: 'grade me');
-      expect(payload['model'], 'Spark-X2.6-4B');
+      expect(payload['model'], 'spark-x2.6-4b');
       expect(payload['stream'], isFalse);
 
       late http.Request capturedReq;
@@ -1280,7 +1280,7 @@ Woman：Got it, thanks.
       );
       expect(capturedReq.headers['Authorization'], 'Bearer ak-test-key');
       final sentBody = jsonDecode(capturedReq.body) as Map<String, dynamic>;
-      expect(sentBody['model'], 'Spark-X2.6-4B');
+      expect(sentBody['model'], 'spark-x2.6-4b');
       expect(sentBody['stream'], isFalse);
       expect(result.score, 18.5);
       expect(result.keyPointsHit, const ['k1']);
@@ -1288,21 +1288,83 @@ Woman：Got it, thanks.
       expect(result.feedback, '语法较好');
     });
 
-    test('AiPaperConfig and AiPaperService recognize Spark-X2.6-4B configuration', () async {
+    test('AiPaperConfig and AiPaperService recognize spark-x2.6-4b configuration', () async {
       const cfg = AiPaperConfig(sparkApiKey: 'ak-test-key');
       expect(cfg.hasSpark, isTrue);
       expect(cfg.effectiveSparkBaseUrl, 'https://maas-api.cn-huabei-1.xf-yun.com/v2');
-      expect(cfg.effectiveSparkModel, 'Spark-X2.6-4B');
+      expect(cfg.effectiveSparkModel, 'spark-x2.6-4b');
 
       final svc = AiPaperService(XfKeyPool());
       await svc.saveConfig(cfg);
       expect(svc.hasAnyEngine, isTrue);
-      expect(svc.activeEngineSummary, contains('Spark-X2.6-4B'));
+      expect(svc.activeEngineSummary, contains('spark-x2.6-4b'));
     });
 
-    test('CelstEvaluator prioritizes Gemini and falls back to Spark-X2.6-4B', () async {
-      // 1) Both Gemini and Spark configured -> Gemini wins, Spark is not called.
-      var sparkCalls = 0;
+    test('CelstEvaluator prioritizes spark-x2.6-4b and falls back to Gemini', () async {
+      // 1) Both Spark and Gemini configured -> spark-x2.6-4b wins, Gemini is not called.
+      var geminiCalls = 0;
+      late http.Request sparkReq;
+      final sparkOk = MockClient((req) async {
+        sparkReq = req;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {
+                  'content':
+                      '<think>check rubric</think>{"score": 1.6, "hit": ["idea"], "missed": ["tense"], "feedback": "Spark 判分"}',
+                },
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final gemUnused = MockClient((req) async {
+        geminiCalls += 1;
+        return http.Response('{}', 500);
+      });
+      final sparkFirstEval = CelstEvaluator(
+        XfKeyPool(),
+        geminiKeyProvider: () => 'gem-test-key',
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        sparkGraderProvider: () => XfSparkGrader(
+          apiKey: 'ak-test-key',
+          httpClient: sparkOk,
+        ),
+      );
+      final sparkRes = await sparkFirstEval.gradeOpenTranscript(
+        taskType: '角色扮演-提问',
+        prompt: '你是怎么有这个想法的？',
+        studentTranscript: 'How did you get this idea?',
+        keyPoints: const ['idea', 'tense'],
+        fullScore: 2.0,
+        referenceAnswer: 'How did you get this idea?',
+      );
+      expect(
+        sparkReq.url.toString(),
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
+      );
+      expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
+      final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
+      expect(sparkBody['model'], 'spark-x2.6-4b');
+      expect(sparkRes.score, 1.5);
+      expect(sparkRes.keyPointsHit, const ['idea']);
+      expect(sparkRes.keyPointsMissed, const ['tense']);
+      expect(sparkRes.feedback, 'Spark 判分');
+      expect(geminiCalls, 0);
+
+      // 2) Spark returns 429 quota error -> falls back to Gemini.
+      final spark429 = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'error': {'status': 'RESOURCE_EXHAUSTED', 'message': 'quota exceeded'},
+          }),
+          429,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
       final gemOk = MockClient((req) async {
         expect(req.url.host, 'generativelanguage.googleapis.com');
         return http.Response(
@@ -1313,62 +1375,9 @@ Woman：Got it, thanks.
                   'parts': [
                     {
                       'text':
-                          '{"score": 2.0, "hit": ["idea"], "missed": [], "feedback": "Gemini 判分"}',
+                          '{"score": 2.0, "hit": ["idea"], "missed": [], "feedback": "Gemini 兜底判分"}',
                     },
                   ],
-                },
-              },
-            ],
-          }),
-          200,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      });
-      final sparkUnused = MockClient((req) async {
-        sparkCalls += 1;
-        return http.Response('{}', 500);
-      });
-      final gemFirstEval = CelstEvaluator(
-        XfKeyPool(),
-        geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
-        sparkGraderProvider: () => XfSparkGrader(
-          apiKey: 'ak-test-key',
-          httpClient: sparkUnused,
-        ),
-      );
-      final gemRes = await gemFirstEval.gradeOpenTranscript(
-        taskType: '角色扮演-提问',
-        prompt: '你是怎么有这个想法的？',
-        studentTranscript: 'How did you get this idea?',
-        keyPoints: const ['idea'],
-        fullScore: 2.0,
-        referenceAnswer: 'How did you get this idea?',
-      );
-      expect(gemRes.score, 2.0);
-      expect(gemRes.feedback, 'Gemini 判分');
-      expect(sparkCalls, 0);
-
-      // 2) Gemini returns 429 quota error -> falls back to Spark-X2.6-4B HTTP.
-      late http.Request sparkReq;
-      final gem429 = MockClient((req) async {
-        return http.Response(
-          jsonEncode({
-            'error': {'status': 'RESOURCE_EXHAUSTED', 'message': 'quota exceeded'},
-          }),
-          429,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      });
-      final sparkOk = MockClient((req) async {
-        sparkReq = req;
-        return http.Response(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {
-                  'content':
-                      '<think>check rubric</think>{"score": 1.6, "hit": ["idea"], "missed": ["tense"], "feedback": "Spark 兜底判分"}',
                 },
               },
             ],
@@ -1380,52 +1389,41 @@ Woman：Got it, thanks.
       final fallbackEval = CelstEvaluator(
         XfKeyPool(),
         geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gem429),
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
         sparkGraderProvider: () => XfSparkGrader(
           apiKey: 'ak-test-key',
-          httpClient: sparkOk,
+          httpClient: spark429,
         ),
       );
-      final sparkFallbackRes = await fallbackEval.gradeOpenTranscript(
+      final gemFallbackRes = await fallbackEval.gradeOpenTranscript(
         taskType: '角色扮演-提问',
         prompt: '你是怎么有这个想法的？',
         studentTranscript: 'How you get this idea?',
-        keyPoints: const ['idea', 'tense'],
+        keyPoints: const ['idea'],
         fullScore: 2.0,
         referenceAnswer: 'How did you get this idea?',
       );
-      expect(
-        sparkReq.url.toString(),
-        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
-      );
-      expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
-      final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
-      expect(sparkBody['model'], 'Spark-X2.6-4B');
-      expect(sparkFallbackRes.score, 1.5);
-      expect(sparkFallbackRes.keyPointsHit, const ['idea']);
-      expect(sparkFallbackRes.keyPointsMissed, const ['tense']);
-      expect(sparkFallbackRes.feedback, 'Spark 兜底判分');
+      expect(gemFallbackRes.score, 2.0);
+      expect(gemFallbackRes.feedback, 'Gemini 兜底判分');
 
-      // 3) No Gemini key -> goes directly to Spark-X2.6-4B.
-      final sparkOnlyEval = CelstEvaluator(
+      // 3) No Spark key -> goes directly to Gemini.
+      final gemOnlyEval = CelstEvaluator(
         XfKeyPool(),
-        geminiKeyProvider: () => '',
-        sparkGraderProvider: () => XfSparkGrader(
-          apiKey: 'ak-test-key',
-          httpClient: sparkOk,
-        ),
+        geminiKeyProvider: () => 'gem-test-key',
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
+        sparkGraderProvider: () => XfSparkGrader(apiKey: ''),
       );
-      final directSparkRes = await sparkOnlyEval.gradeOpenTranscript(
+      final directGemRes = await gemOnlyEval.gradeOpenTranscript(
         taskType: '角色扮演-盲听回答',
         prompt: 'How long?',
         studentTranscript: 'For two years.',
         keyPoints: const ['years'],
         fullScore: 2.0,
       );
-      expect(directSparkRes.score, 1.5);
-      expect(directSparkRes.feedback, 'Spark 兜底判分');
+      expect(directGemRes.score, 2.0);
+      expect(directGemRes.feedback, 'Gemini 兜底判分');
 
-      // 4) Direct Gemini + Spark fail (e.g., Web CORS) -> backend /api/grade-open fallback.
+      // 4) Backend /api/grade-open configured -> uses backend proxy first.
       late http.Request backendReq;
       final backendOk = MockClient((req) async {
         backendReq = req;
@@ -1435,7 +1433,7 @@ Woman：Got it, thanks.
             'hit': ['k1'],
             'missed': ['k2'],
             'feedback': '后端代理判分',
-            'provider': 'spark:Spark-X2.6-4B',
+            'provider': 'spark:spark-x2.6-4b',
           }),
           200,
           headers: const {'content-type': 'application/json; charset=utf-8'},
@@ -1564,7 +1562,7 @@ Woman：Got it, thanks.
       );
       expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
       final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
-      expect(sparkBody['model'], 'Spark-X2.6-4B');
+      expect(sparkBody['model'], 'spark-x2.6-4b');
       expect(sparkBody['max_tokens'], 8192);
       expect(sparkPaper.partB.threeQuestions.length, 3);
       expect(sparkPaper.partB.fiveAnswers.length, 5);
@@ -1837,7 +1835,7 @@ Woman：Got it, thanks.
                 'status': 'running',
                 'progress': 52,
                 'current_step': 'llm_script',
-                'message': '引擎：spark:Spark-X2.6-4B',
+                'message': '引擎：spark:spark-x2.6-4b',
                 'elapsed_sec': 4,
                 'steps': [
                   {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': '5 个片段'},

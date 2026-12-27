@@ -41,12 +41,11 @@ nano server/.env
 
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
 - **阶段性最终规则**：
-  - 开放题评分：`Gemini 55% + 星火 Spark-X2.6-4B 45%` 加权；Gemini 自动轮换 `GEMINI_API_KEY` / `GEMINI_API_KEY_2` / `GEMINI_API_KEY_3`（429 自动冷却），全挂自动退回纯星火 100%。
-  - AI 出题：星火 `Spark-X2.6-4B` 主引擎，失败立即切换 Gemini 单模型（多 Key 轮换）。
+  - AI 出题与开放题评分统一顺序：`星火 spark-x2.6-4b` 主引擎 → `CoArena`（`auto` 动态探测）备用 → `Gemini` 单模型（多 Key 轮换 + 429 自动冷却）兜底 → 可选扩展/OpenAI 兼容最后兜底。
   - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞。
+- `SPARK_API_KEY=ak-...`（讯飞星辰 MaaS `spark-x2.6-4b`，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=spark-x2.6-4b`；密钥仅留 `server/.env` / GitHub Secrets，严禁明文提交）
+- `COARENA_API_KEY=coa_...`（CoArena OpenAI 兼容接口，默认 `COARENA_BASE_URL=https://coarena.ai/api/v1`、`COARENA_MODEL=auto` 自动通过 `/models` 探测可用模型并支持 `COARENA_MODELS` 候选列表与多 Key；当星火不可用时自动接管出题与评分兜底）
 - `GEMINI_API_KEY=...`、`GEMINI_API_KEY_2=...`、`GEMINI_API_KEY_3=...`（推荐 3 把轮换；可选 `GEMINI_MODEL`）
-- `SPARK_API_KEY=ak-...`（讯飞星辰 MaaS `Spark-X2.6-4B`，默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=Spark-X2.6-4B`；密钥仅留 `server/.env` / GitHub Secrets，严禁明文提交）
-- `COARENA_API_KEY=coa_...`（CoArena OpenAI 兼容接口，默认 `COARENA_BASE_URL=https://coarena.ai/api/v1`、`COARENA_MODEL=auto` 自动通过 `/models` 探测可用模型并支持 `COARENA_MODELS` 候选列表与多 Key；当星火 403/不可用时自动接管出题与评分兜底）
 - `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用）
 - （可选）`LLM_BASE_URL=...` + `LLM_API_KEY=...` + `LLM_MODEL=...`（默认排在最后的通用 OpenAI 兼容兜底）
 - （可选，可扩展多供应商）`LLM_EXTRA_PROVIDERS=openrouter,groq` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`，或 `LLM_PROVIDERS_JSON=[...]`；可用 `LLM_GENERATION_ORDER` / `LLM_GRADING_ORDER` 自定义优先级链，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测各供应商状态与模型列表。

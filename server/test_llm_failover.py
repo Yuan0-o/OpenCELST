@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure stdlib unit tests for server.llm_failover (Spark-X2.6-4B -> Gemini fallback for generation; Gemini 55% + Spark 45% for grading)."""
+"""Pure stdlib unit tests for server.llm_failover (unified spark-x2.6-4b -> CoArena -> Gemini chain for generation and grading)."""
 from __future__ import annotations
 
 import asyncio
@@ -62,15 +62,15 @@ class ResolveProvidersTests(unittest.TestCase):
             "SPARK_API_KEY": "Bearer ak-test-spark",
         }
         providers = lf.resolve_providers(env)
-        self.assertEqual([p.name for p in providers], ["spark:Spark-X2.6-4B", "gemini"])
+        self.assertEqual([p.name for p in providers], ["spark:spark-x2.6-4b", "gemini"])
         self.assertEqual(providers[0].base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(providers[0].model, "Spark-X2.6-4B")
+        self.assertEqual(providers[0].model, "spark-x2.6-4b")
         self.assertEqual(providers[0].api_key, "ak-test-spark")
         self.assertEqual(providers[0].max_tokens, 8192)
         self.assertEqual(providers[1].model, "gemini-2.5-flash")
         self.assertEqual(
             lf.active_provider_labels(env),
-            ["spark (Spark-X2.6-4B)", "gemini (gemini-2.5-flash)"],
+            ["spark (spark-x2.6-4b)", "gemini (gemini-2.5-flash)"],
         )
 
         all_env = {
@@ -90,7 +90,7 @@ class ResolveProvidersTests(unittest.TestCase):
         alias_env = {"SPARK_API_PASSWORD": "ak-alias-password"}
         alias_providers = lf.resolve_providers(alias_env)
         self.assertEqual(len(alias_providers), 1)
-        self.assertEqual(alias_providers[0].name, "spark:Spark-X2.6-4B")
+        self.assertEqual(alias_providers[0].name, "spark:spark-x2.6-4b")
         self.assertEqual(alias_providers[0].api_key, "ak-alias-password")
 
         src = (ROOT_DIR / "server" / "llm_failover.py").read_text(encoding="utf-8")
@@ -137,10 +137,10 @@ class FailoverBehaviorTests(unittest.TestCase):
         spark_call = calls[0]
         self.assertEqual(spark_call["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
         self.assertEqual(spark_call["headers"].get("Authorization"), "Bearer ak-spark-primary-secret")
-        self.assertEqual(spark_call["json"]["model"], "Spark-X2.6-4B")
+        self.assertEqual(spark_call["json"]["model"], "spark-x2.6-4b")
         self.assertIs(spark_call["json"]["stream"], False)
         self.assertEqual(spark_call["json"]["max_tokens"], 8192)
-        self.assertEqual(res.provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.provider, "spark:spark-x2.6-4b")
         self.assertIsNone(res.fallback_from)
         self.assertIsNone(res.fallback_reason)
         self.assertNotIn("<think>", res.raw_text)
@@ -184,7 +184,7 @@ class FailoverBehaviorTests(unittest.TestCase):
         spark_call, gem_call = calls
         self.assertEqual(spark_call["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
         self.assertEqual(spark_call["headers"].get("Authorization"), "Bearer ak-spark-secret-654321")
-        self.assertEqual(spark_call["json"]["model"], "Spark-X2.6-4B")
+        self.assertEqual(spark_call["json"]["model"], "spark-x2.6-4b")
         self.assertIs(spark_call["json"]["stream"], False)
         self.assertEqual(spark_call["json"]["max_tokens"], 8192)
 
@@ -192,7 +192,7 @@ class FailoverBehaviorTests(unittest.TestCase):
         self.assertEqual(gem_call["headers"].get("x-goog-api-key"), "gem-secret-123456")
 
         self.assertEqual(res.provider, "gemini")
-        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
         self.assertEqual(res.fallback_reason, "quota_exceeded")
         self.assertEqual(res.parsed, {"manifest": {"ok": True}, "dialogueLines": ["x"]})
         self.assertTrue(any("quota_exceeded" in line for line in logs))
@@ -228,7 +228,7 @@ class FailoverBehaviorTests(unittest.TestCase):
                         )
                     )
                 self.assertEqual(res.provider, "gemini")
-                self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+                self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
                 self.assertEqual(res.fallback_reason, "provider_error")
 
     def test_spark_malformed_json_falls_back_to_gemini(self) -> None:
@@ -268,7 +268,7 @@ class FailoverBehaviorTests(unittest.TestCase):
                 )
             )
         self.assertEqual(res.provider, "gemini")
-        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
         self.assertEqual(res.fallback_reason, "provider_error")
         self.assertEqual(res.parsed, {"ok": True})
 
@@ -348,12 +348,16 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
         # After cooldown expires, all keys become eligible again
         self.assertEqual(len(rot.ordered_keys(keys, now=100.0)), 3)
 
-    def test_weighted_grade_55_45_and_rotation_and_spark_100_fallback(self) -> None:
+    def test_grade_open_unified_chain_spark_coarena_gemini(self) -> None:
         env = {
+            "SPARK_API_KEY": "ak-spark-ok",
+            "COARENA_API_KEY": "coa_" + "grade_chain_123456",
             "GEMINI_API_KEY": "gem-k1",
             "GEMINI_API_KEY_2": "gem-k2",
             "GEMINI_API_KEY_3": "gem-k3",
-            "SPARK_API_KEY": "ak-spark-ok",
+            "LLM_BASE_URL": "https://api.example.com/v1",
+            "LLM_API_KEY": "oa-last",
+            "LLM_MODEL": "deepseek-chat",
         }
 
         def parse_fn(raw: str):
@@ -365,19 +369,19 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                 "feedback": obj.get("feedback") or "",
             }
 
-        # Case 1: Both succeed -> 20*0.55 + 15*0.45 = 11.0 + 6.75 = 17.75 -> 18.0 (0.5 step)
-        def handler_ok(url, payload, headers):
-            if "generativelanguage.googleapis.com" in url:
+        def coarena_models(url, headers):
+            return _FakeResponse(200, body={"data": [{"id": "claude-fable-5"}]})
+
+        # Case 1: Spark succeeds -> spark_primary, neither CoArena nor Gemini is called
+        def handler_spark_ok(url, payload, headers):
+            if "xf-yun.com" in url:
                 return _FakeResponse(
                     200,
-                    body={"candidates": [{"content": {"parts": [{"text": '{"score":20,"hit":["a"],"missed":["b"],"feedback":"G"}'}]}}]},
+                    body={"choices": [{"message": {"content": '{"score":18.5,"hit":["a"],"missed":["b"],"feedback":"S"}'}}]},
                 )
-            return _FakeResponse(
-                200,
-                body={"choices": [{"message": {"content": '{"score":15,"hit":["c"],"missed":["a","d"],"feedback":"S"}'}}]},
-            )
+            raise AssertionError(f"Unexpected call when Spark succeeds: {url}")
 
-        fake_httpx, _ = _make_fake_httpx(handler_ok)
+        fake_httpx, calls1 = _make_fake_httpx(handler_spark_ok, get_handler=coarena_models)
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
             res = asyncio.run(
                 lf.grade_open_weighted(
@@ -385,39 +389,32 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                     system_text="s",
                     parse_fn=parse_fn,
                     full_score=24.0,
-                    key_points=["a", "b", "c", "d"],
+                    key_points=["a", "b"],
                     env=env,
                     log_fn=lambda _: None,
                     rotator=lf.GeminiKeyRotator(),
                 )
             )
-        self.assertEqual(res.score, 18.0)
-        self.assertEqual(res.strategy, "weighted_ensemble")
-        self.assertEqual(res.weights, {"gemini": 0.55, "spark": 0.45})
-        self.assertEqual(res.hit, ["a", "c"])
-        self.assertEqual(res.missed, ["b", "d"])
-        self.assertEqual(res.components["gemini"]["score"], 20.0)
-        self.assertEqual(res.components["spark"]["score"], 15.0)
+        self.assertEqual(len(calls1), 1)
+        self.assertEqual(calls1[0]["json"]["model"], "spark-x2.6-4b")
+        self.assertEqual(res.strategy, "spark_primary")
+        self.assertEqual(res.provider, "spark:spark-x2.6-4b")
+        self.assertEqual(res.weights, {"spark": 1.0})
+        self.assertEqual(res.score, 18.5)
 
-        # Case 2: Gemini key #1 hits 429 -> rotates to key #2 -> still weighted 55/45
-        seen_gem_keys: list[str] = []
-
-        def handler_rotate(url, payload, headers):
-            if "generativelanguage.googleapis.com" in url:
-                gk = headers.get("x-goog-api-key", "")
-                seen_gem_keys.append(gk)
-                if gk == "gem-k1":
-                    return _FakeResponse(429, text="RESOURCE_EXHAUSTED")
+        # Case 2: Spark fails (403) -> CoArena backup, Gemini is not called
+        def handler_coarena_fb(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(403, body={"error": {"code": 11200, "message": "forbidden"}})
+            if "coarena.ai" in url:
                 return _FakeResponse(
                     200,
-                    body={"candidates": [{"content": {"parts": [{"text": '{"score":2.0,"hit":["k"],"missed":[],"feedback":"G2"}'}]}}]},
+                    body={"choices": [{"message": {"content": '{"score":1.5,"hit":["k"],"missed":[],"feedback":"C"}'}}]},
                 )
-            return _FakeResponse(
-                200,
-                body={"choices": [{"message": {"content": '{"score":1.0,"hit":["k"],"missed":[],"feedback":"S"}'}}]},
-            )
+            raise AssertionError(f"Unexpected call when CoArena succeeds: {url}")
 
-        fake_httpx, _ = _make_fake_httpx(handler_rotate)
+        fake_httpx, _ = _make_fake_httpx(handler_coarena_fb, get_handler=coarena_models)
+        lf.reset_provider_caches()
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
             res2 = asyncio.run(
                 lf.grade_open_weighted(
@@ -431,39 +428,86 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                     rotator=lf.GeminiKeyRotator(),
                 )
             )
-        self.assertEqual(seen_gem_keys, ["gem-k1", "gem-k2"])
-        self.assertEqual(res2.strategy, "weighted_ensemble")
-        self.assertEqual(res2.components["gemini"]["provider"], "gemini#2")
-        # 2.0*0.55 + 1.0*0.45 = 1.55 -> 1.5
+        self.assertEqual(res2.strategy, "coarena_fallback")
+        self.assertEqual(res2.provider, "coarena:claude-fable-5")
+        self.assertEqual(res2.weights, {"coarena": 1.0})
         self.assertEqual(res2.score, 1.5)
 
-        # Case 3: All 3 Gemini keys fail -> pure Spark 100%
-        def handler_all_gem_down(url, payload, headers):
-            if "generativelanguage.googleapis.com" in url:
-                return _FakeResponse(429, text="quota exceeded")
+        # Case 3: Spark fails & CoArena switched-off -> Gemini fallback with multi-key rotation
+        seen_gem_keys: list[str] = []
+
+        def coarena_off(url, headers):
             return _FakeResponse(
                 200,
-                body={"choices": [{"message": {"content": '{"score":16.5,"hit":["x"],"missed":["y"],"feedback":"Spark100"}'}}]},
+                body={"data": []},
+                headers={"x-coarena-model-api": "switched-off"},
             )
 
-        fake_httpx, _ = _make_fake_httpx(handler_all_gem_down)
+        def handler_gemini_fb(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(503, text="spark busy")
+            if "generativelanguage.googleapis.com" in url:
+                gk = headers.get("x-goog-api-key", "")
+                seen_gem_keys.append(gk)
+                if gk == "gem-k1":
+                    return _FakeResponse(429, text="RESOURCE_EXHAUSTED")
+                return _FakeResponse(
+                    200,
+                    body={"candidates": [{"content": {"parts": [{"text": '{"score":2.0,"hit":["k"],"missed":[],"feedback":"G2"}'}]}}]},
+                )
+            raise AssertionError(f"Unexpected call when Gemini succeeds: {url}")
+
+        fake_httpx, _ = _make_fake_httpx(handler_gemini_fb, get_handler=coarena_off)
+        lf.reset_provider_caches()
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
             res3 = asyncio.run(
                 lf.grade_open_weighted(
                     prompt_text="p",
                     system_text="s",
                     parse_fn=parse_fn,
-                    full_score=24.0,
-                    key_points=["x", "y"],
+                    full_score=2.0,
+                    key_points=["k"],
                     env=env,
                     log_fn=lambda _: None,
                     rotator=lf.GeminiKeyRotator(),
                 )
             )
-        self.assertEqual(res3.strategy, "spark_only_fallback")
-        self.assertEqual(res3.weights, {"gemini": 0.0, "spark": 1.0})
-        self.assertEqual(res3.score, 16.5)
-        self.assertEqual(res3.provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(seen_gem_keys, ["gem-k1", "gem-k2"])
+        self.assertEqual(res3.strategy, "gemini_fallback")
+        self.assertEqual(res3.provider, "gemini#2")
+        self.assertEqual(res3.weights, {"gemini": 1.0})
+        self.assertEqual(res3.score, 2.0)
+
+        # Case 4: Spark, CoArena, and Gemini all fail -> openai_last_resort
+        def handler_all_fail_to_openai(url, payload, headers):
+            if "xf-yun.com" in url:
+                return _FakeResponse(503, text="spark busy")
+            if "generativelanguage.googleapis.com" in url:
+                return _FakeResponse(429, text="quota exceeded")
+            return _FakeResponse(
+                200,
+                body={"choices": [{"message": {"content": '{"score":1.0,"hit":["k"],"missed":[],"feedback":"OA"}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_all_fail_to_openai, get_handler=coarena_off)
+        lf.reset_provider_caches()
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res4 = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="p",
+                    system_text="s",
+                    parse_fn=parse_fn,
+                    full_score=2.0,
+                    key_points=["k"],
+                    env=env,
+                    log_fn=lambda _: None,
+                    rotator=lf.GeminiKeyRotator(),
+                )
+            )
+        self.assertEqual(res4.strategy, "openai_last_resort")
+        self.assertEqual(res4.provider, "openai:deepseek-chat")
+        self.assertEqual(res4.weights, {"openai": 1.0})
+        self.assertEqual(res4.score, 1.0)
 
     def test_generate_with_failover_spark_fails_then_rotates_3_gemini_keys_then_openai(self) -> None:
         env = {
@@ -504,7 +548,7 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
             )
         self.assertEqual(order, ["spark", "gk1", "gk2", "gk3", "openai"])
         self.assertEqual(res.provider, "openai:deepseek-chat")
-        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
 
     def test_generate_with_failover_fast_aborts_on_timeout_or_404(self) -> None:
         env = {
@@ -547,7 +591,7 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
                     )
                 self.assertEqual(gem_attempts, ["gk1"])
                 self.assertEqual(res.provider, "openai:deepseek-chat")
-                self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+                self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
 
     def test_generate_with_failover_fast_aborts_after_two_consecutive_503(self) -> None:
         env = {
@@ -596,7 +640,7 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
             )
         self.assertEqual(gem_attempts, ["gk1", "gk2"])
         self.assertEqual(res.provider, "openai:deepseek-chat")
-        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
 
     def test_call_openai_compat_retries_lowercase_model_on_10404_route_error(self) -> None:
         spec = lf.ProviderSpec(
@@ -682,7 +726,7 @@ class MultiKeyRotationAndWeightedGradeTests(unittest.TestCase):
         sanitized = paper_job_store.sanitize_error_text(str(ctx.exception))
         self.assertIn("gemini#1", sanitized)
         self.assertIn("UNAVAILABLE", sanitized)
-        self.assertIn("spark:Spark-X2.6-4B", sanitized)
+        self.assertIn("spark:spark-x2.6-4b", sanitized)
         self.assertIn("11200", sanitized)
         self.assertNotIn("ak-spark-fail", sanitized)
 
@@ -704,22 +748,22 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         providers = lf.resolve_providers(env)
         self.assertEqual(
             [p.name for p in providers],
-            ["spark:Spark-X2.6-4B", "coarena#1:auto", "coarena#2:auto", "gemini"],
+            ["spark:spark-x2.6-4b", "coarena#1:auto", "coarena#2:auto", "gemini"],
         )
         self.assertEqual(providers[1].base_url, "https://coarena.ai/api/v1")
         self.assertEqual(providers[1].api_key, "coa_" + "test_primary_123456")
         self.assertTrue(providers[1].auto_discover_models)
         self.assertEqual(
             lf.active_provider_labels(env),
-            ["spark (Spark-X2.6-4B)", "coarena (auto) x2", "gemini (gemini-2.5-flash)"],
+            ["spark (spark-x2.6-4b)", "coarena (auto) x2", "gemini (gemini-2.5-flash)"],
         )
         self.assertEqual(
             lf.describe_generation_strategy(env),
-            "spark(Spark-X2.6-4B) -> coarena(auto) -> gemini(gemini-2.5-flash)",
+            "spark(spark-x2.6-4b) -> coarena(auto) -> gemini(gemini-2.5-flash)",
         )
         self.assertEqual(
             lf.describe_grading_strategy(env),
-            "gemini(55%)+spark(45%) -> spark(100%) -> coarena(auto)",
+            "spark(spark-x2.6-4b) -> coarena(auto) -> gemini(gemini-2.5-flash)",
         )
 
     def test_spark_403_falls_back_to_coarena_auto_discovered_model(self) -> None:
@@ -771,7 +815,7 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
                 )
             )
         self.assertEqual(res.provider, "coarena:claude-fable-5")
-        self.assertEqual(res.fallback_from, "spark:Spark-X2.6-4B")
+        self.assertEqual(res.fallback_from, "spark:spark-x2.6-4b")
         self.assertEqual(res.parsed, {"manifest": {"ok": True}, "dialogueLines": ["a"]})
         self.assertEqual([c["method"] for c in calls], ["POST", "GET", "POST"])
 
@@ -877,7 +921,7 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertEqual(ids, ["customhub", "openrouter", "spark", "coarena", "groq"])
         self.assertEqual(
             lf.describe_generation_strategy(env),
-            "customhub(hub-v1) -> openrouter(openai/gpt-5-mini) -> spark(Spark-X2.6-4B) -> coarena(auto) -> groq(llama-3.3-70b)",
+            "customhub(hub-v1) -> openrouter(openai/gpt-5-mini) -> spark(spark-x2.6-4b) -> coarena(auto) -> groq(llama-3.3-70b)",
         )
 
     def test_grade_open_weighted_falls_back_to_coarena_when_spark_and_gemini_fail(self) -> None:
@@ -944,6 +988,26 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertNotIn(secret, redacted)
         self.assertNotIn(spark_fake, redacted)
         self.assertIn("***", redacted)
+
+    def test_probe_all_providers_clears_models_404_error_when_live_ping_succeeds(self) -> None:
+        env = {"SPARK_API_KEY": "ak-spark-probe-ok"}
+
+        def get_handler(url, headers):
+            return _FakeResponse(404, text="models endpoint not supported")
+
+        def post_handler(url, payload, headers):
+            self.assertEqual(payload["model"], "spark-x2.6-4b")
+            return _FakeResponse(200, body={"choices": [{"message": {"content": '{"ok":true}'}}]})
+
+        fake_httpx, _ = _make_fake_httpx(post_handler, get_handler=get_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            report = asyncio.run(lf.probe_all_providers(env=env, live_ping=True))
+        self.assertEqual(len(report), 1)
+        self.assertTrue(report[0]["ok"])
+        self.assertTrue(report[0]["ping_ok"])
+        self.assertEqual(report[0]["error"], "")
+        self.assertEqual(report[0]["models"], ["spark-x2.6-4b"])
+        self.assertEqual(report[0]["model_count"], 1)
 
 
 if __name__ == "__main__":

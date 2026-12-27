@@ -35,7 +35,7 @@
 - **多账号密钥池与多引擎自动容灾**
   - 源码仓库 **0 明文密钥**，所有凭证在构建阶段通过 **GitHub Secrets / `--dart-define`** 注入。
   - `XfKeyPool` 支持讯飞多账号轮询：遇到 `11200`（总额度耗尽/未授权）、`11201`（当日上限）或 `10114` / `11202` / `11203`（并发或 QPS 限流）时自动冷却并切换下一可用账号，无缝重推内存音频。
-  - 开放题判分按 **Gemini + 讯飞星火 Spark-X2.6-4B** 顺序自动回退。
+  - 开放题判分与 AI 出卷统一按 **讯飞星火 spark-x2.6-4b（主）→ CoArena（备）→ Gemini（后）** 顺序自动回退。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
 - **标准化题库包 `.zip` 与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `audio/*.mp3`），三端内存中直接解压导入。
@@ -49,7 +49,7 @@
 
 - **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，内置 `NotoSansSC` 字体与考场引导音频
 - **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
-- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **Spark-X2.6-4B**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），以及 Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
+- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **spark-x2.6-4b**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），以及 CoArena、Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
 - **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`
 - **出卷与配音工具链**：Python 3.12+、`edge-tts`（`en-GB-SoniaNeural` / `en-GB-RyanNeural` 英音男女双音色）+ `ffmpeg`（64kbps 单声道压制）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
 - **CI/CD 与托管**：GitHub Actions、Cloudflare Pages、GitHub Releases
@@ -189,7 +189,7 @@ python tools/validate_pack.py my-paper.zip
 
 项目提供三种出卷与配音方式：
 
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端 → 星火 Spark-X2.6-4B → Gemini → OpenAI 兼容接口** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
+1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），按 **自建配音后端（星火 spark-x2.6-4b → CoArena → Gemini）→ 本地星火 spark-x2.6-4b → Gemini → OpenAI 兼容接口** 顺序容灾生成；生成完成后自动填入首页「选择在线试卷」框内。
 2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
 3. **本地命令行 / 自建配音服务**：
    - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`

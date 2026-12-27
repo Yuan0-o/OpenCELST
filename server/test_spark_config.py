@@ -44,7 +44,7 @@ class SparkConfigTests(unittest.TestCase):
     def test_backend_spark_defaults_and_active_providers(self) -> None:
         base_url, model, spark_config, active_providers = _load_spark_symbols()
         self.assertEqual(base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(model, "Spark-X2.6-4B")
+        self.assertEqual(model, "spark-x2.6-4b")
 
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(spark_config(), ("", base_url, model))
@@ -52,7 +52,7 @@ class SparkConfigTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"SPARK_API_KEY": "ak-test-key"}, clear=True):
             self.assertEqual(spark_config(), ("ak-test-key", base_url, model))
-            self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B)"])
+            self.assertEqual(active_providers(), ["spark (spark-x2.6-4b)"])
 
         with mock.patch.dict(
             os.environ,
@@ -80,7 +80,7 @@ class SparkConfigTests(unittest.TestCase):
         ):
             self.assertEqual(
                 active_providers(),
-                ["spark (Spark-X2.6-4B)", "coarena (auto)", "gemini (gemini-2.5-flash)"],
+                ["spark (spark-x2.6-4b)", "coarena (auto)", "gemini (gemini-2.5-flash)"],
             )
 
         with mock.patch.dict(
@@ -93,7 +93,7 @@ class SparkConfigTests(unittest.TestCase):
         ):
             self.assertEqual(
                 active_providers(),
-                ["spark (Spark-X2.6-4B)", "gemini (gemini-2.5-flash)"],
+                ["spark (spark-x2.6-4b)", "gemini (gemini-2.5-flash)"],
             )
 
     def test_backend_has_no_spark_lite_remnants(self) -> None:
@@ -157,7 +157,7 @@ class SparkConfigTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("https://maas-api.cn-huabei-1.xf-yun.com/v2", grader_src)
-        self.assertIn("'Spark-X2.6-4B'", grader_src)
+        self.assertIn("'spark-x2.6-4b'", grader_src)
         self.assertIn("Authorization", grader_src)
         self.assertIn("Bearer", grader_src)
 
@@ -212,12 +212,12 @@ class SparkConfigTests(unittest.TestCase):
         fn_end = eval_src.index("String _sanitizeGradeError(", fn_start)
         fn_body = eval_src[fn_start:fn_end]
         proxy_idx = fn_body.index("/api/grade-open")
-        gem_idx = fn_body.index("gemClient.gradeOpenAnswer(")
         spark_idx = fn_body.index("sparkGrader.gradeOpenAnswer(")
+        gem_idx = fn_body.index("gemClient.gradeOpenAnswer(")
         openai_idx = fn_body.index("llmClient.gradeOpenAnswer(")
-        self.assertLess(proxy_idx, gem_idx)
-        self.assertLess(gem_idx, spark_idx)
-        self.assertLess(spark_idx, openai_idx)
+        self.assertLess(proxy_idx, spark_idx)
+        self.assertLess(spark_idx, gem_idx)
+        self.assertLess(gem_idx, openai_idx)
 
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         grade_start = app_src.index("async def grade_open(")

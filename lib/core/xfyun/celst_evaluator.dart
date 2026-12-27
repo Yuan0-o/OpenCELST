@@ -362,9 +362,9 @@ class CelstEvaluator {
   }
 
   /// Grades an open-ended transcript with strict production proxy-first priority:
-  /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (Gemini 55% + Spark 45%, key rotation, Spark 100% fallback)
-  /// 2) Local Gemini (`GeminiClient`) — dev/test only when no backend URL is set
-  /// 3) Local iFlytek Xingchen MaaS `Spark-X2.6-4B` HTTP (`XfSparkGrader`)
+  /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (spark-x2.6-4b -> CoArena -> Gemini)
+  /// 2) Local iFlytek Xingchen MaaS `spark-x2.6-4b` HTTP (`XfSparkGrader`) — dev/test only when no backend URL is set
+  /// 3) Local Gemini (`GeminiClient`) fallback
   /// 4) Optional local OpenAI-compatible model (`OpenAiCompatClient`) last resort
   Future<SparkGradeResult> gradeOpenTranscript({
     required String taskType,
@@ -432,28 +432,7 @@ class CelstEvaluator {
       }
     }
 
-    // 2) Local Gemini (dev / unit test fallback when backend is unset or unavailable)
-    if (grade == null) {
-      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
-      if (gemKey.isNotEmpty) {
-        try {
-          final gemClient =
-              geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
-          grade = await gemClient.gradeOpenAnswer(
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: studentTranscript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          );
-        } catch (e) {
-          gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
-        }
-      }
-    }
-
-    // 3) Local iFlytek Xingchen MaaS Spark-X2.6-4B HTTP fallback
+    // 2) Local iFlytek Xingchen MaaS spark-x2.6-4b HTTP (dev / fallback)
     if (grade == null) {
       final XfSparkGrader sparkGrader = sparkGraderProvider?.call() ?? _spark;
       if (sparkGrader.isConfigured) {
@@ -474,7 +453,28 @@ class CelstEvaluator {
       }
     }
 
-    // 4) Optional OpenAI-compatible model (strictly after Spark)
+    // 3) Local Gemini fallback (strictly after Spark)
+    if (grade == null) {
+      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
+      if (gemKey.isNotEmpty) {
+        try {
+          final gemClient =
+              geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
+          grade = await gemClient.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        } catch (e) {
+          gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
+        }
+      }
+    }
+
+    // 4) Optional OpenAI-compatible model (strictly after Spark & Gemini)
     if (grade == null) {
       final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
           ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&

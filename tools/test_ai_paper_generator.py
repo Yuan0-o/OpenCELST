@@ -100,14 +100,14 @@ class CliFailoverTest(unittest.TestCase):
         with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
             parsed, provider = apg.generate_with_failover("校园环保", "t1", env=env)
 
-        self.assertEqual(provider, "spark:Spark-X2.6-4B")
+        self.assertEqual(provider, "spark:spark-x2.6-4b")
         self.assertEqual(parsed["manifest"]["id"], "t1")
         self.assertEqual(len(seen), 1)
         spark_url, spark_headers, spark_body = seen[0]
         self.assertEqual(spark_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
         self.assertEqual(spark_headers.get("Authorization"), "Bearer ak-cli-spark-primary")
         body_obj = json.loads(spark_body.decode("utf-8"))
-        self.assertEqual(body_obj["model"], "Spark-X2.6-4B")
+        self.assertEqual(body_obj["model"], "spark-x2.6-4b")
         self.assertIs(body_obj["stream"], False)
 
     def test_spark_429_falls_back_to_gemini_then_rotates_3_keys_then_openai(self):
@@ -255,7 +255,7 @@ class CliFailoverTest(unittest.TestCase):
         providers = apg.resolve_cli_providers(env)
         self.assertEqual(
             [p["name"] for p in providers],
-            ["spark:Spark-X2.6-4B", "coarena:auto", "openrouter:openai/gpt-5-mini"],
+            ["spark:spark-x2.6-4b", "coarena:auto", "openrouter:openai/gpt-5-mini"],
         )
 
         class _Resp:

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""AI 出卷：讯飞星火 Spark-X2.6-4B 主引擎，失败切 Gemini（单模型多 Key 轮换），可选 OpenAI 兼容仅作最后兜底。
+"""AI 出卷：讯飞星火 spark-x2.6-4b 主引擎，失败切 CoArena（auto 动态探测），再切 Gemini（单模型多 Key 轮换），可选 OpenAI 兼容仅作最后兜底。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
 凭证只从环境变量读取，绝不硬编码（严格按锁定优先级自动 fallback）：
-  1. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 Spark-X2.6-4B）
-  2. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
-  3. LLM_BASE_URL + LLM_API_KEY（可选 OpenAI 兼容最后兜底，如 deepseek-chat / glm-4-flash）
+  1. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 spark-x2.6-4b）
+  2. COARENA_API_KEY（默认 https://coarena.ai/api/v1，model=auto 动态探测）
+  3. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
+  4. LLM_BASE_URL + LLM_API_KEY（可选 OpenAI 兼容最后兜底，如 deepseek-chat / glm-4-flash）
 
 用法：
   python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-001 --out work/celst-ai-001
@@ -25,7 +26,7 @@ import urllib.request
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
-DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
+DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 DEFAULT_SPARK_MAX_TOKENS = 8192
 DEFAULT_COARENA_BASE_URL = "https://coarena.ai/api/v1"
 DEFAULT_COARENA_MODEL = "auto"

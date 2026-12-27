@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
 """OpenCELST 后端多供应商大模型容灾调度、动态模型探测与加权评分器（纯标准库 + 延迟导入 httpx）。
 
-默认优先级规则：
-  - 出题与通用调用（可通过 LLM_GENERATION_ORDER 调整）：
-    1. 讯飞星火 Spark-X2.6-4B（主引擎，保持兼容 build_release.yml 校验）
-    2. CoArena（OpenAI 兼容，https://coarena.ai/api/v1，默认 auto 动态探测可用模型）
-    3. Google Gemini（单模型多 Key 自动轮换 + 429 冷却）
-    4. 通过 LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON 动态接入的扩展供应商
-    5. 可选通用 OpenAI 兼容兜底（LLM_BASE_URL + LLM_API_KEY）
-  - 开放题评分（可通过 LLM_GRADING_ORDER 调整降级链）：
-    1. Gemini 55% + 星火 Spark-X2.6-4B 45% 并行加权；
-    2. Gemini 全挂或未配置 -> 纯星火 100%；
-    3. 星火失败或未配置 -> Gemini 100%；
-    4. 两者均失败 -> 按降级链尝试 CoArena / 扩展供应商 / 通用 OpenAI 兼容兜底。
+默认优先级规则（出题与评分统一顺序，可通过 LLM_GENERATION_ORDER / LLM_GRADING_ORDER 调整）：
+  1. 讯飞星火 spark-x2.6-4b（主引擎，lowercase_retry 兼容大写覆写）
+  2. CoArena（OpenAI 兼容，https://coarena.ai/api/v1，默认 auto 动态探测可用模型，备用）
+  3. Google Gemini（单模型多 Key 自动轮换 + 429 冷却，第三兜底）
+  4. 通过 LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON 动态接入的扩展供应商
+  5. 可选通用 OpenAI 兼容兜底（LLM_BASE_URL + LLM_API_KEY）
 
 安全性：
   - 所有凭证仅从环境变量读取，绝不硬编码
@@ -34,7 +28,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
-DEFAULT_SPARK_MODEL = "Spark-X2.6-4B"
+DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 DEFAULT_SPARK_MAX_TOKENS = 8192
 DEFAULT_COARENA_BASE_URL = "https://coarena.ai/api/v1"
 DEFAULT_COARENA_MODEL = "auto"
@@ -877,17 +871,11 @@ def describe_generation_strategy(env: Optional[Mapping[str, str]] = None) -> str
 
 
 def describe_grading_strategy(env: Optional[Mapping[str, str]] = None) -> str:
-    """生成供 /health 展示的评分策略字符串。"""
-    base = "gemini(55%)+spark(45%) -> spark(100%)"
+    """生成供 /health 展示的评分策略字符串（默认顺序：spark -> coarena -> gemini -> 扩展 -> openai）。"""
     chain = resolve_provider_chain(env, order_env_key="LLM_GRADING_ORDER")
-    extras = [
-        _compact_group_label(group)
-        for group in chain
-        if (group[0].provider_id or group[0].kind) not in ("gemini", "spark")
-    ]
-    if extras:
-        return base + " -> " + " -> ".join(extras)
-    return base
+    if not chain:
+        return "none"
+    return " -> ".join(_compact_group_label(group) for group in chain)
 
 
 def _build_httpx_timeout(httpx_mod: Any, *, read: float, connect: float = 10.0) -> Any:
@@ -1635,168 +1623,69 @@ async def grade_open_weighted(
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[GeminiKeyRotator] = None,
 ) -> WeightedGradeResult:
-    """开放题加权评分：
-    1. Gemini（多 Key 轮换）55% + 星火 Spark-X2.6-4B 45% 并行加权
-    2. Gemini 全挂或未配置 -> 纯星火 100%
-    3. 星火失败或未配置 -> 降级 Gemini 100%
-    4. 两者均失败 -> 按 LLM_GRADING_ORDER 依次尝试 CoArena / 扩展供应商 / OpenAI 兼容兜底
-    """
+    """开放题评分统一顺序容灾（默认：spark-x2.6-4b 主 -> CoArena 备 -> Gemini 后 -> 扩展 -> OpenAI）。"""
+    del full_score, key_points
     source = os.environ if env is None else env
     chain = resolve_provider_chain(source, order_env_key="LLM_GRADING_ORDER")
     if not chain:
         raise NoProvidersConfiguredError(
-            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 GEMINI_API_KEY / SPARK_API_KEY / COARENA_API_KEY / LLM_API_KEY"
+            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY / COARENA_API_KEY / GEMINI_API_KEY / LLM_API_KEY"
         )
-
-    gemini_keys = resolve_gemini_keys(source)
-    gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
-    spark_spec = resolve_spark_provider(source)
 
     active_rotator = _DEFAULT_GEMINI_ROTATOR if rotator is None else rotator
     logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
 
-    async def _run_gemini() -> tuple[Optional[FailoverResult], list[str]]:
-        if not gemini_keys:
-            return None, []
-        res, errs, _ = await _try_gemini_rotated(
-            gemini_keys=gemini_keys,
-            gemini_model=gemini_model,
-            prompt_text=prompt_text,
-            system_text=system_text,
-            keyframes_b64=None,
-            parse_fn=parse_fn,
-            temperature=temperature,
-            all_secrets=all_secrets,
-            rotator=active_rotator,
-            logger=logger,
-            per_key_timeout=18.0,
-            max_total_sec=22.0,
-        )
-        return res, errs
-
-    async def _run_spark() -> tuple[Optional[dict[str, Any]], list[str]]:
-        if spark_spec is None:
-            return None, []
-        try:
-            raw = await call_openai_compat(
-                spark_spec,
-                prompt_text=prompt_text,
-                system_text=system_text,
-                temperature=temperature,
-                timeout=35.0,
-            )
-            return parse_fn(raw), []
-        except Exception as exc:
-            is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
-            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
-            reason_tag = "quota_exceeded" if is_quota else "error"
-            logger(f"[OpenCELST] Provider '{spark_spec.name}' failed ({reason_tag}): {sanitized}")
-            return None, [f"{spark_spec.name}: {sanitized}"]
-
-    (gem_res, gem_errors), (spark_parsed, spark_errors) = await asyncio.gather(
-        _run_gemini(),
-        _run_spark(),
-    )
-    errors = list(gem_errors) + list(spark_errors)
-
-    if gem_res is not None and spark_parsed is not None and spark_spec is not None:
-        gem_parsed = gem_res.parsed
-        combined = combine_weighted_grade(
-            gem_parsed,
-            spark_parsed,
-            full_score=full_score,
-            key_points=key_points,
-        )
-        return WeightedGradeResult(
-            score=combined["score"],
-            hit=combined["hit"],
-            missed=combined["missed"],
-            feedback=combined["feedback"],
-            provider="ensemble:gemini(55%)+spark(45%)",
-            strategy="weighted_ensemble",
-            weights={"gemini": GEMINI_GRADE_WEIGHT, "spark": SPARK_GRADE_WEIGHT},
-            components={
-                "gemini": {"provider": gem_res.provider, "score": float(gem_parsed.get("score", 0.0) or 0.0)},
-                "spark": {"provider": spark_spec.name, "score": float(spark_parsed.get("score", 0.0) or 0.0)},
-            },
-            errors=errors,
-        )
-
-    if spark_parsed is not None and spark_spec is not None:
-        return WeightedGradeResult(
-            score=float(spark_parsed["score"]),
-            hit=list(spark_parsed.get("hit") or []),
-            missed=list(spark_parsed.get("missed") or []),
-            feedback=str(spark_parsed.get("feedback") or "已按要点完成评估"),
-            provider=spark_spec.name,
-            strategy="spark_only_fallback",
-            weights={"gemini": 0.0, "spark": 1.0},
-            components={
-                "spark": {"provider": spark_spec.name, "score": float(spark_parsed.get("score", 0.0) or 0.0)},
-            },
-            errors=errors,
-        )
-
-    if gem_res is not None:
-        gem_parsed = gem_res.parsed
-        return WeightedGradeResult(
-            score=float(gem_parsed["score"]),
-            hit=list(gem_parsed.get("hit") or []),
-            missed=list(gem_parsed.get("missed") or []),
-            feedback=str(gem_parsed.get("feedback") or "已按要点完成评估"),
-            provider="gemini",
-            strategy="gemini_only_degraded",
-            weights={"gemini": 1.0, "spark": 0.0},
-            components={
-                "gemini": {"provider": gem_res.provider, "score": float(gem_parsed.get("score", 0.0) or 0.0)},
-            },
-            errors=errors,
-        )
-
-    # Fallback chain: CoArena -> extra providers -> openai_compat
-    fallback_groups = [
-        group
-        for group in chain
-        if (group[0].provider_id or group[0].kind) not in ("gemini", "spark")
-    ]
-    for group in fallback_groups:
+    errors: list[str] = []
+    for group in chain:
         first = group[0]
         pid = first.provider_id or first.kind
-        res, grp_errors, _ = await _try_openai_compat_group(
-            specs=group,
-            prompt_text=prompt_text,
-            system_text=system_text,
-            parse_fn=parse_fn,
-            temperature=temperature,
-            all_secrets=all_secrets,
-            logger=logger,
-            timeout=35.0,
-        )
-        errors.extend(grp_errors)
+        if first.kind == "gemini":
+            res, grp_errors, _ = await _try_gemini_rotated(
+                gemini_keys=[s.api_key for s in group],
+                gemini_model=first.model,
+                prompt_text=prompt_text,
+                system_text=system_text,
+                keyframes_b64=None,
+                parse_fn=parse_fn,
+                temperature=temperature,
+                all_secrets=all_secrets,
+                rotator=active_rotator,
+                logger=logger,
+                per_key_timeout=18.0,
+                max_total_sec=22.0,
+            )
+        else:
+            res, grp_errors, _ = await _try_openai_compat_group(
+                specs=group,
+                prompt_text=prompt_text,
+                system_text=system_text,
+                parse_fn=parse_fn,
+                temperature=temperature,
+                all_secrets=all_secrets,
+                logger=logger,
+                timeout=35.0,
+            )
+
+        if grp_errors:
+            errors.extend(grp_errors)
+
         if res is not None:
             parsed = res.parsed
-            if pid == "openai":
-                return WeightedGradeResult(
-                    score=float(parsed["score"]),
-                    hit=list(parsed.get("hit") or []),
-                    missed=list(parsed.get("missed") or []),
-                    feedback=str(parsed.get("feedback") or "已按要点完成评估"),
-                    provider=res.provider,
-                    strategy="openai_last_resort",
-                    weights={"gemini": 0.0, "spark": 0.0},
-                    components={
-                        "openai": {"provider": res.provider, "score": float(parsed.get("score", 0.0) or 0.0)},
-                    },
-                    errors=errors,
-                )
+            if not errors:
+                strategy = f"{pid}_primary"
+            elif pid == "openai":
+                strategy = "openai_last_resort"
+            else:
+                strategy = f"{pid}_fallback"
+            score = float(parsed["score"])
             return WeightedGradeResult(
-                score=float(parsed["score"]),
+                score=score,
                 hit=list(parsed.get("hit") or []),
                 missed=list(parsed.get("missed") or []),
                 feedback=str(parsed.get("feedback") or "已按要点完成评估"),
                 provider=res.provider,
-                strategy=f"{pid}_fallback",
+                strategy=strategy,
                 weights={pid: 1.0},
                 components={
                     pid: {"provider": res.provider, "score": float(parsed.get("score", 0.0) or 0.0)},
@@ -1887,6 +1776,10 @@ async def probe_all_providers(
                         entry["ping_ms"] = int(round((time.monotonic() - t0) * 1000))
                         if entry["ping_ok"]:
                             entry["ok"] = True
+                            entry["error"] = ""
+                            if not entry["models"]:
+                                entry["models"] = [ping_model]
+                                entry["model_count"] = 1
                     except Exception as exc:
                         entry["ping_model"] = ping_model
                         entry["ping_ok"] = False
