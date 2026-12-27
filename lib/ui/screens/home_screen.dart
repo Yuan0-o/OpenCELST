@@ -696,15 +696,17 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildHomeHeroCard({required bool desktop, Widget? trailing}) {
     final p = CelstColors.of(context);
     return CelstTabHeroCard(
-      leading: Image.asset(
-        'assets/brand/logo.png',
-        width: 28,
-        height: 28,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => Icon(
-          Icons.home_rounded,
-          size: 22,
-          color: p.accent,
+      leading: CelstTabHeroBadge.logo(
+        child: Image.asset(
+          'assets/brand/logo.png',
+          width: 56,
+          height: 56,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => Icon(
+            Icons.home_rounded,
+            size: 36,
+            color: p.accent,
+          ),
         ),
       ),
       title: 'OpenCELST',

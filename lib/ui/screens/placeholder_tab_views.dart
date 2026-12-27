@@ -14,8 +14,13 @@ class SectionTrainingPlaceholderView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
     return _PlaceholderTabBody(
       scrollController: scrollController,
+      leading: CelstTabHeroBadge.icon(
+        icon: Icons.layers_rounded,
+        gradientColors: [p.indigo, p.accent],
+      ),
       title: '板块特训',
       subtitle: '按题型拆分专项突破，针对薄弱环节高效提分',
       features: const [
@@ -49,8 +54,13 @@ class HistoryScoresPlaceholderView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
     return _PlaceholderTabBody(
       scrollController: scrollController,
+      leading: CelstTabHeroBadge.icon(
+        icon: Icons.bar_chart_rounded,
+        gradientColors: [p.teal, p.green],
+      ),
       title: '历史成绩',
       subtitle: '功能开发中，敬请期待',
     );
@@ -59,13 +69,24 @@ class HistoryScoresPlaceholderView extends StatelessWidget {
 
 class AccountPlaceholderView extends StatelessWidget {
   final ScrollController? scrollController;
+  final ImageProvider? avatarImage;
+  final VoidCallback? onAvatarTap;
 
-  const AccountPlaceholderView({super.key, this.scrollController});
+  const AccountPlaceholderView({
+    super.key,
+    this.scrollController,
+    this.avatarImage,
+    this.onAvatarTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     return _PlaceholderTabBody(
       scrollController: scrollController,
+      leading: CelstTabHeroBadge.avatar(
+        image: avatarImage,
+        onTap: onAvatarTap,
+      ),
       title: '账号',
       subtitle: '功能开发中，敬请期待',
       headerExtra: const _AppearanceSettingsSection(),
@@ -181,6 +202,7 @@ class _PlaceholderFeature {
 
 class _PlaceholderTabBody extends StatelessWidget {
   final ScrollController? scrollController;
+  final Widget? leading;
   final String title;
   final String subtitle;
   final Widget? headerExtra;
@@ -188,6 +210,7 @@ class _PlaceholderTabBody extends StatelessWidget {
 
   const _PlaceholderTabBody({
     this.scrollController,
+    this.leading,
     required this.title,
     required this.subtitle,
     this.headerExtra,
@@ -210,6 +233,7 @@ class _PlaceholderTabBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               CelstTabHeroCard(
+                leading: leading,
                 title: title,
                 subtitle: subtitle,
               ),

@@ -1,10 +1,23 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/ui/ios/ios_ui.dart';
+import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
 import 'package:opencelst/ui/theme/ios_tokens.dart';
 import 'package:opencelst/ui/theme/squircle.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
+import 'package:opencelst/ui/widgets/tab_hero_card.dart';
+
+final Uint8List _k1x1PngBytes = Uint8List.fromList(const [
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+  0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0xa8, 0xfa, 0xff,
+  0x1f, 0x00, 0x04, 0x70, 0x02, 0x79, 0x42, 0x19, 0x5c, 0xd2, 0x00, 0x00,
+  0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
 
 void main() {
   testWidgets(
@@ -314,5 +327,69 @@ void main() {
     await tester.tap(find.text('确定'));
     await tester.pump(const Duration(milliseconds: 260));
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets(
+      'AccountPlaceholderView renders 68x68 squircle person icon by default and supports future avatar image + tap',
+      (tester) async {
+    for (final spec in [
+      (theme: CelstColors.theme(), label: 'light'),
+      (theme: CelstColors.darkTheme(), label: 'dark'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.theme,
+          home: const Scaffold(
+            body: AccountPlaceholderView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: spec.label);
+
+      final leading = find.byKey(CelstTabHeroCard.leadingKey);
+      expect(leading, findsOneWidget, reason: spec.label);
+      final rect = tester.getRect(leading);
+      expect(rect.width, closeTo(68.0, 0.5), reason: spec.label);
+      expect(rect.height, closeTo(68.0, 0.5), reason: spec.label);
+      expect(
+        find.descendant(
+          of: leading,
+          matching: find.byIcon(Icons.person_rounded),
+        ),
+        findsOneWidget,
+        reason: spec.label,
+      );
+    }
+
+    var tapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(
+          body: AccountPlaceholderView(
+            avatarImage: MemoryImage(_k1x1PngBytes),
+            onAvatarTap: () => tapped++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    final leading = find.byKey(CelstTabHeroCard.leadingKey);
+    expect(leading, findsOneWidget);
+    final rect = tester.getRect(leading);
+    expect(rect.width, closeTo(68.0, 0.5));
+    expect(rect.height, closeTo(68.0, 0.5));
+    expect(
+      find.descendant(of: leading, matching: find.byType(Image)),
+      findsOneWidget,
+    );
+
+    await tester.tap(leading);
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(tapped, 1);
+    expect(tester.takeException(), isNull);
   });
 }

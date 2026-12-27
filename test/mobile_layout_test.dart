@@ -2193,6 +2193,7 @@ void main() {
       final isWideDesktop = c.size.width >= 1280 && c.size.height >= 720;
 
       Rect? homeHeroRect;
+      Rect? homeLeadingRect;
 
       for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
         if (tabLabel != '首页') {
@@ -2209,13 +2210,48 @@ void main() {
         expect(heroFinder, findsOneWidget, reason: '${c.label} -> $tabLabel');
         final heroRect = tester.getRect(heroFinder);
 
+        final leadingFinder = find.byKey(CelstTabHeroCard.leadingKey);
+        expect(leadingFinder, findsOneWidget, reason: '${c.label} -> $tabLabel leading badge');
+        final leadingRect = tester.getRect(leadingFinder);
+        expect(leadingRect.width, closeTo(68.0, 0.5), reason: '${c.label} -> $tabLabel leading.width');
+        expect(leadingRect.height, closeTo(68.0, 0.5), reason: '${c.label} -> $tabLabel leading.height');
+
         if (tabLabel == '首页') {
           homeHeroRect = heroRect;
+          homeLeadingRect = leadingRect;
+          final logoImgFinder = find.descendant(
+            of: leadingFinder,
+            matching: find.byType(Image),
+          );
+          expect(logoImgFinder, findsOneWidget, reason: '${c.label} -> 首页 logo Image');
+          final logoImgRect = tester.getRect(logoImgFinder);
+          expect(logoImgRect.width, closeTo(56.0, 0.5), reason: '${c.label} -> 首页 logo Image width (2x)');
+          expect(logoImgRect.height, closeTo(56.0, 0.5), reason: '${c.label} -> 首页 logo Image height (2x)');
         } else {
           expect(heroRect.left, closeTo(homeHeroRect!.left, 0.5), reason: '${c.label} -> $tabLabel hero.left');
           expect(heroRect.top, closeTo(homeHeroRect.top, 0.5), reason: '${c.label} -> $tabLabel hero.top');
           expect(heroRect.right, closeTo(homeHeroRect.right, 0.5), reason: '${c.label} -> $tabLabel hero.right');
           expect(heroRect.width, closeTo(homeHeroRect.width, 0.5), reason: '${c.label} -> $tabLabel hero.width');
+
+          expect(leadingRect.left, closeTo(homeLeadingRect!.left, 0.5), reason: '${c.label} -> $tabLabel leading.left');
+          expect(leadingRect.top, closeTo(homeLeadingRect.top, 0.5), reason: '${c.label} -> $tabLabel leading.top');
+          expect(leadingRect.right, closeTo(homeLeadingRect.right, 0.5), reason: '${c.label} -> $tabLabel leading.right');
+          expect(leadingRect.bottom, closeTo(homeLeadingRect.bottom, 0.5), reason: '${c.label} -> $tabLabel leading.bottom');
+
+          final expectedIcon = switch (tabLabel) {
+            '板块特训' => Icons.layers_rounded,
+            '历史成绩' => Icons.bar_chart_rounded,
+            '账号' => Icons.person_rounded,
+            _ => throw StateError('Unexpected tabLabel: $tabLabel'),
+          };
+          expect(
+            find.descendant(
+              of: leadingFinder,
+              matching: find.byIcon(expectedIcon),
+            ),
+            findsOneWidget,
+            reason: '${c.label} -> $tabLabel leading icon',
+          );
 
           if (isDesktop && isWideDesktop) {
             expect(

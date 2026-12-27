@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
@@ -23,13 +24,247 @@ double celstTabMaxWidth(BuildContext context) {
   return isDesktopLandscape(context) ? kDesktopMaxWidth : 520.0;
 }
 
+enum _HeroBadgeMode { logo, icon, avatar }
+
+/// Unified `68×68` iOS system rounded-square (squircle) leading badge used at the
+/// exact same top-left position across all four top-level tabs.
+///
+/// Does not insert a [BackdropFilter] so scrolling stays smooth and the bottom
+/// floating nav bar retains its single-[BackdropFilter] invariant.
+class CelstTabHeroBadge extends StatelessWidget {
+  final _HeroBadgeMode _mode;
+  final Widget? _child;
+  final IconData? _icon;
+  final List<Color>? _gradientColors;
+  final double _iconSize;
+  final ImageProvider? _avatarImage;
+  final VoidCallback? _onTap;
+  final String _semanticLabel;
+
+  const CelstTabHeroBadge.logo({
+    super.key,
+    required Widget child,
+  })  : _mode = _HeroBadgeMode.logo,
+        _child = child,
+        _icon = null,
+        _gradientColors = null,
+        _iconSize = 36,
+        _avatarImage = null,
+        _onTap = null,
+        _semanticLabel = 'OpenCELST Logo';
+
+  const CelstTabHeroBadge.icon({
+    super.key,
+    required IconData icon,
+    List<Color>? gradientColors,
+    double iconSize = 36,
+    String semanticLabel = '',
+  })  : _mode = _HeroBadgeMode.icon,
+        _child = null,
+        _icon = icon,
+        _gradientColors = gradientColors,
+        _iconSize = iconSize,
+        _avatarImage = null,
+        _onTap = null,
+        _semanticLabel = semanticLabel;
+
+  const CelstTabHeroBadge.avatar({
+    super.key,
+    ImageProvider? image,
+    VoidCallback? onTap,
+    List<Color>? gradientColors,
+    double iconSize = 36,
+    String semanticLabel = '账号头像',
+  })  : _mode = _HeroBadgeMode.avatar,
+        _child = null,
+        _icon = Icons.person_rounded,
+        _gradientColors = gradientColors,
+        _iconSize = iconSize,
+        _avatarImage = image,
+        _onTap = onTap,
+        _semanticLabel = semanticLabel;
+
+  Widget _buildIconTile(CelstPalette p, IconData iconData) {
+    final provided = _gradientColors;
+    final colors = (provided != null && provided.length >= 2)
+        ? provided
+        : <Color>[
+            Color.lerp(p.accent, Colors.white, p.isDark ? 0.14 : 0.20) ??
+                p.accent,
+            p.accent,
+          ];
+    final shape = CelstShape.squircle(CelstTabHeroCard.leadingRadius);
+    return Container(
+      width: CelstTabHeroCard.leadingSize,
+      height: CelstTabHeroCard.leadingSize,
+      decoration: CelstShape.squircleDecoration(
+        radius: CelstTabHeroCard.leadingRadius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: p.isDark ? 0.18 : 0.35),
+          width: 0.6,
+        ),
+        shadows: [
+          BoxShadow(
+            color: colors.last.withValues(alpha: p.isDark ? 0.34 : 0.22),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: ClipPath(
+        clipper: ShapeBorderClipper(shape: shape),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: CelstTabHeroCard.leadingSize * 0.5,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white.withValues(
+                          alpha: p.isDark ? 0.14 : 0.24,
+                        ),
+                        Colors.white.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Icon(
+              iconData,
+              size: _iconSize,
+              color: Colors.white,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    switch (_mode) {
+      case _HeroBadgeMode.logo:
+        final tile = Container(
+          width: CelstTabHeroCard.leadingSize,
+          height: CelstTabHeroCard.leadingSize,
+          padding: const EdgeInsets.all(6),
+          alignment: Alignment.center,
+          decoration: CelstShape.squircleDecoration(
+            radius: CelstTabHeroCard.leadingRadius,
+            color: p.secondaryGroupedBg,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
+            shadows: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: p.isDark ? 0.36 : 0.08),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: _child,
+        );
+        return Semantics(
+          label: _semanticLabel,
+          image: true,
+          child: tile,
+        );
+
+      case _HeroBadgeMode.icon:
+        final tile = _buildIconTile(p, _icon ?? Icons.apps_rounded);
+        if (_semanticLabel.isEmpty) return tile;
+        return Semantics(
+          label: _semanticLabel,
+          child: tile,
+        );
+
+      case _HeroBadgeMode.avatar:
+        final image = _avatarImage;
+        final shape = CelstShape.squircle(CelstTabHeroCard.leadingRadius);
+        final tile = image != null
+            ? Container(
+                width: CelstTabHeroCard.leadingSize,
+                height: CelstTabHeroCard.leadingSize,
+                decoration: CelstShape.squircleDecoration(
+                  radius: CelstTabHeroCard.leadingRadius,
+                  color: p.secondaryGroupedBg,
+                  side: BorderSide(color: p.borderSubtle, width: 0.6),
+                  shadows: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: p.isDark ? 0.36 : 0.08,
+                      ),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ClipPath(
+                  clipper: ShapeBorderClipper(shape: shape),
+                  child: Image(
+                    image: image,
+                    width: CelstTabHeroCard.leadingSize,
+                    height: CelstTabHeroCard.leadingSize,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        _buildIconTile(p, Icons.person_rounded),
+                  ),
+                ),
+              )
+            : _buildIconTile(p, Icons.person_rounded);
+
+        final onTap = _onTap;
+        if (onTap == null) {
+          return Semantics(
+            label: _semanticLabel,
+            image: image != null,
+            child: tile,
+          );
+        }
+        return Semantics(
+          button: true,
+          label: _semanticLabel,
+          child: PressableScale(
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: tile,
+              ),
+            ),
+          ),
+        );
+    }
+  }
+}
+
 /// Modern iOS Large Title header rendered directly over the ambient background
 /// across all four top-level tabs (`首页`, `板块特训`, `历史成绩`, `账号`).
 ///
 /// Preserves the `CelstTabHeroCard` class name and identical outer geometry across
-/// all four tabs while avoiding duplicated glass cards and top-bar title echoes.
+/// all four tabs while anchoring a shared `68×68` squircle badge on the top left.
 class CelstTabHeroCard extends StatelessWidget {
+  static const Key leadingKey = Key('tab-hero-leading');
+  static const double leadingSize = 68.0;
+  static const double leadingRadius = IosRadius.md;
+
   final IconData? icon;
+  final List<Color>? iconGradient;
   final Widget? leading;
   final String title;
   final String? badge;
@@ -39,6 +274,7 @@ class CelstTabHeroCard extends StatelessWidget {
   const CelstTabHeroCard({
     super.key,
     this.icon,
+    this.iconGradient,
     this.leading,
     required this.title,
     this.badge,
@@ -54,90 +290,96 @@ class CelstTabHeroCard extends StatelessWidget {
     final titleStyle = desktop
         ? IosText.largeTitle(color: p.label)
         : IosText.title1(color: p.label).copyWith(fontSize: 30, height: 36 / 30);
+    final Widget? resolvedLeading = leading ??
+        (icon != null
+            ? CelstTabHeroBadge.icon(
+                icon: icon!,
+                gradientColors: iconGradient,
+              )
+            : null);
 
     return Padding(
       padding: desktop
           ? const EdgeInsets.symmetric(horizontal: 4, vertical: 8)
           : const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: desktop ? 68 : 60),
+        constraints: const BoxConstraints(minHeight: leadingSize),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (resolvedLeading != null) ...[
+              SizedBox(
+                key: leadingKey,
+                width: leadingSize,
+                height: leadingSize,
+                child: resolvedLeading,
+              ),
+              SizedBox(width: desktop ? IosSpacing.s16 : IosSpacing.s12),
+            ],
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      if (leading != null) ...[
-                        Container(
-                          width: 34,
-                          height: 34,
-                          padding: const EdgeInsets.all(3),
-                          alignment: Alignment.center,
-                          decoration: CelstShape.squircleDecoration(
-                            radius: 9,
-                            color: p.isDark
-                                ? IosColors.secondaryGroupedBgDark
-                                : Colors.white,
-                            side: BorderSide(color: p.borderSubtle, width: 0.6),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: leadingSize),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: titleStyle,
                           ),
-                          child: leading,
                         ),
-                        const SizedBox(width: 10),
-                      ],
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle,
-                        ),
-                      ),
-                      if (badgeText != null && badgeText.isNotEmpty) ...[
-                        const SizedBox(width: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.accentSoft,
-                            borderRadius:
-                                BorderRadius.circular(IosRadius.capsule),
-                            border: Border.all(
-                              color: p.accentBorder,
-                              width: 0.6,
+                        if (badgeText != null && badgeText.isNotEmpty) ...[
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.accentSoft,
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                              border: Border.all(
+                                color: p.accentBorder,
+                                width: 0.6,
+                              ),
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: IosText.caption2(color: p.accentDark)
+                                  .copyWith(fontWeight: FontWeight.w600),
                             ),
                           ),
-                          child: Text(
-                            badgeText,
-                            style: IosText.caption2(color: p.accentDark)
-                                .copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: (desktop
-                            ? IosText.subheadline(color: p.secondaryLabel)
-                            : IosText.footnote(color: p.secondaryLabel))
-                        .copyWith(height: 1.35),
-                  ),
-                ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: (desktop
+                              ? IosText.subheadline(color: p.secondaryLabel)
+                              : IosText.footnote(color: p.secondaryLabel))
+                          .copyWith(height: 1.35),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (trailing != null) ...[
-              const SizedBox(width: 16),
-              trailing!,
+              const SizedBox(width: IosSpacing.s16),
+              SizedBox(
+                height: leadingSize,
+                child: Center(child: trailing!),
+              ),
             ],
           ],
         ),
