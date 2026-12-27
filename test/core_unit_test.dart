@@ -2519,5 +2519,90 @@ Welcome to CELST.
         throwsA(isA<FormatException>()),
       );
     });
+
+    test('AiPaperService uses 360s default timeout and cancels backend job on timeout', () async {
+      expect(
+        AiPaperService.defaultBackendJobTimeout,
+        const Duration(seconds: 360),
+      );
+      SharedPreferences.setMockInitialValues({});
+      final seen = <String>[];
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-timeout-1',
+              'status': 'running',
+              'progress': 25,
+              'current_step': 'llm_script',
+              'message': '正在生成',
+              'elapsed_sec': 1,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-timeout-1') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-timeout-1',
+              'status': 'running',
+              'progress': 25,
+              'current_step': 'llm_script',
+              'message': '正在生成',
+              'elapsed_sec': 1,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/job-timeout-1/cancel') {
+          return http.Response(
+            jsonEncode({'job_id': 'job-timeout-1', 'status': 'cancelled'}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: const Duration(milliseconds: 10),
+        backendJobTimeout: const Duration(milliseconds: 50),
+      );
+      expect(svc.pollInterval, const Duration(milliseconds: 10));
+      final defaultSvc = AiPaperService(XfKeyPool());
+      expect(defaultSvc.backendJobTimeout, const Duration(seconds: 360));
+      expect(defaultSvc.pollInterval, const Duration(milliseconds: 2000));
+
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      await expectLater(
+        () => svc.generatePaper(difficulty: ExamDifficulty.challenge),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            contains('云端出卷任务超时'),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(
+        seen,
+        contains('POST /api/generate-paper/jobs/job-timeout-1/cancel'),
+      );
+    });
   });
 }

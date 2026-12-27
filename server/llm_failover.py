@@ -1163,6 +1163,7 @@ async def call_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": spec.api_key,
     }
+    overall_deadline = time.monotonic() + max(timeout * 1.5, 130.0)
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
@@ -1283,6 +1284,7 @@ async def call_openai_compat(
         reasoning = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "")
         return choice0_obj, raw_text, reasoning, strip_thinking_tags(raw_text).strip()
 
+    overall_deadline = time.monotonic() + max(timeout * 1.5, 130.0)
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
@@ -1325,6 +1327,8 @@ async def call_openai_compat(
             ]
             alt_resp = None
             for variant in alt_variants:
+                if (overall_deadline - time.monotonic()) < 15.0:
+                    break
                 alt_payload = {**base_payload, **variant}
                 alt_resp = await client.post(url, json=alt_payload, headers=headers)
                 if alt_resp.status_code in (400, 422):
@@ -1343,6 +1347,7 @@ async def call_openai_compat(
             and spec.disable_thinking
             and choice0.get("finish_reason") == "length"
             and (spec.max_tokens or 0) < 16384
+            and (overall_deadline - time.monotonic()) >= 15.0
         ):
             retry_base = {**base_payload, **working_disable_kwargs, "max_tokens": 16384}
             long_payload = {**retry_base, "reasoning_effort": "low"}
@@ -1705,8 +1710,8 @@ async def generate_with_failover(
                 all_secrets=all_secrets,
                 rotator=active_gemini_rotator,
                 logger=logger,
-                per_key_timeout=110.0,
-                max_total_sec=120.0,
+                per_key_timeout=75.0,
+                max_total_sec=85.0,
                 thinking_level=first.thinking_level,
             )
             failed_label = first.provider_id or "gemini"

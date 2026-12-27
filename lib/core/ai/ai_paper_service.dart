@@ -356,11 +356,14 @@ class AiPaperService {
 
   static const String _prefsKey = 'opencelst_ai_paper_cfg_v1';
 
+  static const Duration defaultBackendJobTimeout = Duration(seconds: 360);
+
   final XfKeyPool keyPool;
   final GeminiClient Function(String apiKey)? geminiClientFactory;
   final XfSparkGrader Function(AiPaperConfig cfg)? sparkGraderFactory;
   final http.Client? httpClient;
   final Duration pollInterval;
+  final Duration backendJobTimeout;
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
@@ -380,7 +383,8 @@ class AiPaperService {
     this.geminiClientFactory,
     this.sparkGraderFactory,
     this.httpClient,
-    this.pollInterval = const Duration(milliseconds: 1200),
+    this.pollInterval = const Duration(milliseconds: 2000),
+    this.backendJobTimeout = defaultBackendJobTimeout,
   });
 
   AiPaperConfig get config => _config;
@@ -1257,7 +1261,7 @@ class AiPaperService {
         emitProgress(initial);
         emitStatus(initial.stageLabel);
 
-        final deadline = DateTime.now().add(const Duration(seconds: 180));
+        final deadline = DateTime.now().add(backendJobTimeout);
         while (DateTime.now().isBefore(deadline)) {
           cancelToken?.throwIfCancelled();
           http.Response statusResp;
@@ -1408,7 +1412,8 @@ class AiPaperService {
           emitStatus(snap.detail.isNotEmpty ? snap.detail : snap.stageLabel);
           await _waitOrCancel(pollInterval, cancelToken);
         }
-        throw TimeoutException('云端出卷任务超时（180 秒）');
+        notifyCancelJob(jobId);
+        throw TimeoutException('云端出卷任务超时（${backendJobTimeout.inSeconds} 秒）');
       }
 
       if (createResp.statusCode != 404 && createResp.statusCode != 405) {
@@ -1470,7 +1475,7 @@ class AiPaperService {
               headers: postHeaders,
               body: body,
             )
-            .timeout(const Duration(seconds: 180));
+            .timeout(backendJobTimeout);
         cancelToken?.throwIfCancelled();
         if (resp.statusCode != 200) {
           final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);

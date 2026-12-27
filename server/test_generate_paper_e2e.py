@@ -804,6 +804,87 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         self.assertIn("88", seen_prompts_a[1])
         self.assertIn("偏短", seen_prompts_a[0])
 
+    def test_part_a_synth_timeout_and_parallel_single_gap_wav(self) -> None:
+        import asyncio
+        import types
+        from unittest import mock
+        from server import part_a_video
+
+        class _HangingCommunicate:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def save(self, path):
+                await asyncio.Event().wait()
+
+        fake_edge_tts = types.SimpleNamespace(Communicate=_HangingCommunicate)
+        with (
+            mock.patch.dict(sys.modules, {"edge_tts": fake_edge_tts}),
+            mock.patch("asyncio.sleep", new=mock.AsyncMock()),
+            tempfile.TemporaryDirectory() as td,
+        ):
+            out_mp3 = Path(td) / "s0.mp3"
+            with self.assertRaises(asyncio.TimeoutError):
+                asyncio.run(
+                    part_a_video._synth_edge_tts(
+                        "Hello world.",
+                        out_mp3,
+                        "en-US-AndrewNeural",
+                        timeout=0.05,
+                    )
+                )
+
+        # Verify build_part_a_audio_and_playlist synthesizes concurrently and creates only one gap.wav
+        in_flight = 0
+        max_in_flight = 0
+        ffmpeg_cmds: list[list[str]] = []
+
+        async def _fake_synth(sent, out_path, voice=None):
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            await asyncio.sleep(0.03)
+            Path(out_path).write_bytes(b"mp3")
+            in_flight -= 1
+            return voice or "en-US-AndrewNeural"
+
+        async def _fake_probe(path):
+            return 10.0
+
+        async def _fake_run(cmd, timeout=None, capture_output=False, env=None):
+            ffmpeg_cmds.append(list(cmd))
+            # Create the output file at the end of the ffmpeg command
+            out_file = Path(cmd[-1])
+            if out_file.suffix in (".wav", ".mp3"):
+                out_file.write_bytes(b"data")
+            return 0, b"", b""
+
+        with tempfile.TemporaryDirectory() as td:
+            with (
+                mock.patch("server.part_a_video.shutil.which", return_value="/usr/bin/ffmpeg"),
+                mock.patch("server.part_a_video._synthesize_sentence", side_effect=_fake_synth),
+                mock.patch("server.part_a_video._probe_duration_async", side_effect=_fake_probe),
+                mock.patch("server.part_a_video._run_subprocess_async", side_effect=_fake_run),
+            ):
+                res = asyncio.run(
+                    part_a_video.build_part_a_audio_and_playlist(
+                        part_a_text=(
+                            "First sentence is long enough here. "
+                            "Second sentence is also long enough here. "
+                            "Third sentence is clearly long enough here. "
+                            "Fourth sentence wraps everything up nicely."
+                        ),
+                        out_dir=Path(td) / "out",
+                        prefetched={"clips": [], "video_source": "gradient_fallback"},
+                    )
+                )
+        self.assertGreaterEqual(max_in_flight, 2)
+        self.assertEqual(len(res["subtitles"]), 4)
+        anullsrc_cmds = [c for c in ffmpeg_cmds if "anullsrc=r=24000:cl=mono" in c]
+        self.assertEqual(len(anullsrc_cmds), 1)
+        anull_filter_cmds = [c for c in ffmpeg_cmds if "anull" in c]
+        self.assertEqual(len(anull_filter_cmds), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

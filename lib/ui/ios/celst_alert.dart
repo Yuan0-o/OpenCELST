@@ -34,6 +34,7 @@ class CelstAlertDialog extends StatelessWidget {
   final double? maxWidth;
   final bool centered;
   final GlassMaterial material;
+  final bool scrollable;
 
   const CelstAlertDialog({
     super.key,
@@ -43,6 +44,7 @@ class CelstAlertDialog extends StatelessWidget {
     this.maxWidth,
     this.centered = true,
     this.material = GlassMaterial.thick,
+    this.scrollable = true,
   });
 
   @override
@@ -55,7 +57,34 @@ class CelstAlertDialog extends StatelessWidget {
       preferredWidth,
       math.max(260.0, screen.width - 40.0),
     );
-    final maxHeight = math.max(220.0, screen.height * 0.78);
+    final maxHeight =
+        math.max(220.0, screen.height * (scrollable ? 0.78 : 0.88));
+
+    final Widget bodyContent = SingleChildScrollView(
+      physics: scrollable ? null : const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            centered ? CrossAxisAlignment.center : CrossAxisAlignment.stretch,
+        children: [
+          if (title != null)
+            DefaultTextStyle.merge(
+              textAlign: centered ? TextAlign.center : TextAlign.start,
+              style: IosText.headline(color: p.label),
+              child: title!,
+            ),
+          if (title != null && content != null)
+            const SizedBox(height: IosSpacing.s12),
+          if (content != null)
+            DefaultTextStyle.merge(
+              textAlign: centered ? TextAlign.center : TextAlign.start,
+              style: IosText.footnote(color: p.textBody),
+              child: content!,
+            ),
+        ],
+      ),
+    );
 
     return AlertDialog(
       backgroundColor: Colors.transparent,
@@ -75,33 +104,13 @@ class CelstAlertDialog extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: centered
-                          ? CrossAxisAlignment.center
-                          : CrossAxisAlignment.stretch,
-                      children: [
-                        if (title != null)
-                          DefaultTextStyle.merge(
-                            textAlign:
-                                centered ? TextAlign.center : TextAlign.start,
-                            style: IosText.headline(color: p.label),
-                            child: title!,
-                          ),
-                        if (title != null && content != null)
-                          const SizedBox(height: IosSpacing.s12),
-                        if (content != null)
-                          DefaultTextStyle.merge(
-                            textAlign:
-                                centered ? TextAlign.center : TextAlign.start,
-                            style: IosText.footnote(color: p.textBody),
-                            child: content!,
-                          ),
-                      ],
-                    ),
-                  ),
+                  child: scrollable
+                      ? bodyContent
+                      : ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context)
+                              .copyWith(scrollbars: false),
+                          child: bodyContent,
+                        ),
                 ),
                 if (actions.isNotEmpty) ...[
                   Divider(height: 0.5, thickness: 0.5, color: p.separator),

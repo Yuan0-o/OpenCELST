@@ -463,6 +463,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: CelstAlertDialog(
                 maxWidth: 390,
                 material: GlassMaterial.modal,
+                scrollable: false,
                 title: Text('AI 生成模拟卷', style: IosText.headline(color: p.label)),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -545,6 +546,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             final seq = ++_aiGenerationSeq;
                             activeToken = token;
                             _aiCancelToken = token;
+                            final startedAt = DateTime.now();
                             elapsedSec = 0;
                             elapsedTimer?.cancel();
                             elapsedTimer = Timer.periodic(
@@ -555,7 +557,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                     !mounted) {
                                   return;
                                 }
-                                elapsedSec += 1;
+                                elapsedSec = DateTime.now()
+                                    .difference(startedAt)
+                                    .inSeconds;
                                 if (ctx.mounted) setDlg(() {});
                               },
                             );
@@ -604,6 +608,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                   !mounted) {
                                 return;
                               }
+                              elapsedSec = DateTime.now()
+                                  .difference(startedAt)
+                                  .inSeconds;
                               final prev = _aiProgress;
                               final errMsg = prev?.errorMessage ??
                                   e.toString().replaceFirst(

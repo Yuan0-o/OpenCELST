@@ -426,7 +426,12 @@ async def _probe_duration_async(path: Path) -> float:
     return max(0.1, float(out.decode("utf-8", "replace").strip()))
 
 
-async def _synth_edge_tts(sentence: str, out_mp3: Path, voice: str) -> None:
+async def _synth_edge_tts(
+    sentence: str,
+    out_mp3: Path,
+    voice: str,
+    timeout: float = 30.0,
+) -> None:
     import asyncio
     import edge_tts
 
@@ -434,7 +439,12 @@ async def _synth_edge_tts(sentence: str, out_mp3: Path, voice: str) -> None:
     last_err: Optional[Exception] = None
     for attempt in range(3):
         try:
-            await edge_tts.Communicate(sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy).save(str(out_mp3))
+            await asyncio.wait_for(
+                edge_tts.Communicate(
+                    sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy
+                ).save(str(out_mp3)),
+                timeout=timeout,
+            )
             return
         except Exception as exc:
             last_err = exc
@@ -448,9 +458,10 @@ async def _synthesize_sentence(
     sentence: str,
     out_mp3: Path,
     voice: Optional[str] = None,
+    timeout: float = 30.0,
 ) -> str:
     target_voice = voice or resolve_part_a_voice()
-    await _synth_edge_tts(sentence, out_mp3, target_voice)
+    await _synth_edge_tts(sentence, out_mp3, target_voice, timeout=timeout)
     return target_voice
 
 
@@ -477,7 +488,7 @@ async def _fetch_coverr_meta(
 
     failed_in_call: set[str] = set()
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             for q in queries:
                 hits: Optional[list[dict]] = None
                 winning_headers: Optional[dict[str, str]] = None
@@ -581,7 +592,7 @@ async def _fetch_pixabay_meta(
     if not key or httpx is None:
         return None
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             r = await client.get(
                 "https://pixabay.com/api/videos/",
                 params={"key": key, "q": query, "per_page": 10, "safesearch": "true", "page": random.randint(1, 2)},
@@ -627,7 +638,7 @@ async def _fetch_wikimedia_image_meta(
         return None
     headers = {"User-Agent": "OpenCELST/0.0.1 (https://opencelst.cv)"}
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
             r = await client.get(
                 "https://commons.wikimedia.org/w/api.php",
                 params={
@@ -792,14 +803,19 @@ async def build_part_a_audio_and_playlist(
 
     with tempfile.TemporaryDirectory(prefix="celst-partA-audio-") as td:
         td_path = Path(td)
-        sent_mp3s: list[Path] = []
-        raw_durations: list[float] = []
+        sent_mp3s: list[Path] = [td_path / f"s{i}.mp3" for i in range(len(sentences))]
+        synth_sem = asyncio.Semaphore(4)
 
-        for i, sent in enumerate(sentences):
-            sp = td_path / f"s{i}.mp3"
-            await _synthesize_sentence(sent, sp, voice=voice_name)
-            sent_mp3s.append(sp)
-            raw_durations.append(await _probe_duration_async(sp))
+        async def _synth_indexed(sent: str, out_path: Path) -> None:
+            async with synth_sem:
+                await _synthesize_sentence(sent, out_path, voice=voice_name)
+
+        await asyncio.gather(
+            *[_synth_indexed(sent, sp) for sent, sp in zip(sentences, sent_mp3s)]
+        )
+        raw_durations: list[float] = [
+            await _probe_duration_async(sp) for sp in sent_mp3s
+        ]
 
         plan = plan_timeline(raw_durations)
         speed = plan["speed"]
@@ -824,18 +840,30 @@ async def build_part_a_audio_and_playlist(
                 detail = err.decode("utf-8", "replace").strip()
                 raise RuntimeError(f"ffmpeg failed ({rc}): {detail}")
 
+        gap_sec = float(plan["gap_sec"])
+        gap_wav: Optional[Path] = None
+        if gap_sec > 0.01:
+            gap_wav = td_path / "gap.wav"
+            await _run_ffmpeg_checked(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi",
+                    "-i", "anullsrc=r=24000:cl=mono",
+                    "-t", f"{gap_sec:.3f}",
+                    str(gap_wav),
+                ]
+            )
+
         audio_parts: list[Path] = []
-        for i, (s_mp3, slot) in enumerate(zip(sent_mp3s, slots)):
+        for i, s_mp3 in enumerate(sent_mp3s):
             adj_wav = td_path / f"adj{i}.wav"
-            af = f"atempo={speed:.4f}" if abs(speed - 1.0) > 0.01 else "anull"
-            await _run_ffmpeg_checked(
-                ["ffmpeg", "-y", "-i", str(s_mp3), "-af", af, "-ar", "24000", "-ac", "1", str(adj_wav)]
-            )
-            gap_wav = td_path / f"gap{i}.wav"
-            await _run_ffmpeg_checked(
-                ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{slot['gap_sec']:.3f}", str(gap_wav)]
-            )
-            audio_parts.extend([adj_wav, gap_wav])
+            cmd = ["ffmpeg", "-y", "-i", str(s_mp3)]
+            if abs(speed - 1.0) > 0.01:
+                cmd.extend(["-af", f"atempo={speed:.4f}"])
+            cmd.extend(["-ar", "24000", "-ac", "1", str(adj_wav)])
+            await _run_ffmpeg_checked(cmd)
+            audio_parts.append(adj_wav)
+            if gap_wav is not None:
+                audio_parts.append(gap_wav)
 
         a_list = td_path / "a_list.txt"
         a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")

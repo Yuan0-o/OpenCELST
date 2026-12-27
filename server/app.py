@@ -1064,23 +1064,42 @@ async def _run_paper_generation(
                 txt = str(field_obj.get(key, ""))
                 field_obj[key] = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", txt)).strip()
 
-            # Enforce Part A 95~115 words
+            # Enforce Part A (95~115 words) and Part C (160~240 words); run concurrently if both need adjustment
             part_a_text = manifest["partA"]["text"]
-            wc = count_english_words(part_a_text)
-            if not (95 <= wc <= 115):
+            part_c_story = manifest["partC"]["storyTranscript"]
+            need_a = not (95 <= count_english_words(part_a_text) <= 115)
+            need_c = not (160 <= count_english_words(part_c_story) <= 240)
+            if need_a and need_c:
                 _check_cancelled()
-                adjusted = await _adjust_part_a_text_length(part_a_text, prefetched, topic, paper_id, difficulty)
+                _emit(current_step, "running", "正在精调 Part A 与 Part C 词数...")
+                adjusted_a, adjusted_c = await asyncio.gather(
+                    _adjust_part_a_text_length(
+                        part_a_text, prefetched, topic, paper_id, difficulty
+                    ),
+                    _adjust_part_c_story_length(
+                        part_c_story, topic, paper_id, difficulty
+                    ),
+                )
+                _check_cancelled()
+                manifest["partA"]["text"] = adjusted_a
+                sents = part_a_video.split_sentences(adjusted_a)
+                if sents:
+                    manifest["partA"]["highlightSentence"] = max(sents, key=len)
+                manifest["partC"]["storyTranscript"] = adjusted_c
+            elif need_a:
+                _check_cancelled()
+                _emit(current_step, "running", "正在精调 Part A 词数...")
+                adjusted = await _adjust_part_a_text_length(
+                    part_a_text, prefetched, topic, paper_id, difficulty
+                )
                 _check_cancelled()
                 manifest["partA"]["text"] = adjusted
                 sents = part_a_video.split_sentences(adjusted)
                 if sents:
                     manifest["partA"]["highlightSentence"] = max(sents, key=len)
-
-            # Enforce Part C 160~240 words
-            part_c_story = manifest["partC"]["storyTranscript"]
-            c_wc = count_english_words(part_c_story)
-            if not (160 <= c_wc <= 240):
+            elif need_c:
                 _check_cancelled()
+                _emit(current_step, "running", "正在精调 Part C 词数...")
                 manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
                     part_c_story, topic, paper_id, difficulty
                 )

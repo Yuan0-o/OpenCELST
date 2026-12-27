@@ -2540,4 +2540,116 @@ void main() {
       );
     }
   });
+
+  testWidgets('AI paper generation dialog cannot scroll vertically',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await setViewport(tester, const Size(390, 844));
+    final client = MockClient((req) async {
+      if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+        return http.Response(
+          jsonEncode({
+            'job_id': 'job-noscroll',
+            'status': 'failed',
+            'progress': 25,
+            'current_step': 'llm_script',
+            'error': '所有出卷引擎均失败：模拟测试错误提示用于验证弹窗在失败状态下依然禁止上下滑动',
+            'elapsed_sec': 12,
+            'steps': [
+              {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+              {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'failed', 'detail': '模拟错误'},
+              {'key': 'contract_check', 'label': '校验真题结构与词数', 'status': 'pending', 'detail': ''},
+              {'key': 'tts_packaging', 'label': '合成 Part B/C 考试配音', 'status': 'pending', 'detail': ''},
+              {'key': 'part_a_audio', 'label': '合成 Part A 朗读与字幕时间轴', 'status': 'pending', 'detail': ''},
+              {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'pending', 'detail': ''},
+            ],
+          }),
+          202,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-noscroll') {
+        return http.Response(
+          jsonEncode({
+            'job_id': 'job-noscroll',
+            'status': 'failed',
+            'progress': 25,
+            'current_step': 'llm_script',
+            'error': '所有出卷引擎均失败：模拟测试错误提示用于验证弹窗在失败状态下依然禁止上下滑动',
+            'elapsed_sec': 12,
+            'steps': [
+              {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+              {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'failed', 'detail': '模拟错误'},
+              {'key': 'contract_check', 'label': '校验真题结构与词数', 'status': 'pending', 'detail': ''},
+              {'key': 'tts_packaging', 'label': '合成 Part B/C 考试配音', 'status': 'pending', 'detail': ''},
+              {'key': 'part_a_audio', 'label': '合成 Part A 朗读与字幕时间轴', 'status': 'pending', 'detail': ''},
+              {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'pending', 'detail': ''},
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final svc = AiPaperService(
+      XfKeyPool(),
+      httpClient: client,
+      pollInterval: Duration.zero,
+    );
+    await svc.saveConfig(
+      const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const CelstScrollBehavior(),
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          aiPaperService: svc,
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.text('AI 生成新卷'));
+    await tester.tap(find.text('AI 生成新卷'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    Future<void> expectDialogLocked() async {
+      final dlg = find.byType(AlertDialog);
+      expect(dlg, findsOneWidget);
+      final scrollerFinder = find.descendant(
+        of: dlg,
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(scrollerFinder, findsOneWidget);
+      final scroller = tester.widget<SingleChildScrollView>(scrollerFinder);
+      expect(scroller.physics, isA<NeverScrollableScrollPhysics>());
+      expect(
+        find.descendant(of: dlg, matching: find.byType(RawScrollbar)),
+        findsNothing,
+      );
+      final scrollableState = tester.state<ScrollableState>(
+        find.descendant(of: scrollerFinder, matching: find.byType(Scrollable)),
+      );
+      expect(scrollableState.position.pixels, 0.0);
+      await tester.drag(dlg, const Offset(0, -180));
+      await tester.pump();
+      expect(scrollableState.position.pixels, 0.0);
+      expect(tester.takeException(), isNull);
+    }
+
+    await expectDialogLocked();
+
+    await tester.tap(find.text('立即生成'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(AiGenerationProgressView), findsOneWidget);
+    await expectDialogLocked();
+  });
 }
