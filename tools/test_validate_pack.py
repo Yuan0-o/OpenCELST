@@ -112,23 +112,132 @@ class ValidatePackTest(unittest.TestCase):
         for needle in ("缺少 provider", "缺少 mode", "clips[1] url", "clips[2]"):
             self.assertHas(errors, needle)
 
-    @unittest.expectedFailure  # 顶层为数组时抛 AttributeError，而非返回错误信息
     def test_array_manifest_reports_error(self):
         self.assertTrue(self.run_pack(None, raw="[]"))
 
-    @unittest.expectedFailure  # text 为 null 时 re.search 抛 TypeError
     def test_null_part_a_text_reports_error(self):
         m = manifest()
         m["partA"]["text"] = None
         self.assertTrue(self.run_pack(m))
 
-    @unittest.expectedFailure  # json 接受 NaN，且 NaN < 0 为 False，因此通过校验
     def test_nan_timeline_rejected(self):
         m = manifest()
         nan = float("nan")
         m["partA"]["videoTimeline"] = dict.fromkeys(
             ("listenStartSec", "listenEndSec", "recStartSec", "recEndSec"), nan)
         self.assertTrue(self.run_pack(m))
+
+    def test_schema_v3_media_paths_flow_and_prompts(self):
+        m = {
+            "schemaVersion": 3,
+            "id": "v3-pack",
+            "title": "Schema v3 Test",
+            "flow": {"partAPrepSec": 60, "partBReplyPlayCount": 2, "partBReplyGapMs": 2700},
+            "prompts": {"partA_prep": "media/prompts/partA_prep.mp3"},
+            "partA": {"text": "Hello world.", "modelAudio": "media/partA/audio.mp3"},
+            "partB": {
+                "scenarioZh": "场景",
+                "dialogueAudio": "media/partB/dialogue.mp3",
+                "dialoguePlayCount": 1,
+                "threeQuestions": [
+                    {
+                        "promptZh": "问",
+                        "computerReplyTranscript": "Yes.",
+                        "computerReplyAudio": f"media/partB/reply{i}.mp3",
+                        "replyPlayCount": 2,
+                    }
+                    for i in range(1, 4)
+                ],
+                "fiveAnswers": [
+                    {
+                        "questionEn": "Why?",
+                        "questionAudio": f"media/partB/question{i}.mp3",
+                        "questionPlayCount": 1,
+                    }
+                    for i in range(1, 6)
+                ],
+            },
+            "partC": {
+                "storyHintZh": "梗概",
+                "storyAudio": "media/partC/story.mp3",
+                "keywords": [{"en": "a", "zh": "甲"}],
+                "storyTranscript": "Story.",
+                "keyPoints": ["k"],
+            },
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(m))
+            for name in validate_pack.referenced_audio(m):
+                z.writestr(name, b"x" * 1025)
+        self.assertEqual(validate_pack.validate(str(self.path)), [])
+
+        # Missing custom prompt audio must fail
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(m))
+            for name in validate_pack.referenced_audio(m):
+                if "prompts/" in name:
+                    continue
+                z.writestr(name, b"x" * 1025)
+        self.assertHas(validate_pack.validate(str(self.path)), "media/prompts/partA_prep.mp3")
+
+    def test_schema_v3_video_only_part_a_and_invalid_version(self):
+        m = {
+            "schemaVersion": 3,
+            "id": "v3-vid-only",
+            "title": "Video Only Part A",
+            "partA": {"text": "Hello world.", "videoAsset": "media/partA/video.mp4"},
+            "partB": {
+                "scenarioZh": "场景",
+                "dialogueAudio": "media/partB/dialogue.mp3",
+                "threeQuestions": [
+                    {
+                        "promptZh": "问",
+                        "computerReplyTranscript": "Yes.",
+                        "computerReplyAudio": f"media/partB/reply{i}.mp3",
+                    }
+                    for i in range(1, 4)
+                ],
+                "fiveAnswers": [
+                    {
+                        "questionEn": "Why?",
+                        "questionAudio": f"media/partB/question{i}.mp3",
+                    }
+                    for i in range(1, 6)
+                ],
+            },
+            "partC": {
+                "storyHintZh": "梗概",
+                "storyAudio": "media/partC/story.mp3",
+                "keywords": [{"en": "a", "zh": "甲"}],
+                "storyTranscript": "Story.",
+                "keyPoints": ["k"],
+            },
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(m))
+            for name in validate_pack.referenced_audio(m):
+                z.writestr(name, b"x" * 1025)
+            z.writestr("media/partA/video.mp4", b"v" * 10241)
+        self.assertEqual(validate_pack.validate(str(self.path)), [])
+
+        # schemaVersion 4 rejected
+        m["schemaVersion"] = 4
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(m))
+            for name in validate_pack.referenced_audio(m):
+                z.writestr(name, b"x" * 1025)
+            z.writestr("media/partA/video.mp4", b"v" * 10241)
+        self.assertHas(validate_pack.validate(str(self.path)), "schemaVersion")
+
+        # NaN in flow rejected
+        m["schemaVersion"] = 3
+        m["flow"] = {"partAPrepSec": float("nan")}
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(m))
+            for name in validate_pack.referenced_audio(m):
+                z.writestr(name, b"x" * 1025)
+            z.writestr("media/partA/video.mp4", b"v" * 10241)
+        self.assertHas(validate_pack.validate(str(self.path)), "flow.partAPrepSec")
 
 
 if __name__ == "__main__":

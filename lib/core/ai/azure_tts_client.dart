@@ -126,20 +126,25 @@ class AzureTtsClient {
     }
 
     await addSingle(
-      'audio/partA.mp3',
+      paper.partA.modelAudio.trim().isNotEmpty
+          ? paper.partA.modelAudio.trim()
+          : 'media/partA/audio.mp3',
       paper.partA.text,
       voice: voiceFemale,
       label: '正在合成 Part A 配音...',
     );
 
+    final dialogueKey = paper.partB.dialogueAudio.trim().isNotEmpty
+        ? paper.partB.dialogueAudio.trim()
+        : 'media/partB/dialogue.mp3';
     if (dialogueLines != null && dialogueLines.isNotEmpty) {
       onStatus?.call('正在合成 Part B 对话配音...');
-      out['audio/partB_dialogue.mp3'] = await synthesizeSsml(
+      out[dialogueKey] = await synthesizeSsml(
         buildDialogueSsml(dialogueLines),
       );
     } else if ((paper.partB.dialogueTranscript ?? '').trim().isNotEmpty) {
       await addSingle(
-        'audio/partB_dialogue.mp3',
+        dialogueKey,
         paper.partB.dialogueTranscript!,
         voice: voiceMale,
         label: '正在合成 Part B 对话配音...',
@@ -148,8 +153,11 @@ class AzureTtsClient {
 
     for (var i = 0; i < paper.partB.threeQuestions.length; i++) {
       final q = paper.partB.threeQuestions[i];
+      final key = q.computerReplyAudio.trim().isNotEmpty
+          ? q.computerReplyAudio.trim()
+          : 'media/partB/reply${i + 1}.mp3';
       await addSingle(
-        'audio/partB_reply${i + 1}.mp3',
+        key,
         q.computerReplyTranscript,
         voice: voiceMale,
         label: '正在合成三问电脑回答 (${i + 1}/${paper.partB.threeQuestions.length})...',
@@ -158,8 +166,11 @@ class AzureTtsClient {
 
     for (var i = 0; i < paper.partB.fiveAnswers.length; i++) {
       final q = paper.partB.fiveAnswers[i];
+      final key = q.questionAudio.trim().isNotEmpty
+          ? q.questionAudio.trim()
+          : 'media/partB/question${i + 1}.mp3';
       await addSingle(
-        'audio/partB_q${i + 1}.mp3',
+        key,
         q.questionEn,
         voice: voiceMale,
         label: '正在合成五答提问 (${i + 1}/${paper.partB.fiveAnswers.length})...',
@@ -167,7 +178,9 @@ class AzureTtsClient {
     }
 
     await addSingle(
-      'audio/partC_story.mp3',
+      paper.partC.storyAudio.trim().isNotEmpty
+          ? paper.partC.storyAudio.trim()
+          : 'media/partC/story.mp3',
       paper.partC.storyTranscript ?? '',
       voice: voiceFemale,
       label: '正在合成 Part C 故事配音...',

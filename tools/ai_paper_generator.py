@@ -73,14 +73,14 @@ SYSTEM_PROMPT = """你是一名资深广东省高考英语听说考试（CELST�
 JSON 结构（字段名必须完全一致）：
 {
   "manifest": {
-    "schemaVersion": 1,
+    "schemaVersion": 3,
     "id": "<试卷ID>",
     "title": "AI 模拟卷 · <主题>",
     "description": "由 OpenCELST AI 出卷流水线生成（对标 2016–2025 广东高考真题规律）",
     "partA": {
       "title": "Part A Reading Aloud（模仿朗读）",
       "fullScore": 20,
-      "modelAudio": "audio/partA.mp3",
+      "modelAudio": "media/partA/audio.mp3",
       "text": "95~110 词（中位数 101 词，6~8 句）科普/自然/人文纪录片旁白短文，禁止出现括号或方括号",
       "highlightSentence": "从 text 中原样截取的一句代表性长句",
       "speakerHint": "British English · 约 135 词/分钟",
@@ -92,7 +92,8 @@ JSON 结构（字段名必须完全一致）：
       "fullScore": 16,
       "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论<具体话题>的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
       "vocabHints": ["word（中文）", "word（中文）"],
-      "dialogueAudio": "audio/partB_dialogue.mp3",
+      "dialogueAudio": "media/partB/dialogue.mp3",
+      "dialoguePlayCount": 1,
       "dialogueTranscript": "双人对话英文全文（85~115 词，6~8 轮），每句一行，句首标 W: 或 M:",
       "threeQuestions": [
         {
@@ -101,13 +102,13 @@ JSON 结构（字段名必须完全一致）：
           "recordSec": 10,
           "keyPoints": ["关键词"],
           "references": ["参考英文问句1", "参考英文问句2"],
-          "computerReplyAudio": "audio/partB_reply1.mp3",
+          "computerReplyAudio": "media/partB/reply1.mp3",
           "computerReplyTranscript": "45~70 词（4~5 句）自然口语回答，埋设时间/地点/数字/原因等可考细节"
         }
       ],
       "fiveAnswers": [
         {
-          "questionAudio": "audio/partB_q1.mp3",
+          "questionAudio": "media/partB/question1.mp3",
           "questionEn": "具体事实细节英文提问（What/How/When/Why/Where/Who）",
           "prepareSec": 10,
           "recordSec": 10,
@@ -121,7 +122,7 @@ JSON 结构（字段名必须完全一致）：
       "fullScore": 24,
       "storyHintZh": "梗概：1 句精炼中文（25~45 字）概括主角、核心冲突与结局。",
       "keywords": [{"en": "word", "zh": "中文"}],
-      "storyAudio": "audio/partC_story.mp3",
+      "storyAudio": "media/partC/story.mp3",
       "storyTranscript": "185~210 词（中位数 198 词，约 90~100 秒）第三人称过去时英文记叙文独白，禁止出现括号或方括号",
       "playCount": 2,
       "prepareSec": 60,
@@ -138,8 +139,8 @@ JSON 结构（字段名必须完全一致）：
 2. 【Part B 角色扮演】：
    - 角色固定 Mary（提问方/女声）与 Tom（受访方/男声），话题必须具体鲜活（如“拍摄鱼尾照片”“舞狮”“维修咖啡馆”“老年时装模特”“古扇展览”等，避免空泛口号）。
    - 情景对话严格 85~115 词（中位数 98 词，6~8 轮自然交流，绝不冗长），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致。
-   - threeQuestions 正好 3 题，computerReplyAudio 依次为 audio/partB_reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高。
-   - fiveAnswers 正好 5 题，questionAudio 依次为 audio/partB_q1.mp3 ~ q5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）。
+   - threeQuestions 正好 3 题，computerReplyAudio 依次为 media/partB/reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高。
+   - fiveAnswers 正好 5 题，questionAudio 依次为 media/partB/question1.mp3 ~ question5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）。
 3. 【Part C 故事复述】：
    - 主角使用 Tom / Mary（符合广东高考传统）；第三人称过去时；词数严格 **185~210 词（中位数 198 词，约 90~100 秒）**；具备清晰“背景起因 → 意外转折 → 行动选择 → 温暖/反转结局”四段叙事弧线；禁止出现 ( ) [ ]。
    - storyHintZh 为 1 句精炼中文（25~45 字）；keywords 正好 5 个按事件时间顺序排列的中英对照；keyPoints 为 8~10 条（标准 9 条）按时间顺序排列的英文要点；sampleAnswer 130~165 词。
@@ -1016,15 +1017,37 @@ def main():
     print(f"已通过 {provider} 完成出卷 JSON 生成。")
     manifest = result["manifest"]
     dialogue_lines = result["dialogueLines"]
+    manifest["schemaVersion"] = 3
     manifest["id"] = args.paper_id
-    # 规范化音频路径，避免模型编号出错导致题目与音频错配
-    manifest["partA"]["modelAudio"] = "audio/partA.mp3"
-    manifest["partB"]["dialogueAudio"] = "audio/partB_dialogue.mp3"
-    manifest["partC"]["storyAudio"] = "audio/partC_story.mp3"
+    manifest.setdefault("flow", {
+        "partAPrepSec": 60,
+        "partAListenAgainCountdownSec": 5,
+        "partARecordCountdownSec": 5,
+        "partBScenarioReadSec": 30,
+        "partBCountdownSec": 3,
+        "partBAskPrepSec": 20,
+        "partBAskRecordSec": 10,
+        "partBReplyPlayCount": 2,
+        "partBReplyGapMs": 2700,
+        "partBAnsLeadPauseMs": 2700,
+        "partBAnsPlayCount": 1,
+        "partBAnsPrepSec": 10,
+        "partBAnsRecordSec": 10,
+        "partCSynopsisReadSec": 15,
+        "partCInterPlayGapSec": 5,
+        "partCPrepSec": 60,
+        "partCRetellCountdownSec": 5,
+        "partCRecordSec": 120,
+    })
+    # 规范化 Schema v3 音频路径，避免模型编号出错导致题目与音频错配
+    manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
+    manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
+    manifest["partB"]["dialoguePlayCount"] = 1
+    manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
     for i, q in enumerate(manifest["partB"]["threeQuestions"], 1):
-        q["computerReplyAudio"] = f"audio/partB_reply{i}.mp3"
+        q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
     for i, q in enumerate(manifest["partB"]["fiveAnswers"], 1):
-        q["questionAudio"] = f"audio/partB_q{i}.mp3"
+        q["questionAudio"] = f"media/partB/question{i}.mp3"
 
     errors = check(manifest, dialogue_lines)
     if errors:

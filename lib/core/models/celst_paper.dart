@@ -4,17 +4,130 @@ import 'video_source.dart';
 
 export 'video_source.dart';
 
+class CelstFlowConfig {
+  final int partAPrepSec;
+  final int partAListenAgainCountdownSec;
+  final int partARecordCountdownSec;
+  final int partBScenarioReadSec;
+  final int partBCountdownSec;
+  final int partBAskPrepSec;
+  final int partBAskRecordSec;
+  final int partBReplyPlayCount;
+  final int partBReplyGapMs;
+  final int partBAnsLeadPauseMs;
+  final int partBAnsPlayCount;
+  final int partBAnsPrepSec;
+  final int partBAnsRecordSec;
+  final int partCSynopsisReadSec;
+  final int partCInterPlayGapSec;
+  final int partCPrepSec;
+  final int partCRetellCountdownSec;
+  final int partCRecordSec;
+
+  const CelstFlowConfig({
+    this.partAPrepSec = 60,
+    this.partAListenAgainCountdownSec = 5,
+    this.partARecordCountdownSec = 5,
+    this.partBScenarioReadSec = 30,
+    this.partBCountdownSec = 3,
+    this.partBAskPrepSec = 20,
+    this.partBAskRecordSec = 10,
+    this.partBReplyPlayCount = 2,
+    this.partBReplyGapMs = 2700,
+    this.partBAnsLeadPauseMs = 2700,
+    this.partBAnsPlayCount = 1,
+    this.partBAnsPrepSec = 10,
+    this.partBAnsRecordSec = 10,
+    this.partCSynopsisReadSec = 15,
+    this.partCInterPlayGapSec = 5,
+    this.partCPrepSec = 60,
+    this.partCRetellCountdownSec = 5,
+    this.partCRecordSec = 120,
+  });
+
+  static int _readInt(
+    Map<String, dynamic> j,
+    String key,
+    int fallback, {
+    required int min,
+    required int max,
+  }) {
+    final raw = j[key];
+    if (raw is num && raw.isFinite) {
+      return raw.toInt().clamp(min, max);
+    }
+    return fallback;
+  }
+
+  factory CelstFlowConfig.fromJson(Map<String, dynamic> j) => CelstFlowConfig(
+        partAPrepSec: _readInt(j, 'partAPrepSec', 60, min: 5, max: 300),
+        partAListenAgainCountdownSec:
+            _readInt(j, 'partAListenAgainCountdownSec', 5, min: 0, max: 30),
+        partARecordCountdownSec:
+            _readInt(j, 'partARecordCountdownSec', 5, min: 0, max: 30),
+        partBScenarioReadSec:
+            _readInt(j, 'partBScenarioReadSec', 30, min: 5, max: 180),
+        partBCountdownSec:
+            _readInt(j, 'partBCountdownSec', 3, min: 0, max: 10),
+        partBAskPrepSec: _readInt(j, 'partBAskPrepSec', 20, min: 5, max: 120),
+        partBAskRecordSec:
+            _readInt(j, 'partBAskRecordSec', 10, min: 3, max: 60),
+        partBReplyPlayCount:
+            _readInt(j, 'partBReplyPlayCount', 2, min: 1, max: 2),
+        partBReplyGapMs:
+            _readInt(j, 'partBReplyGapMs', 2700, min: 0, max: 15000),
+        partBAnsLeadPauseMs:
+            _readInt(j, 'partBAnsLeadPauseMs', 2700, min: 0, max: 15000),
+        partBAnsPlayCount:
+            _readInt(j, 'partBAnsPlayCount', 1, min: 1, max: 2),
+        partBAnsPrepSec: _readInt(j, 'partBAnsPrepSec', 10, min: 3, max: 120),
+        partBAnsRecordSec:
+            _readInt(j, 'partBAnsRecordSec', 10, min: 3, max: 60),
+        partCSynopsisReadSec:
+            _readInt(j, 'partCSynopsisReadSec', 15, min: 5, max: 120),
+        partCInterPlayGapSec:
+            _readInt(j, 'partCInterPlayGapSec', 5, min: 0, max: 30),
+        partCPrepSec: _readInt(j, 'partCPrepSec', 60, min: 5, max: 300),
+        partCRetellCountdownSec:
+            _readInt(j, 'partCRetellCountdownSec', 5, min: 0, max: 30),
+        partCRecordSec: _readInt(j, 'partCRecordSec', 120, min: 15, max: 300),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'partAPrepSec': partAPrepSec,
+        'partAListenAgainCountdownSec': partAListenAgainCountdownSec,
+        'partARecordCountdownSec': partARecordCountdownSec,
+        'partBScenarioReadSec': partBScenarioReadSec,
+        'partBCountdownSec': partBCountdownSec,
+        'partBAskPrepSec': partBAskPrepSec,
+        'partBAskRecordSec': partBAskRecordSec,
+        'partBReplyPlayCount': partBReplyPlayCount,
+        'partBReplyGapMs': partBReplyGapMs,
+        'partBAnsLeadPauseMs': partBAnsLeadPauseMs,
+        'partBAnsPlayCount': partBAnsPlayCount,
+        'partBAnsPrepSec': partBAnsPrepSec,
+        'partBAnsRecordSec': partBAnsRecordSec,
+        'partCSynopsisReadSec': partCSynopsisReadSec,
+        'partCInterPlayGapSec': partCInterPlayGapSec,
+        'partCPrepSec': partCPrepSec,
+        'partCRetellCountdownSec': partCRetellCountdownSec,
+        'partCRecordSec': partCRecordSec,
+      };
+}
+
 class CelstPaper {
   final int schemaVersion;
   final String id;
   final String title;
   final String? description;
+  final CelstFlowConfig flow;
+  final Map<String, String> prompts;
   final PartAData partA;
   final PartBData partB;
   final PartCData partC;
 
   /// Extracted in-memory audio & video files keyed by relative path inside .zip
-  /// e.g. "audio/partA.mp3" -> Uint8List, "video/partA.mp4" -> Uint8List
+  /// e.g. "media/partA/audio.mp3" -> Uint8List (or legacy "audio/partA.mp3")
   final Map<String, Uint8List> audioAssets;
 
   const CelstPaper({
@@ -22,6 +135,8 @@ class CelstPaper {
     required this.id,
     required this.title,
     this.description,
+    this.flow = const CelstFlowConfig(),
+    this.prompts = const {},
     required this.partA,
     required this.partB,
     required this.partC,
@@ -30,11 +145,60 @@ class CelstPaper {
 
   Uint8List? get partAVideoBytes {
     final key = partA.videoAsset;
-    if (key != null && audioAssets[key]?.isNotEmpty == true) {
+    if (key != null && key.isNotEmpty && audioAssets[key]?.isNotEmpty == true) {
       return audioAssets[key];
+    }
+    final v3 = audioAssets['media/partA/video.mp4'];
+    if (v3 != null && v3.isNotEmpty) {
+      return v3;
     }
     final fallback = audioAssets['video/partA.mp4'];
     return (fallback != null && fallback.isNotEmpty) ? fallback : null;
+  }
+
+  /// Resolves how many times a Part B three-question computer reply should be played.
+  /// Composite remote `partB.m4a` segments (>= 20s) already include both plays + pause.
+  int effectiveReplyPlayCount(RolePlayAskItem item) {
+    if (item.replyPlayCount != null) {
+      return item.replyPlayCount!.clamp(1, 2);
+    }
+    if (audioAssets[item.computerReplyAudio]?.isNotEmpty == true) {
+      return flow.partBReplyPlayCount.clamp(1, 2);
+    }
+    if (partB.audioUrls.isNotEmpty &&
+        item.replyStartSec != null &&
+        item.replyEndSec != null &&
+        (item.replyEndSec! - item.replyStartSec!) >= 20.0) {
+      return 1;
+    }
+    return flow.partBReplyPlayCount.clamp(1, 2);
+  }
+
+  /// Resolves the pause in ms between repeated plays of a Part B reply clip.
+  int effectiveReplyGapMs(RolePlayAskItem item) {
+    return (item.replyGapMs ?? flow.partBReplyGapMs).clamp(500, 10000);
+  }
+
+  /// Whether a Part B five-answer audio segment already contains the spoken lead-in
+  /// ("Please get ready to answer the X question.").
+  bool effectiveQuestionIncludesLeadIn(RolePlayAnswerItem item) {
+    if (item.includesLeadIn != null) {
+      return item.includesLeadIn!;
+    }
+    if (audioAssets[item.questionAudio]?.isNotEmpty == true) {
+      return false;
+    }
+    if (partB.audioUrls.isNotEmpty &&
+        item.questionStartSec != null &&
+        item.questionEndSec != null) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Resolves how many times a Part B five-answer question should be played (default 1).
+  int effectiveQuestionPlayCount(RolePlayAnswerItem item) {
+    return (item.questionPlayCount ?? flow.partBAnsPlayCount).clamp(1, 2);
   }
 
   /// Unified Part A video source descriptor (supports explicit `videoSource`,
@@ -141,6 +305,10 @@ class CelstPaper {
     if (s != null && e != null && e > s) {
       return (e - s).ceil().clamp(15, 180);
     }
+    final durSec = partA.durationSec;
+    if (durSec != null && durSec >= 10) {
+      return durSec.clamp(15, 180);
+    }
     final durMs = partA.videoSource?.durationMs;
     if (durMs != null && durMs >= 10000) {
       return (durMs / 1000.0).ceil().clamp(15, 180);
@@ -162,6 +330,10 @@ class CelstPaper {
     if (s != null && e != null && e > s) {
       return (e - s).ceil().clamp(15, 180);
     }
+    final durSec = partA.durationSec;
+    if (durSec != null && durSec >= 10) {
+      return durSec.clamp(15, 180);
+    }
     final durMs = partA.videoSource?.durationMs;
     if (durMs != null && durMs >= 10000) {
       return (durMs / 1000.0).ceil().clamp(15, 180);
@@ -179,11 +351,28 @@ class CelstPaper {
     Map<String, dynamic> json, {
     Map<String, Uint8List> audioAssets = const {},
   }) {
+    final rawPrompts = json['prompts'];
+    final promptsMap = <String, String>{};
+    if (rawPrompts is Map) {
+      rawPrompts.forEach((k, v) {
+        final key = k.toString().trim();
+        final val = v?.toString().trim() ?? '';
+        if (key.isNotEmpty && val.isNotEmpty) {
+          promptsMap[key] = val;
+        }
+      });
+    }
+    final rawFlow = json['flow'];
+    final flowConfig = rawFlow is Map<String, dynamic>
+        ? CelstFlowConfig.fromJson(rawFlow)
+        : const CelstFlowConfig();
     return CelstPaper(
       schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 1,
       id: json['id'] as String? ?? 'custom-paper',
       title: json['title'] as String? ?? '未命名模拟卷',
       description: json['description'] as String?,
+      flow: flowConfig,
+      prompts: promptsMap,
       partA: PartAData.fromJson(json['partA'] as Map<String, dynamic>),
       partB: PartBData.fromJson(json['partB'] as Map<String, dynamic>),
       partC: PartCData.fromJson(json['partC'] as Map<String, dynamic>),
@@ -196,6 +385,8 @@ class CelstPaper {
         'id': id,
         'title': title,
         if (description != null) 'description': description,
+        if (schemaVersion >= 3) 'flow': flow.toJson(),
+        if (prompts.isNotEmpty) 'prompts': prompts,
         'partA': partA.toJson(),
         'partB': partB.toJson(),
         'partC': partC.toJson(),
@@ -283,6 +474,7 @@ class PartAData {
   final String? speakerHint;
   final int prepareSec;
   final int recordSec;
+  final int? durationSec;
 
   const PartAData({
     required this.title,
@@ -303,6 +495,7 @@ class PartAData {
     this.speakerHint,
     this.prepareSec = 60,
     this.recordSec = 60,
+    this.durationSec,
   });
 
   factory PartAData.fromJson(Map<String, dynamic> j) => PartAData(
@@ -335,6 +528,7 @@ class PartAData {
         speakerHint: j['speakerHint'] as String?,
         prepareSec: (j['prepareSec'] as num?)?.toInt() ?? 60,
         recordSec: (j['recordSec'] as num?)?.toInt() ?? 60,
+        durationSec: (j['durationSec'] as num?)?.toInt(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -357,6 +551,7 @@ class PartAData {
         if (speakerHint != null) 'speakerHint': speakerHint,
         'prepareSec': prepareSec,
         'recordSec': recordSec,
+        if (durationSec != null) 'durationSec': durationSec,
       };
 }
 
@@ -364,6 +559,7 @@ class PartBData {
   final String title;
   final double fullScore;
   final String scenarioZh;
+  final String vocabLabel;
   final List<String> vocabHints;
   final String dialogueAudio;
   final List<String> audioUrls;
@@ -378,10 +574,11 @@ class PartBData {
     required this.title,
     this.fullScore = 16,
     required this.scenarioZh,
+    this.vocabLabel = '参考词汇',
     this.vocabHints = const [],
     required this.dialogueAudio,
     this.audioUrls = const [],
-    this.dialoguePlayCount = 2,
+    this.dialoguePlayCount = 1,
     this.dialogueStartSec,
     this.dialogueEndSec,
     this.dialogueTranscript,
@@ -393,6 +590,9 @@ class PartBData {
         title: j['title'] as String? ?? 'Part B Role Play',
         fullScore: (j['fullScore'] as num?)?.toDouble() ?? 16,
         scenarioZh: j['scenarioZh'] as String? ?? '',
+        vocabLabel: (j['vocabLabel'] as String?)?.trim().isNotEmpty == true
+            ? (j['vocabLabel'] as String).trim()
+            : '参考词汇',
         vocabHints: (j['vocabHints'] as List<dynamic>?)
                 ?.map((e) => e.toString())
                 .toList() ??
@@ -403,7 +603,7 @@ class PartBData {
                 .where((s) => s.isNotEmpty)
                 .toList() ??
             const [],
-        dialoguePlayCount: (j['dialoguePlayCount'] as num?)?.toInt() ?? 2,
+        dialoguePlayCount: (j['dialoguePlayCount'] as num?)?.toInt() ?? 1,
         dialogueStartSec: (j['dialogueStartSec'] as num?)?.toDouble(),
         dialogueEndSec: (j['dialogueEndSec'] as num?)?.toDouble(),
         dialogueTranscript: j['dialogueTranscript'] as String?,
@@ -419,6 +619,7 @@ class PartBData {
         'title': title,
         'fullScore': fullScore,
         'scenarioZh': scenarioZh,
+        if (vocabLabel != '参考词汇') 'vocabLabel': vocabLabel,
         'vocabHints': vocabHints,
         'dialogueAudio': dialogueAudio,
         if (audioUrls.isNotEmpty) 'audioUrls': audioUrls,
@@ -439,6 +640,8 @@ class RolePlayAskItem {
   final List<String> references;
   final String computerReplyAudio;
   final String computerReplyTranscript;
+  final int? replyPlayCount;
+  final int? replyGapMs;
   final double? replyStartSec;
   final double? replyEndSec;
 
@@ -450,6 +653,8 @@ class RolePlayAskItem {
     this.references = const [],
     required this.computerReplyAudio,
     required this.computerReplyTranscript,
+    this.replyPlayCount,
+    this.replyGapMs,
     this.replyStartSec,
     this.replyEndSec,
   });
@@ -468,6 +673,8 @@ class RolePlayAskItem {
             const [],
         computerReplyAudio: j['computerReplyAudio'] as String? ?? '',
         computerReplyTranscript: j['computerReplyTranscript'] as String? ?? '',
+        replyPlayCount: (j['replyPlayCount'] as num?)?.toInt(),
+        replyGapMs: (j['replyGapMs'] as num?)?.toInt(),
         replyStartSec: (j['replyStartSec'] as num?)?.toDouble(),
         replyEndSec: (j['replyEndSec'] as num?)?.toDouble(),
       );
@@ -480,6 +687,8 @@ class RolePlayAskItem {
         'references': references,
         'computerReplyAudio': computerReplyAudio,
         'computerReplyTranscript': computerReplyTranscript,
+        if (replyPlayCount != null) 'replyPlayCount': replyPlayCount,
+        if (replyGapMs != null) 'replyGapMs': replyGapMs,
         if (replyStartSec != null) 'replyStartSec': replyStartSec,
         if (replyEndSec != null) 'replyEndSec': replyEndSec,
       };
@@ -492,6 +701,8 @@ class RolePlayAnswerItem {
   final int recordSec;
   final List<String> keyPoints;
   final List<String> references;
+  final int? questionPlayCount;
+  final bool? includesLeadIn;
   final double? questionStartSec;
   final double? questionEndSec;
 
@@ -502,6 +713,8 @@ class RolePlayAnswerItem {
     this.recordSec = 10,
     this.keyPoints = const [],
     this.references = const [],
+    this.questionPlayCount,
+    this.includesLeadIn,
     this.questionStartSec,
     this.questionEndSec,
   });
@@ -520,6 +733,8 @@ class RolePlayAnswerItem {
                 ?.map((e) => e.toString())
                 .toList() ??
             const [],
+        questionPlayCount: (j['questionPlayCount'] as num?)?.toInt(),
+        includesLeadIn: j['includesLeadIn'] as bool?,
         questionStartSec: (j['questionStartSec'] as num?)?.toDouble(),
         questionEndSec: (j['questionEndSec'] as num?)?.toDouble(),
       );
@@ -531,6 +746,8 @@ class RolePlayAnswerItem {
         'recordSec': recordSec,
         'keyPoints': keyPoints,
         'references': references,
+        if (questionPlayCount != null) 'questionPlayCount': questionPlayCount,
+        if (includesLeadIn != null) 'includesLeadIn': includesLeadIn,
         if (questionStartSec != null) 'questionStartSec': questionStartSec,
         if (questionEndSec != null) 'questionEndSec': questionEndSec,
       };
@@ -572,6 +789,9 @@ class PartCData {
   final double? secondPlayStartSec;
   final double? secondPlayEndSec;
   final String? storyTranscript;
+  final int? synopsisReadSec;
+  final int? interPlayGapSec;
+  final int? retellCountdownSec;
   final int playCount;
   final int prepareSec;
   final int recordSec;
@@ -590,6 +810,9 @@ class PartCData {
     this.secondPlayStartSec,
     this.secondPlayEndSec,
     this.storyTranscript,
+    this.synopsisReadSec,
+    this.interPlayGapSec,
+    this.retellCountdownSec,
     this.playCount = 2,
     this.prepareSec = 60,
     this.recordSec = 120,
@@ -615,6 +838,9 @@ class PartCData {
         secondPlayStartSec: (j['secondPlayStartSec'] as num?)?.toDouble(),
         secondPlayEndSec: (j['secondPlayEndSec'] as num?)?.toDouble(),
         storyTranscript: j['storyTranscript'] as String?,
+        synopsisReadSec: (j['synopsisReadSec'] as num?)?.toInt(),
+        interPlayGapSec: (j['interPlayGapSec'] as num?)?.toInt(),
+        retellCountdownSec: (j['retellCountdownSec'] as num?)?.toInt(),
         playCount: (j['playCount'] as num?)?.toInt() ?? 2,
         prepareSec: (j['prepareSec'] as num?)?.toInt() ?? 60,
         recordSec: (j['recordSec'] as num?)?.toInt() ?? 120,
@@ -637,6 +863,10 @@ class PartCData {
           'secondPlayStartSec': secondPlayStartSec,
         if (secondPlayEndSec != null) 'secondPlayEndSec': secondPlayEndSec,
         if (storyTranscript != null) 'storyTranscript': storyTranscript,
+        if (synopsisReadSec != null) 'synopsisReadSec': synopsisReadSec,
+        if (interPlayGapSec != null) 'interPlayGapSec': interPlayGapSec,
+        if (retellCountdownSec != null)
+          'retellCountdownSec': retellCountdownSec,
         'playCount': playCount,
         'prepareSec': prepareSec,
         'recordSec': recordSec,

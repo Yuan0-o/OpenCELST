@@ -237,11 +237,16 @@ void main() {
         fallbackId: 'fallback',
         topic: '测试',
       );
+      expect(paper.schemaVersion, 3);
       expect(paper.partA.text, 'Hello world .');
-      expect(paper.partA.modelAudio, 'audio/partA.mp3');
+      expect(paper.partA.modelAudio, 'media/partA/audio.mp3');
+      expect(paper.partB.dialogueAudio, 'media/partB/dialogue.mp3');
+      expect(paper.partB.dialoguePlayCount, 1);
       expect(paper.partB.threeQuestions.length, 3);
-      expect(paper.partB.threeQuestions[2].computerReplyAudio, 'audio/partB_reply3.mp3');
+      expect(paper.partB.threeQuestions[2].computerReplyAudio, 'media/partB/reply3.mp3');
       expect(paper.partB.fiveAnswers.length, 5);
+      expect(paper.partB.fiveAnswers[4].questionAudio, 'media/partB/question5.mp3');
+      expect(paper.partC.storyAudio, 'media/partC/story.mp3');
       expect(paper.partC.storyTranscript, 'Story here.');
     });
 
@@ -2223,6 +2228,132 @@ Woman：Got it, thanks.
       await GlyphGuard.ensurePaper(buildTestPaper());
       // Rare CJK character outside GB2312 should not throw
       await GlyphGuard.ensure('生僻字测试：𠮷𠀀龘靐');
+    });
+
+    test('PaperRepository imports Schema v3 zip with media/ layout, flow, prompts, and SRT', () {
+      const srt = '''
+1
+00:00:00,000 --> 00:00:03,000
+Welcome to CELST.
+''';
+      final manifest = <String, dynamic>{
+        'schemaVersion': 3,
+        'id': 'v3-demo',
+        'title': 'Schema v3 Demo',
+        'flow': {
+          'partAPrepSec': 60,
+          'partBReplyPlayCount': 2,
+          'partBReplyGapMs': 2700,
+          'partBAnsLeadPauseMs': 2700,
+          'partBAnsPlayCount': 1,
+          'partCInterPlayGapSec': 5,
+        },
+        'prompts': {
+          'partA_prep': 'media/prompts/partA_prep.mp3',
+        },
+        'partA': {
+          'text': 'Reading every morning helps students build a steady habit.',
+          'videoAsset': 'media/partA/video.mp4',
+        },
+        'partB': {
+          'scenarioZh': '情景介绍',
+          'vocabLabel': '参考词汇',
+          'dialogueAudio': 'media/partB/dialogue.mp3',
+          'dialoguePlayCount': 1,
+          'threeQuestions': List.generate(
+            3,
+            (i) => {
+              'promptZh': '第${i + 1}问',
+              'computerReplyAudio': 'media/partB/reply${i + 1}.mp3',
+              'computerReplyTranscript': 'Reply ${i + 1}.',
+            },
+          ),
+          'fiveAnswers': List.generate(
+            5,
+            (i) => {
+              'questionAudio': 'media/partB/question${i + 1}.mp3',
+              'questionEn': 'Question ${i + 1}?',
+            },
+          ),
+        },
+        'partC': {
+          'storyHintZh': '梗概',
+          'keywords': [
+            {'en': 'habit', 'zh': '习惯'},
+          ],
+          'storyAudio': 'media/partC/story.mp3',
+          'storyTranscript': 'Tom built a good habit every morning.',
+          'keyPoints': ['built a good habit'],
+        },
+      };
+
+      final archive = Archive();
+      final mBytes = utf8.encode(jsonEncode(manifest));
+      archive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));
+      final fakeAudio = Uint8List.fromList(List.filled(16, 2));
+      for (final path in [
+        'media/prompts/partA_prep.mp3',
+        'media/partB/dialogue.mp3',
+        'media/partB/reply1.mp3',
+        'media/partB/reply2.mp3',
+        'media/partB/reply3.mp3',
+        'media/partB/question1.mp3',
+        'media/partB/question2.mp3',
+        'media/partB/question3.mp3',
+        'media/partB/question4.mp3',
+        'media/partB/question5.mp3',
+        'media/partC/story.mp3',
+      ]) {
+        archive.addFile(ArchiveFile(path, fakeAudio.length, fakeAudio));
+      }
+      final fakeMp4 = Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112]);
+      archive.addFile(ArchiveFile('media/partA/video.mp4', fakeMp4.length, fakeMp4));
+      final srtBytes = utf8.encode(srt);
+      archive.addFile(ArchiveFile('media/partA/subtitles.srt', srtBytes.length, srtBytes));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'v3-demo.zip');
+      expect(imported.schemaVersion, 3);
+      expect(imported.partAVideoBytes, fakeMp4);
+      expect(imported.partA.modelAudio, isEmpty);
+      expect(imported.partA.subtitles.length, 1);
+      expect(imported.prompts['partA_prep'], 'media/prompts/partA_prep.mp3');
+      expect(imported.flow.partBReplyGapMs, 2700);
+      expect(imported.partB.dialoguePlayCount, 1);
+      expect(imported.effectiveReplyPlayCount(imported.partB.threeQuestions.first), 2);
+      expect(imported.effectiveQuestionIncludesLeadIn(imported.partB.fiveAnswers.first), isFalse);
+      expect(imported.effectiveQuestionPlayCount(imported.partB.fiveAnswers.first), 1);
+
+      // Composite remote real paper should play reply 1x and treat lead-in as included
+      final realJson = jsonDecode(File('papers/real/2023-A.json').readAsStringSync()) as Map<String, dynamic>;
+      final realPaper = CelstPaper.fromJson(realJson);
+      expect(realPaper.effectiveReplyPlayCount(realPaper.partB.threeQuestions.first), 1);
+      expect(realPaper.effectiveQuestionIncludesLeadIn(realPaper.partB.fiveAnswers.first), isTrue);
+      expect(realPaper.effectiveQuestionPlayCount(realPaper.partB.fiveAnswers.first), 1);
+
+      // Missing custom prompt file rejected
+      final badArchive = Archive();
+      badArchive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));
+      for (final path in [
+        'media/partB/dialogue.mp3',
+        'media/partB/reply1.mp3',
+        'media/partB/reply2.mp3',
+        'media/partB/reply3.mp3',
+        'media/partB/question1.mp3',
+        'media/partB/question2.mp3',
+        'media/partB/question3.mp3',
+        'media/partB/question4.mp3',
+        'media/partB/question5.mp3',
+        'media/partC/story.mp3',
+      ]) {
+        badArchive.addFile(ArchiveFile(path, fakeAudio.length, fakeAudio));
+      }
+      badArchive.addFile(ArchiveFile('media/partA/video.mp4', fakeMp4.length, fakeMp4));
+      final badZip = Uint8List.fromList(ZipEncoder().encode(badArchive));
+      expect(
+        () => PaperRepository.importFromZipBytes(badZip, fileName: 'bad-v3.zip'),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

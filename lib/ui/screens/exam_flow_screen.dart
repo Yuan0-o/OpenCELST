@@ -11,6 +11,8 @@ import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 import '../widgets/part_a_video_player.dart';
@@ -33,81 +35,97 @@ enum ExamInitialStage {
 }
 
 enum _Stage {
-  // Opening intro
+  // 0. Opening intro
   examIntro,
-  examIntroGap,
-  // Part A
+  // 1-5. Part A: Reading Aloud
   aIntro,
-  aIntroGap,
   aListen,
-  aListenGap,
+  aPrepPrompt,
   aPrep,
-  aPrepGap,
+  aListenAgainPrompt,
+  aListenAgainCountdown,
   aListenAgain,
-  aListenAgainGap,
+  aRecordPrompt,
+  aRecordCountdown,
   aRecord,
-  aEndGap,
-  // Part B
+  // 6-12. Part B: Role Play
   bIntro,
-  bIntroGap,
   bScenarioPrep,
   bCountdown321,
   bDialogue,
-  bDialogueGap,
   bAskPrompt,
-  bAskPromptGap,
   bAskPrep,
-  bAskPrepGap,
   bAskRecord,
-  bAskReply,
-  bAskNextGap,
+  bAskReply1,
+  bAskReplyGap,
+  bAskReply2,
   bAnsPrompt,
-  bAnsPromptGap,
-  bAnsListen1,
-  bAnsListenGap,
-  bAnsListen2,
+  bAnsLead,
+  bAnsLeadGap,
+  bAnsListen,
   bAnsPrep,
   bAnsRecord,
-  bAnsNextGap,
-  // Part C
+  // 13-19. Part C: Retelling
   cIntro,
-  cIntroGap,
   cPromptRead,
   cListen1,
   cListenGap,
   cListen2,
   cPrep,
-  cPrepGap,
+  cRetellPrompt,
+  cRetellCountdown,
   cRecord,
-  // Done
+  // 20. Done
   grading,
 }
 
-const int _kGapMs = 5000;
-const int _kPartBScenarioPrepMs = 30000;
-const int _kPartBCountdownMs = 3000;
-const int _kPartCPromptReadMs = 15000;
+const String _kPartAIntroText =
+    'In this part, you are required to watch a video clip and read after the speaker in the video.';
+const String _kPartAPrepEn = 'Now you have ONE minute to practise reading.';
+const String _kPartAPrepZh = '现在你有一分钟的准备时间。';
+const String _kPartAListenAgainEn =
+    'Now listen to the speaker once again. And try to read after the speaker.';
+const String _kPartAListenAgainZh = '现在请对照原文，再听一遍录音。';
+const String _kPartARecordEn = 'Now read as the speaker in the video.';
+const String _kPartARecordZh = '现在开始录音。';
 
+const String _kPartBIntroText =
+    'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions. Now please listen to the speaker.';
 const String _kPartBAskPromptText =
     'Now please ask the speaker three questions. You have twenty seconds to prepare the question. When you hear a beep, begin to ask the question.';
+const String _kPartBAskPromptZh =
+    '下面请用英语提出三个问题。每个问题有20秒的准备时间。当你听见“滴”声时，开始提问。';
 const String _kPartBAnsPromptText =
     'Now please get ready to answer five questions. You are allowed ten seconds to prepare the answer. When you hear a beep, begin to answer the question.';
+const String _kPartBAnsPromptZh =
+    '下面请用英语回答五个问题。每小题有10秒钟的准备时间。当你听见“滴”声时，开始回答。';
 
-/// Full authentic CELST exam flow:
-/// Opening Intro -> 5s
-///   -> Part A: Intro -> 5s -> Listen (centered video, spinner until loaded, exact duration)
-///        -> 5s -> Prep (60s) -> 5s -> Listen Again (text + audio, NO video) -> 5s -> Record (muted video) -> 5s
-///   -> Part B: Intro -> 5s -> Scenario Prep (30s silent) -> Big Red 3-2-1 Countdown
-///        -> Dialogue (exact audio duration) -> 5s -> Ask Prompt -> 5s
-///        -> 3x [20s read question -> 5s prep -> 10s record -> reply -> 5s]
-///        -> Answer Prompt -> 5s
-///        -> 5x [listen1 -> 5s -> listen2 -> 10s prep -> 10s record -> 5s]
-///   -> Part C: Intro -> 5s -> Prompt Read (15s) -> Listen 1 (exact) -> 5s -> Listen 2 (exact)
-///        -> Prep (60s) -> 5s -> Record (120s)
-///   -> Batch upload & AI grading -> Score report
+const String _kPartCIntroText =
+    'In this part, you are required to listen to a monologue and then retell it based on what you have heard.';
+const String _kPartCRetellEn =
+    'Now please get ready. When you hear a beep, begin to retell it.';
+const String _kPartCRetellZh = '现在开始复述。';
+
+const List<String> _kOrdinalsEn = ['first', 'second', 'third', 'fourth', 'fifth'];
+const List<String> _kOrdinalsZh = ['1', '2', '3', '4', '5'];
+const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
+
+/// Authentic Guangdong Gaokao CELST exam flow matching CELST流程规格.md:
+/// - Opening Welcome -> Part A Intro -> Watch Video -> Prep Prompt -> Prep (60s)
+///   -> Listen Again Prompt -> 5s -> Listen Again -> Record Prompt -> 5s -> Beep & Record
+/// - Part B Intro -> Scenario Read (30s) -> Red 3-2-1 Overlay -> Dialogue (1x)
+///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply (2x with 2.7s gap)]
+///   -> Ans Prompt -> 5x [Lead-in -> 2.7s -> Question (1x) -> 10s prep -> 10s beep & record]
+/// - Part C Intro -> Synopsis Read (15s) -> Story 1 -> 5s -> Story 2 -> Prep (60s)
+///   -> Retell Prompt -> 5s -> Beep & Record (120s, synopsis + keywords visible)
+/// - Batch upload & AI grading -> Score report
 ///
-/// Includes top-bar Pause/Resume (pauses audio, video, mic recording, and clock)
-/// and Speed Selector (0.8x / 1.0x / 1.2x / 1.5x, applied immediately everywhere).
+/// Composite remote real-exam `partB.m4a` segments automatically play reply=1x and
+/// skip duplicate lead-in via [CelstPaper.effectiveReplyPlayCount] /
+/// [CelstPaper.effectiveQuestionIncludesLeadIn].
+///
+/// Includes practice controls in the top bar: Pause/Resume, 0.8x-1.5x Speed,
+/// Skip Next, and playback Volume.
 class ExamFlowScreen extends StatefulWidget {
   final ExamStartConfig config;
   final CelstEvaluator evaluator;
@@ -160,6 +178,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int _totalMs = 10000;
   int _remainMs = 10000;
   bool _waitingBeep = false;
+  Timer? _beepWaitTimer;
 
   _Stage _stage = _Stage.examIntro;
   int _bIndex = 0;
@@ -194,20 +213,51 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _stage == _Stage.examIntro ||
       _stage == _Stage.aIntro ||
       (_stage == _Stage.aListen && (!paper.hasPartAVideo || _partAVideoFallback)) ||
+      _stage == _Stage.aPrepPrompt ||
+      _stage == _Stage.aListenAgainPrompt ||
       (_stage == _Stage.aListenAgain &&
           ((paper.audioAssets[paper.partA.modelAudio]?.isNotEmpty ?? false) ||
               !paper.hasPartAVideo ||
               _partAVideoFallback)) ||
+      _stage == _Stage.aRecordPrompt ||
       _stage == _Stage.bIntro ||
       _stage == _Stage.bDialogue ||
       _stage == _Stage.bAskPrompt ||
-      _stage == _Stage.bAskReply ||
+      _stage == _Stage.bAskReply1 ||
+      _stage == _Stage.bAskReply2 ||
       _stage == _Stage.bAnsPrompt ||
-      _stage == _Stage.bAnsListen1 ||
-      _stage == _Stage.bAnsListen2 ||
+      _stage == _Stage.bAnsLead ||
+      _stage == _Stage.bAnsListen ||
       _stage == _Stage.cIntro ||
       _stage == _Stage.cListen1 ||
-      _stage == _Stage.cListen2;
+      _stage == _Stage.cListen2 ||
+      _stage == _Stage.cRetellPrompt;
+
+  _Stage _ansStartStageForIndex(int index) {
+    final answers = paper.partB.fiveAnswers;
+    if (answers.isEmpty) return _Stage.cIntro;
+    final safeIdx = index.clamp(0, answers.length - 1);
+    return paper.effectiveQuestionIncludesLeadIn(answers[safeIdx])
+        ? _Stage.bAnsListen
+        : _Stage.bAnsLead;
+  }
+
+  int get _partAPrepMs =>
+      (paper.partA.prepareSec > 0 ? paper.partA.prepareSec : paper.flow.partAPrepSec) * 1000;
+  int get _partAListenAgainCountdownMs => paper.flow.partAListenAgainCountdownSec * 1000;
+  int get _partARecordCountdownMs => paper.flow.partARecordCountdownSec * 1000;
+  int get _partBScenarioPrepMs => paper.flow.partBScenarioReadSec * 1000;
+  int get _partBCountdownMs => paper.flow.partBCountdownSec * 1000;
+  int get _partCSynopsisReadMs =>
+      (paper.partC.synopsisReadSec ?? paper.flow.partCSynopsisReadSec) * 1000;
+  int get _partCInterPlayGapMs =>
+      (paper.partC.interPlayGapSec ?? paper.flow.partCInterPlayGapSec) * 1000;
+  int get _partCPrepMs =>
+      (paper.partC.prepareSec > 0 ? paper.partC.prepareSec : paper.flow.partCPrepSec) * 1000;
+  int get _partCRetellCountdownMs =>
+      (paper.partC.retellCountdownSec ?? paper.flow.partCRetellCountdownSec) * 1000;
+  int get _partCRecordMs =>
+      (paper.partC.recordSec > 0 ? paper.partC.recordSec : paper.flow.partCRecordSec) * 1000;
 
   @override
   void initState() {
@@ -242,7 +292,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       ExamInitialStage.partBAskPrompt => _Stage.bAskPrompt,
       ExamInitialStage.partBAsk => _Stage.bAskPrep,
       ExamInitialStage.partBAnsPrompt => _Stage.bAnsPrompt,
-      ExamInitialStage.partBAns => _Stage.bAnsListen1,
+      ExamInitialStage.partBAns => _ansStartStageForIndex(0),
       ExamInitialStage.partCIntro => _Stage.cIntro,
       ExamInitialStage.partC => _Stage.cPromptRead,
     };
@@ -251,16 +301,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _remainMs = _totalMs;
       _waitingForMedia = paper.hasPartAVideo;
     } else if (_stage == _Stage.cPromptRead) {
-      _totalMs = _kPartCPromptReadMs;
-      _remainMs = _kPartCPromptReadMs;
+      _totalMs = _partCSynopsisReadMs;
+      _remainMs = _totalMs;
     } else if (_stage == _Stage.bScenarioPrep) {
-      _totalMs = _kPartBScenarioPrepMs;
-      _remainMs = _kPartBScenarioPrepMs;
+      _totalMs = _partBScenarioPrepMs;
+      _remainMs = _totalMs;
     } else if (_stage == _Stage.bCountdown321) {
-      _totalMs = _kPartBCountdownMs;
-      _remainMs = _kPartBCountdownMs;
+      _totalMs = _partBCountdownMs;
+      _remainMs = _totalMs;
     } else if (_stage == _Stage.bAskPrep && paper.partB.threeQuestions.isNotEmpty) {
-      _totalMs = paper.partB.threeQuestions.first.prepareSec * 1000;
+      final q = paper.partB.threeQuestions.first;
+      _totalMs = (q.prepareSec > 0 ? q.prepareSec : paper.flow.partBAskPrepSec) * 1000;
       _remainMs = _totalMs;
     }
     _enterStage(_stage);
@@ -270,6 +321,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   void dispose() {
     _stageEpoch += 1;
     _clockTimer?.cancel();
+    _beepWaitTimer?.cancel();
     _subtitleTicker?.cancel();
     _completeSub?.cancel();
     _levelSub?.cancel();
@@ -320,6 +372,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   void _stopClock() {
     _clockTimer?.cancel();
     _clockTimer = null;
+    _beepWaitTimer?.cancel();
+    _beepWaitTimer = null;
     _lastClockTick = null;
   }
 
@@ -430,21 +484,39 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
   }
 
-  /// Waits [ms] in virtual exam time (respects pause & speed).
-  Future<bool> _waitVirtualMs(int ms, int epoch) async {
+  /// Waits [ms] in virtual exam time (respects pause & speed) with a cancellable timer.
+  Future<bool> _waitVirtualMs(int ms, int epoch) {
+    _beepWaitTimer?.cancel();
+    _beepWaitTimer = null;
+    if (!mounted || epoch != _stageEpoch) {
+      return Future.value(false);
+    }
     var left = ms.toDouble();
+    if (left <= 0) {
+      return Future.value(true);
+    }
+    final completer = Completer<bool>();
     var last = DateTime.now();
-    while (left > 0) {
-      await Future.delayed(const Duration(milliseconds: 40));
-      if (!mounted || epoch != _stageEpoch) return false;
+    _beepWaitTimer = Timer.periodic(const Duration(milliseconds: 40), (t) {
+      if (!mounted || epoch != _stageEpoch) {
+        t.cancel();
+        if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
+        if (!completer.isCompleted) completer.complete(false);
+        return;
+      }
       final now = DateTime.now();
       final dt = now.difference(last).inMilliseconds;
       last = now;
       if (!_isPaused) {
         left -= dt * _playbackSpeed;
       }
-    }
-    return mounted && epoch == _stageEpoch;
+      if (left <= 0) {
+        t.cancel();
+        if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
+        if (!completer.isCompleted) completer.complete(true);
+      }
+    });
+    return completer.future;
   }
 
   void _startSubtitleTicker() {
@@ -499,6 +571,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _remainMs > 1000 ? _remainMs : paper.resolvedPartARecordSec * 1000,
       );
     }
+  }
+
+  Future<void> _playSystemPrompt(
+    String promptKey,
+    String bundledAssetPath,
+    int epoch, {
+    required int fallbackMs,
+  }) async {
+    final overridePath = paper.prompts[promptKey];
+    if (overridePath != null && (paper.audioAssets[overridePath]?.isNotEmpty ?? false)) {
+      await _playPaperAudio(overridePath, epoch, fallbackMs: fallbackMs);
+      return;
+    }
+    await _playBundledAudio(bundledAssetPath, epoch, fallbackMs: fallbackMs);
   }
 
   Future<void> _playBundledAudio(
@@ -689,30 +775,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playBundledAudio('assets/audio/exam_intro.mp3', epoch, fallbackMs: 52700);
-      case _Stage.examIntroGap:
-      case _Stage.aIntroGap:
-      case _Stage.aListenGap:
-      case _Stage.aPrepGap:
-      case _Stage.aListenAgainGap:
-      case _Stage.aEndGap:
-      case _Stage.bIntroGap:
-      case _Stage.bDialogueGap:
-      case _Stage.bAskPromptGap:
-      case _Stage.bAskPrepGap:
-      case _Stage.bAskNextGap:
-      case _Stage.bAnsPromptGap:
-      case _Stage.bAnsListenGap:
-      case _Stage.bAnsNextGap:
-      case _Stage.cIntroGap:
-      case _Stage.cListenGap:
-      case _Stage.cPrepGap:
-        _startVirtualCountdown(_kGapMs);
+        await _playSystemPrompt('exam_intro', 'assets/audio/exam_intro.mp3', epoch, fallbackMs: 52700);
 
       // Part A
       case _Stage.aIntro:
         _partAVideoFallback = false;
-        await _playBundledAudio('assets/audio/partA_intro.mp3', epoch, fallbackMs: 9200);
+        await _playSystemPrompt('partA_intro', 'assets/audio/partA_intro.mp3', epoch, fallbackMs: 9200);
       case _Stage.aListen:
         final segMs = paper.resolvedPartAListenSec * 1000;
         if (paper.hasPartAVideo && !_partAVideoFallback) {
@@ -724,11 +792,29 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           }
           await _playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs);
         }
+      case _Stage.aPrepPrompt:
+        if (paper.partB.audioUrls.isNotEmpty) {
+          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+        }
+        await _playSystemPrompt('partA_prep', 'assets/audio/partA_prep.mp3', epoch, fallbackMs: 3800);
       case _Stage.aPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        _startVirtualCountdown((paper.partA.prepareSec > 0 ? paper.partA.prepareSec : 60) * 1000);
+        _startVirtualCountdown(_partAPrepMs);
+      case _Stage.aListenAgainPrompt:
+        await _playSystemPrompt(
+          'partA_listen_again',
+          'assets/audio/partA_listen_again.mp3',
+          epoch,
+          fallbackMs: 6600,
+        );
+      case _Stage.aListenAgainCountdown:
+        if (_partAListenAgainCountdownMs <= 0) {
+          unawaited(_enterStage(_Stage.aListenAgain));
+        } else {
+          _startVirtualCountdown(_partAListenAgainCountdownMs);
+        }
       case _Stage.aListenAgain:
         final segMs = _measuredPartAVideoMs ?? (paper.resolvedPartAListenSec * 1000);
         final hasLocalModelAudio =
@@ -742,6 +828,14 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         } else {
           _startVirtualCountdown(segMs);
         }
+      case _Stage.aRecordPrompt:
+        await _playSystemPrompt('partA_record', 'assets/audio/partA_record.mp3', epoch, fallbackMs: 3400);
+      case _Stage.aRecordCountdown:
+        if (_partARecordCountdownMs <= 0) {
+          unawaited(_enterStage(_Stage.aRecord));
+        } else {
+          _startVirtualCountdown(_partARecordCountdownMs);
+        }
       case _Stage.aRecord:
         final hasRecWindow = paper.effectivePartARecordStartSec != null &&
             paper.effectivePartARecordEndSec != null &&
@@ -751,38 +845,46 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 .round()
             : (_measuredPartAVideoMs ?? (paper.resolvedPartARecordSec * 1000));
         final useVideo = paper.hasPartAVideo && !_partAVideoFallback;
-        if (useVideo) {
-          setState(() => _partAVideoToken += 1);
-        }
-        await _playBeepAndRecord(
-          recMs,
-          epoch,
-          useVideoClock: useVideo,
-          onRecordingStarted: () {
-            if (!mounted || epoch != _stageEpoch) return;
-            setState(() => _partARecordingStarted = true);
-          },
+        setState(() {
+          _totalMs = recMs;
+          _remainMs = recMs;
+          if (useVideo) {
+            _partAVideoToken += 1;
+          }
+        });
+        unawaited(
+          _playBeepAndRecord(
+            recMs,
+            epoch,
+            useVideoClock: useVideo,
+            onRecordingStarted: () {
+              if (!mounted || epoch != _stageEpoch) return;
+              setState(() => _partARecordingStarted = true);
+              if ((!paper.hasPartAVideo || _partAVideoFallback) &&
+                  paper.hasPartASubtitleTimeline) {
+                _startSubtitleTicker();
+              }
+            },
+          ),
         );
-        if (mounted &&
-            epoch == _stageEpoch &&
-            (!paper.hasPartAVideo || _partAVideoFallback) &&
-            paper.hasPartASubtitleTimeline) {
-          _startSubtitleTicker();
-        }
 
       // Part B
       case _Stage.bIntro:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        await _playBundledAudio('assets/audio/partB_intro.mp3', epoch, fallbackMs: 16600);
+        await _playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 18100);
       case _Stage.bScenarioPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        _startVirtualCountdown(_kPartBScenarioPrepMs);
+        _startVirtualCountdown(_partBScenarioPrepMs);
       case _Stage.bCountdown321:
-        _startVirtualCountdown(_kPartBCountdownMs);
+        if (_partBCountdownMs <= 0) {
+          unawaited(_enterStage(_Stage.bDialogue));
+        } else {
+          _startVirtualCountdown(_partBCountdownMs);
+        }
       case _Stage.bDialogue:
         await _playRemoteAudioSegment(
           epoch: epoch,
@@ -793,14 +895,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           fallbackMs: 55000,
         );
       case _Stage.bAskPrompt:
-        await _playBundledAudio('assets/audio/partB_ask_prompt.mp3', epoch, fallbackMs: 11100);
+        await _playSystemPrompt('partB_ask_prompt', 'assets/audio/partB_ask_prompt.mp3', epoch, fallbackMs: 11100);
       case _Stage.bAskPrep:
         final q = paper.partB.threeQuestions[_bIndex];
-        _startVirtualCountdown((q.prepareSec > 0 ? q.prepareSec : 20) * 1000);
+        _startVirtualCountdown((q.prepareSec > 0 ? q.prepareSec : paper.flow.partBAskPrepSec) * 1000);
       case _Stage.bAskRecord:
         final q = paper.partB.threeQuestions[_bIndex];
-        await _playBeepAndRecord((q.recordSec > 0 ? q.recordSec : 10) * 1000, epoch);
-      case _Stage.bAskReply:
+        final recMs = (q.recordSec > 0 ? q.recordSec : paper.flow.partBAskRecordSec) * 1000;
+        setState(() {
+          _totalMs = recMs;
+          _remainMs = recMs;
+        });
+        unawaited(_playBeepAndRecord(recMs, epoch));
+      case _Stage.bAskReply1:
+      case _Stage.bAskReply2:
         final askItem = paper.partB.threeQuestions[_bIndex];
         await _playRemoteAudioSegment(
           epoch: epoch,
@@ -810,10 +918,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           endSec: askItem.replyEndSec,
           fallbackMs: 8000,
         );
+      case _Stage.bAskReplyGap:
+        final askItem = paper.partB.threeQuestions[_bIndex];
+        _startVirtualCountdown(paper.effectiveReplyGapMs(askItem));
       case _Stage.bAnsPrompt:
-        await _playBundledAudio('assets/audio/partB_ans_prompt.mp3', epoch, fallbackMs: 11400);
-      case _Stage.bAnsListen1:
-      case _Stage.bAnsListen2:
+        await _playSystemPrompt('partB_ans_prompt', 'assets/audio/partB_ans_prompt.mp3', epoch, fallbackMs: 11400);
+      case _Stage.bAnsLead:
+        final idx = _bIndex.clamp(0, 4);
+        final numIdx = idx + 1;
+        await _playSystemPrompt(
+          'partB_q${numIdx}_lead',
+          'assets/audio/partB_q${numIdx}_lead.mp3',
+          epoch,
+          fallbackMs: _kAnsLeadFallbackMs[idx],
+        );
+      case _Stage.bAnsLeadGap:
+        _startVirtualCountdown(paper.flow.partBAnsLeadPauseMs > 0 ? paper.flow.partBAnsLeadPauseMs : 2700);
+      case _Stage.bAnsListen:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
         await _playRemoteAudioSegment(
           epoch: epoch,
@@ -825,22 +946,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         );
       case _Stage.bAnsPrep:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
-        _startVirtualCountdown((ansItem.prepareSec > 0 ? ansItem.prepareSec : 10) * 1000);
+        _startVirtualCountdown((ansItem.prepareSec > 0 ? ansItem.prepareSec : paper.flow.partBAnsPrepSec) * 1000);
       case _Stage.bAnsRecord:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
-        await _playBeepAndRecord((ansItem.recordSec > 0 ? ansItem.recordSec : 10) * 1000, epoch);
+        final recMs =
+            (ansItem.recordSec > 0 ? ansItem.recordSec : paper.flow.partBAnsRecordSec) * 1000;
+        setState(() {
+          _totalMs = recMs;
+          _remainMs = recMs;
+        });
+        unawaited(_playBeepAndRecord(recMs, epoch));
 
       // Part C
       case _Stage.cIntro:
         if (paper.partC.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partC.audioUrls));
         }
-        await _playBundledAudio('assets/audio/partC_intro.mp3', epoch, fallbackMs: 9900);
+        await _playSystemPrompt('partC_intro', 'assets/audio/partC_intro.mp3', epoch, fallbackMs: 9800);
       case _Stage.cPromptRead:
         if (paper.partC.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partC.audioUrls));
         }
-        _startVirtualCountdown(_kPartCPromptReadMs);
+        _startVirtualCountdown(_partCSynopsisReadMs);
       case _Stage.cListen1:
         await _playRemoteAudioSegment(
           epoch: epoch,
@@ -850,6 +977,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           endSec: paper.partC.firstPlayEndSec,
           fallbackMs: 60000,
         );
+      case _Stage.cListenGap:
+        if (_partCInterPlayGapMs <= 0) {
+          unawaited(_enterStage(_Stage.cListen2));
+        } else {
+          _startVirtualCountdown(_partCInterPlayGapMs);
+        }
       case _Stage.cListen2:
         await _playRemoteAudioSegment(
           epoch: epoch,
@@ -860,9 +993,22 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           fallbackMs: 60000,
         );
       case _Stage.cPrep:
-        _startVirtualCountdown((paper.partC.prepareSec > 0 ? paper.partC.prepareSec : 60) * 1000);
+        _startVirtualCountdown(_partCPrepMs);
+      case _Stage.cRetellPrompt:
+        await _playSystemPrompt('partC_retell', 'assets/audio/partC_retell.mp3', epoch, fallbackMs: 6200);
+      case _Stage.cRetellCountdown:
+        if (_partCRetellCountdownMs <= 0) {
+          unawaited(_enterStage(_Stage.cRecord));
+        } else {
+          _startVirtualCountdown(_partCRetellCountdownMs);
+        }
       case _Stage.cRecord:
-        await _playBeepAndRecord((paper.partC.recordSec > 0 ? paper.partC.recordSec : 120) * 1000, epoch);
+        final recMs = _partCRecordMs;
+        setState(() {
+          _totalMs = recMs;
+          _remainMs = recMs;
+        });
+        unawaited(_playBeepAndRecord(recMs, epoch));
 
       case _Stage.grading:
         await _finishAndGradeAll();
@@ -876,47 +1022,42 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     try {
       switch (_stage) {
         case _Stage.examIntro:
-          await _enterStage(_Stage.examIntroGap);
-        case _Stage.examIntroGap:
           await _enterStage(_Stage.aIntro);
 
-        // Part A: Intro -> 5s -> Listen -> 5s -> Prep -> 5s -> ListenAgain -> 5s -> Record -> 5s
+        // Part A: Intro -> Listen -> PrepPrompt -> Prep(60s) -> ListenAgainPrompt -> 5s -> ListenAgain
+        //         -> RecordPrompt -> 5s -> Beep & Record -> Part B Intro
         case _Stage.aIntro:
-          await _enterStage(_Stage.aIntroGap);
-        case _Stage.aIntroGap:
           await _enterStage(_Stage.aListen);
         case _Stage.aListen:
-          await _enterStage(_Stage.aListenGap);
-        case _Stage.aListenGap:
+          await _enterStage(_Stage.aPrepPrompt);
+        case _Stage.aPrepPrompt:
           await _enterStage(_Stage.aPrep);
         case _Stage.aPrep:
-          await _enterStage(_Stage.aPrepGap);
-        case _Stage.aPrepGap:
+          await _enterStage(_Stage.aListenAgainPrompt);
+        case _Stage.aListenAgainPrompt:
+          await _enterStage(_Stage.aListenAgainCountdown);
+        case _Stage.aListenAgainCountdown:
           await _enterStage(_Stage.aListenAgain);
         case _Stage.aListenAgain:
-          await _enterStage(_Stage.aListenAgainGap);
-        case _Stage.aListenAgainGap:
+          await _enterStage(_Stage.aRecordPrompt);
+        case _Stage.aRecordPrompt:
+          await _enterStage(_Stage.aRecordCountdown);
+        case _Stage.aRecordCountdown:
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
           _partAAudio = await _recorder.stop();
-          await _enterStage(_Stage.aEndGap);
-        case _Stage.aEndGap:
           await _enterStage(_Stage.bIntro);
 
-        // Part B: Intro -> 5s -> ScenarioPrep(30s) -> 3-2-1 -> Dialogue -> 5s
-        // -> AskPrompt -> 5s -> 3x(20s->5s->10s->reply->5s)
-        // -> AnsPrompt -> 5s -> 5x(listen1->5s->listen2->10s->10s->5s)
+        // Part B: Intro -> ScenarioPrep(30s) -> Red 3-2-1 -> Dialogue(1x)
+        //         -> AskPrompt -> 3x(20s->10s->reply1->[2.7s->reply2])
+        //         -> AnsPrompt -> 5x([lead->2.7s]->listen(1x)->10s->10s)
         case _Stage.bIntro:
-          await _enterStage(_Stage.bIntroGap);
-        case _Stage.bIntroGap:
           await _enterStage(_Stage.bScenarioPrep);
         case _Stage.bScenarioPrep:
           await _enterStage(_Stage.bCountdown321);
         case _Stage.bCountdown321:
           await _enterStage(_Stage.bDialogue);
         case _Stage.bDialogue:
-          await _enterStage(_Stage.bDialogueGap);
-        case _Stage.bDialogueGap:
           if (paper.partB.threeQuestions.isNotEmpty) {
             await _enterStage(_Stage.bAskPrompt);
           } else if (paper.partB.fiveAnswers.isNotEmpty) {
@@ -925,13 +1066,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             await _enterStage(_Stage.cIntro);
           }
         case _Stage.bAskPrompt:
-          await _enterStage(_Stage.bAskPromptGap);
-        case _Stage.bAskPromptGap:
           _bIndex = 0;
           await _enterStage(_Stage.bAskPrep);
         case _Stage.bAskPrep:
-          await _enterStage(_Stage.bAskPrepGap);
-        case _Stage.bAskPrepGap:
           await _enterStage(_Stage.bAskRecord);
         case _Stage.bAskRecord:
           final item = paper.partB.threeQuestions[_bIndex];
@@ -945,10 +1082,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             referenceAnswer: item.references.join(' / '),
             audio: rec,
           ));
-          await _enterStage(_Stage.bAskReply);
-        case _Stage.bAskReply:
-          await _enterStage(_Stage.bAskNextGap);
-        case _Stage.bAskNextGap:
+          await _enterStage(_Stage.bAskReply1);
+        case _Stage.bAskReply1:
+          final askItem = paper.partB.threeQuestions[_bIndex];
+          if (paper.effectiveReplyPlayCount(askItem) >= 2) {
+            await _enterStage(_Stage.bAskReplyGap);
+          } else if (_bIndex + 1 < paper.partB.threeQuestions.length) {
+            _bIndex += 1;
+            await _enterStage(_Stage.bAskPrep);
+          } else if (paper.partB.fiveAnswers.isNotEmpty) {
+            _bIndex = 0;
+            await _enterStage(_Stage.bAnsPrompt);
+          } else {
+            await _enterStage(_Stage.cIntro);
+          }
+        case _Stage.bAskReplyGap:
+          await _enterStage(_Stage.bAskReply2);
+        case _Stage.bAskReply2:
           if (_bIndex + 1 < paper.partB.threeQuestions.length) {
             _bIndex += 1;
             await _enterStage(_Stage.bAskPrep);
@@ -959,15 +1109,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             await _enterStage(_Stage.cIntro);
           }
         case _Stage.bAnsPrompt:
-          await _enterStage(_Stage.bAnsPromptGap);
-        case _Stage.bAnsPromptGap:
           _bIndex = 0;
-          await _enterStage(_Stage.bAnsListen1);
-        case _Stage.bAnsListen1:
-          await _enterStage(_Stage.bAnsListenGap);
-        case _Stage.bAnsListenGap:
-          await _enterStage(_Stage.bAnsListen2);
-        case _Stage.bAnsListen2:
+          await _enterStage(_ansStartStageForIndex(0));
+        case _Stage.bAnsLead:
+          await _enterStage(_Stage.bAnsLeadGap);
+        case _Stage.bAnsLeadGap:
+          await _enterStage(_Stage.bAnsListen);
+        case _Stage.bAnsListen:
           await _enterStage(_Stage.bAnsPrep);
         case _Stage.bAnsPrep:
           await _enterStage(_Stage.bAnsRecord);
@@ -983,19 +1131,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             referenceAnswer: item.references.join(' / '),
             audio: rec,
           ));
-          await _enterStage(_Stage.bAnsNextGap);
-        case _Stage.bAnsNextGap:
           if (_bIndex + 1 < paper.partB.fiveAnswers.length) {
             _bIndex += 1;
-            await _enterStage(_Stage.bAnsListen1);
+            await _enterStage(_ansStartStageForIndex(_bIndex));
           } else {
             await _enterStage(_Stage.cIntro);
           }
 
-        // Part C: Intro -> 5s -> PromptRead(15s) -> Listen1 -> 5s -> Listen2 -> Prep(60s) -> 5s -> Record(120s)
+        // Part C: Intro -> PromptRead(15s) -> Listen1 -> 5s -> Listen2 -> Prep(60s)
+        //         -> RetellPrompt -> 5s -> Record(120s)
         case _Stage.cIntro:
-          await _enterStage(_Stage.cIntroGap);
-        case _Stage.cIntroGap:
           await _enterStage(_Stage.cPromptRead);
         case _Stage.cPromptRead:
           await _enterStage(_Stage.cListen1);
@@ -1006,8 +1151,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.cListen2:
           await _enterStage(_Stage.cPrep);
         case _Stage.cPrep:
-          await _enterStage(_Stage.cPrepGap);
-        case _Stage.cPrepGap:
+          await _enterStage(_Stage.cRetellPrompt);
+        case _Stage.cRetellPrompt:
+          await _enterStage(_Stage.cRetellCountdown);
+        case _Stage.cRetellCountdown:
           await _enterStage(_Stage.cRecord);
         case _Stage.cRecord:
           final rec = await _recorder.stop();
@@ -1082,8 +1229,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Future<void> _stopAllExamMedia() async {
     _stageEpoch += 1;
-    _clockTimer?.cancel();
-    _clockTimer = null;
+    _stopClock();
     _stopSubtitleTicker();
     try {
       await _recorder.stop();
@@ -1141,48 +1287,43 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   int get _partNumber {
     return switch (_stage) {
-      _Stage.examIntro || _Stage.examIntroGap => 0,
+      _Stage.examIntro => 0,
       _Stage.aIntro ||
-      _Stage.aIntroGap ||
       _Stage.aListen ||
-      _Stage.aListenGap ||
+      _Stage.aPrepPrompt ||
       _Stage.aPrep ||
-      _Stage.aPrepGap ||
+      _Stage.aListenAgainPrompt ||
+      _Stage.aListenAgainCountdown ||
       _Stage.aListenAgain ||
-      _Stage.aListenAgainGap ||
-      _Stage.aRecord ||
-      _Stage.aEndGap =>
+      _Stage.aRecordPrompt ||
+      _Stage.aRecordCountdown ||
+      _Stage.aRecord =>
         1,
       _Stage.bIntro ||
-      _Stage.bIntroGap ||
       _Stage.bScenarioPrep ||
       _Stage.bCountdown321 ||
       _Stage.bDialogue ||
-      _Stage.bDialogueGap ||
       _Stage.bAskPrompt ||
-      _Stage.bAskPromptGap ||
       _Stage.bAskPrep ||
-      _Stage.bAskPrepGap ||
       _Stage.bAskRecord ||
-      _Stage.bAskReply ||
-      _Stage.bAskNextGap ||
+      _Stage.bAskReply1 ||
+      _Stage.bAskReplyGap ||
+      _Stage.bAskReply2 ||
       _Stage.bAnsPrompt ||
-      _Stage.bAnsPromptGap ||
-      _Stage.bAnsListen1 ||
-      _Stage.bAnsListenGap ||
-      _Stage.bAnsListen2 ||
+      _Stage.bAnsLead ||
+      _Stage.bAnsLeadGap ||
+      _Stage.bAnsListen ||
       _Stage.bAnsPrep ||
-      _Stage.bAnsRecord ||
-      _Stage.bAnsNextGap =>
+      _Stage.bAnsRecord =>
         2,
       _Stage.cIntro ||
-      _Stage.cIntroGap ||
       _Stage.cPromptRead ||
       _Stage.cListen1 ||
       _Stage.cListenGap ||
       _Stage.cListen2 ||
       _Stage.cPrep ||
-      _Stage.cPrepGap ||
+      _Stage.cRetellPrompt ||
+      _Stage.cRetellCountdown ||
       _Stage.cRecord =>
         3,
       _Stage.grading => 4,
@@ -1236,7 +1377,6 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             ),
             if (_stage != _Stage.grading &&
                 _stage != _Stage.examIntro &&
-                _stage != _Stage.examIntroGap &&
                 _stage != _Stage.bCountdown321)
               CelstExamFooter(
                 state: fState,
@@ -1256,48 +1396,103 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   Widget _buildStageBody(bool desktop) {
+    final p = CelstColors.of(context);
     switch (_stage) {
       case _Stage.grading:
         return _buildGradingView();
       case _Stage.examIntro:
-      case _Stage.examIntroGap:
         return _buildIntroView(desktop);
       case _Stage.aIntro:
-      case _Stage.aIntroGap:
         return _buildPartIntroView(
           desktop,
-          'Part A: Reading Aloud',
-          'In this part, you are required to watch a video clip and read after the speaker in the video.',
+          'PART A Reading Aloud',
+          _kPartAIntroText,
+        );
+      case _Stage.aPrepPrompt:
+        return _buildBilingualInstructionView(
+          desktop,
+          heading: 'Part A · 准备朗读',
+          enText: _kPartAPrepEn,
+          zhText: _kPartAPrepZh,
+        );
+      case _Stage.aListenAgainPrompt:
+      case _Stage.aListenAgainCountdown:
+        return _buildBilingualInstructionView(
+          desktop,
+          heading: 'Part A · 再听一遍',
+          enText: _kPartAListenAgainEn,
+          zhText: _kPartAListenAgainZh,
+          countdownSec: _stage == _Stage.aListenAgainCountdown ? _remainSec : null,
+        );
+      case _Stage.aRecordPrompt:
+      case _Stage.aRecordCountdown:
+        return _buildBilingualInstructionView(
+          desktop,
+          heading: 'Part A · 开始录音',
+          enText: _kPartARecordEn,
+          zhText: _kPartARecordZh,
+          countdownSec: _stage == _Stage.aRecordCountdown ? _remainSec : null,
         );
       case _Stage.bIntro:
-      case _Stage.bIntroGap:
         return _buildPartIntroView(
           desktop,
-          'Part B: Role Play',
-          'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+          'PART B Role Play',
+          _kPartBIntroText,
         );
       case _Stage.bCountdown321:
-        return _buildBigCountdownView();
+        // Authentic real-exam layout: full-screen red 3-2-1 overlaid on scenario page.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            SingleChildScrollView(
+              padding: EdgeInsets.all(desktop ? 28 : 14),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
+                  child: _buildPartBView(desktop),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: p.isDark
+                      ? Colors.black.withValues(alpha: 0.35)
+                      : Colors.white.withValues(alpha: 0.25),
+                  child: _buildBigCountdownView(),
+                ),
+              ),
+            ),
+          ],
+        );
       case _Stage.bAskPrompt:
-      case _Stage.bAskPromptGap:
-        return _buildPartIntroView(
+        return _buildBilingualInstructionView(
           desktop,
-          'Part B · Ask Three Questions',
-          _kPartBAskPromptText,
+          heading: 'Part B · Ask Three Questions',
+          enText: _kPartBAskPromptText,
+          zhText: _kPartBAskPromptZh,
         );
       case _Stage.bAnsPrompt:
-      case _Stage.bAnsPromptGap:
-        return _buildPartIntroView(
+        return _buildBilingualInstructionView(
           desktop,
-          'Part B · Answer Five Questions',
-          _kPartBAnsPromptText,
+          heading: 'Part B · Answer Five Questions',
+          enText: _kPartBAnsPromptText,
+          zhText: _kPartBAnsPromptZh,
         );
       case _Stage.cIntro:
-      case _Stage.cIntroGap:
         return _buildPartIntroView(
           desktop,
-          'Part C: Retelling',
-          'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+          'PART C Retelling',
+          _kPartCIntroText,
+        );
+      case _Stage.cRetellPrompt:
+      case _Stage.cRetellCountdown:
+        return _buildBilingualInstructionView(
+          desktop,
+          heading: 'Part C · 开始复述',
+          enText: _kPartCRetellEn,
+          zhText: _kPartCRetellZh,
+          countdownSec: _stage == _Stage.cRetellCountdown ? _remainSec : null,
         );
       default:
         if (_partNumber == 1) {
@@ -1360,100 +1555,191 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   (ExamFooterState, String, String) _footerMeta() {
     final askTotal = paper.partB.threeQuestions.length;
     final ansTotal = paper.partB.fiveAnswers.length;
+    final elapsedSec = (_totalSec - _remainSec).clamp(0, _totalSec);
     return switch (_stage) {
-      _Stage.examIntro || _Stage.examIntroGap => (ExamFooterState.listen, '开场播报', '考试即将开始'),
-      _Stage.aIntro => (ExamFooterState.listen, '题型说明', 'Part A · 题型说明'),
-      _Stage.aIntroGap => (ExamFooterState.prep, '过渡', 'Part A · 即将播放原音'),
+      _Stage.examIntro => (ExamFooterState.listen, '请等待', '开场说明'),
+      _Stage.aIntro => (ExamFooterState.listen, '听指令', 'Part A · 题型说明'),
       _Stage.aListen => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听原音',
-          'Part A · 听原音',
+          _waitingForMedia ? '加载中' : '观看视频',
+          'Part A · 观看视频',
         ),
-      _Stage.aListenGap => (ExamFooterState.prep, '过渡', 'Part A · 即将进入准备'),
-      _Stage.aPrep => (ExamFooterState.prep, '准备', 'Part A · 准备'),
-      _Stage.aPrepGap => (ExamFooterState.prep, '过渡', 'Part A · 即将再听一遍'),
+      _Stage.aPrepPrompt => (ExamFooterState.listen, '听指令', 'Part A · 准备指令'),
+      _Stage.aPrep => (ExamFooterState.prep, '请等待', 'Part A · 练习朗读'),
+      _Stage.aListenAgainPrompt => (ExamFooterState.listen, '听指令', 'Part A · 再听指令'),
+      _Stage.aListenAgainCountdown => (ExamFooterState.prep, '准备时间', 'Part A · 即将再听一遍'),
       _Stage.aListenAgain => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '再听一遍',
+          _waitingForMedia ? '加载中' : '听语音',
           'Part A · 再听一遍',
         ),
-      _Stage.aListenAgainGap => (ExamFooterState.prep, '过渡', 'Part A · 即将开始朗读'),
+      _Stage.aRecordPrompt => (ExamFooterState.listen, '听指令', 'Part A · 录音指令'),
+      _Stage.aRecordCountdown => (ExamFooterState.prep, '准备时间', 'Part A · 即将开始录音'),
       _Stage.aRecord => (
           _waitingForMedia
               ? ExamFooterState.prep
               : (_micReady ? ExamFooterState.record : ExamFooterState.prep),
           _waitingForMedia ? '加载中' : (_micReady ? '录音中' : '准备录音'),
-          'Part A · 朗读',
+          'Part A · 模仿朗读 $elapsedSec/$_totalSec',
         ),
-      _Stage.aEndGap => (ExamFooterState.prep, '过渡', '即将进入 Part B'),
-      _Stage.bIntro => (ExamFooterState.listen, '题型说明', 'Part B · 题型说明'),
-      _Stage.bIntroGap => (ExamFooterState.prep, '过渡', 'Part B · 即将阅读情景'),
-      _Stage.bScenarioPrep => (ExamFooterState.prep, '准备', 'Part B · 阅读情景'),
-      _Stage.bCountdown321 => (ExamFooterState.prep, '准备', 'Part B · 即将播放对话'),
+      _Stage.bIntro => (ExamFooterState.listen, '听指令', 'Part B · 题型说明'),
+      _Stage.bScenarioPrep => (ExamFooterState.prep, '阅读题目', 'Part B · 情景阅读'),
+      _Stage.bCountdown321 => (ExamFooterState.prep, '准备时间', 'Part B · 即将播放对话'),
       _Stage.bDialogue => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听对话',
+          _waitingForMedia ? '加载中' : '听语音',
           'Part B · 听对话',
         ),
-      _Stage.bDialogueGap => (ExamFooterState.prep, '过渡', 'Part B · 即将提示三问'),
-      _Stage.bAskPrompt => (ExamFooterState.listen, '题型提示', 'Part B · 三问说明'),
-      _Stage.bAskPromptGap => (ExamFooterState.prep, '过渡', 'Part B · 即将开始三问'),
-      _Stage.bAskPrep => (ExamFooterState.prep, '看题目', '三问 ${_bIndex + 1}/$askTotal · 看题目'),
-      _Stage.bAskPrepGap => (ExamFooterState.prep, '准备', '三问 ${_bIndex + 1}/$askTotal · 准备'),
+      _Stage.bAskPrompt => (ExamFooterState.listen, '听指令', 'Part B · 三问说明'),
+      _Stage.bAskPrep => (ExamFooterState.prep, '准备时间', '三问 ${_bIndex + 1}/$askTotal · 准备提问'),
       _Stage.bAskRecord => (
           _micReady ? ExamFooterState.record : ExamFooterState.prep,
           _micReady ? '录音中' : '准备录音',
-          '三问 ${_bIndex + 1}/$askTotal · 提问',
+          '三问 ${_bIndex + 1}/$askTotal · $elapsedSec/$_totalSec',
         ),
-      _Stage.bAskReply => (
+      _Stage.bAskReply1 => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '电脑答',
-          '三问 ${_bIndex + 1}/$askTotal · 听回答',
+          _waitingForMedia ? '加载中' : '听语音',
+          '三问 ${_bIndex + 1}/$askTotal · 计算机回答',
         ),
-      _Stage.bAskNextGap => (ExamFooterState.prep, '过渡', '三问 ${_bIndex + 1}/$askTotal · 准备下一环节'),
-      _Stage.bAnsPrompt => (ExamFooterState.listen, '题型提示', 'Part B · 五答说明'),
-      _Stage.bAnsPromptGap => (ExamFooterState.prep, '过渡', 'Part B · 即将开始五答'),
-      _Stage.bAnsListen1 => (
+      _Stage.bAskReplyGap => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听提问',
-          '五答 ${_bIndex + 1}/$ansTotal · 第 1 遍',
+          '听语音',
+          '三问 ${_bIndex + 1}/$askTotal · 即将再听一遍回答',
         ),
-      _Stage.bAnsListenGap => (ExamFooterState.prep, '过渡', '五答 ${_bIndex + 1}/$ansTotal · 即将再听一遍'),
-      _Stage.bAnsListen2 => (
+      _Stage.bAskReply2 => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听提问',
-          '五答 ${_bIndex + 1}/$ansTotal · 第 2 遍',
+          _waitingForMedia ? '加载中' : '听语音',
+          '三问 ${_bIndex + 1}/$askTotal · 计算机回答（第 2 遍）',
         ),
-      _Stage.bAnsPrep => (ExamFooterState.prep, '准备', '五答 ${_bIndex + 1}/$ansTotal · 准备'),
+      _Stage.bAnsPrompt => (ExamFooterState.listen, '听指令', 'Part B · 五答说明'),
+      _Stage.bAnsLead => (ExamFooterState.listen, '听语音', '五答 ${_bIndex + 1}/$ansTotal · 引导语'),
+      _Stage.bAnsLeadGap => (ExamFooterState.listen, '听语音', '五答 ${_bIndex + 1}/$ansTotal · 即将提问'),
+      _Stage.bAnsListen => (
+          ExamFooterState.listen,
+          _waitingForMedia ? '加载中' : '听语音',
+          '五答 ${_bIndex + 1}/$ansTotal · 计算机提问',
+        ),
+      _Stage.bAnsPrep => (ExamFooterState.prep, '准备时间', '五答 ${_bIndex + 1}/$ansTotal · 准备回答'),
       _Stage.bAnsRecord => (
           _micReady ? ExamFooterState.record : ExamFooterState.prep,
           _micReady ? '录音中' : '准备录音',
-          '五答 ${_bIndex + 1}/$ansTotal · 作答',
+          '五答 ${_bIndex + 1}/$ansTotal · $elapsedSec/$_totalSec',
         ),
-      _Stage.bAnsNextGap => (ExamFooterState.prep, '过渡', '五答 ${_bIndex + 1}/$ansTotal · 准备下一环节'),
-      _Stage.cIntro => (ExamFooterState.listen, '题型说明', 'Part C · 题型说明'),
-      _Stage.cIntroGap => (ExamFooterState.prep, '过渡', 'Part C · 即将阅读提示词'),
-      _Stage.cPromptRead => (ExamFooterState.prep, '看提示词', 'Part C · 看提示词'),
+      _Stage.cIntro => (ExamFooterState.listen, '听指令', 'Part C · 题型说明'),
+      _Stage.cPromptRead => (ExamFooterState.prep, '准备时间', 'Part C · 阅读梗概与关键词'),
       _Stage.cListen1 => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听故事',
+          _waitingForMedia ? '加载中' : '听语音',
           'Part C · 第 1 / 2 遍',
         ),
-      _Stage.cListenGap => (ExamFooterState.prep, '过渡', 'Part C · 即将再听一遍'),
+      _Stage.cListenGap => (ExamFooterState.prep, '准备时间', 'Part C · 即将听第 2 遍'),
       _Stage.cListen2 => (
           ExamFooterState.listen,
-          _waitingForMedia ? '加载中' : '听故事',
+          _waitingForMedia ? '加载中' : '听语音',
           'Part C · 第 2 / 2 遍',
         ),
-      _Stage.cPrep => (ExamFooterState.prep, '准备', 'Part C · 准备'),
-      _Stage.cPrepGap => (ExamFooterState.prep, '过渡', 'Part C · 即将开始复述'),
+      _Stage.cPrep => (ExamFooterState.prep, '准备时间', 'Part C · 准备复述'),
+      _Stage.cRetellPrompt => (ExamFooterState.listen, '听指令', 'Part C · 复述指令'),
+      _Stage.cRetellCountdown => (ExamFooterState.prep, '准备时间', 'Part C · 即将开始复述'),
       _Stage.cRecord => (
           _micReady ? ExamFooterState.record : ExamFooterState.prep,
           _micReady ? '录音中' : '准备录音',
-          'Part C · 复述',
+          'Part C · 故事复述 $elapsedSec/$_totalSec',
         ),
       _Stage.grading => (ExamFooterState.listen, '评卷中', '正在评分'),
     };
+  }
+
+  Widget _buildBilingualInstructionView(
+    bool desktop, {
+    required String heading,
+    required String enText,
+    required String zhText,
+    int? countdownSec,
+  }) {
+    final p = CelstColors.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(desktop ? 32 : 20),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: desktop ? 820 : 520),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: desktop ? 44 : 24,
+              vertical: desktop ? 44 : 30,
+            ),
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.lg,
+              color: p.secondaryGroupedBg,
+              side: BorderSide(color: p.separator, width: 0.5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: countdownSec != null ? p.orangeBg : p.infoBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: countdownSec != null
+                      ? Center(
+                          child: Text(
+                            '$countdownSec',
+                            style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              color: p.orangeText,
+                              fontFeatures: IosText.tabular,
+                            ),
+                          ),
+                        )
+                      : Icon(
+                          Icons.volume_up_rounded,
+                          size: 30,
+                          color: p.accent,
+                        ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  heading,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 22 : 18.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.accentDark,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  enText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 18 : 15.5,
+                    height: 1.6,
+                    fontWeight: FontWeight.w500,
+                    color: p.label,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  zhText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: desktop ? 16 : 14.5,
+                    height: 1.55,
+                    fontWeight: FontWeight.w600,
+                    color: p.secondaryLabel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildPartIntroView(bool desktop, String heading, String body) {
@@ -1716,11 +2002,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Widget _buildPartAView(bool desktop) {
     final p = CelstColors.of(context);
-    final inListen = _stage == _Stage.aListen || _stage == _Stage.aListenGap;
-    final inPrep = _stage == _Stage.aPrep || _stage == _Stage.aPrepGap;
-    final inListenAgain =
-        _stage == _Stage.aListenAgain || _stage == _Stage.aListenAgainGap;
-    final inRecord = _stage == _Stage.aRecord || _stage == _Stage.aEndGap;
+    final inListen = _stage == _Stage.aListen;
+    final inPrep = _stage == _Stage.aPrep;
+    final inListenAgain = _stage == _Stage.aListenAgain;
+    final inRecord = _stage == _Stage.aRecord;
 
     final showVideo = paper.hasPartAVideo &&
         !_partAVideoFallback &&
@@ -2019,19 +2304,19 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   Widget _buildPartBView(bool desktop) {
     final p = CelstColors.of(context);
     final inDialogue = _stage == _Stage.bScenarioPrep ||
-        _stage == _Stage.bDialogue ||
-        _stage == _Stage.bDialogueGap;
+        _stage == _Stage.bCountdown321 ||
+        _stage == _Stage.bDialogue;
     final inAsk = _stage == _Stage.bAskPrep ||
-        _stage == _Stage.bAskPrepGap ||
         _stage == _Stage.bAskRecord ||
-        _stage == _Stage.bAskReply ||
-        _stage == _Stage.bAskNextGap;
+        _stage == _Stage.bAskReply1 ||
+        _stage == _Stage.bAskReplyGap ||
+        _stage == _Stage.bAskReply2;
 
     final scenarioCard = Container(
       padding: EdgeInsets.all(desktop ? 22 : 14),
       decoration: BoxDecoration(
         color: p.infoBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(IosRadius.sm),
         border: Border.all(color: p.infoBorder),
       ),
       child: Column(
@@ -2058,6 +2343,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ),
           if (paper.partB.vocabHints.isNotEmpty) ...[
             SizedBox(height: desktop ? 14 : 8),
+            Text(
+              paper.partB.vocabLabel,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: p.accentDark,
+              ),
+            ),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 6,
@@ -2066,7 +2360,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
                           color: p.surface,
-                          borderRadius: BorderRadius.circular(5),
+                          borderRadius: BorderRadius.circular(IosRadius.xs),
                           border: Border.all(color: p.infoBorder),
                         ),
                         child: Text(v, style: TextStyle(fontSize: 12.5, color: p.textBody)),
@@ -2081,10 +2375,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final activePanel = inDialogue
         ? Container(
             padding: EdgeInsets.symmetric(vertical: desktop ? 64 : 42, horizontal: 20),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.border),
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.sm,
+              color: p.secondaryGroupedBg,
+              side: BorderSide(color: p.separator, width: 0.5),
             ),
             child: Column(
               children: [
@@ -2101,9 +2395,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 Text(
                   _stage == _Stage.bScenarioPrep
                       ? '请阅读情景说明并做好准备'
-                      : (_stage == _Stage.bDialogueGap
-                          ? '对话结束，即将进入提问说明'
-                          : '请认真听对话'),
+                      : '请认真听对话',
                   style: TextStyle(
                     fontSize: desktop ? 21 : 17.5,
                     fontWeight: FontWeight.w700,
@@ -2152,14 +2444,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final safeIdx = _bIndex.clamp(0, questions.length - 1);
     final q = questions[safeIdx];
     final (stateTxt, stateFg, stateBg) = switch (_stage) {
-      _Stage.bAskPrep => ('看题目', p.orangeText, p.orangeBg),
-      _Stage.bAskPrepGap => ('准备', p.orangeText, p.orangeBg),
+      _Stage.bAskPrep => ('准备时间', p.orangeText, p.orangeBg),
       _Stage.bAskRecord => (
           _micReady ? '提问录音中' : '开启麦克风...',
           _micReady ? p.redText : p.orangeText,
           _micReady ? p.redBg : p.orangeBg,
         ),
-      _ => ('电脑回答', p.accentDark, p.infoBg),
+      _Stage.bAskReply2 => ('计算机回答（第 2 遍）', p.accentDark, p.infoBg),
+      _Stage.bAskReplyGap => ('请准备再听一遍', p.accentDark, p.infoBg),
+      _ => ('计算机回答', p.accentDark, p.infoBg),
     };
 
     return Container(
@@ -2252,12 +2545,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final answers = paper.partB.fiveAnswers;
     final total = answers.length;
     final safeIdx = total == 0 ? 0 : _bIndex.clamp(0, total - 1);
+    final ordIdx = safeIdx.clamp(0, 4);
     final (stateTxt, icon, color) = switch (_stage) {
-      _Stage.bAnsListen1 => ('听提问（第 1 遍）', Icons.headphones_rounded, p.accent),
-      _Stage.bAnsListenGap => ('请准备再听一遍', Icons.schedule_rounded, p.orange),
-      _Stage.bAnsListen2 => ('听提问（第 2 遍）', Icons.headphones_rounded, p.accent),
+      _Stage.bAnsLead || _Stage.bAnsLeadGap => (
+          '听语音（引导语）',
+          Icons.headphones_rounded,
+          p.accent,
+        ),
+      _Stage.bAnsListen => ('听语音（计算机提问）', Icons.headphones_rounded, p.accent),
       _Stage.bAnsPrep => ('准备作答', Icons.schedule_rounded, p.orange),
-      _Stage.bAnsNextGap => ('即将进入下一题', Icons.schedule_rounded, p.orange),
       _ => (
           _micReady ? '作答录音中' : '开启麦克风...',
           Icons.mic_rounded,
@@ -2321,9 +2617,29 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ),
           const SizedBox(height: 6),
           Text(
+            '现在请准备回答第${_kOrdinalsZh[ordIdx]}个问题。',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: desktop ? 18 : 15.5,
+              fontWeight: FontWeight.w700,
+              color: p.label,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Please get ready to answer the ${_kOrdinalsEn[ordIdx]} question.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: desktop ? 15 : 13,
+              fontWeight: FontWeight.w500,
+              color: p.secondaryLabel,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
             stateTxt,
             style: TextStyle(
-              fontSize: desktop ? 20 : 17.5,
+              fontSize: desktop ? 17 : 15,
               fontWeight: FontWeight.w700,
               color: color,
             ),
@@ -2340,7 +2656,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final inPrompt = _stage == _Stage.cPromptRead;
     final inListen1 = _stage == _Stage.cListen1 || _stage == _Stage.cListenGap;
     final inListen2 = _stage == _Stage.cListen2;
-    final inPrep = _stage == _Stage.cPrep || _stage == _Stage.cPrepGap;
+    final inPrep = _stage == _Stage.cPrep;
     final inRecord = _stage == _Stage.cRecord;
 
     final synopsisCard = Container(

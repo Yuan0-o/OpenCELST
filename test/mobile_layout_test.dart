@@ -202,18 +202,18 @@ void main() {
     for (final introSpec in const [
       (
         ExamInitialStage.partAIntro,
-        'Part A: Reading Aloud',
+        'PART A Reading Aloud',
         'In this part, you are required to watch a video clip and read after the speaker in the video.',
       ),
       (
         ExamInitialStage.partBIntro,
-        'Part B: Role Play',
-        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions from the computer acting as another role.',
+        'PART B Role Play',
+        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions. Now please listen to the speaker.',
       ),
       (
         ExamInitialStage.partCIntro,
-        'Part C: Retelling',
-        'In this part, you are required to listen to a monologue, and then retell what you have heard in your own words.',
+        'PART C Retelling',
+        'In this part, you are required to listen to a monologue and then retell it based on what you have heard.',
       ),
     ]) {
       testWidgets('${introSpec.$2} intro renders cleanly at $label',
@@ -580,7 +580,7 @@ void main() {
     final kwTitleRect = tester.getRect(find.text('关键词'));
     expect(kwTitleRect.bottom, lessThanOrEqualTo(640));
 
-    final footerRect = tester.getRect(find.text('看提示词'));
+    final footerRect = tester.getRect(find.text('准备时间'));
     expect(footerRect.bottom, lessThanOrEqualTo(640));
     expect(find.text('00:15'), findsOneWidget);
     expect(find.text('录音音量'), findsNothing);
@@ -1127,8 +1127,8 @@ void main() {
       paper: paper,
     );
     for (final spec in const [
-      (ExamInitialStage.partA, 'Part A 模仿朗读', '听原音'),
-      (ExamInitialStage.partC, 'Part C 故事复述', '看提示词'),
+      (ExamInitialStage.partA, 'Part A 模仿朗读', '观看视频'),
+      (ExamInitialStage.partC, 'Part C 故事复述', '准备时间'),
       (ExamInitialStage.intro, '英语听说考试', null),
     ]) {
       await tester.pumpWidget(
@@ -1302,7 +1302,7 @@ void main() {
     final footerStatusRect = tester.getRect(
       find.descendant(
         of: find.byType(CelstExamFooter),
-        matching: find.text('听原音'),
+        matching: find.text('观看视频'),
       ),
     );
     expect(footerStatusRect.bottom, lessThanOrEqualTo(390 - 21));
@@ -1416,7 +1416,7 @@ void main() {
     }
   });
 
-  testWidgets('Part A has 4 steps including 再听一遍 and 5s gaps between stages',
+  testWidgets('Part A follows authentic CELST sequence with bilingual prompts and 5s countdowns',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     final paper = buildTestPaper();
@@ -1446,12 +1446,23 @@ void main() {
     expect(find.text('再听一遍'), findsOneWidget);
     expect(find.text('朗读'), findsOneWidget);
 
+    // aListen -> aPrepPrompt (bilingual) -> aPrep (01:00, 请等待)
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
-    expect(find.text('00:05'), findsOneWidget);
+    expect(find.text('Now you have ONE minute to practise reading.'), findsOneWidget);
+    expect(find.text('现在你有一分钟的准备时间。'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('01:00'), findsOneWidget);
+    expect(find.text('请等待'), findsOneWidget);
+    // aPrep -> aListenAgainPrompt (bilingual) -> aListenAgainCountdown (00:05) -> aListenAgain
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(
+      find.text('Now listen to the speaker once again. And try to read after the speaker.'),
+      findsOneWidget,
+    );
+    expect(find.text('现在请对照原文，再听一遍录音。'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('00:05'), findsOneWidget);
@@ -1459,13 +1470,18 @@ void main() {
     await tester.pump();
     expect(find.text('Part A · 再听一遍'), findsOneWidget);
     expect(find.text(paper.partA.text), findsOneWidget);
+    // aListenAgain -> aRecordPrompt (bilingual) -> aRecordCountdown (00:05)
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Now read as the speaker in the video.'), findsOneWidget);
+    expect(find.text('现在开始录音。'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('00:05'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Part B shows 30s scenario prep then huge centered red 3-2-1 countdown and prompt texts',
+  testWidgets('Part B shows 30s scenario prep, overlaid red 3-2-1, 1x dialogue, bilingual prompts, 2x reply, and 1x 5A',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     final paper = buildTestPaper();
@@ -1491,8 +1507,11 @@ void main() {
     );
     await tester.pump();
     expect(find.text('00:30'), findsOneWidget);
+    expect(find.text('阅读题目'), findsOneWidget);
     expect(find.text('请阅读情景说明并做好准备'), findsOneWidget);
+    expect(find.text('参考词汇'), findsOneWidget);
 
+    // Scenario stays rendered underneath red 3-2-1 countdown
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     final digitFinder = find.text('3');
@@ -1500,23 +1519,81 @@ void main() {
     final digitWidget = tester.widget<Text>(digitFinder);
     expect(digitWidget.style?.color, CelstColors.red);
     expect(digitWidget.style?.fontSize, greaterThanOrEqualTo(120));
+    expect(find.text('参考词汇'), findsOneWidget);
 
+    // bCountdown321 -> bDialogue (1x) -> bAskPrompt (bilingual) -> bAskPrep (00:20, NO extra 5s gap)
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('Part B · 听对话'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
-    expect(find.text('00:05'), findsOneWidget);
+    expect(find.textContaining('Now please ask the speaker three questions.'), findsOneWidget);
+    expect(find.textContaining('下面请用英语提出三个问题。'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
-    expect(
-      find.textContaining('Now please ask the speaker three questions.'),
-      findsOneWidget,
-    );
+    expect(find.text('00:20'), findsOneWidget);
+    // bAskPrep -> bAskRecord directly (no extra 5s gap)
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('第 1 / 3 问'), findsOneWidget);
+    expect(find.text('00:10'), findsOneWidget);
+    // bAskRecord -> bAskReply1 -> bAskReplyGap -> bAskReply2
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('计算机回答'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('请准备再听一遍'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('计算机回答（第 2 遍）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Part C follows 15s prompt -> listen1 -> 5s -> listen2 -> 60s prep -> 5s',
+  testWidgets('Part B 5-answers plays lead-in, 2.7s pause, 1x question, 10s prep, 10s record',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final paper = buildTestPaper();
+    final cfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: paper,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: cfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partBAns,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('现在请准备回答第1个问题。'), findsOneWidget);
+    expect(find.text('Please get ready to answer the first question.'), findsOneWidget);
+    expect(find.text('听语音（引导语）'), findsOneWidget);
+    // bAnsLead -> bAnsLeadGap -> bAnsListen (1x ONLY) -> bAnsPrep (00:10) -> bAnsRecord
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('五答 1/5 · 即将提问'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('听语音（计算机提问）'), findsOneWidget);
+    expect(find.text(paper.partB.fiveAnswers.first.questionEn), findsNothing);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('00:10'), findsOneWidget);
+    expect(find.text('准备作答'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Part C follows 15s prompt -> listen1 -> 5s -> listen2 -> 60s prep -> retell prompt -> 5s -> record',
       (tester) async {
     await setViewport(tester, const Size(1280, 720));
     final paper = buildTestPaper();
@@ -1556,6 +1633,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('01:00'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('Now please get ready. When you hear a beep, begin to retell it.'), findsOneWidget);
+    expect(find.text('现在开始复述。'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('00:05'), findsOneWidget);

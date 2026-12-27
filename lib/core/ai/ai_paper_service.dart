@@ -498,14 +498,14 @@ class AiPaperService {
 
 严格遵循以下字段名：
 {
-  "schemaVersion": 1,
+  "schemaVersion": 3,
   "id": "celst-ai-gen",
   "title": "AI 模拟卷 · <主题>",
   "description": "由 OpenCELST 内嵌大模型实时生成（对标 40 套广东高考真题规律）",
   "partA": {
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
-    "modelAudio": "audio/partA.mp3",
+    "modelAudio": "media/partA/audio.mp3",
     "text": "95-110词（中位数101词，6-8句）科普/自然/人文纪录片旁白短文，严禁出现括号或方括号",
     "highlightSentence": "从text中原样截取的一句代表性长句",
     "speakerHint": "British English",
@@ -517,7 +517,8 @@ class AiPaperService {
     "fullScore": 16,
     "scenarioZh": "角色：你是Mary。\n任务：(1) 与朋友Tom谈论<具体话题>的话题；\n(2) 根据谈话内容回答另一朋友的提问。",
     "vocabHints": ["word（中文）", "word（中文）"],
-    "dialogueAudio": "audio/partB_dialogue.mp3",
+    "dialogueAudio": "media/partB/dialogue.mp3",
+    "dialoguePlayCount": 1,
     "dialogueTranscript": "双人英文对话全文（85-115词，6-8轮），每句标注 W: 或 M:",
     "threeQuestions": [
       {
@@ -526,13 +527,13 @@ class AiPaperService {
         "recordSec": 10,
         "keyPoints": ["关键词"],
         "references": ["参考问句1", "参考问句2"],
-        "computerReplyAudio": "audio/partB_reply1.mp3",
+        "computerReplyAudio": "media/partB/reply1.mp3",
         "computerReplyTranscript": "45-70词（4-5句）口语回答，埋设具体时间/地点/数字/原因细节"
       }
     ],
     "fiveAnswers": [
       {
-        "questionAudio": "audio/partB_q1.mp3",
+        "questionAudio": "media/partB/question1.mp3",
         "questionEn": "具体事实细节英文提问（What/How/When/Why/Where/Who）",
         "prepareSec": 10,
         "recordSec": 10,
@@ -546,7 +547,7 @@ class AiPaperService {
     "fullScore": 24,
     "storyHintZh": "梗概：1句精炼中文（25-45字）交代主角、核心冲突与结局。",
     "keywords": [{"en": "word", "zh": "中文"}],
-    "storyAudio": "audio/partC_story.mp3",
+    "storyAudio": "media/partC/story.mp3",
     "storyTranscript": "185-210词（中位数198词，约90-100秒）第三人称过去时记叙文独白，严禁出现括号或方括号",
     "playCount": 2,
     "prepareSec": 60,
@@ -935,6 +936,8 @@ class AiPaperService {
         id: paper.id,
         title: paper.title,
         description: paper.description,
+        flow: paper.flow,
+        prompts: paper.prompts,
         partA: PartAData(
           title: paper.partA.title,
           fullScore: paper.partA.fullScore,
@@ -954,6 +957,7 @@ class AiPaperService {
           speakerHint: paper.partA.speakerHint,
           prepareSec: paper.partA.prepareSec,
           recordSec: paper.partA.recordSec,
+          durationSec: paper.partA.durationSec,
         ),
         partB: paper.partB,
         partC: paper.partC,
@@ -1426,6 +1430,8 @@ class AiPaperService {
         id: paper.id,
         title: paper.title,
         description: paper.description,
+        flow: paper.flow,
+        prompts: paper.prompts,
         partA: paper.partA,
         partB: paper.partB,
         partC: paper.partC,
@@ -1506,12 +1512,14 @@ class AiPaperService {
         ? Map<String, dynamic>.from(decoded['manifest'] as Map<String, dynamic>)
         : Map<String, dynamic>.from(decoded);
 
+    manifest['schemaVersion'] = 3;
     manifest['id'] = (manifest['id'] as String?)?.trim().isNotEmpty == true
         ? manifest['id']
         : fallbackId;
     manifest['title'] = (manifest['title'] as String?)?.trim().isNotEmpty == true
         ? manifest['title']
         : 'AI 模拟卷 · $topic';
+    manifest['flow'] ??= const CelstFlowConfig().toJson();
 
     String stripBrackets(String s) => s
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
@@ -1521,11 +1529,12 @@ class AiPaperService {
 
     final partA = Map<String, dynamic>.from(manifest['partA'] as Map<String, dynamic>);
     partA['text'] = stripBrackets(partA['text']?.toString() ?? '');
-    partA['modelAudio'] = 'audio/partA.mp3';
+    partA['modelAudio'] = 'media/partA/audio.mp3';
     manifest['partA'] = partA;
 
     final partB = Map<String, dynamic>.from(manifest['partB'] as Map<String, dynamic>);
-    partB['dialogueAudio'] = 'audio/partB_dialogue.mp3';
+    partB['dialogueAudio'] = 'media/partB/dialogue.mp3';
+    partB['dialoguePlayCount'] = 1;
     final askList = (partB['threeQuestions'] as List<dynamic>? ?? []);
     final ansList = (partB['fiveAnswers'] as List<dynamic>? ?? []);
     if (askList.length != 3) {
@@ -1536,19 +1545,19 @@ class AiPaperService {
     }
     partB['threeQuestions'] = List.generate(askList.length, (i) {
       final q = Map<String, dynamic>.from(askList[i] as Map<String, dynamic>);
-      q['computerReplyAudio'] = 'audio/partB_reply${i + 1}.mp3';
+      q['computerReplyAudio'] = 'media/partB/reply${i + 1}.mp3';
       return q;
     });
     partB['fiveAnswers'] = List.generate(ansList.length, (i) {
       final q = Map<String, dynamic>.from(ansList[i] as Map<String, dynamic>);
-      q['questionAudio'] = 'audio/partB_q${i + 1}.mp3';
+      q['questionAudio'] = 'media/partB/question${i + 1}.mp3';
       return q;
     });
     manifest['partB'] = partB;
 
     final partC = Map<String, dynamic>.from(manifest['partC'] as Map<String, dynamic>);
     partC['storyTranscript'] = stripBrackets(partC['storyTranscript']?.toString() ?? '');
-    partC['storyAudio'] = 'audio/partC_story.mp3';
+    partC['storyAudio'] = 'media/partC/story.mp3';
     partC['recordSec'] ??= 120;
     manifest['partC'] = partC;
 

@@ -118,26 +118,34 @@ def concat_with_silence(parts, dst, tmpdir):
          "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
-async def build_audio(manifest, dialogue_lines, audio_dir, tmpdir):
+async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
     part_a_voice = resolve_part_a_voice()
-    jobs = []  # (text, voice, rate, 目标文件名)
+    part_a_rel = (manifest["partA"].get("modelAudio") or "media/partA/audio.mp3").strip()
+    dialogue_rel = (manifest["partB"].get("dialogueAudio") or "media/partB/dialogue.mp3").strip()
+    story_rel = (manifest["partC"].get("storyAudio") or "media/partC/story.mp3").strip()
 
-    jobs.append((manifest["partA"]["text"], part_a_voice, PARTA_RATE, "partA.mp3"))
+    jobs = []  # (text, voice, rate, 相对路径)
+    jobs.append((manifest["partA"]["text"], part_a_voice, PARTA_RATE, part_a_rel))
     for i, q in enumerate(manifest["partB"]["threeQuestions"], 1):
-        jobs.append((q["computerReplyTranscript"], VOICE_M, RATE, f"partB_reply{i}.mp3"))
+        rel = (q.get("computerReplyAudio") or f"media/partB/reply{i}.mp3").strip()
+        jobs.append((q["computerReplyTranscript"], VOICE_M, RATE, rel))
     for i, q in enumerate(manifest["partB"]["fiveAnswers"], 1):
-        jobs.append((q["questionEn"], VOICE_M, RATE, f"partB_q{i}.mp3"))
-    jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, "partC_story.mp3"))
+        rel = (q.get("questionAudio") or f"media/partB/question{i}.mp3").strip()
+        jobs.append((q["questionEn"], VOICE_M, RATE, rel))
+    jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, story_rel))
 
-    for text, voice, rate, name in jobs:
-        raw = os.path.join(tmpdir, "raw_" + name)
+    built_files = []
+    for idx, (text, voice, rate, rel) in enumerate(jobs):
+        raw = os.path.join(tmpdir, f"raw_{idx}.mp3")
         await synth(text, voice, raw, rate=rate)
-        out_mp3 = os.path.join(audio_dir, name)
-        if name == "partC_story.mp3":
+        out_mp3 = os.path.join(out_root, rel)
+        os.makedirs(os.path.dirname(out_mp3), exist_ok=True)
+        if rel == story_rel:
             normalize_part_c_audio(raw, out_mp3)
         else:
             to_mono_64k(raw, out_mp3)
-        print(f"  配音完成 audio/{name} ({voice})")
+        built_files.append((out_mp3, rel))
+        print(f"  配音完成 {rel} ({voice})")
 
     # Part B 双人对话：逐句合成（男女声交替）后句间 0.5 秒静音合并
     line_files = []
@@ -148,8 +156,12 @@ async def build_audio(manifest, dialogue_lines, audio_dir, tmpdir):
         mono = os.path.join(tmpdir, f"line_{i}_mono.mp3")
         to_mono_64k(raw, mono)
         line_files.append(mono)
-    concat_with_silence(line_files, os.path.join(audio_dir, "partB_dialogue.mp3"), tmpdir)
-    print("  配音完成 audio/partB_dialogue.mp3")
+    dialogue_out = os.path.join(out_root, dialogue_rel)
+    os.makedirs(os.path.dirname(dialogue_out), exist_ok=True)
+    concat_with_silence(line_files, dialogue_out, tmpdir)
+    built_files.append((dialogue_out, dialogue_rel))
+    print(f"  配音完成 {dialogue_rel}")
+    return built_files
 
 
 def update_index(papers_dir, manifest, topic):
@@ -192,16 +204,16 @@ def main():
     os.makedirs(args.papers_dir, exist_ok=True)
     tmpdir = tempfile.mkdtemp(prefix="celst-tts-")
     try:
-        audio_dir = os.path.join(tmpdir, "audio")
-        os.makedirs(audio_dir)
+        out_root = os.path.join(tmpdir, "pack")
+        os.makedirs(out_root, exist_ok=True)
         print(f"正在为 {manifest['id']} 合成配音……")
-        asyncio.run(build_audio(manifest, dialogue_lines, audio_dir, tmpdir))
+        built_files = asyncio.run(build_audio(manifest, dialogue_lines, out_root, tmpdir))
 
         zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.zip")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(os.path.join(args.in_dir, "manifest.json"), "manifest.json")
-            for name in sorted(os.listdir(audio_dir)):
-                z.write(os.path.join(audio_dir, name), f"audio/{name}")
+            for abs_path, arcname in sorted(built_files, key=lambda item: item[1]):
+                z.write(abs_path, arcname)
         size_mb = os.path.getsize(zip_path) / 1024 / 1024
         print(f"已打包 {zip_path}（{size_mb:.2f} MB）")
         update_index(args.papers_dir, manifest, args.topic)

@@ -302,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: p.tertiaryFill,
                 ),
                 child: Text(
-                  '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 audio/ 下的完整音频文件。',
+                  '请确认压缩包按 OpenCELST 格式打包：根目录需包含 manifest.json 以及 media/（或兼容旧版 audio/）下的完整媒体文件。',
                   textAlign: TextAlign.center,
                   style: IosText.caption1(color: p.secondaryLabel)
                       .copyWith(height: 1.45),

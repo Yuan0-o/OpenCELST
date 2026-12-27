@@ -173,20 +173,24 @@ class PaperRepository {
         }
       } else {
         assets[normalizedName] = data;
-        for (final prefix in const ['audio/', 'video/', 'subtitles/']) {
+        for (final prefix in const ['media/', 'audio/', 'video/', 'subtitles/']) {
           final idx = normalizedName.indexOf(prefix);
           if (idx != -1) {
             assets[normalizedName.substring(idx)] = data;
           }
         }
-        if (normalizedName == 'video/partA.srt' ||
+        if (normalizedName == 'media/partA/subtitles.srt' ||
+            normalizedName.endsWith('/media/partA/subtitles.srt') ||
+            normalizedName == 'media/partA/subtitles.vtt' ||
+            normalizedName.endsWith('/media/partA/subtitles.vtt') ||
+            normalizedName == 'video/partA.srt' ||
             normalizedName.endsWith('/video/partA.srt') ||
             normalizedName == 'subtitles/partA.srt' ||
             normalizedName.endsWith('/subtitles/partA.srt')) {
           try {
             srtContent = utf8.decode(data);
           } catch (_) {
-            throw const FormatException('partA.srt 必须为 UTF-8 编码');
+            throw const FormatException('partA 字幕文件必须为 UTF-8 编码');
           }
         }
       }
@@ -197,8 +201,41 @@ class PaperRepository {
     }
 
     final rawSchema = manifest['schemaVersion'];
-    if (rawSchema != null && (rawSchema is! int || rawSchema < 1 || rawSchema > 2)) {
-      throw const FormatException('manifest.json 的 schemaVersion 不受支持（仅支持 1 或 2）');
+    final int schemaVersion;
+    if (rawSchema == null) {
+      schemaVersion = 1;
+    } else if (rawSchema is int && rawSchema >= 1 && rawSchema <= 3) {
+      schemaVersion = rawSchema;
+    } else {
+      throw const FormatException('manifest.json 的 schemaVersion 不受支持（仅支持 1、2 或 3）');
+    }
+    final isV3 = schemaVersion >= 3;
+
+    // Optional flow validation
+    final rawFlow = manifest['flow'];
+    if (rawFlow != null) {
+      if (rawFlow is! Map<String, dynamic>) {
+        throw const FormatException('manifest.json 的 flow 必须为对象');
+      }
+      rawFlow.forEach((k, v) {
+        if (v is! num || !v.isFinite || v < 0) {
+          throw FormatException('manifest.json 的 flow.$k 必须为非负有限数值');
+        }
+      });
+    }
+
+    // Optional custom system prompts validation
+    final rawPrompts = manifest['prompts'];
+    if (rawPrompts != null) {
+      if (rawPrompts is! Map<String, dynamic>) {
+        throw const FormatException('manifest.json 的 prompts 必须为对象');
+      }
+      rawPrompts.forEach((k, v) {
+        if (v is! String || v.trim().isEmpty) {
+          throw FormatException('manifest.json 的 prompts.$k 必须为非空文件路径字符串');
+        }
+        _requireAsset(assets, v.trim(), '自定义引导音频 ($k)');
+      });
     }
 
     _requireText(manifest, 'id', '试卷ID');
@@ -221,22 +258,35 @@ class PaperRepository {
     final partB = Map<String, dynamic>.from(rawPartB);
     final partC = Map<String, dynamic>.from(rawPartC);
 
-    // Part A validation + optional video/partA.mp4 & SRT auto-binding
+    // Part A validation + optional videoAsset & SRT auto-binding
     final partAText = _requireText(partA, 'text', 'Part A 朗读短文');
     if (RegExp(r'[()\[\]]').hasMatch(partAText)) {
       throw const FormatException('partA.text 不能包含括号 ( ) [ ]');
     }
-    final partAAudio = (partA['modelAudio'] as String?)?.trim().isNotEmpty == true
-        ? (partA['modelAudio'] as String).trim()
-        : 'audio/partA.mp3';
-    partA['modelAudio'] = partAAudio;
-    _requireAsset(assets, partAAudio, 'Part A 示范音频');
 
     final existingVideoAsset = (partA['videoAsset'] as String?)?.trim() ?? '';
-    if (existingVideoAsset.isEmpty && (assets['video/partA.mp4']?.isNotEmpty ?? false)) {
-      partA['videoAsset'] = 'video/partA.mp4';
-    } else if (existingVideoAsset.isNotEmpty) {
+    if (existingVideoAsset.isEmpty) {
+      if (assets['media/partA/video.mp4']?.isNotEmpty ?? false) {
+        partA['videoAsset'] = 'media/partA/video.mp4';
+      } else if (assets['video/partA.mp4']?.isNotEmpty ?? false) {
+        partA['videoAsset'] = 'video/partA.mp4';
+      }
+    } else {
       _requireAsset(assets, existingVideoAsset, 'Part A 视频');
+    }
+    final hasEmbeddedVideo = ((partA['videoAsset'] as String?)?.trim().isNotEmpty ?? false) &&
+        (assets[(partA['videoAsset'] as String).trim()]?.isNotEmpty ?? false);
+
+    final rawModelAudio = (partA['modelAudio'] as String?)?.trim() ?? '';
+    if (isV3 && rawModelAudio.isEmpty && hasEmbeddedVideo) {
+      // Schema v3 allows video-only Part A when videoAsset is embedded with its audio track.
+      partA['modelAudio'] = '';
+    } else {
+      final partAAudio = rawModelAudio.isNotEmpty
+          ? rawModelAudio
+          : (isV3 ? 'media/partA/audio.mp3' : 'audio/partA.mp3');
+      partA['modelAudio'] = partAAudio;
+      _requireAsset(assets, partAAudio, 'Part A 示范音频');
     }
 
     final rawVideoSource = partA['videoSource'];
@@ -299,9 +349,14 @@ class PaperRepository {
 
     // Part B validation
     _requireText(partB, 'scenarioZh', 'Part B 情景提示词');
+    final dialoguePlayCount = partB['dialoguePlayCount'];
+    if (dialoguePlayCount != null &&
+        (dialoguePlayCount is! int || dialoguePlayCount < 1 || dialoguePlayCount > 2)) {
+      throw const FormatException('partB.dialoguePlayCount 必须为 1 或 2');
+    }
     final dialogueAudio = (partB['dialogueAudio'] as String?)?.trim().isNotEmpty == true
         ? (partB['dialogueAudio'] as String).trim()
-        : 'audio/partB_dialogue.mp3';
+        : (isV3 ? 'media/partB/dialogue.mp3' : 'audio/partB_dialogue.mp3');
     partB['dialogueAudio'] = dialogueAudio;
     _requireAsset(assets, dialogueAudio, 'Part B 对话音频');
 
@@ -318,6 +373,10 @@ class PaperRepository {
       }
       _requireText(rawItem, 'promptZh', 'Part B 三问第${i + 1}题中文提示');
       _requireText(rawItem, 'computerReplyTranscript', 'Part B 三问第${i + 1}题电脑回答文本');
+      final rpc = rawItem['replyPlayCount'];
+      if (rpc != null && (rpc is! int || rpc < 1 || rpc > 2)) {
+        throw FormatException('partB.threeQuestions[${i + 1}].replyPlayCount 必须为 1 或 2');
+      }
       final replyAudio = (rawItem['computerReplyAudio'] as String?)?.trim() ?? '';
       if (replyAudio.isEmpty) {
         throw FormatException('partB.threeQuestions[${i + 1}] 缺少 computerReplyAudio');
@@ -337,6 +396,10 @@ class PaperRepository {
         throw FormatException('partB.fiveAnswers[${i + 1}] 格式错误');
       }
       _requireText(rawItem, 'questionEn', 'Part B 五答第${i + 1}题英文提问');
+      final qpc = rawItem['questionPlayCount'];
+      if (qpc != null && (qpc is! int || qpc < 1 || qpc > 2)) {
+        throw FormatException('partB.fiveAnswers[${i + 1}].questionPlayCount 必须为 1 或 2');
+      }
       final qAudio = (rawItem['questionAudio'] as String?)?.trim() ?? '';
       if (qAudio.isEmpty) {
         throw FormatException('partB.fiveAnswers[${i + 1}] 缺少 questionAudio');
@@ -356,7 +419,7 @@ class PaperRepository {
     }
     final storyAudio = (partC['storyAudio'] as String?)?.trim().isNotEmpty == true
         ? (partC['storyAudio'] as String).trim()
-        : 'audio/partC_story.mp3';
+        : (isV3 ? 'media/partC/story.mp3' : 'audio/partC_story.mp3');
     partC['storyAudio'] = storyAudio;
     _requireAsset(assets, storyAudio, 'Part C 故事音频');
 

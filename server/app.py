@@ -706,15 +706,30 @@ def _build_fallback_part_a_meta(
     prefetched: dict,
     tmpdir: Path,
 ) -> Optional[dict]:
-    """当 build_part_a_audio_and_playlist 失败时，基于已打包的 audio/partA.mp3 和 prefetched 素材兜底组装 videoSource 与字幕。"""
+    """当 build_part_a_audio_and_playlist 失败时，基于已打包的 Part A 音频和 prefetched 素材兜底组装 videoSource 与字幕。"""
     sentences = part_a_video.split_sentences(part_a_text)
     if not sentences:
         return None
     extracted_audio = tmpdir / "fallback_partA.mp3"
     with zipfile.ZipFile(zip_path, "r") as zin:
-        if "audio/partA.mp3" not in zin.namelist():
+        names = set(zin.namelist())
+        candidate_path = None
+        if "manifest.json" in names:
+            try:
+                m = json.loads(zin.read("manifest.json").decode("utf-8"))
+                ma = str((m.get("partA") or {}).get("modelAudio") or "").strip()
+                if ma and ma in names:
+                    candidate_path = ma
+            except Exception:
+                pass
+        if not candidate_path:
+            for fallback_name in ("media/partA/audio.mp3", "audio/partA.mp3"):
+                if fallback_name in names:
+                    candidate_path = fallback_name
+                    break
+        if not candidate_path:
             return None
-        extracted_audio.write_bytes(zin.read("audio/partA.mp3"))
+        extracted_audio.write_bytes(zin.read(candidate_path))
     try:
         total_sec = float(part_a_video.probe_duration(extracted_audio))
     except Exception:
@@ -777,16 +792,20 @@ def _repack_part_a_metadata(
     with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
         repack_path, "w", compression=zipfile.ZIP_DEFLATED
     ) as zout:
-        skip = {"manifest.json", "video/partA.mp4"}
+        updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
+        model_audio_path = str((updated_manifest.get("partA") or {}).get("modelAudio") or "").strip() or "media/partA/audio.mp3"
+        skip = {"manifest.json", "video/partA.mp4", "media/partA/video.mp4"}
         if replace_audio and video_meta.get("audio_path"):
+            skip.add(model_audio_path)
             skip.add("audio/partA.mp3")
+            skip.add("media/partA/audio.mp3")
         for item in zin.infolist():
             if item.filename in skip:
                 continue
             zout.writestr(item, zin.read(item.filename))
-        updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
         updated_manifest["partA"].pop("videoAsset", None)
         updated_manifest["partA"].pop("videoUrl", None)
+        updated_manifest["partA"]["modelAudio"] = model_audio_path
         updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
         updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
         updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
@@ -796,7 +815,7 @@ def _repack_part_a_metadata(
             json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
         )
         if replace_audio and video_meta.get("audio_path"):
-            zout.write(video_meta["audio_path"], arcname="audio/partA.mp3")
+            zout.write(video_meta["audio_path"], arcname=model_audio_path)
 
     repack_errors = validate_pack.validate(str(repack_path))
     if not repack_errors:
@@ -849,12 +868,34 @@ async def _run_paper_generation(
 
             current_step = "contract_check"
             _emit(current_step, "running", "正在校验真题结构与各题词数...")
-            # Normalize paths, title, Part C 2min record time & sanitize forbidden brackets
+            # Normalize Schema v3 paths, title, flow timings, Part C 2min record time & sanitize forbidden brackets
+            manifest["schemaVersion"] = 3
             manifest["id"] = paper_id
             manifest["title"] = f"AI 模拟卷 · {topic}"
-            manifest["partA"]["modelAudio"] = "audio/partA.mp3"
-            manifest["partB"]["dialogueAudio"] = "audio/partB_dialogue.mp3"
-            manifest["partC"]["storyAudio"] = "audio/partC_story.mp3"
+            manifest.setdefault("flow", {
+                "partAPrepSec": 60,
+                "partAListenAgainCountdownSec": 5,
+                "partARecordCountdownSec": 5,
+                "partBScenarioReadSec": 30,
+                "partBCountdownSec": 3,
+                "partBAskPrepSec": 20,
+                "partBAskRecordSec": 10,
+                "partBReplyPlayCount": 2,
+                "partBReplyGapMs": 2700,
+                "partBAnsLeadPauseMs": 2700,
+                "partBAnsPlayCount": 1,
+                "partBAnsPrepSec": 10,
+                "partBAnsRecordSec": 10,
+                "partCSynopsisReadSec": 15,
+                "partCInterPlayGapSec": 5,
+                "partCPrepSec": 60,
+                "partCRetellCountdownSec": 5,
+                "partCRecordSec": 120,
+            })
+            manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
+            manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
+            manifest["partB"]["dialoguePlayCount"] = 1
+            manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
             manifest["partC"]["recordSec"] = 120
             for field_obj, key in ((manifest["partA"], "text"), (manifest["partC"], "storyTranscript")):
                 txt = str(field_obj.get(key, ""))
@@ -879,9 +920,9 @@ async def _run_paper_generation(
                 )
 
             for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
-                q["computerReplyAudio"] = f"audio/partB_reply{i}.mp3"
+                q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
             for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
-                q["questionAudio"] = f"audio/partB_q{i}.mp3"
+                q["questionAudio"] = f"media/partB/question{i}.mp3"
 
             errors = apg.check(manifest, dialogue_lines)
             if errors:
