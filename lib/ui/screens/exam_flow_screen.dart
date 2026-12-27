@@ -2470,7 +2470,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     };
 
     return Container(
-      padding: EdgeInsets.all(desktop ? 32 : 20),
+      padding: EdgeInsets.all(desktop ? 32 : 16),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(10),
@@ -2524,16 +2524,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                   color: p.textMuted,
                 ),
               ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: stateBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  stateTxt,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: stateFg),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: stateBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      stateTxt,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: stateFg),
+                    ),
+                  ),
                 ),
               ),
             ],
