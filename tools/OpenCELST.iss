@@ -7,6 +7,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.1"
 #endif
+#ifndef AppNumericVersion
+  #define AppNumericVersion AppVersion
+#endif
 #ifndef BuildNumber
   #define BuildNumber "1"
 #endif
@@ -16,8 +19,8 @@ AppId={{7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F}
 AppName=OpenCELST
 AppVersion={#AppVersion}
 AppVerName=OpenCELST {#AppVersion}
-VersionInfoVersion={#AppVersion}.{#BuildNumber}
-VersionInfoProductVersion={#AppVersion}.{#BuildNumber}
+VersionInfoVersion={#AppNumericVersion}.{#BuildNumber}
+VersionInfoProductVersion={#AppNumericVersion}.{#BuildNumber}
 VersionInfoProductTextVersion={#AppVersion}
 UninstallDisplayName=OpenCELST
 AppPublisher=OpenCELST

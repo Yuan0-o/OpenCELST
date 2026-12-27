@@ -108,6 +108,47 @@ def _parse_iso(iso: str) -> Optional[_dt.datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=_dt.timezone.utc)
 
 
+_PREVIEW_TAG_RE = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly)(?:[-_.\d]|$)", re.I)
+_PREVIEW_NAME_RE = re.compile(r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)", re.I)
+_NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|msix|dmg|pkg|AppImage|deb|rpm|tar\.gz)$", re.I)
+
+
+def is_stable_release(release: Optional[Mapping[str, Any]]) -> bool:
+    """判断 GitHub Release 是否为稳定版（排除 draft、prerelease、preview、alpha 等）。"""
+    if not isinstance(release, Mapping):
+        return False
+    if release.get("draft") or release.get("prerelease"):
+        return False
+    tag = str(release.get("tag_name") or "").strip()
+    name = str(release.get("name") or "").strip()
+    if tag and _PREVIEW_TAG_RE.search(tag):
+        return False
+    if name and _PREVIEW_NAME_RE.search(name):
+        return False
+    return True
+
+
+def _has_native_asset(release: Mapping[str, Any]) -> bool:
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return False
+    for asset in assets:
+        if isinstance(asset, Mapping) and _NATIVE_ASSET_EXT_RE.search(str(asset.get("name") or "")):
+            return True
+    return False
+
+
+def pick_latest_stable_release(releases: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """从 /releases 列表中选出最新稳定版（优先包含原生安装包资产的条目）。"""
+    stable = [rel for rel in (releases or []) if is_stable_release(rel)]
+    if not stable:
+        return None
+    for rel in stable:
+        if _has_native_asset(rel):
+            return rel
+    return stable[0]
+
+
 def effective_release_time(release: Optional[Mapping[str, Any]]) -> str:
     """推导滚动 release 的真实发布时间。
 

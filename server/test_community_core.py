@@ -153,6 +153,36 @@ class ChangelogTests(unittest.TestCase):
             "",
         )
 
+    def test_is_stable_release_and_pick_latest_stable(self):
+        self.assertTrue(
+            core.is_stable_release({"tag_name": "latest", "name": "OpenCELST v0.0.1", "prerelease": False, "draft": False})
+        )
+        self.assertTrue(
+            core.is_stable_release({"tag_name": "v1.1.2", "name": "OpenCELST v1.1.2", "prerelease": False, "draft": False})
+        )
+        for bad in (
+            None,
+            {"tag_name": "preview", "name": "OpenCELST Preview", "prerelease": True, "draft": False},
+            {"tag_name": "preview", "name": "OpenCELST v1.1.2", "prerelease": False, "draft": False},
+            {"tag_name": "1.1.2-alpha", "name": "OpenCELST v1.1.2-alpha", "prerelease": True, "draft": False},
+            {"tag_name": "v1.1.2-alpha", "name": "OpenCELST v1.1.2-alpha", "prerelease": False, "draft": False},
+            {"tag_name": "v1.1.2-beta.1", "name": "OpenCELST v1.1.2-beta.1", "prerelease": False, "draft": False},
+            {"tag_name": "v1.1.2", "name": "OpenCELST v1.1.2", "prerelease": False, "draft": True},
+            {"tag_name": "v1.1.2", "name": "OpenCELST 预览版", "prerelease": False, "draft": False},
+        ):
+            self.assertFalse(core.is_stable_release(bad), f"expected unstable: {bad!r}")
+
+        picked = core.pick_latest_stable_release([
+            {"tag_name": "preview", "name": "OpenCELST v1.1.2-alpha 预览版", "prerelease": True, "draft": False, "assets": [{"name": "app-arm64-v8a-release.apk"}]},
+            {"tag_name": "v1.1.2-alpha", "name": "OpenCELST v1.1.2-alpha", "prerelease": False, "draft": False, "assets": [{"name": "app-arm64-v8a-release.apk"}]},
+            {"tag_name": "v1.1.2", "name": "OpenCELST v1.1.2", "prerelease": False, "draft": True, "assets": [{"name": "app-arm64-v8a-release.apk"}]},
+            {"tag_name": "v1.1.1", "name": "OpenCELST v1.1.1", "prerelease": False, "draft": False, "assets": []},
+            {"tag_name": "latest", "name": "OpenCELST v0.0.1", "prerelease": False, "draft": False, "assets": [{"name": "app-arm64-v8a-release.apk"}]},
+        ])
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["tag_name"], "latest")
+        self.assertIsNone(core.pick_latest_stable_release([{"tag_name": "preview", "prerelease": True}]))
+
     def test_spark_prompt_and_parse(self):
         items = [
             {"sha": "a" * 40, "category": "fix", "scopes": ["eval"], "raw": "remove null op"},

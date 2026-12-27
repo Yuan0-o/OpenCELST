@@ -71,6 +71,46 @@ class ResolveBuildNumberTest(unittest.TestCase):
         self.assertEqual(notes, "")
         self.assertEqual(mod.extract_prev_build_from_notes(notes), 1)
 
+    def test_query_max_prev_build_across_tags(self) -> None:
+        def fake_query(repo: str, tag: str = "latest") -> str:
+            if tag == "latest":
+                return "<!-- opencelst-build-number:146 -->"
+            if tag == "preview":
+                return "<!-- opencelst-build-number:150 -->"
+            return ""
+
+        with mock.patch.object(mod, "query_release_notes", side_effect=fake_query):
+            self.assertEqual(mod.query_max_prev_build("Yuan0-o/OpenCELST", ["latest", "preview"]), 150)
+
+        with mock.patch.object(
+            mod,
+            "query_release_notes",
+            side_effect=lambda repo, tag="latest": "<!-- opencelst-build-number:146 -->" if tag == "latest" else "",
+        ):
+            self.assertEqual(mod.query_max_prev_build("Yuan0-o/OpenCELST", ["latest", "preview"]), 146)
+
+        self.assertEqual(mod.query_max_prev_build("Yuan0-o/OpenCELST", []), 1)
+
+    def test_cli_uses_release_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "gh_output.txt"
+            buf = io.StringIO()
+            with mock.patch.object(mod, "query_max_prev_build", return_value=150) as mocked:
+                with redirect_stdout(buf):
+                    rc = mod.main([
+                        "--run-number", "120",
+                        "--repo", "Yuan0-o/OpenCELST",
+                        "--release-tag", "latest",
+                        "--release-tag", "preview",
+                        "--github-output", str(out_file),
+                    ])
+            self.assertEqual(rc, 0)
+            mocked.assert_called_once_with("Yuan0-o/OpenCELST", ["latest", "preview"])
+            self.assertEqual(buf.getvalue().strip(), "151")
+            content = out_file.read_text(encoding="utf-8")
+            self.assertIn("build_number=151\n", content)
+            self.assertIn("prev_build_number=150\n", content)
+
 
 if __name__ == "__main__":
     unittest.main()

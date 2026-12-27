@@ -323,9 +323,24 @@ async def _refresh_release() -> None:
     if time.time() - _cl["release_fetched"] < RELEASE_TTL:
         return
     try:
-        r = await gh("GET", f"/repos/{public_repo()}/releases/latest", token=await _read_token())
+        token = await _read_token()
+        chosen = None
+        r = await gh("GET", f"/repos/{public_repo()}/releases/latest", token=token)
         if r.status_code == 200:
-            _cl["release_at"] = core.effective_release_time(r.json())
+            cand = r.json()
+            if core.is_stable_release(cand):
+                chosen = cand
+        if chosen is None and r.status_code in (200, 404):
+            r2 = await gh(
+                "GET",
+                f"/repos/{public_repo()}/releases",
+                token=token,
+                params={"per_page": 30},
+            )
+            if r2.status_code == 200:
+                chosen = core.pick_latest_stable_release(r2.json())
+        if chosen is not None:
+            _cl["release_at"] = core.effective_release_time(chosen)
         _cl["release_fetched"] = time.time()
     except Exception:  # noqa: BLE001
         _cl["release_fetched"] = time.time() - RELEASE_TTL + 120

@@ -664,14 +664,36 @@ function triggerDownload(url){
   var a = document.createElement('a'); a.href = url; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
 }
-var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 2;
+var PREVIEW_TAG_RE = /(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly)(?:[-_.\d]|$)/i;
+var PREVIEW_NAME_RE = /(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)/i;
+function isStableRelease(rel){
+  if (!rel || rel.draft || rel.prerelease) return false;
+  var tag = String(rel.tag_name || '').trim();
+  var name = String(rel.name || '').trim();
+  if (tag && PREVIEW_TAG_RE.test(tag)) return false;
+  if (name && PREVIEW_NAME_RE.test(name)) return false;
+  return true;
+}
+function hasPlatformAsset(rel){
+  var assets = (rel && rel.assets) || [];
+  return assets.some(function(a){
+    return a && a.name && PLATFORMS.some(function(p){ return p.ext && p.ext.test(a.name); });
+  });
+}
+function pickLatestStableRelease(list){
+  if (!Array.isArray(list)) return null;
+  var stable = list.filter(isStableRelease);
+  if (!stable.length) return null;
+  return stable.filter(hasPlatformAsset)[0] || stable[0];
+}
+var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 3;
 async function loadRelease(){
   if (Q.get('offline') === '1') return { fallback:true };
   var nocache = Q.get('nocache') === '1', cache = null;
   if (!nocache) {
     try {
       var raw = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null');
-      if (raw && raw.v === RELEASE_CACHE_VER && raw.data) cache = raw;
+      if (raw && raw.v === RELEASE_CACHE_VER && raw.data && isStableRelease(raw.data)) cache = raw;
     } catch (e) {}
   }
   if (cache && cache.data && Date.now() - cache.t < 600000) return { data:cache.data };
@@ -681,12 +703,23 @@ async function loadRelease(){
     if (cache && cache.etag) h['If-None-Match'] = cache.etag;
     var r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers:h, signal:ctl.signal });
     if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cache)); } catch (e) {} return { data:cache.data }; }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    var j = await r.json();
-    var data = { name:j.name, tag_name:j.tag_name, html_url:j.html_url, published_at:j.published_at,
+    var j = null, etag = null;
+    if (r.ok) {
+      var cand = await r.json();
+      if (isStableRelease(cand)) { j = cand; etag = r.headers.get('ETag'); }
+    } else if (r.status !== 404) {
+      throw new Error('HTTP ' + r.status);
+    }
+    if (!j) {
+      var r2 = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=30', { headers:{ Accept:'application/vnd.github+json' }, signal:ctl.signal });
+      if (!r2.ok) throw new Error('HTTP ' + r2.status);
+      j = pickLatestStableRelease(await r2.json());
+      if (!j) throw new Error('No stable release');
+    }
+    var data = { name:j.name, tag_name:j.tag_name, html_url:j.html_url, draft:false, prerelease:false, published_at:j.published_at,
       updated_at:j.updated_at || '', created_at:j.created_at || '', released_at:effectiveReleaseTime(j),
       assets:(j.assets || []).map(function(a){ return { name:a.name, size:a.size, digest:a.digest, updated_at:a.updated_at || a.created_at || '', browser_download_url:a.browser_download_url }; }) };
-    try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:r.headers.get('ETag'), data:data })); } catch (e) {}
+    try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:etag, data:data })); } catch (e) {}
     return { data:data };
   } catch (e) {
     if (cache && cache.data) return { data:cache.data };
@@ -734,8 +767,10 @@ function renderStatus(){
 }
 function verText(){
   if (!S.data || S.fallback) return '';
-  var m = /v\d+\.\d+\.\d+/.exec(S.data.name || ''), date = fmtDate(S.data.released_at || effectiveReleaseTime(S.data));
-  return (m ? m[0] : '') + (m && date ? ' · ' : '') + (date ? date + '发布' : '');
+  var m = /v\d+\.\d+\.\d+/.exec(S.data.name || '') || /v?\d+\.\d+\.\d+/.exec(S.data.tag_name || '');
+  var ver = m ? (m[0][0] === 'v' ? m[0] : 'v' + m[0]) : '';
+  var date = fmtDate(S.data.released_at || effectiveReleaseTime(S.data));
+  return ver + (ver && date ? ' · ' : '') + (date ? date + '发布' : '');
 }
 function cardHtml(p){
   var ic = '<div class="ic">' + ICONS[p.id] + '</div>', o = S.opts[p.id] || [], tag = p.tag, btn, note = '';

@@ -40,15 +40,15 @@ def extract_prev_build_from_notes(notes: str) -> int:
     return 1
 
 
-def query_latest_release_notes(repo: str) -> str:
-    """Read release body for the rolling `latest` tag via `gh` CLI."""
+def query_release_notes(repo: str, tag: str = "latest") -> str:
+    """Read release body for the given tag via `gh` CLI."""
     try:
         proc = subprocess.run(
             [
                 "gh",
                 "release",
                 "view",
-                "latest",
+                tag,
                 "--repo",
                 repo,
                 "--json",
@@ -62,16 +62,28 @@ def query_latest_release_notes(repo: str) -> str:
             check=False,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        print(f"[build-number] Notice: unable to query latest release ({exc}); defaulting prev_build=1", file=sys.stderr)
+        print(f"[build-number] Notice: unable to query {tag} release ({exc}); defaulting prev_build=1", file=sys.stderr)
         return ""
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
         print(
-            f"[build-number] Notice: latest release query returned {proc.returncode} ({err}); defaulting prev_build=1",
+            f"[build-number] Notice: {tag} release query returned {proc.returncode} ({err}); defaulting prev_build=1",
             file=sys.stderr,
         )
         return ""
     return proc.stdout or ""
+
+
+def query_latest_release_notes(repo: str) -> str:
+    """Read release body for the rolling `latest` tag via `gh` CLI."""
+    return query_release_notes(repo, "latest")
+
+
+def query_max_prev_build(repo: str, tags: list[str]) -> int:
+    """Return the highest build number recorded across the given release tags."""
+    if not tags:
+        return 1
+    return max(extract_prev_build_from_notes(query_release_notes(repo, tag)) for tag in tags)
 
 
 def resolve_build_number(run_number: int, prev_build: int) -> int:
@@ -100,7 +112,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--run-number", type=int, required=True, help="CI run number (e.g. github.run_number)")
     ap.add_argument("--prev-build", type=int, default=None, help="Override previous published build number")
     ap.add_argument("--prev-notes", default=None, help="Parse previous build number directly from notes text")
-    ap.add_argument("--repo", default=None, help="GitHub owner/repo to query rolling latest release notes")
+    ap.add_argument("--repo", default=None, help="GitHub owner/repo to query release notes")
+    ap.add_argument(
+        "--release-tag",
+        dest="release_tags",
+        action="append",
+        default=None,
+        help="Release tag to inspect for previous build number (repeatable; defaults to latest and preview)",
+    )
     ap.add_argument("--github-output", default=None, help="Optional path to append GITHUB_OUTPUT key=value pairs")
     return ap.parse_args(argv)
 
@@ -112,8 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.prev_notes is not None:
         prev_build = extract_prev_build_from_notes(args.prev_notes)
     elif args.repo:
-        notes = query_latest_release_notes(args.repo)
-        prev_build = extract_prev_build_from_notes(notes)
+        tags = args.release_tags or ["latest", "preview"]
+        prev_build = query_max_prev_build(args.repo, tags)
     else:
         prev_build = 1
 

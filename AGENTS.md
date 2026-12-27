@@ -15,6 +15,8 @@
 
 ## Versioning & Packaging
 - Keep the displayed app version as `0.0.1` unless the user explicitly asks to bump it.
+- Stable releases use plain semver (`X.Y.Z`) on the `latest` (non-prerelease) channel; website downloads (`opencelst.cv/download`) only pull the latest stable release.
+- Preview releases use the `-alpha` suffix (e.g. `1.1.2-alpha`) and are published to the dedicated `preview` GitHub Release marked as **prerelease** (`--prerelease`).
 - Standardized paper package extension is plain `.zip` — never reintroduce legacy double-extension filenames or references anywhere in the repo.
 - Never commit or print API keys, tokens, or SSH credentials.
 

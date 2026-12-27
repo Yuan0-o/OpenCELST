@@ -368,6 +368,13 @@ server {
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)
         )
         self.assertEqual(build_count, 7)
+        # Release channel separation invariants
+        self.assertIn("tools/release_channel.py", wf)
+        self.assertIn("--prerelease", wf)
+        self.assertIn("--release-tag preview", wf)
+        iss = (ROOT_DIR / "tools" / "OpenCELST.iss").read_text(encoding="utf-8")
+        self.assertIn("AppNumericVersion", iss)
+        self.assertIn("VersionInfoVersion={#AppNumericVersion}.{#BuildNumber}", iss)
 
     def test_no_external_binary_resources_tracked_in_git(self) -> None:
         if not (ROOT_DIR / ".git").exists():
@@ -548,8 +555,13 @@ server {{
     def test_download_page_uses_effective_release_time_and_versioned_cache(self) -> None:
         dl_html = (ROOT_DIR / "landing" / "download.html").read_text(encoding="utf-8")
         self.assertIn("function effectiveReleaseTime(rel)", dl_html)
-        self.assertIn("RELEASE_CACHE_VER = 2", dl_html)
+        self.assertIn("RELEASE_CACHE_VER = 3", dl_html)
         self.assertIn("raw.v === RELEASE_CACHE_VER", dl_html)
+        self.assertIn("function isStableRelease(rel)", dl_html)
+        self.assertIn("function pickLatestStableRelease(list)", dl_html)
+        self.assertIn("isStableRelease(raw.data)", dl_html)
+        self.assertIn("isStableRelease(cand)", dl_html)
+        self.assertIn("releases?per_page=30", dl_html)
         self.assertIn("updated_at:j.updated_at || ''", dl_html)
         self.assertIn("released_at:effectiveReleaseTime(j)", dl_html)
         self.assertIn("updated_at:a.updated_at || a.created_at || ''", dl_html)
@@ -573,6 +585,38 @@ server {{
             )
             proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
+
+            m_stable = re.search(
+                r"var PREVIEW_TAG_RE = .*?function pickLatestStableRelease\(list\)\{.*?\n\}",
+                dl_html,
+                re.S,
+            )
+            self.assertIsNotNone(m_stable, "Could not extract stable release helpers from download.html")
+            stable_js = (
+                "const PLATFORMS = [{ext:/\\.apk$/i},{ext:/\\.exe$/i},{ext:/\\.dmg$/i}];\n"
+                + m_stable.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'latest',name:'OpenCELST v0.0.1',prerelease:false,draft:false}), true);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'v1.1.2',name:'OpenCELST v1.1.2',prerelease:false,draft:false}), true);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'preview',name:'OpenCELST Preview',prerelease:true,draft:false}), false);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'preview',name:'OpenCELST v1.1.2',prerelease:false,draft:false}), false);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'1.1.2-alpha',name:'OpenCELST v1.1.2-alpha',prerelease:true,draft:false}), false);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'v1.1.2-alpha',name:'OpenCELST v1.1.2-alpha',prerelease:false,draft:false}), false);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'v1.1.2',name:'OpenCELST v1.1.2',prerelease:false,draft:true}), false);\n"
+                + "assert.strictEqual(isStableRelease({tag_name:'v1.1.2',name:'OpenCELST 预览版',prerelease:false,draft:false}), false);\n"
+                + "const picked = pickLatestStableRelease([\n"
+                + "  {tag_name:'preview',name:'OpenCELST v1.1.2-alpha 预览版',prerelease:true,draft:false,assets:[{name:'app-arm64-v8a-release.apk'}]},\n"
+                + "  {tag_name:'v1.1.2-alpha',name:'OpenCELST v1.1.2-alpha',prerelease:false,draft:false,assets:[{name:'app-arm64-v8a-release.apk'}]},\n"
+                + "  {tag_name:'v1.1.2',name:'OpenCELST v1.1.2',prerelease:false,draft:true,assets:[{name:'app-arm64-v8a-release.apk'}]},\n"
+                + "  {tag_name:'v1.1.1',name:'OpenCELST v1.1.1 notes',prerelease:false,draft:false,assets:[]},\n"
+                + "  {tag_name:'latest',name:'OpenCELST v0.0.1',prerelease:false,draft:false,assets:[{name:'app-arm64-v8a-release.apk'}]}\n"
+                + "]);\n"
+                + "assert.strictEqual(picked && picked.tag_name, 'latest');\n"
+                + "assert.strictEqual(pickLatestStableRelease([{tag_name:'preview',prerelease:true}]), null);\n"
+                + "console.log('node isStableRelease/pickLatestStableRelease OK');\n"
+            )
+            proc_stable = subprocess.run([node, "-e", stable_js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc_stable.returncode, 0, f"node stable check failed: {proc_stable.stderr}")
 
     def test_support_email_present_across_all_landing_sites(self) -> None:
         landing_dir = ROOT_DIR / "landing"
