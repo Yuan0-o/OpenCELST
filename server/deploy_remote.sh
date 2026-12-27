@@ -257,6 +257,7 @@ else
 fi
 
 echo "=== [B] Discover webroots & sync Web bundle + static sites ==="
+umask 022
 CACHE_TOOL="$BUNDLE_DIR/server/configure_web_cache_headers.py"
 eval "$(python3 "$CACHE_TOOL" --discover-roots)"
 
@@ -333,7 +334,8 @@ sync_static_page() {
     echo "WARN: Missing source file $src for ${label}"
     return 0
   fi
-  run_priv mkdir -p "$target_dir"
+  run_priv install -d -m 0755 "$target_dir"
+  run_priv chmod 0755 "$target_dir"
   local tmp_file="${target_dir}/.index.html.tmp.$$"
   run_priv install -m 0644 "$src" "$tmp_file"
   run_priv mv -f "$tmp_file" "${target_dir}/index.html"
@@ -356,7 +358,8 @@ sync_legacy_redirect() {
     echo "WARN: Skipping legacy redirect stub for ${label} (shares canonical root ${target_dir})"
     return 0
   fi
-  run_priv mkdir -p "$target_dir"
+  run_priv install -d -m 0755 "$target_dir"
+  run_priv chmod 0755 "$target_dir"
   local tmp_file="${target_dir}/.index.html.tmp.$$"
   run_priv python3 - "$tmp_file" "$dest_url" <<'PY'
 import html, json, sys

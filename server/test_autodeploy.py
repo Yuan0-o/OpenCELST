@@ -971,6 +971,9 @@ server {
         self.assertIn('"${LANDING_ROOT}/license"', deploy_sh)
         self.assertIn("sync_legacy_redirect", deploy_sh)
         self.assertNotIn("--ensure-static-vhost", deploy_sh)
+        self.assertIn("umask 022", deploy_sh)
+        self.assertEqual(deploy_sh.count('run_priv install -d -m 0755 "$target_dir"'), 2)
+        self.assertEqual(deploy_sh.count('run_priv chmod 0755 "$target_dir"'), 2)
 
 
 if __name__ == "__main__":
