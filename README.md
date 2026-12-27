@@ -14,7 +14,7 @@
   <a href="https://opencelst.cv/download">下载客户端</a>
 </p>
 
-**OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）考生的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）考生的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。本项目非营利性且非公益性。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
