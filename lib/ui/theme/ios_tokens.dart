@@ -18,6 +18,8 @@ class IosColors {
   static const Color systemOrangeDark = Color(0xFFFF9F0A);
   static const Color systemIndigoLight = Color(0xFF5856D6);
   static const Color systemIndigoDark = Color(0xFF5E5CE6);
+  static const Color systemPurpleLight = Color(0xFFAF52DE);
+  static const Color systemPurpleDark = Color(0xFFBF5AF2);
   static const Color systemTealLight = Color(0xFF30B0C7);
   static const Color systemTealDark = Color(0xFF40C8E0);
   static const Color systemPinkLight = Color(0xFFFF2D55);

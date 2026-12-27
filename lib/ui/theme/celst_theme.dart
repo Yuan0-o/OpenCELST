@@ -110,6 +110,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final Color chromeBg;
   final Color chromeBorder;
   final Color indigo;
+  final Color purple;
   final Color teal;
   final Color pink;
 
@@ -180,6 +181,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     required this.chromeBg,
     required this.chromeBorder,
     required this.indigo,
+    required this.purple,
     required this.teal,
     required this.pink,
     required this.topBarStart,
@@ -244,6 +246,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     chromeBg: IosColors.chromeLight,
     chromeBorder: Color(0x99FFFFFF),
     indigo: IosColors.systemIndigoLight,
+    purple: IosColors.systemPurpleLight,
     teal: IosColors.systemTealLight,
     pink: IosColors.systemPinkLight,
     topBarStart: IosColors.chromeLight,
@@ -308,6 +311,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     chromeBg: IosColors.chromeDark,
     chromeBorder: Color(0x1FFFFFFF),
     indigo: IosColors.systemIndigoDark,
+    purple: IosColors.systemPurpleDark,
     teal: IosColors.systemTealDark,
     pink: IosColors.systemPinkDark,
     topBarStart: IosColors.chromeDark,
@@ -373,6 +377,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     Color? chromeBg,
     Color? chromeBorder,
     Color? indigo,
+    Color? purple,
     Color? teal,
     Color? pink,
     Color? topBarStart,
@@ -436,6 +441,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       chromeBg: chromeBg ?? this.chromeBg,
       chromeBorder: chromeBorder ?? this.chromeBorder,
       indigo: indigo ?? this.indigo,
+      purple: purple ?? this.purple,
       teal: teal ?? this.teal,
       pink: pink ?? this.pink,
       topBarStart: topBarStart ?? this.topBarStart,
@@ -505,6 +511,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       chromeBg: l(chromeBg, other.chromeBg),
       chromeBorder: l(chromeBorder, other.chromeBorder),
       indigo: l(indigo, other.indigo),
+      purple: l(purple, other.purple),
       teal: l(teal, other.teal),
       pink: l(pink, other.pink),
       topBarStart: l(topBarStart, other.topBarStart),

@@ -12,6 +12,7 @@ import '../theme/ios_tokens.dart';
 /// intrinsic width measurement.
 class DifficultySpectrumBar extends StatefulWidget {
   static const Key thumbKey = Key('difficulty-spectrum-thumb');
+  static const Key fillKey = Key('difficulty-spectrum-fill');
 
   final ExamDifficulty value;
   final ValueChanged<ExamDifficulty>? onChanged;
@@ -61,22 +62,21 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
 
   static List<Color> _gradientColorsFor(CelstPalette p, ExamDifficulty d) =>
       switch (d) {
-        ExamDifficulty.basic => [p.green, p.teal, p.accent, p.green],
-        ExamDifficulty.standard => [p.accent, p.teal, p.indigo, p.accent],
-        ExamDifficulty.advanced => [p.indigo, p.pink, p.orange, p.indigo],
+        ExamDifficulty.basic => [p.green, p.teal, p.green],
+        ExamDifficulty.standard => [p.accent, p.teal, p.accent],
+        ExamDifficulty.advanced => [p.indigo, p.purple, p.indigo],
         ExamDifficulty.challenge => [
-            p.indigo,
-            p.pink,
             p.orange,
             p.red,
-            p.indigo,
+            p.pink,
+            p.orange,
           ],
       };
 
   static Color _accentFor(CelstPalette p, ExamDifficulty d) => switch (d) {
         ExamDifficulty.basic => p.green,
         ExamDifficulty.standard => p.accent,
-        ExamDifficulty.advanced => p.indigo,
+        ExamDifficulty.advanced => p.purple,
         ExamDifficulty.challenge => p.red,
       };
 
@@ -151,6 +151,7 @@ class _DifficultySpectrumBarState extends State<DifficultySpectrumBar>
                         FractionallySizedBox(
                           widthFactor: fillRatio.clamp(0.05, 1.0),
                           child: Container(
+                            key: DifficultySpectrumBar.fillKey,
                             height: trackHeight,
                             decoration: BoxDecoration(
                               borderRadius:

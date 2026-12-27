@@ -2463,4 +2463,81 @@ void main() {
       checkSpan(richText.text);
     }
   });
+
+  testWidgets(
+      'DifficultySpectrumBar uses distinct colors for all 4 tiers and zero color overlap between 进阶突破 and 极限挑战 in light & dark themes',
+      (tester) async {
+    for (final entry in <(String, ThemeData)>[
+      ('light', CelstColors.theme()),
+      ('dark', CelstColors.darkTheme()),
+    ]) {
+      final modeName = entry.$1;
+      final themeData = entry.$2;
+      final gradientByTier = <ExamDifficulty, Set<Color>>{};
+      final labelColorByTier = <ExamDifficulty, Color?>{};
+
+      for (final tier in ExamDifficulty.values) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: themeData,
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 320,
+                  child: DifficultySpectrumBar(
+                    value: tier,
+                    onChanged: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final fillContainer =
+            tester.widget<Container>(find.byKey(DifficultySpectrumBar.fillKey));
+        final dec = fillContainer.decoration as BoxDecoration;
+        final grad = dec.gradient as LinearGradient;
+        gradientByTier[tier] = grad.colors.toSet();
+
+        final labelWidget = tester.widget<Text>(find.text(tier.label));
+        labelColorByTier[tier] = labelWidget.style?.color;
+      }
+
+      // All 4 active label accents must be distinct.
+      expect(
+        labelColorByTier.values.toSet().length,
+        ExamDifficulty.values.length,
+        reason: '$modeName active label accents must all differ',
+      );
+
+      // All 4 gradient color sets must be pairwise distinct.
+      const tiers = ExamDifficulty.values;
+      for (var i = 0; i < tiers.length; i++) {
+        for (var j = i + 1; j < tiers.length; j++) {
+          expect(
+            gradientByTier[tiers[i]],
+            isNot(equals(gradientByTier[tiers[j]])),
+            reason:
+                '$modeName ${tiers[i].label} and ${tiers[j].label} gradient palettes must differ',
+          );
+        }
+      }
+
+      // Specifically guarantee 进阶突破 and 极限挑战 share zero gradient stops.
+      final advancedColors = gradientByTier[ExamDifficulty.advanced]!;
+      final challengeColors = gradientByTier[ExamDifficulty.challenge]!;
+      expect(
+        advancedColors.intersection(challengeColors),
+        isEmpty,
+        reason:
+            '$modeName 进阶突破 ($advancedColors) and 极限挑战 ($challengeColors) must not share colors',
+      );
+      expect(
+        labelColorByTier[ExamDifficulty.advanced],
+        isNot(equals(labelColorByTier[ExamDifficulty.challenge])),
+      );
+    }
+  });
 }

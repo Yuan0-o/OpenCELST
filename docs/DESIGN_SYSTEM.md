@@ -15,6 +15,7 @@ All OpenCELST client platforms (Flutter Web, Android, Windows, macOS, Linux, iOS
 | `systemRed` | `#FF3B30` | `#FF453A` | Destructive actions, recording dot, 3-2-1 countdown |
 | `systemOrange` | `#FF9500` | `#FF9F0A` | Warnings, fair/partial scores |
 | `systemIndigo` | `#5856D6` | `#5E5CE6` | Ambient mesh accent, gradients |
+| `systemPurple` | `#AF52DE` | `#BF5AF2` | Advanced difficulty tier & violet accents |
 | `systemTeal` | `#30B0C7` | `#40C8E0` | Secondary accent, ambient mesh |
 | `systemPink` | `#FF2D55` | `#FF375F` | Subtle semantic highlight |
 | `label` | `#000000` | `#FFFFFF` | Primary text |
