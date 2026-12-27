@@ -192,7 +192,21 @@ def sanitize_error(text, secrets=()):
 
 
 def strip_thinking_tags(text):
-    return re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
+    cleaned = re.sub(r"<think>[\s\S]*?(?=\{|$)", "", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def default_gemini_thinking_level(model, env=None):
+    source = os.environ if env is None else env
+    raw = str(source.get("GEMINI_THINKING_LEVEL", "") or "").strip()
+    if raw:
+        if raw.lower() in ("none", "off", "default"):
+            return ""
+        return raw.upper()
+    if str(model or "").strip().lower().startswith(("gemini-4", "gemini-3")):
+        return "LOW"
+    return ""
 
 
 def normalize_bearer_token(raw):
@@ -200,6 +214,30 @@ def normalize_bearer_token(raw):
     if token.lower().startswith("bearer "):
         token = token[7:].strip()
     return token
+
+
+def _post_json_sync(url, payload, token):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _extract_choice_diag(data):
+    choices = data.get("choices") or []
+    choice0 = choices[0] if choices else {}
+    msg = (choice0 or {}).get("message") or {}
+    raw_content = str(msg.get("content") or "")
+    reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "")
+    cleaned = strip_thinking_tags(raw_content).strip()
+    return choice0, raw_content, reasoning, cleaned
 
 
 def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
@@ -220,23 +258,12 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
         payload["max_tokens"] = max_tokens
     is_spark = "xf-yun.com" in base_url.lower() or "spark-x2" in model.lower()
     spark_thinking_on = os.environ.get("SPARK_ENABLE_THINKING", "").strip().lower() in ("1", "true", "yes", "on")
-    if is_spark and not spark_thinking_on:
+    disable_thinking = is_spark and not spark_thinking_on
+    if disable_thinking:
         payload["enable_thinking"] = False
-    body = json.dumps(payload).encode("utf-8")
     token = normalize_bearer_token(api_key)
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-        },
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"]
+        data = _post_json_sync(url, payload, token)
     except urllib.error.HTTPError as e:
         raw_body = b""
         try:
@@ -249,70 +276,142 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
             and model != model.lower()
             and ("10404" in lower_body or "no category route" in lower_body or "model" in lower_body)
         ):
-            retry_payload = dict(payload)
-            retry_payload["model"] = model.lower()
-            retry_req = urllib.request.Request(
-                url,
-                data=json.dumps(retry_payload).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {token}",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(retry_req, timeout=300) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
-        if e.code in (400, 422) and "enable_thinking" in payload:
-            retry_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
-            retry_req = urllib.request.Request(
-                url,
-                data=json.dumps(retry_payload).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {token}",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(retry_req, timeout=300) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
-        raise urllib.error.HTTPError(
-            e.url or url,
-            e.code,
-            e.msg,
-            e.hdrs,
-            io.BytesIO(raw_body),
-        ) from e
+            payload = dict(payload)
+            payload["model"] = model.lower()
+            data = _post_json_sync(url, payload, token)
+        elif e.code in (400, 422) and "enable_thinking" in payload:
+            payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+            data = _post_json_sync(url, payload, token)
+        else:
+            raise urllib.error.HTTPError(
+                e.url or url,
+                e.code,
+                e.msg,
+                e.hdrs,
+                io.BytesIO(raw_body),
+            ) from e
+
+    choice0, raw_content, reasoning_text, cleaned = _extract_choice_diag(data)
+    if not cleaned and disable_thinking and (reasoning_text or "<think>" in raw_content.lower()):
+        base_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+        alt_payload = {
+            **base_payload,
+            "thinking": {"type": "disabled"},
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        try:
+            data = _post_json_sync(url, alt_payload, token)
+            choice0, raw_content, reasoning_text, cleaned = _extract_choice_diag(data)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 422):
+                raise
+            for variant in (
+                {"chat_template_kwargs": {"enable_thinking": False}},
+                {"thinking": {"type": "disabled"}},
+            ):
+                try:
+                    data = _post_json_sync(url, {**base_payload, **variant}, token)
+                    choice0, raw_content, reasoning_text, cleaned = _extract_choice_diag(data)
+                    break
+                except urllib.error.HTTPError as e2:
+                    if e2.code not in (400, 422):
+                        raise
+    if not cleaned and disable_thinking and choice0.get("finish_reason") == "length" and (max_tokens or 0) < 16384:
+        base_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+        long_payload = {**base_payload, "max_tokens": 16384, "reasoning_effort": "low"}
+        try:
+            data = _post_json_sync(url, long_payload, token)
+            choice0, raw_content, reasoning_text, cleaned = _extract_choice_diag(data)
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 422):
+                try:
+                    data = _post_json_sync(url, {**base_payload, "max_tokens": 16384}, token)
+                    choice0, raw_content, reasoning_text, cleaned = _extract_choice_diag(data)
+                except urllib.error.HTTPError:
+                    pass
+    if not cleaned:
+        finish_reason = choice0.get("finish_reason")
+        comp_tokens = (data.get("usage") or {}).get("completion_tokens")
+        raise ValueError(
+            f"empty message content (finish_reason={finish_reason}, raw_len={len(raw_content)}, "
+            f"reasoning_len={len(reasoning_text)}, completion_tokens={comp_tokens})"
+        )
+    return raw_content
 
 
 def call_gemini(api_key, model, topic, paper_id):
     user_prompt = f"主题：{topic}\n试卷ID：{paper_id}\n请命制这套模拟卷，只输出 JSON。"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    generation_config = {"temperature": 0.7, "responseMimeType": "application/json"}
+    thinking_level = default_gemini_thinking_level(model)
+    if thinking_level:
+        generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+        "generationConfig": generation_config,
     }
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+
+    def _send(req_payload):
+        body = json.dumps(req_payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        data = _send(payload)
+    except urllib.error.HTTPError as e:
+        raw_body = b""
+        try:
+            raw_body = e.read()
+        except Exception:
+            pass
+        lower_body = raw_body.decode("utf-8", errors="replace").lower()
+        if (
+            e.code == 400
+            and "thinkingConfig" in generation_config
+            and any(tok in lower_body for tok in ("thinking", "invalid_argument", "unknown name"))
+        ):
+            retry_gen_cfg = {k: v for k, v in generation_config.items() if k != "thinkingConfig"}
+            retry_payload = {**payload, "generationConfig": retry_gen_cfg}
+            data = _send(retry_payload)
+        else:
+            raise urllib.error.HTTPError(
+                e.url or url,
+                e.code,
+                e.msg,
+                e.hdrs,
+                io.BytesIO(raw_body),
+            ) from e
     candidates = data.get("candidates") or []
     if not candidates:
         raise ValueError("Gemini 未返回候选内容")
     parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-    text = (parts[0] or {}).get("text") if parts else ""
+    non_thought = [
+        str(p.get("text") or "")
+        for p in parts
+        if isinstance(p, dict) and not p.get("thought") and str(p.get("text") or "").strip()
+    ]
+    if non_thought:
+        text = "\n".join(non_thought)
+    else:
+        all_texts = [
+            str(p.get("text") or "")
+            for p in parts
+            if isinstance(p, dict) and str(p.get("text") or "").strip()
+        ]
+        text = "\n".join(all_texts)
     if not text or not str(text).strip():
-        raise ValueError("Gemini 返回内容为空")
+        finish = (candidates[0] or {}).get("finishReason")
+        raise ValueError(f"Gemini 返回内容为空 (finishReason={finish}, parts_count={len(parts)})")
     return str(text)
 
 

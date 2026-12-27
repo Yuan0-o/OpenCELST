@@ -1091,6 +1091,196 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertFalse(report[0]["ping_ok"])
         self.assertEqual(report[0]["error"], "TimeoutError")
 
+    def test_strip_thinking_tags_handles_closed_and_unclosed_blocks(self) -> None:
+        self.assertEqual(lf.strip_thinking_tags('<think>plan</think>\n{"ok":true}').strip(), '{"ok":true}')
+        self.assertEqual(lf.strip_thinking_tags("<think>truncated reasoning without close").strip(), "")
+        self.assertEqual(lf.strip_thinking_tags('<think>draft {"ok":true}').strip(), '{"ok":true}')
+
+    def test_call_openai_compat_alt_400_fallback_and_length_max_tokens_bump(self) -> None:
+        spec = lf.ProviderSpec(
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
+            kind="openai_compat",
+            api_key="ak-spark-len-test",
+            model="spark-x2.6-4b",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            max_tokens=8192,
+            disable_thinking=True,
+        )
+        seen_payloads: list[dict] = []
+
+        def handler(url, payload, headers):
+            seen_payloads.append(dict(payload))
+            idx = len(seen_payloads)
+            if idx == 1:
+                # enable_thinking: False -> still empty with reasoning_content
+                return _FakeResponse(
+                    200,
+                    body={
+                        "choices": [
+                            {
+                                "finish_reason": "length",
+                                "message": {"content": "", "reasoning_content": "r1"},
+                            }
+                        ],
+                        "usage": {"completion_tokens": 8192},
+                    },
+                )
+            if idx == 2:
+                # combined thinking + chat_template_kwargs rejected with 400
+                return _FakeResponse(400, body={"error": {"message": "unknown param thinking"}})
+            if idx == 3:
+                # chat_template_kwargs alone accepted, still truncated by length
+                self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": False})
+                self.assertNotIn("thinking", payload)
+                return _FakeResponse(
+                    200,
+                    body={
+                        "choices": [
+                            {
+                                "finish_reason": "length",
+                                "message": {"content": "<think>still thinking", "reasoning_content": "r2"},
+                            }
+                        ],
+                        "usage": {"completion_tokens": 8192},
+                    },
+                )
+            # Final bump: max_tokens=16384 + reasoning_effort="low"
+            self.assertEqual(payload.get("max_tokens"), 16384)
+            self.assertEqual(payload.get("reasoning_effort"), "low")
+            self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": False})
+            return _FakeResponse(
+                200,
+                body={"choices": [{"finish_reason": "stop", "message": {"content": '{"bumped":true}'}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            out = asyncio.run(lf.call_openai_compat(spec, prompt_text="p", system_text="s"))
+        self.assertEqual(out, '{"bumped":true}')
+        self.assertEqual(len(seen_payloads), 4)
+
+    def test_call_gemini_thinking_level_fallback_and_thought_parts(self) -> None:
+        # Gemini 4 defaults to LOW
+        gem4_specs = lf.resolve_gemini_providers({"GEMINI_API_KEY": "gem-k4", "GEMINI_MODEL": "gemini-4-hydrogen"})
+        self.assertEqual(gem4_specs[0].thinking_level, "LOW")
+        # Gemini 2.5 omits thinking_level by default
+        gem25_specs = lf.resolve_gemini_providers({"GEMINI_API_KEY": "gem-k25", "GEMINI_MODEL": "gemini-2.5-flash"})
+        self.assertEqual(gem25_specs[0].thinking_level, "")
+        # Env override respected
+        gem_med = lf.resolve_gemini_providers(
+            {"GEMINI_API_KEY": "gem-km", "GEMINI_MODEL": "gemini-4-hydrogen", "GEMINI_THINKING_LEVEL": "medium"}
+        )
+        self.assertEqual(gem_med[0].thinking_level, "MEDIUM")
+        gem_off = lf.resolve_gemini_providers(
+            {"GEMINI_API_KEY": "gem-ko", "GEMINI_MODEL": "gemini-4-hydrogen", "GEMINI_THINKING_LEVEL": "off"}
+        )
+        self.assertEqual(gem_off[0].thinking_level, "")
+
+        # Verify thinkingConfig sent and thought=True part skipped
+        seen_payloads: list[dict] = []
+
+        def handler_ok(url, payload, headers):
+            seen_payloads.append(dict(payload))
+            return _FakeResponse(
+                200,
+                body={
+                    "candidates": [
+                        {
+                            "finishReason": "STOP",
+                            "content": {
+                                "parts": [
+                                    {"thought": True, "text": "internal plan"},
+                                    {"text": '{"manifest":{"ok":true}}'},
+                                ]
+                            },
+                        }
+                    ]
+                },
+            )
+
+        fake_httpx, _ = _make_fake_httpx(handler_ok)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            out = asyncio.run(lf.call_gemini(gem4_specs[0], prompt_text="p", system_text="s"))
+        self.assertEqual(out, '{"manifest":{"ok":true}}')
+        self.assertEqual(
+            seen_payloads[0]["generationConfig"].get("thinkingConfig"),
+            {"thinkingLevel": "LOW"},
+        )
+
+        # Verify HTTP 400 mentioning thinking retries without thinkingConfig
+        retry_payloads: list[dict] = []
+
+        def handler_400_retry(url, payload, headers):
+            retry_payloads.append(dict(payload))
+            if len(retry_payloads) == 1:
+                return _FakeResponse(
+                    400,
+                    body={"error": {"status": "INVALID_ARGUMENT", "message": "thinkingConfig not supported"}},
+                )
+            self.assertNotIn("thinkingConfig", payload["generationConfig"])
+            return _FakeResponse(
+                200,
+                body={"candidates": [{"content": {"parts": [{"text": '{"fallback":true}'}]}}]},
+            )
+
+        fake_httpx_retry, _ = _make_fake_httpx(handler_400_retry)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx_retry}):
+            out2 = asyncio.run(lf.call_gemini(gem4_specs[0], prompt_text="p", system_text="s"))
+        self.assertEqual(out2, '{"fallback":true}')
+        self.assertEqual(len(retry_payloads), 2)
+
+        # Verify Gemini 2.5 omits thinkingConfig
+        g25_payloads: list[dict] = []
+
+        def handler_g25(url, payload, headers):
+            g25_payloads.append(dict(payload))
+            return _FakeResponse(
+                200,
+                body={"candidates": [{"content": {"parts": [{"text": '{"ok":25}'}]}}]},
+            )
+
+        fake_httpx_25, _ = _make_fake_httpx(handler_g25)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx_25}):
+            out3 = asyncio.run(lf.call_gemini(gem25_specs[0], prompt_text="p", system_text="s"))
+        self.assertEqual(out3, '{"ok":25}')
+        self.assertNotIn("thinkingConfig", g25_payloads[0]["generationConfig"])
+
+    def test_coarena_switched_off_from_chat_completions_is_cached(self) -> None:
+        env = {
+            "COARENA_API_KEY": "coa_" + "chat_off_123456",
+            "COARENA_MODEL": "claude-fable-5",
+            "GEMINI_API_KEY": "gem-after-cache",
+        }
+        post_counts = {"coarena": 0, "gemini": 0}
+
+        def post_handler(url, payload, headers):
+            if "coarena.ai" in url:
+                post_counts["coarena"] += 1
+                return _FakeResponse(
+                    503,
+                    body={"error": {"code": "model_api_off", "message": "turned off right now"}},
+                    headers={"x-coarena-model-api": "switched-off"},
+                )
+            post_counts["gemini"] += 1
+            return _FakeResponse(
+                200,
+                body={"candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}]},
+            )
+
+        fake_httpx, _ = _make_fake_httpx(post_handler)
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            r1 = asyncio.run(
+                lf.generate_with_failover(prompt_text="p1", system_text="s", env=env, log_fn=lambda _: None)
+            )
+            r2 = asyncio.run(
+                lf.generate_with_failover(prompt_text="p2", system_text="s", env=env, log_fn=lambda _: None)
+            )
+        self.assertEqual(r1.provider, "gemini")
+        self.assertEqual(r2.provider, "gemini")
+        self.assertEqual(post_counts["coarena"], 1)
+        self.assertEqual(post_counts["gemini"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

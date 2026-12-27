@@ -195,6 +195,8 @@ class XfSparkGrader {
     double temperature = 0.1,
     int maxTokens = 1024,
   }) {
+    final isSpark = model.toLowerCase().contains('spark-x2') ||
+        baseUrl.toLowerCase().contains('xf-yun.com');
     return {
       'model': model,
       'messages': [
@@ -205,6 +207,7 @@ class XfSparkGrader {
       'temperature': temperature,
       'max_tokens': maxTokens,
       'stream': false,
+      if (isSpark) 'enable_thinking': false,
     };
   }
 
@@ -222,7 +225,7 @@ class XfSparkGrader {
     }
 
     final uri = buildEndpointUri();
-    final payload = buildRequestPayload(
+    var payload = buildRequestPayload(
       prompt: prompt,
       systemInstruction: systemInstruction,
       temperature: temperature,
@@ -247,28 +250,65 @@ class XfSparkGrader {
         if (lowerBody.contains('10404') ||
             lowerBody.contains('no category route') ||
             lowerBody.contains('model')) {
-          final retryPayload = Map<String, dynamic>.from(payload)
+          payload = Map<String, dynamic>.from(payload)
             ..['model'] = model.toLowerCase();
           resp = await client
-              .post(uri, headers: headers, body: jsonEncode(retryPayload))
+              .post(uri, headers: headers, body: jsonEncode(payload))
               .timeout(timeout);
           bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
         }
+      }
+      if ((resp.statusCode == 400 || resp.statusCode == 422) &&
+          payload.containsKey('enable_thinking')) {
+        payload = Map<String, dynamic>.from(payload)..remove('enable_thinking');
+        resp = await client
+            .post(uri, headers: headers, body: jsonEncode(payload))
+            .timeout(timeout);
+        bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
       }
       if (resp.statusCode != 200) {
         throw StateError('Spark-X2.6-4B 接口错误 (${resp.statusCode}): $bodyText');
       }
 
-      final data = jsonDecode(bodyText) as Map<String, dynamic>;
-      final choices = data['choices'] as List<dynamic>? ?? const [];
+      var data = jsonDecode(bodyText) as Map<String, dynamic>;
+      var choices = data['choices'] as List<dynamic>? ?? const [];
       if (choices.isEmpty) {
         throw StateError('Spark-X2.6-4B 未返回候选内容');
       }
-      final message = (choices.first as Map<String, dynamic>)['message']
-          as Map<String, dynamic>?;
-      final content = message?['content']?.toString() ?? '';
-      if (content.trim().isEmpty) {
-        throw StateError('Spark-X2.6-4B 返回内容为空');
+      var choice0 = choices.first as Map<String, dynamic>;
+      var message = choice0['message'] as Map<String, dynamic>?;
+      var content = message?['content']?.toString() ?? '';
+      var reasoning = (message?['reasoning_content'] ?? message?['reasoning'])
+              ?.toString() ??
+          '';
+      if (stripThinkingTags(content).isEmpty &&
+          (reasoning.isNotEmpty || content.toLowerCase().contains('<think>'))) {
+        final altPayload = Map<String, dynamic>.from(payload)
+          ..remove('enable_thinking')
+          ..['thinking'] = const {'type': 'disabled'}
+          ..['chat_template_kwargs'] = const {'enable_thinking': false};
+        resp = await client
+            .post(uri, headers: headers, body: jsonEncode(altPayload))
+            .timeout(timeout);
+        bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        if (resp.statusCode == 200) {
+          data = jsonDecode(bodyText) as Map<String, dynamic>;
+          choices = data['choices'] as List<dynamic>? ?? const [];
+          if (choices.isNotEmpty) {
+            choice0 = choices.first as Map<String, dynamic>;
+            message = choice0['message'] as Map<String, dynamic>?;
+            content = message?['content']?.toString() ?? '';
+            reasoning = (message?['reasoning_content'] ?? message?['reasoning'])
+                    ?.toString() ??
+                '';
+          }
+        }
+      }
+      if (stripThinkingTags(content).isEmpty) {
+        final finishReason = choice0['finish_reason'];
+        throw StateError(
+          'Spark-X2.6-4B 返回内容为空 (finish_reason=$finishReason, reasoning_len=${reasoning.length})',
+        );
       }
       return content;
     } finally {

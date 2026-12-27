@@ -110,6 +110,7 @@ class ProviderSpec:
     auto_discover_models: bool = False
     lowercase_retry: bool = False
     disable_thinking: bool = False
+    thinking_level: str = ""
     extra_headers: tuple[tuple[str, str], ...] = ()
 
 
@@ -424,8 +425,23 @@ def normalize_bearer_token(raw: str) -> str:
 
 
 def strip_thinking_tags(text: str) -> str:
-    """去除 Spark-X2.6 等推理模型可能输出的 <think>...</think> 思考块。"""
-    return re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
+    """去除 Spark-X2.6 等推理模型可能输出的 <think>...</think> 思考块（含未闭合尾部）。"""
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
+    cleaned = re.sub(r"<think>[\s\S]*?(?=\{|$)", "", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def default_gemini_thinking_level(model: str, env: Optional[Mapping[str, str]] = None) -> str:
+    """解析 Gemini 思考强度（Gemini 3/4 默认 LOW，避免默认 HIGH 引发超时；可通过 GEMINI_THINKING_LEVEL 覆盖）。"""
+    source = os.environ if env is None else env
+    raw = str(source.get("GEMINI_THINKING_LEVEL", "") or "").strip()
+    if raw:
+        if raw.lower() in ("none", "off", "default"):
+            return ""
+        return raw.upper()
+    if str(model or "").strip().lower().startswith(("gemini-4", "gemini-3")):
+        return "LOW"
+    return ""
 
 
 def _parse_max_tokens(raw_value: Any, default: Optional[int] = None) -> Optional[int]:
@@ -545,6 +561,7 @@ def resolve_gemini_providers(env: Optional[Mapping[str, str]] = None) -> list[Pr
     if not keys:
         return []
     gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
+    thinking_level = default_gemini_thinking_level(gemini_model, source)
     single = len(keys) == 1
     out: list[ProviderSpec] = []
     for idx, key in enumerate(keys, 1):
@@ -556,6 +573,7 @@ def resolve_gemini_providers(env: Optional[Mapping[str, str]] = None) -> list[Pr
                 api_key=key,
                 model=gemini_model,
                 provider_id="gemini",
+                thinking_level=thinking_level,
             )
         )
     return out
@@ -753,6 +771,16 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
                 if hk_s and hv_s:
                     extra_headers.append((hk_s, hv_s))
 
+        raw_thinking_level = entry.get("thinking_level")
+        if kind == "gemini":
+            if raw_thinking_level is not None and str(raw_thinking_level).strip():
+                tl_val = str(raw_thinking_level).strip()
+                entry_thinking_level = "" if tl_val.lower() in ("none", "off", "default") else tl_val.upper()
+            else:
+                entry_thinking_level = default_gemini_thinking_level(model, source)
+        else:
+            entry_thinking_level = ""
+
         single = len(deduped_keys) == 1
         specs: list[ProviderSpec] = []
         for idx, key in enumerate(deduped_keys, 1):
@@ -772,6 +800,7 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
                     auto_discover_models=auto_discover,
                     lowercase_retry=_parse_bool(entry.get("lowercase_retry"), default=False),
                     disable_thinking=_parse_bool(entry.get("disable_thinking"), default=False),
+                    thinking_level=entry_thinking_level,
                     extra_headers=tuple(extra_headers),
                 )
             )
@@ -1116,10 +1145,16 @@ async def call_gemini(
     if keyframes_b64:
         for kf in list(keyframes_b64)[:4]:
             parts.append({"inline_data": {"mime_type": "image/jpeg", "data": kf}})
+    generation_config: dict[str, Any] = {
+        "temperature": temperature,
+        "responseMimeType": "application/json",
+    }
+    if spec.thinking_level:
+        generation_config["thinkingConfig"] = {"thinkingLevel": spec.thinking_level.upper()}
     payload = {
         "system_instruction": {"parts": [{"text": system_text}]},
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
+        "generationConfig": generation_config,
     }
     headers = {
         "Content-Type": "application/json",
@@ -1128,6 +1163,12 @@ async def call_gemini(
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
         r = await client.post(url, json=payload, headers=headers)
+        if r.status_code == 400 and "thinkingConfig" in generation_config:
+            lower_body = (r.text or "").lower()
+            if any(tok in lower_body for tok in ("thinking", "invalid_argument", "unknown name")):
+                retry_gen_cfg = {k: v for k, v in generation_config.items() if k != "thinkingConfig"}
+                retry_payload = {**payload, "generationConfig": retry_gen_cfg}
+                r = await client.post(url, json=retry_payload, headers=headers)
     if r.status_code >= 400:
         body_text = r.text or ""
         quota = is_quota_error(r.status_code, body_text)
@@ -1149,11 +1190,27 @@ async def call_gemini(
         )
     first = candidates[0] or {}
     content_parts = (first.get("content") or {}).get("parts") or []
-    text = (content_parts[0] or {}).get("text") if content_parts else ""
+    non_thought_texts = [
+        str(p.get("text") or "")
+        for p in content_parts
+        if isinstance(p, Mapping) and not p.get("thought") and str(p.get("text") or "").strip()
+    ]
+    if non_thought_texts:
+        text = "\n".join(non_thought_texts)
+    else:
+        all_texts = [
+            str(p.get("text") or "")
+            for p in content_parts
+            if isinstance(p, Mapping) and str(p.get("text") or "").strip()
+        ]
+        text = "\n".join(all_texts)
     if not text or not str(text).strip():
         finish = first.get("finishReason")
         raise ProviderCallError(
-            sanitize_error_text(f"empty response text (finishReason={finish})", (spec.api_key,)),
+            sanitize_error_text(
+                f"empty response text (finishReason={finish}, parts_count={len(content_parts)})",
+                (spec.api_key,),
+            ),
             provider=spec.name,
         )
     return str(text)
@@ -1235,15 +1292,50 @@ async def call_openai_compat(
             _raise_http_error(r)
         data = r.json()
         choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
+        base_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
+        working_disable_kwargs: dict[str, Any] = {}
         if not cleaned and spec.disable_thinking and (reasoning_text or "<think>" in raw_content.lower()):
-            alt_payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
-            alt_payload["thinking"] = {"type": "disabled"}
-            alt_payload["chat_template_kwargs"] = {"enable_thinking": False}
-            r = await client.post(url, json=alt_payload, headers=headers)
-            if r.status_code >= 400:
-                _raise_http_error(r)
-            data = r.json()
-            choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
+            alt_variants: list[dict[str, Any]] = [
+                {
+                    "thinking": {"type": "disabled"},
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+                {
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+                {
+                    "thinking": {"type": "disabled"},
+                },
+            ]
+            alt_resp = None
+            for variant in alt_variants:
+                alt_payload = {**base_payload, **variant}
+                alt_resp = await client.post(url, json=alt_payload, headers=headers)
+                if alt_resp.status_code in (400, 422):
+                    continue
+                if alt_resp.status_code >= 400:
+                    _raise_http_error(alt_resp)
+                working_disable_kwargs = dict(variant)
+                data = alt_resp.json()
+                choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
+                break
+            else:
+                if alt_resp is not None and alt_resp.status_code >= 400:
+                    _raise_http_error(alt_resp)
+        if (
+            not cleaned
+            and spec.disable_thinking
+            and choice0.get("finish_reason") == "length"
+            and (spec.max_tokens or 0) < 16384
+        ):
+            retry_base = {**base_payload, **working_disable_kwargs, "max_tokens": 16384}
+            long_payload = {**retry_base, "reasoning_effort": "low"}
+            long_resp = await client.post(url, json=long_payload, headers=headers)
+            if long_resp.status_code in (400, 422):
+                long_resp = await client.post(url, json=retry_base, headers=headers)
+            if long_resp.status_code < 400:
+                data = long_resp.json()
+                choice0, raw_content, reasoning_text, cleaned = _extract_choice_fields(data)
     if not cleaned:
         finish_reason = choice0.get("finish_reason")
         comp_tokens = (data.get("usage") or {}).get("completion_tokens")
@@ -1268,6 +1360,7 @@ async def _try_gemini_rotated(
     logger: Callable[[str], None],
     per_key_timeout: float = 40.0,
     max_total_sec: float = 50.0,
+    thinking_level: str = "",
 ) -> tuple[Optional[FailoverResult], list[str], bool]:
     """按轮询顺序尝试全部未冷却的 Gemini Key；超时/网络不可达/404 立即快速中断切备用引擎。"""
     errors: list[str] = []
@@ -1296,6 +1389,7 @@ async def _try_gemini_rotated(
             api_key=key,
             model=gemini_model,
             provider_id="gemini",
+            thinking_level=thinking_level,
         )
         try:
             raw = await asyncio.wait_for(
@@ -1371,6 +1465,7 @@ def _spec_with_model(spec: ProviderSpec, model: str) -> ProviderSpec:
         auto_discover_models=spec.auto_discover_models,
         lowercase_retry=spec.lowercase_retry,
         disable_thinking=spec.disable_thinking,
+        thinking_level=spec.thinking_level,
         extra_headers=spec.extra_headers,
     )
 
@@ -1411,6 +1506,7 @@ async def _try_openai_compat_group(
     if first.model and first.model.lower() != "auto" and first.model not in candidate_models:
         candidate_models.insert(0, first.model)
 
+    cache_key = f"{pid}:{_models_endpoint_url(first.base_url)}"
     if not candidate_models or (first.model.lower() == "auto" and first.auto_discover_models):
         disc = await discover_openai_models(first, timeout=min(15.0, timeout))
         if disc.get("switched_off"):
@@ -1427,6 +1523,13 @@ async def _try_openai_compat_group(
             reason = sanitize_error_text(disc.get("error") or "no models available", all_secrets)
             errors.append(f"{pid}: {reason}")
             logger(f"[OpenCELST] Provider '{pid}' failed discovery: {reason}")
+            return None, errors, False
+    else:
+        cached = _MODEL_DISCOVERY_CACHE.get(cache_key)
+        if cached is not None and time.monotonic() < cached[0] and cached[1].get("switched_off"):
+            reason = sanitize_error_text(cached[1].get("error") or "model_api_off", all_secrets)
+            errors.append(f"{pid}: {reason}")
+            logger(f"[OpenCELST] Provider '{pid}' skipped (cached switched_off): {reason}")
             return None, errors, False
 
     if not candidate_models:
@@ -1482,6 +1585,17 @@ async def _try_openai_compat_group(
                 )
                 logger(f"[OpenCELST] Provider '{call_spec.name}' failed ({reason_tag}): {sanitized}")
 
+                if is_switched_off:
+                    _MODEL_DISCOVERY_CACHE[cache_key] = (
+                        time.monotonic() + DEFAULT_EMPTY_DISCOVERY_TTL_SEC,
+                        {
+                            "ok": False,
+                            "switched_off": True,
+                            "status_code": exc.status_code,
+                            "models": [],
+                            "error": sanitized,
+                        },
+                    )
                 if is_switched_off or is_auth_fail:
                     # Provider-wide switch-off or bad credentials: fast-abort this provider.
                     return None, errors, first_quota
@@ -1554,8 +1668,9 @@ async def generate_with_failover(
                 all_secrets=all_secrets,
                 rotator=active_gemini_rotator,
                 logger=logger,
-                per_key_timeout=75.0,
-                max_total_sec=90.0,
+                per_key_timeout=95.0,
+                max_total_sec=110.0,
+                thinking_level=first.thinking_level,
             )
             failed_label = first.provider_id or "gemini"
         else:
@@ -1695,8 +1810,9 @@ async def grade_open_weighted(
                 all_secrets=all_secrets,
                 rotator=active_rotator,
                 logger=logger,
-                per_key_timeout=18.0,
-                max_total_sec=22.0,
+                per_key_timeout=25.0,
+                max_total_sec=30.0,
+                thinking_level=first.thinking_level,
             )
         else:
             res, grp_errors, _ = await _try_openai_compat_group(
@@ -1780,7 +1896,7 @@ async def probe_all_providers(
                         prompt_text='Reply strictly with JSON: {"ok":true}',
                         system_text="Reply only with valid JSON.",
                         temperature=0.0,
-                        timeout=timeout,
+                        timeout=max(timeout, 25.0),
                     )
                     entry["ping_ok"] = bool(txt.strip())
                     entry["ping_ms"] = int(round((time.monotonic() - t0) * 1000))

@@ -32,9 +32,11 @@ class ExtractJsonTest(unittest.TestCase):
             '```\n{"a":1}\n```',
             '好的：{"a":1} 完毕',
             '<think>draft {"a": 999}</think>\n```json\n{"a":1}\n```',
+            '<think>unclosed draft {"a":1}',
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(apg.extract_json(raw), {"a": 1})
+        self.assertEqual(apg.strip_thinking_tags("<think>truncated tail").strip(), "")
 
     def test_rejects_garbage(self):
         for raw in ("", "   ", "no json", "}{", "{", '{"a":1,}', '{"a":1} {"b":2}'):
@@ -291,6 +293,60 @@ class CliFailoverTest(unittest.TestCase):
         self.assertEqual(provider, "coarena:claude-fable-5")
         self.assertEqual(parsed["manifest"]["id"], "t-coa")
         self.assertNotIn(coa_secret, apg.sanitize_error(f"bad {coa_secret}"))
+
+    def test_call_gemini_thinking_config_and_thought_parts(self):
+        seen_payloads = []
+
+        class _Resp:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            seen_payloads.append(json.loads(req.data.decode("utf-8")))
+            return _Resp({
+                "candidates": [{
+                    "finishReason": "STOP",
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "thinking notes"},
+                            {"text": '{"manifest":{"id":"g4"},"dialogueLines":[{"speaker":"F","text":"Hi"}]}'},
+                        ]
+                    },
+                }]
+            })
+
+        with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
+            out = apg.call_gemini("gem-test", "gemini-4-hydrogen", "校园环保", "g4")
+        self.assertEqual(seen_payloads[0]["generationConfig"]["thinkingConfig"], {"thinkingLevel": "LOW"})
+        self.assertEqual(apg.extract_json(out)["manifest"]["id"], "g4")
+
+        def fake_urlopen_400(req, timeout=None):
+            seen_payloads.append(json.loads(req.data.decode("utf-8")))
+            if len(seen_payloads) == 2:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"status":"INVALID_ARGUMENT","message":"thinkingConfig"}}'),
+                )
+            return _Resp({
+                "candidates": [{"content": {"parts": [{"text": '{"ok":true}'}]}}]
+            })
+
+        with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen_400):
+            out2 = apg.call_gemini("gem-test", "gemini-4-hydrogen", "校园环保", "g4b")
+        self.assertEqual(out2, '{"ok":true}')
+        self.assertNotIn("thinkingConfig", seen_payloads[2]["generationConfig"])
 
 
 if __name__ == "__main__":

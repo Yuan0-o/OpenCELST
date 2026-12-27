@@ -32,6 +32,14 @@ class GeminiClient {
     final uri = Uri.parse(
       'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeQueryComponent(apiKey.trim())}',
     );
+    final normalizedModel = model.trim().toLowerCase();
+    final useLowThinking = normalizedModel.startsWith('gemini-4') ||
+        normalizedModel.startsWith('gemini-3');
+    final generationConfig = <String, dynamic>{
+      'temperature': temperature,
+      'responseMimeType': 'application/json',
+      if (useLowThinking) 'thinkingConfig': {'thinkingLevel': 'LOW'},
+    };
     final body = <String, dynamic>{
       if (systemInstruction != null && systemInstruction.isNotEmpty)
         'system_instruction': {
@@ -47,22 +55,37 @@ class GeminiClient {
           ],
         },
       ],
-      'generationConfig': {
-        'temperature': temperature,
-        'responseMimeType': 'application/json',
-      },
+      'generationConfig': generationConfig,
     };
 
     final ownedClient = httpClient == null;
     final client = httpClient ?? http.Client();
     try {
-      final resp = await client
+      var resp = await client
           .post(
             uri,
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode(body),
           )
           .timeout(timeout);
+
+      if (resp.statusCode == 400 && useLowThinking) {
+        final lowerErr = utf8.decode(resp.bodyBytes, allowMalformed: true).toLowerCase();
+        if (lowerErr.contains('thinking') ||
+            lowerErr.contains('invalid_argument') ||
+            lowerErr.contains('unknown name')) {
+          final retryBody = Map<String, dynamic>.from(body)
+            ..['generationConfig'] = (Map<String, dynamic>.from(generationConfig)
+              ..remove('thinkingConfig'));
+          resp = await client
+              .post(
+                uri,
+                headers: const {'Content-Type': 'application/json'},
+                body: jsonEncode(retryBody),
+              )
+              .timeout(timeout);
+        }
+      }
 
       if (resp.statusCode != 200) {
         throw StateError('Gemini API 错误 (${resp.statusCode}): ${resp.body}');
@@ -78,6 +101,18 @@ class GeminiClient {
       final parts = content?['parts'] as List<dynamic>? ?? const [];
       if (parts.isEmpty) {
         throw StateError('Gemini 返回内容为空');
+      }
+      final nonThoughtTexts = <String>[];
+      for (final part in parts) {
+        if (part is Map<String, dynamic> && part['thought'] != true) {
+          final t = part['text']?.toString() ?? '';
+          if (t.trim().isNotEmpty) {
+            nonThoughtTexts.add(t);
+          }
+        }
+      }
+      if (nonThoughtTexts.isNotEmpty) {
+        return nonThoughtTexts.join('\n');
       }
       return (parts.first as Map<String, dynamic>)['text']?.toString() ?? '';
     } finally {
