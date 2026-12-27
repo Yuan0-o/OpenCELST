@@ -1,0 +1,787 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../core/history/exam_history_store.dart';
+import '../../core/models/exam_result.dart';
+import '../ios/ios_ui.dart';
+import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
+import '../widgets/history_charts.dart';
+import '../widgets/tab_hero_card.dart';
+
+/// Full History & Analytics tab (历史成绩):
+/// - Filterable KPI summary cards
+/// - Interactive score trend curve + donut pie chart
+/// - 3-section mastery diagnostic with quick jump to weakest section training
+/// - Persistent practice history list with detail sheet & delete confirmation
+class HistoryTabView extends StatefulWidget {
+  final ExamHistoryStore historyStore;
+  final ScrollController? scrollController;
+  final VoidCallback? onGoHome;
+  final ValueChanged<ExamSection>? onTrainSection;
+
+  const HistoryTabView({
+    super.key,
+    required this.historyStore,
+    this.scrollController,
+    this.onGoHome,
+    this.onTrainSection,
+  });
+
+  @override
+  State<HistoryTabView> createState() => _HistoryTabViewState();
+}
+
+class _HistoryTabViewState extends State<HistoryTabView> {
+  String _filterKey = 'all';
+
+  ExamSection? get _activeFilter => switch (_filterKey) {
+        'full' => ExamSection.full,
+        'part_a' => ExamSection.partA,
+        'part_b' => ExamSection.partB,
+        'part_c' => ExamSection.partC,
+        _ => null,
+      };
+
+  String _formatDateTime(DateTime dt) {
+    final l = dt.toLocal();
+    return '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')} '
+        '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _formatTotalMinutes(int elapsedMs) {
+    final mins = (elapsedMs / 60000.0).round();
+    if (mins <= 0) return '0 分钟';
+    if (mins < 60) return '$mins 分钟';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return m == 0 ? '$h 小时' : '$h 时 $m 分';
+  }
+
+  Color _sectionColor(ExamSection sec, CelstPalette p) => switch (sec) {
+        ExamSection.full => p.accent,
+        ExamSection.partA => p.green,
+        ExamSection.partB => p.indigo,
+        ExamSection.partC => p.orange,
+      };
+
+  Color _tierColor(ScoreTier tier, CelstPalette p) => switch (tier) {
+        ScoreTier.excellent => p.green,
+        ScoreTier.good => p.accent,
+        ScoreTier.pass => p.orange,
+        ScoreTier.improve => p.red,
+      };
+
+  Future<void> _confirmDelete(ExamHistoryEntry entry) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('删除记录？', style: IosText.headline(color: p.label)),
+          content: Text(
+            '确认删除「${entry.paperTitle}」的历史成绩记录？删除后无法恢复。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('删除'),
+              isDestructive: true,
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok == true) {
+      await widget.historyStore.deleteEntry(entry.id);
+    }
+  }
+
+  Future<void> _openEntryDetailSheet(ExamHistoryEntry entry) async {
+    await showCelstSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        final secColor = _sectionColor(entry.section, p);
+        final tierColor = _tierColor(entry.tier, p);
+        final maxH = math.min(600.0, MediaQuery.sizeOf(ctx).height * 0.80);
+
+        return SizedBox(
+          height: maxH,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: secColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(IosRadius.capsule),
+                      ),
+                      child: Text(
+                        entry.section.shortLabel,
+                        style: IosText.caption2(color: secColor).copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        entry.paperTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.headline(color: p.label),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '删除记录',
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await _confirmDelete(entry);
+                      },
+                      icon: Icon(Icons.delete_outline_rounded, color: p.red),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: Icon(Icons.close_rounded, color: p.secondaryLabel),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: CelstShape.squircleDecoration(
+                          radius: IosRadius.md,
+                          color: p.tertiaryFill,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    entry.section == ExamSection.full
+                                        ? '${entry.score20.toStringAsFixed(0)} / 20'
+                                        : '${entry.effectiveScore.toStringAsFixed(1)} / ${entry.effectiveFullScore.toStringAsFixed(0)}',
+                                    style: IosText.largeTitle(color: p.label)
+                                        .copyWith(fontFeatures: IosText.tabular),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    entry.section == ExamSection.full
+                                        ? '卷面 ${entry.score60.toStringAsFixed(1)} / 60 · 得分率 ${entry.percent.round()}%'
+                                        : '${entry.section.label} · 得分率 ${entry.percent.round()}%',
+                                    style: IosText.caption1(color: p.secondaryLabel)
+                                        .copyWith(fontFeatures: IosText.tabular),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _formatDateTime(entry.createdAt),
+                                    style: IosText.caption2(color: p.tertiaryLabel)
+                                        .copyWith(fontFeatures: IosText.tabular),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tierColor.withValues(alpha: 0.14),
+                                borderRadius:
+                                    BorderRadius.circular(IosRadius.capsule),
+                              ),
+                              child: Text(
+                                entry.tier.label,
+                                style: IosText.caption1(color: tierColor)
+                                    .copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (entry.section == ExamSection.full) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                'Part A',
+                                '${entry.partA.toStringAsFixed(1)}/20',
+                                p.green,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                'Part B',
+                                '${entry.partB.toStringAsFixed(1)}/16',
+                                p.indigo,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                'Part C',
+                                '${entry.partC.toStringAsFixed(1)}/24',
+                                p.orange,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (entry.partAAccuracy > 0 ||
+                          entry.partAFluency > 0 ||
+                          entry.partAIntegrity > 0) ...[
+                        Text(
+                          'Part A 三维评分',
+                          style: IosText.subheadline(color: p.label)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                '准确度',
+                                entry.partAAccuracy.toStringAsFixed(0),
+                                p.accent,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                '流利度',
+                                entry.partAFluency.toStringAsFixed(0),
+                                p.green,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _detailMiniScore(
+                                p,
+                                '完整度',
+                                entry.partAIntegrity.toStringAsFixed(0),
+                                p.orange,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      if (entry.partBItems.isNotEmpty) ...[
+                        Text(
+                          'Part B 答题明细',
+                          style: IosText.subheadline(color: p.label)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final q in entry.partBItems) ...[
+                          _questionSnapshotCard(p, q),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
+                      if (entry.partCItem != null) ...[
+                        Text(
+                          'Part C 复述诊断',
+                          style: IosText.subheadline(color: p.label)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        _questionSnapshotCard(p, entry.partCItem!),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _detailMiniScore(
+    CelstPalette p,
+    String label,
+    String value,
+    Color color,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.sm,
+        color: color.withValues(alpha: p.isDark ? 0.16 : 0.08),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: IosText.caption2(color: p.secondaryLabel)),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: IosText.subheadline(color: color).copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: IosText.tabular,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _questionSnapshotCard(CelstPalette p, HistoryQuestionSnapshot q) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.sm,
+        color: p.secondaryGroupedBg,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  q.label,
+                  style: IosText.footnote(color: p.label)
+                      .copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                '${q.score.toStringAsFixed(1)} / ${q.fullScore.toStringAsFixed(0)}',
+                style: IosText.caption1(color: p.accentDark).copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: IosText.tabular,
+                ),
+              ),
+            ],
+          ),
+          if (q.transcript.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              '转写：${q.transcript}',
+              style: IosText.caption1(color: p.secondaryLabel),
+            ),
+          ],
+          if (q.feedback.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '点评：${q.feedback}',
+              style: IosText.caption1(color: p.label),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildKpiGrid(
+    CelstPalette p,
+    HistorySummaryStats stats, {
+    required bool desktop,
+  }) {
+    final trendPositive = stats.trendDeltaPercent >= 0;
+    final trendStr = stats.totalCount < 2
+        ? '持平'
+        : '${trendPositive ? '+' : ''}${stats.trendDeltaPercent.toStringAsFixed(0)}%';
+    final cards = [
+      _KpiItem(
+        label: '练习总次数',
+        value: '${stats.totalCount}',
+        sub: '全卷 ${stats.fullCount} · 特训 ${stats.totalCount - stats.fullCount}',
+        icon: Icons.check_circle_outline_rounded,
+        color: p.accent,
+      ),
+      _KpiItem(
+        label: '历史最高',
+        value: stats.bestFullScore20 > 0
+            ? '${stats.bestFullScore20.toStringAsFixed(0)} / 20'
+            : '${stats.bestPercent.round()}%',
+        sub: '最高得分率 ${stats.bestPercent.round()}%',
+        icon: Icons.emoji_events_outlined,
+        color: p.orange,
+      ),
+      _KpiItem(
+        label: '近 5 次均分',
+        value: '${stats.recentAvgPercent.round()}%',
+        sub: '趋势 $trendStr',
+        icon: trendPositive
+            ? Icons.trending_up_rounded
+            : Icons.trending_down_rounded,
+        color: trendPositive ? p.green : p.red,
+      ),
+      _KpiItem(
+        label: '累计时长',
+        value: _formatTotalMinutes(stats.totalElapsedMs),
+        sub: '连续 ${stats.streakDays} 天',
+        icon: Icons.local_fire_department_outlined,
+        color: p.indigo,
+      ),
+    ];
+
+    if (desktop) {
+      return Row(
+        children: [
+          for (var i = 0; i < cards.length; i++) ...[
+            Expanded(child: _kpiCard(p, cards[i])),
+            if (i < cards.length - 1) const SizedBox(width: 12),
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: _kpiCard(p, cards[0])),
+            const SizedBox(width: 10),
+            Expanded(child: _kpiCard(p, cards[1])),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(child: _kpiCard(p, cards[2])),
+            const SizedBox(width: 10),
+            Expanded(child: _kpiCard(p, cards[3])),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _kpiCard(CelstPalette p, _KpiItem item) {
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.md,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(item.icon, size: 15, color: item.color),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.caption1(color: p.secondaryLabel),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: IosText.title2(color: p.label).copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: IosText.tabular,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            item.sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: IosText.caption2(color: p.tertiaryLabel).copyWith(
+              fontFeatures: IosText.tabular,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(CelstPalette p) {
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            alignment: Alignment.center,
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.md,
+              color: p.teal.withValues(alpha: 0.14),
+            ),
+            child: Icon(Icons.insert_chart_outlined_rounded,
+                size: 30, color: p.teal),
+          ),
+          const SizedBox(height: 14),
+          Text('暂无练习记录', style: IosText.headline(color: p.label)),
+          const SizedBox(height: 6),
+          Text(
+            '完成一次全真模考或板块特训后，成绩曲线、等级饼图与做题档案将自动保存在这里。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel).copyWith(height: 1.5),
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            alignment: WrapAlignment.center,
+            children: [
+              if (widget.onGoHome != null)
+                SizedBox(
+                  height: IosSpacing.s44,
+                  child: ElevatedButton.icon(
+                    onPressed: widget.onGoHome,
+                    icon: const Icon(Icons.mic_none_rounded, size: 18),
+                    label: const Text('前往首页模考'),
+                  ),
+                ),
+              if (widget.onTrainSection != null)
+                SizedBox(
+                  height: IosSpacing.s44,
+                  child: OutlinedButton.icon(
+                    onPressed: () => widget.onTrainSection!(ExamSection.partA),
+                    icon: const Icon(Icons.layers_rounded, size: 18),
+                    label: const Text('前往板块特训'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    final desktop = isDesktopLandscape(context);
+
+    return AnimatedBuilder(
+      animation: widget.historyStore,
+      builder: (context, _) {
+        final allEntries = widget.historyStore.entries;
+        final filtered = widget.historyStore.filteredBy(_activeFilter);
+        final allStats = HistorySummaryStats.compute(allEntries);
+        final filteredStats = HistorySummaryStats.compute(filtered);
+
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: SingleChildScrollView(
+            controller: widget.scrollController,
+            physics: const BouncingScrollPhysics(),
+            padding: celstTabScrollPadding(context),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: celstTabMaxWidth(context)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CelstTabHeroCard(
+                      leading: CelstTabHeroBadge.icon(
+                        icon: Icons.bar_chart_rounded,
+                        gradientColors: [p.teal, p.green],
+                      ),
+                      title: '历史成绩',
+                      subtitle: allEntries.isEmpty
+                          ? '追踪历次模考与特训得分，可视化分析提分趋势'
+                          : '已记录 ${allEntries.length} 次练习 · 最高得分率 ${allStats.bestPercent.round()}%',
+                      trailing: IconButton(
+                        tooltip: '同步云端记录',
+                        onPressed: widget.historyStore.syncing
+                            ? null
+                            : () => unawaited(widget.historyStore.syncFromServer()),
+                        icon: widget.historyStore.syncing
+                            ? SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: p.accent,
+                                ),
+                              )
+                            : Icon(Icons.refresh_rounded, color: p.accent),
+                      ),
+                    ),
+                    SizedBox(height: desktop ? 14 : 10),
+                    if (allEntries.isEmpty)
+                      _buildEmptyState(p)
+                    else ...[
+                      CelstChipStrip(
+                        items: [
+                          CelstChipItem(id: 'all', label: '全部 (${allEntries.length})'),
+                          CelstChipItem(id: 'full', label: '全真模考 (${allStats.fullCount})'),
+                          CelstChipItem(id: 'part_a', label: 'Part A (${allStats.partACount})'),
+                          CelstChipItem(id: 'part_b', label: 'Part B (${allStats.partBCount})'),
+                          CelstChipItem(id: 'part_c', label: 'Part C (${allStats.partCCount})'),
+                        ],
+                        selectedId: _filterKey,
+                        horizontalPadding: 0,
+                        compact: true,
+                        onSelected: (k) => setState(() => _filterKey = k),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildKpiGrid(p, filteredStats, desktop: desktop),
+                      const SizedBox(height: 14),
+                      if (desktop)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 7,
+                              child: ScoreTrendChart(entries: filtered),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              flex: 5,
+                              child: ScoreDistributionPieChart(stats: allStats),
+                            ),
+                          ],
+                        )
+                      else ...[
+                        ScoreTrendChart(entries: filtered, compact: true),
+                        const SizedBox(height: 12),
+                        ScoreDistributionPieChart(stats: allStats, compact: true),
+                      ],
+                      const SizedBox(height: 14),
+                      SectionMasteryBars(
+                        stats: allStats,
+                        onTrainSection: widget.onTrainSection,
+                      ),
+                      const SizedBox(height: 14),
+                      CelstGroupedList(
+                        header: '做题历史 (${filtered.length})',
+                        children: filtered.isEmpty
+                            ? [
+                                CelstGroupedRow(
+                                  title: '当前筛选下暂无记录',
+                                  subtitle: '点击上方筛选标签查看全部历史成绩',
+                                ),
+                              ]
+                            : filtered.map((entry) {
+                                final secColor = _sectionColor(entry.section, p);
+                                final tierColor = _tierColor(entry.tier, p);
+                                final scoreText = entry.section == ExamSection.full
+                                    ? '${entry.score20.toStringAsFixed(0)}/20'
+                                    : '${entry.effectiveScore.toStringAsFixed(1)}/${entry.effectiveFullScore.toStringAsFixed(0)}';
+                                return CelstGroupedRow(
+                                  icon: switch (entry.section) {
+                                    ExamSection.full => Icons.assignment_turned_in_rounded,
+                                    ExamSection.partA => Icons.record_voice_over_rounded,
+                                    ExamSection.partB => Icons.forum_rounded,
+                                    ExamSection.partC => Icons.auto_stories_rounded,
+                                  },
+                                  iconBg: secColor,
+                                  title: entry.paperTitle,
+                                  subtitle:
+                                      '${entry.section.shortLabel} · ${_formatDateTime(entry.createdAt)}',
+                                  trailing: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        scoreText,
+                                        style: IosText.subheadline(color: p.label)
+                                            .copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: IosText.tabular,
+                                        ),
+                                      ),
+                                      Text(
+                                        entry.tier.label,
+                                        style: IosText.caption2(color: tierColor)
+                                            .copyWith(fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ),
+                                  showChevron: true,
+                                  onTap: () => _openEntryDetailSheet(entry),
+                                );
+                              }).toList(),
+                      ),
+                    ],
+                    if (widget.historyStore.lastError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        widget.historyStore.lastError!,
+                        textAlign: TextAlign.center,
+                        style: IosText.caption1(color: p.secondaryLabel),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _KpiItem {
+  final String label;
+  final String value;
+  final String sub;
+  final IconData icon;
+  final Color color;
+
+  const _KpiItem({
+    required this.label,
+    required this.value,
+    required this.sub,
+    required this.icon,
+    required this.color,
+  });
+}

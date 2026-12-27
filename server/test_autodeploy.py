@@ -297,6 +297,23 @@ server {
         self.assertIn("no-cache", headers_text)
         self.assertIn("Cloudflare-CDN-Cache-Control: no-store", headers_text)
 
+        mail_dir = landing_dir / "mail"
+        for fn in (
+            "logo@2x.png",
+            "noise.png",
+            "founder1.jpg",
+            "founder2.jpg",
+            "bimi-logo.svg",
+            "support-avatar.png",
+        ):
+            p = mail_dir / fn
+            self.assertTrue(p.is_file(), f"Missing mail asset: {p}")
+            self.assertGreater(p.stat().st_size, 0, f"Empty mail asset: {p}")
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        self.assertIn("landing/mail", deploy_sh)
+        self.assertIn("landing/mail", wf)
+
     def test_no_legacy_celst_zip_extension_anywhere(self) -> None:
         forbidden = ".celst" + ".zip"
         landing_html = (ROOT_DIR / "landing" / "index.html").read_text(encoding="utf-8")
@@ -646,8 +663,10 @@ server {{
             )
             self.assertIn('class="foot-grid"', foot_html, f"landing/{rel} footer missing .foot-grid")
             self.assertIn('class="foot-bottom"', foot_html, f"landing/{rel} footer missing .foot-bottom")
-            for label in ("在线测评", "下载", "更新日志", "反馈", "许可证", "GitHub"):
+            for label in ("在线测评", "下载", "更新日志", "许可证", "GitHub"):
                 self.assertIn(label, foot_html, f"landing/{rel} footer missing {label}")
+            self.assertNotIn("app.opencelst.cv/issue", foot_html, f"landing/{rel} footer must not link to issue")
+            self.assertNotIn(">反馈<", foot_html, f"landing/{rel} footer must not contain 反馈 link")
 
         # index.html: #opensource keeps 联系我们 button without subtext sentence; .m-res plain link
         index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
@@ -656,6 +675,8 @@ server {{
         self.assertNotIn("合作、题库纠错或安全披露", index_html)
         m_res = re.search(r'<div class="m-res">(.*?)</div>', index_html, re.S)
         self.assertIsNotNone(m_res, "landing/index.html missing .m-res")
+        self.assertNotIn("app.opencelst.cv/issue", index_html)
+        self.assertNotIn("问题反馈", m_res.group(1))
         self.assertIn(f'<!--email_off--><a {mailto}>官方邮箱</a><!--/email_off-->', m_res.group(1))
         self.assertNotIn(f"<code>{email}</code>", m_res.group(1))
         m_os = re.search(r'<section id="opensource">(.*?)</section>', index_html, re.S)
@@ -673,7 +694,7 @@ server {{
         self.assertTrue(spans[1].startswith("下载慢"))
         self.assertTrue(spans[2].startswith("安装遇到问题"))
         self.assertIn(mailto, m_fn.group(1))
-        self.assertIn('href="https://app.opencelst.cv/issue"', m_fn.group(1))
+        self.assertNotIn("app.opencelst.cv/issue", dl_html)
 
         # issue/index.html is now a pure auth-gate redirecting into app/login
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
@@ -881,6 +902,8 @@ server {{
         ):
             self.assertIn(tok, signup_html, tok)
         self.assertNotIn("https://login.opencelst.cv", signup_html)
+        self.assertNotIn("系统将为你自动生成唯一 8 位数字用户 ID", signup_html)
+        self.assertNotIn("自动生成唯一 8 位数字用户 ID", signup_html)
 
         # In-app issue screen preserves modern iOS issue UI without access keys
         issue_dart = (ROOT_DIR / "lib" / "ui" / "screens" / "issue_screen.dart").read_text(encoding="utf-8")

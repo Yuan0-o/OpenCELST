@@ -3,12 +3,15 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../auth/auth_http_client.dart';
 import '../auth/xf_key_pool.dart';
 import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
+import '../models/exam_result.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_spark_grader.dart';
 import 'ai_provider_channel.dart';
@@ -304,6 +307,17 @@ class AiGenerationCancelledException implements Exception {
   String toString() => message;
 }
 
+/// Thrown when the backend rejects AI paper generation due to Pro / quota rules.
+class AiProRequiredException implements Exception {
+  final String message;
+  final String? code;
+
+  const AiProRequiredException(this.message, {this.code});
+
+  @override
+  String toString() => message;
+}
+
 /// Cooperative cancellation token for [AiPaperService.generatePaper].
 class AiGenerationCancelToken {
   bool _cancelled = false;
@@ -362,6 +376,7 @@ class AiPaperService {
   final http.Client? httpClient;
   final Duration pollInterval;
   final Duration backendJobTimeout;
+  String? Function()? _authTokenProvider;
   String? _cachedClientId;
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
@@ -383,7 +398,18 @@ class AiPaperService {
     this.httpClient,
     this.pollInterval = const Duration(milliseconds: 900),
     this.backendJobTimeout = defaultBackendJobTimeout,
-  });
+    String? Function()? authTokenProvider,
+  }) : _authTokenProvider = authTokenProvider;
+
+  void setAuthTokenProvider(String? Function()? provider) {
+    _authTokenProvider = provider;
+  }
+
+  String? get _activeAuthToken {
+    if (kIsWeb) return null;
+    final tok = _authTokenProvider?.call()?.trim();
+    return (tok != null && tok.isNotEmpty) ? tok : null;
+  }
 
   Future<String> _getOrCreateClientId() async {
     final cached = _cachedClientId;
@@ -444,6 +470,7 @@ class AiPaperService {
         : _config.apiBaseUrl;
     final headers = <String, String>{
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (_activeAuthToken != null) 'Authorization': 'Bearer $_activeAuthToken',
     };
     await _notifyBackendCancel(
       base,
@@ -644,6 +671,7 @@ class AiPaperService {
   Future<CelstPaper> generatePaper({
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
+    ExamSection section = ExamSection.full,
     void Function(String status)? onStatus,
     void Function(AiGenerationProgress progress)? onProgress,
     AiGenerationCancelToken? cancelToken,
@@ -732,6 +760,7 @@ class AiPaperService {
         final generated = await _generateViaBackend(
           paperId,
           difficulty,
+          section: section,
           onStatus: onStatus,
           onProgress: reportProgress,
           cancelToken: cancelToken,
@@ -739,6 +768,8 @@ class AiPaperService {
         await GlyphGuard.ensurePaper(generated);
         return generated;
       } on AiGenerationCancelledException {
+        rethrow;
+      } on AiProRequiredException {
         rethrow;
       } catch (e) {
         if (cancelToken?.isCancelled == true) {
@@ -809,6 +840,8 @@ class AiPaperService {
         return finalized;
       } on AiGenerationCancelledException {
         rethrow;
+      } on AiProRequiredException {
+        rethrow;
       } catch (e) {
         if (cancelToken?.isCancelled == true) {
           throw const AiGenerationCancelledException();
@@ -877,6 +910,8 @@ class AiPaperService {
         return finalized;
       } on AiGenerationCancelledException {
         rethrow;
+      } on AiProRequiredException {
+        rethrow;
       } catch (e) {
         if (cancelToken?.isCancelled == true) {
           throw const AiGenerationCancelledException();
@@ -943,6 +978,8 @@ class AiPaperService {
         );
         return finalized;
       } on AiGenerationCancelledException {
+        rethrow;
+      } on AiProRequiredException {
         rethrow;
       } catch (e) {
         if (cancelToken?.isCancelled == true) {
@@ -1055,6 +1092,24 @@ class AiPaperService {
     return msg;
   }
 
+  Never _throwProOrAuthException(http.Response resp) {
+    final raw = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    String message = resp.statusCode == 401
+        ? '请先登录后再使用 AI 生成模拟卷'
+        : '当前账号无权继续 AI 生成模拟卷，请升级 Pro';
+    String? code = resp.statusCode == 401 ? 'unauthorized' : 'pro_required_ai_gen';
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final err = (decoded['error'] ?? decoded['detail'] ?? '').toString().trim();
+        if (err.isNotEmpty) message = err;
+        final c = decoded['code']?.toString().trim();
+        if (c != null && c.isNotEmpty) code = c;
+      }
+    } catch (_) {}
+    throw AiProRequiredException(message, code: code);
+  }
+
   CelstPaper resolveRelativeVideoUrl(CelstPaper paper, String base) =>
       _resolveRelativeVideoUrl(paper, base);
 
@@ -1146,7 +1201,7 @@ class AiPaperService {
     bool isTransientStatus(int code) =>
         code == 429 || code == 502 || code == 503 || code == 504;
 
-    final client = reuseClient ?? http.Client();
+    final client = reuseClient ?? createAuthHttpClient();
     final ownsClient = reuseClient == null;
     try {
       for (var attempt = 1; attempt <= 3; attempt++) {
@@ -1218,6 +1273,7 @@ class AiPaperService {
   Future<CelstPaper> _generateViaBackend(
     String paperId,
     ExamDifficulty difficulty, {
+    ExamSection section = ExamSection.full,
     void Function(String status)? onStatus,
     void Function(AiGenerationProgress progress)? onProgress,
     AiGenerationCancelToken? cancelToken,
@@ -1225,21 +1281,26 @@ class AiPaperService {
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
         : _config.apiBaseUrl;
+    final authTok = _activeAuthToken;
     final postHeaders = <String, String>{
       'Content-Type': 'application/json',
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (authTok != null) 'Authorization': 'Bearer $authTok',
     };
     final getHeaders = <String, String>{
       'Accept': 'application/json',
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (authTok != null) 'Authorization': 'Bearer $authTok',
     };
     final downloadHeaders = <String, String>{
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (authTok != null) 'Authorization': 'Bearer $authTok',
     };
     final clientId = await _getOrCreateClientId();
     final body = jsonEncode({
       'paper_id': paperId,
       'difficulty': difficulty.code,
+      'section': section.code,
       'client_id': clientId,
     });
     final exitGuard = installWebJobExitGuard(
@@ -1248,7 +1309,7 @@ class AiPaperService {
       accessToken: _config.apiToken,
     );
     final ownsClient = httpClient == null;
-    final client = httpClient ?? http.Client();
+    final client = httpClient ?? createAuthHttpClient();
     var clientClosed = false;
     String? activeJobId;
     var createRequestStarted = false;
@@ -1503,13 +1564,15 @@ class AiPaperService {
               Uri uri,
               Map<String, String> headers, {
               required bool useFreshClient,
+              bool withCredentials = true,
             }) async {
               if (!useFreshClient) {
                 return client
                     .get(uri, headers: headers)
                     .timeout(const Duration(seconds: 60));
               }
-              final fresh = http.Client();
+              final fresh =
+                  withCredentials ? createAuthHttpClient() : http.Client();
               void abortFresh() => fresh.close();
               cancelToken?.addListener(abortFresh);
               try {
@@ -1607,6 +1670,7 @@ class AiPaperService {
                     fallbackUri,
                     const <String, String>{},
                     useFreshClient: ownsClient,
+                    withCredentials: false,
                   );
                   if (isValidZipResponse(candidate)) {
                     dlResp = candidate;
@@ -1683,6 +1747,9 @@ class AiPaperService {
         throw TimeoutException('云端出卷任务超时（${backendJobTimeout.inSeconds} 秒）');
       }
 
+      if (createResp.statusCode == 401 || createResp.statusCode == 403) {
+        _throwProOrAuthException(createResp);
+      }
       if (createResp.statusCode != 404 && createResp.statusCode != 405) {
         final msg = utf8.decode(createResp.bodyBytes, allowMalformed: true);
         throw StateError('HTTP ${createResp.statusCode}: $msg');
@@ -1744,6 +1811,9 @@ class AiPaperService {
             )
             .timeout(backendJobTimeout);
         cancelToken?.throwIfCancelled();
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+          _throwProOrAuthException(resp);
+        }
         if (resp.statusCode != 200) {
           final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
           throw StateError('HTTP ${resp.statusCode}: $msg');

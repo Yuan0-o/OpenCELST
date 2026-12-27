@@ -17,11 +17,15 @@ class AuthApiException implements Exception {
   final String message;
   final int statusCode;
   final int? availableAt;
+  final String? code;
+  final int? retryAfter;
 
   const AuthApiException(
     this.message, {
     this.statusCode = 400,
     this.availableAt,
+    this.code,
+    this.retryAfter,
   });
 
   @override
@@ -31,6 +35,7 @@ class AuthApiException implements Exception {
 class AuthController extends ChangeNotifier {
   static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
   static const String _nativeTokenKey = 'oc_native_session_token_v1';
+  static const int emailCodeResendCooldownSec = 60;
 
   final String Function()? _apiBaseUrlProvider;
   final http.Client _client;
@@ -39,6 +44,7 @@ class AuthController extends ChangeNotifier {
   UserAccount? _user;
   String? _nativeToken;
   int _sessionGeneration = 0;
+  final Map<String, DateTime> _emailCodeCooldownUntil = {};
   void Function()? _cancelWebListener;
   bool _disposed = false;
 
@@ -186,6 +192,8 @@ class AuthController extends ChangeNotifier {
             .toString(),
         statusCode: resp.statusCode,
         availableAt: (data['available_at'] as num?)?.toInt(),
+        code: data['code']?.toString(),
+        retryAfter: (data['retry_after'] as num?)?.toInt(),
       );
     }
     return data;
@@ -276,22 +284,57 @@ class AuthController extends ChangeNotifier {
     return user;
   }
 
-  Future<void> sendEmailCode({
+  int emailCodeCooldownRemaining(String purpose, {DateTime? now}) {
+    final until = _emailCodeCooldownUntil[purpose];
+    if (until == null) return 0;
+    final current = now ?? DateTime.now();
+    final diffMs = until.difference(current).inMilliseconds;
+    if (diffMs <= 0) {
+      _emailCodeCooldownUntil.remove(purpose);
+      return 0;
+    }
+    return (diffMs + 999) ~/ 1000;
+  }
+
+  void _recordEmailCodeCooldown(
+    String purpose,
+    int seconds, {
+    DateTime? now,
+  }) {
+    if (seconds <= 0) return;
+    final current = now ?? DateTime.now();
+    _emailCodeCooldownUntil[purpose] = current.add(Duration(seconds: seconds));
+  }
+
+  Future<int> sendEmailCode({
     required String email,
     required String purpose,
     String? username,
   }) async {
-    await _request(
-      'POST',
-      '/api/auth/email/send-code',
-      body: {
-        'email': email.trim(),
-        'purpose': purpose,
-        if (username != null && username.trim().isNotEmpty)
-          'username': username.trim(),
-      },
-      authFailureLogsOut: purpose == 'bind_account',
-    );
+    try {
+      final data = await _request(
+        'POST',
+        '/api/auth/email/send-code',
+        body: {
+          'email': email.trim(),
+          'purpose': purpose,
+          if (username != null && username.trim().isNotEmpty)
+            'username': username.trim(),
+        },
+        authFailureLogsOut: purpose == 'bind_account',
+      );
+      final rawCooldown = (data['resend_cooldown'] as num?)?.toInt();
+      final cooldown = (rawCooldown != null && rawCooldown > 0)
+          ? rawCooldown
+          : emailCodeResendCooldownSec;
+      _recordEmailCodeCooldown(purpose, cooldown);
+      return cooldown;
+    } on AuthApiException catch (e) {
+      if (e.retryAfter != null && e.retryAfter! > 0) {
+        _recordEmailCodeCooldown(purpose, e.retryAfter!);
+      }
+      rethrow;
+    }
   }
 
   Future<UserAccount> register({
@@ -363,6 +406,20 @@ class AuthController extends ChangeNotifier {
       'POST',
       '/api/account/email/bind',
       body: {'email': email.trim(), 'code': code.trim()},
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
+  Future<UserAccount> updateUsername(String newUsername) async {
+    final data = await _request(
+      'POST',
+      '/api/account/username',
+      body: {'username': newUsername.trim()},
     );
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
@@ -494,27 +551,110 @@ class AuthController extends ChangeNotifier {
     return FeedbackThread.fromJson(data);
   }
 
+  // ---- Pro 会员兑换与模考配额 ----
+
+  Future<({UserAccount user, int durationDays, int? proExpiresAt})>
+      redeemProCode(String code) async {
+    final data = await _request(
+      'POST',
+      '/api/account/pro/redeem',
+      body: {'code': code.trim()},
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return (
+      user: user,
+      durationDays: (data['duration_days'] as num?)?.toInt() ?? 0,
+      proExpiresAt: (data['pro_expires_at'] as num?)?.toInt(),
+    );
+  }
+
+  Future<UserAccount> startExamAttempt(
+    String paperId, {
+    bool consume = true,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/account/exam/start',
+      body: {
+        'paper_id': paperId.trim(),
+        'consume': consume,
+      },
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
   // ---- 用户隔离历史成绩 ----
 
-  Future<void> saveExamHistory(ExamRecord record, String paperId, String paperTitle) async {
-    if (!isAuthenticated) return;
+  Future<List<Map<String, dynamic>>> fetchExamHistory({int limit = 200}) async {
+    if (!isAuthenticated) return const [];
+    final data = await _request(
+      'GET',
+      '/api/account/history',
+      query: {'limit': '$limit'},
+    );
+    final raw = data['records'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<bool> saveExamHistoryPayload(Map<String, dynamic> payload) async {
+    if (!isAuthenticated) return false;
     try {
       await _request(
         'POST',
         '/api/account/history',
-        body: {
-          'id': '${_user!.userId}-${record.finishedAt.millisecondsSinceEpoch}',
-          'paper_id': paperId,
-          'paper_title': paperTitle,
-          'score_20': record.gaokaoScore20,
-          'score_60': record.rawTotal60,
-          'part_a': record.partA.score20,
-          'part_b': record.partBScore16,
-          'part_c': record.partC.score,
-          'created_at': record.finishedAt.toUtc().toIso8601String(),
-        },
+        body: payload,
       );
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> deleteExamHistory(String recordId) async {
+    if (!isAuthenticated) return false;
+    try {
+      await _request('DELETE', '/api/account/history/${Uri.encodeComponent(recordId)}');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveExamHistory(ExamRecord record, String paperId, String paperTitle) async {
+    if (!isAuthenticated) return;
+    await saveExamHistoryPayload({
+      'id': record.id.isNotEmpty
+          ? record.id
+          : '${_user!.userId}-${record.finishedAt.millisecondsSinceEpoch}',
+      'paper_id': paperId,
+      'paper_title': paperTitle,
+      'score_20': record.gaokaoScore20,
+      'score_60': record.rawTotal60,
+      'part_a': record.partA.score20,
+      'part_b': record.partBScore16,
+      'part_c': record.partC.score,
+      'details': {
+        'section': record.section.code,
+        'elapsed_ms': record.elapsedMs,
+        'part_a_acc': record.partA.accuracy,
+        'part_a_flu': record.partA.fluency,
+        'part_a_int': record.partA.integrity,
+      },
+      'created_at': record.finishedAt.toUtc().toIso8601String(),
+    });
   }
 
   @override

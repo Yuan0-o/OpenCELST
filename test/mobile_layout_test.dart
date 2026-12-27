@@ -13,7 +13,9 @@ import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/audio/boosted_audio_player.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
+import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
@@ -21,10 +23,13 @@ import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
 import 'package:opencelst/ui/ios/glass_button.dart';
+import 'package:opencelst/ui/screens/account_tab_view.dart';
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
+import 'package:opencelst/ui/screens/history_tab_view.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
 import 'package:opencelst/ui/screens/score_report_screen.dart';
+import 'package:opencelst/ui/screens/section_training_tab_view.dart';
 import 'package:opencelst/ui/screens/sound_check_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
@@ -1712,22 +1717,16 @@ void main() {
       await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(SectionTrainingPlaceholderView), findsOneWidget);
       expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
+      expect(find.text('Part B · 角色扮演特训'), findsOneWidget);
+      expect(find.text('Part C · 故事复述特训'), findsOneWidget);
       expect(find.text('即将上线'), findsNothing);
 
       // Switch to 历史成绩
       await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(HistoryScoresPlaceholderView), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(HistoryScoresPlaceholderView),
-          matching: find.text('功能开发中，敬请期待'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('暂无练习记录'), findsOneWidget);
       for (final removed in const ['模考成绩档案', '分项能力趋势', '录音与诊断回放']) {
         expect(find.text(removed), findsNothing);
       }
@@ -2141,12 +2140,12 @@ void main() {
       await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull, reason: '${c.label} -> 板块特训');
-      expect(find.byType(SectionTrainingPlaceholderView), findsOneWidget, reason: c.label);
+      expect(find.text('Part A · 模仿朗读特训'), findsOneWidget, reason: c.label);
 
       await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull, reason: '${c.label} -> 历史成绩');
-      expect(find.byType(HistoryScoresPlaceholderView), findsOneWidget, reason: c.label);
+      expect(find.text('暂无练习记录'), findsOneWidget, reason: c.label);
 
       await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
       await tester.pump(const Duration(milliseconds: 300));
@@ -2710,7 +2709,7 @@ void main() {
       final verticalScrollers = find.byWidgetPredicate(
         (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
       );
-      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+      for (final tabLabel in const ['首页', '账号']) {
         if (tabLabel != '首页') {
           await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
           await tester.pump(const Duration(milliseconds: 250));
@@ -2873,5 +2872,153 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(find.text('播放完毕'), findsOneWidget);
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNotNull);
+  });
+
+  testWidgets(
+      'AccountTabView puts 账号与安全 on top, removes 头像设置 row, swaps avatar dialog buttons, and edits nickname on tap',
+      (tester) async {
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '12345678',
+              'username': 'Alice',
+              'avatar_initial': 'A',
+              'is_pro': false,
+              'pro_permanent': false,
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(body: AccountTabView(authController: auth)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 账号与安全 appears above 会员与权益
+    final securityTop = tester.getRect(find.text('账号与安全')).top;
+    final memberTop = tester.getRect(find.text('会员与权益')).top;
+    expect(securityTop, lessThan(memberTop));
+
+    // No separate 头像设置 row
+    expect(find.text('头像设置'), findsNothing);
+
+    // Tapping avatar opens dialog with 取消 before 上传新头像
+    await tester.tap(find.byKey(CelstTabHeroCard.leadingKey));
+    await tester.pumpAndSettle();
+    expect(find.text('头像设置'), findsOneWidget);
+    final cancelLeft = tester.getRect(find.text('取消')).left;
+    final uploadLeft = tester.getRect(find.text('上传新头像')).left;
+    expect(cancelLeft, lessThan(uploadLeft));
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // Tapping nickname opens 修改昵称 dialog
+    await tester.tap(find.text('Alice'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改昵称'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'SectionTrainingTabView and HistoryTabView render cleanly with data in light & dark modes',
+      (tester) async {
+    final store = ExamHistoryStore();
+    addTearDown(store.dispose);
+    await store.bindUser('u-ui-1', syncRemote: false);
+    final now = DateTime.now();
+    await store.recordExam(ExamRecord(
+      id: 'ui-rec-1',
+      section: ExamSection.full,
+      paperId: '2026-A',
+      paperTitle: '2026年广东高考英语听说考试 A卷',
+      candidateNo: 'u-ui-1',
+      finishedAt: now.subtract(const Duration(days: 2)),
+      elapsedMs: 900000,
+      partA: const PartAResult(score20: 17, accuracy: 86, fluency: 84, integrity: 90),
+      partBQuestions: const [
+        OpenQuestionResult(label: '三问1', prompt: 'q', transcript: 't', score: 12, fullScore: 16),
+      ],
+      partC: const OpenQuestionResult(label: 'Part C', prompt: 'p', transcript: 't', score: 16, fullScore: 24),
+    ));
+    await store.recordExam(ExamRecord(
+      id: 'ui-rec-2',
+      section: ExamSection.partA,
+      paperId: '2026-B',
+      paperTitle: '2026年广东高考英语听说考试 B卷',
+      candidateNo: 'u-ui-1',
+      finishedAt: now,
+      elapsedMs: 240000,
+      partA: const PartAResult(score20: 19, accuracy: 95, fluency: 92, integrity: 96),
+      partBQuestions: const [],
+      partC: const OpenQuestionResult(label: 'Part C', prompt: '', transcript: '', score: 0, fullScore: 24),
+    ));
+
+    for (final spec in [
+      (size: const Size(360, 640), theme: CelstColors.theme(), label: '360-light'),
+      (size: const Size(1280, 720), theme: CelstColors.darkTheme(), label: '1280-dark'),
+    ]) {
+      await setViewport(tester, spec.size);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.theme,
+          home: Scaffold(body: HistoryTabView(historyStore: store)),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'history-${spec.label}');
+      expect(find.text('成绩趋势曲线'), findsOneWidget);
+      expect(find.text('成绩分布饼图'), findsOneWidget);
+      expect(find.text('板块能力诊断'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.theme,
+          home: Scaffold(
+            body: SectionTrainingTabView(
+              catalogPapers: const [
+                OnlinePaperEntry(
+                  id: '2026-A',
+                  title: '2026年广东高考英语听说考试 A卷',
+                  url: 'papers/real/2026-A.json',
+                  topic: '油纸伞',
+                  year: 2026,
+                  isRealExam: true,
+                ),
+              ],
+              paperCache: const {},
+              sessionGeneratedAiPaperIds: <String>{},
+              paperRepository: PaperRepository(),
+              keyPool: XfKeyPool(),
+              onStartTraining: (_, __) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'training-${spec.label}');
+      expect(find.text('AI 生成 Part A 专项'), findsOneWidget);
+    }
   });
 }

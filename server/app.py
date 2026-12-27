@@ -80,6 +80,7 @@ app.add_middleware(
     expose_headers=[
         "X-Paper-Id",
         "X-Paper-Title",
+        "X-Paper-Section",
         "X-LLM-Provider",
         "X-LLM-Fallback-From",
         "X-LLM-Fallback-Reason",
@@ -160,10 +161,19 @@ def count_english_words(text: str) -> int:
     return len(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", text or ""))
 
 
+VALID_SECTIONS = ("full", "part_a", "part_b", "part_c")
+
+
+def _normalize_section(raw: Optional[str]) -> str:
+    key = (raw or "full").strip().lower()
+    return key if key in VALID_SECTIONS else "full"
+
+
 class GenerateRequest(BaseModel):
     topic: Optional[str] = None
     paper_id: Optional[str] = None
     difficulty: str = "standard"
+    section: str = "full"
     client_id: Optional[str] = None
 
 
@@ -303,8 +313,10 @@ def _format_clip_descriptions(prefetched: dict) -> str:
     for i, clip in enumerate(prefetched.get("clips") or [], 1):
         desc = clip.get("description") or clip.get("title") or clip.get("query") or "scenic view"
         tags = ", ".join(clip.get("tags") or [])
+        dur_val = part_a_video._safe_float(clip.get("duration_sec"), 0.0)
+        dur_hint = f" [时长约 {int(round(dur_val))}s]" if dur_val > 0 else ""
         extra = f" (tags: {tags})" if tags else ""
-        lines.append(f"  片段 {i}: {desc}{extra}")
+        lines.append(f"  视频片段 {i}{dur_hint}: {desc}{extra}")
     return "\n".join(lines)
 
 
@@ -643,7 +655,7 @@ async def health():
         "part_a_voice_presets": part_a_video.PARTA_VOICES,
         "stock_video_source": part_a_video.active_video_source(),
         "vps_video_storage": False,
-        "video_resolvers": ["bilibili", "youtube", "coverr", "pixabay", "wikimedia"],
+        "video_resolvers": ["bilibili", "youtube", "pexels", "pixabay", "coverr", "wikimedia"],
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
@@ -678,14 +690,15 @@ async def probe_llm_providers(
 
 @app.get("/api/video/resolve")
 async def resolve_video(
-    provider: str = Query(..., description="bilibili | youtube | coverr"),
+    provider: str = Query(..., description="bilibili | youtube | pexels | pixabay | coverr | wikimedia"),
     bvid: Optional[str] = Query(default=None),
     cid: Optional[int] = Query(default=None),
     page: int = Query(default=1, ge=1),
     qn: int = Query(default=64),
     video_id: Optional[str] = Query(default=None),
     query: Optional[str] = Query(default=None),
-    count: int = Query(default=5, ge=1, le=10),
+    count: int = Query(default=1, ge=1, le=10),
+    min_duration: float = Query(default=45.0, ge=0.0, le=300.0),
     origin: Optional[str] = Query(default=None),
 ):
     """无状态视频直链 / 元数据解析接口（零视频下载、零视频字节经过 VPS）。"""
@@ -699,8 +712,12 @@ async def resolve_video(
             if not video_id:
                 raise HTTPException(status_code=400, detail="youtube 模式缺少 video_id 参数")
             return await video_resolver.resolve_youtube(video_id=video_id, origin=origin)
-        if kind in ("coverr", "stock", "pixabay", "wikimedia"):
-            return await video_resolver.resolve_stock_clips(query=query or "nature park", count=count)
+        if kind in ("pexels", "coverr", "stock", "pixabay", "wikimedia"):
+            return await video_resolver.resolve_stock_clips(
+                query=query or "nature park",
+                count=count,
+                min_duration=min_duration,
+            )
         raise HTTPException(status_code=400, detail=f"不支持的视频平台: {provider}")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1043,14 +1060,344 @@ def _unpublish_generated_paper(paper_id: str) -> None:
                             pass
 
 
-async def _run_paper_generation(
+_SECTION_SYSTEM_PROMPTS = {
+    "part_a": (
+        "你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part A 模仿朗读专项题目，"
+        "只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：\n"
+        '{"partA":{"title":"Part A Reading Aloud（模仿朗读）","fullScore":20,'
+        '"modelAudio":"media/partA/audio.mp3",'
+        '"text":"95~110词（6~8句）科普/自然/人文纪录片旁白短文，紧扣视频画面，严禁括号或方括号",'
+        '"highlightSentence":"从text原样截取一句代表性长句",'
+        '"speakerHint":"British English · 约 135 词/分钟","prepareSec":60,"recordSec":58}}'
+    ),
+    "part_b": (
+        "你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part B 角色扮演专项题目，"
+        "只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：\n"
+        '{"partB":{"title":"Part B Role Play（角色扮演）","fullScore":16,'
+        '"scenarioZh":"角色：你是Mary。\\n任务：(1) 与朋友Tom谈论<具体话题>；\\n(2) 根据谈话内容回答另一朋友的提问。",'
+        '"vocabHints":["word（中文）"],"dialogueAudio":"media/partB/dialogue.mp3","dialoguePlayCount":1,'
+        '"dialogueTranscript":"双人对话英文全文（85~115词，6~8轮），每句以 W: 或 M: 开头",'
+        '"threeQuestions":[{"promptZh":"10~18字中文提问提示","prepareSec":20,"recordSec":10,'
+        '"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],'
+        '"computerReplyAudio":"media/partB/reply1.mp3",'
+        '"computerReplyTranscript":"45~70词（4~5句）自然口语回答"}],'
+        '"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3",'
+        '"questionEn":"具体事实细节英文提问","prepareSec":10,"recordSec":10,'
+        '"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"]}]},'
+        '"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}\n'
+        "要求：threeQuestions 正好 3 题，fiveAnswers 正好 5 题（第1~2题考对话，第3~5题考三问回答）。"
+    ),
+    "part_c": (
+        "你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part C 故事复述专项题目，"
+        "只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：\n"
+        '{"partC":{"title":"Part C Retelling（故事复述）","fullScore":24,'
+        '"storyHintZh":"梗概：1句精炼中文（25~45字）交代主角、冲突与结局。",'
+        '"keywords":[{"en":"word","zh":"中文"}],"storyAudio":"media/partC/story.mp3",'
+        '"storyTranscript":"185~210词（中位数198词）第三人称过去时记叙文独白，严禁括号或方括号",'
+        '"playCount":2,"prepareSec":60,"recordSec":120,'
+        '"keyPoints":["按时间顺序排列的9条英文要点"],"sampleAnswer":"130~165词第三人称转述范文"}}\n'
+        "要求：keywords 正好 5 个按时间顺序排列，keyPoints 8~10 条。"
+    ),
+}
+
+
+def _default_flow_dict() -> dict:
+    return {
+        "partAPrepSec": 60,
+        "partAListenAgainCountdownSec": 5,
+        "partARecordCountdownSec": 5,
+        "partBScenarioReadSec": 30,
+        "partBCountdownSec": 3,
+        "partBAskPrepSec": 20,
+        "partBAskRecordSec": 10,
+        "partBReplyPlayCount": 2,
+        "partBReplyGapMs": 2700,
+        "partBAnsLeadPauseMs": 2700,
+        "partBAnsPlayCount": 1,
+        "partBAnsPrepSec": 10,
+        "partBAnsRecordSec": 10,
+        "partCSynopsisReadSec": 15,
+        "partCInterPlayGapSec": 5,
+        "partCPrepSec": 60,
+        "partCRetellCountdownSec": 5,
+        "partCRecordSec": 120,
+    }
+
+
+def _parse_section_response(raw: str, section: str) -> tuple[dict, list]:
+    parsed = apg.extract_json(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("返回内容不是 JSON 对象")
+    if section == "part_a":
+        pa = parsed.get("partA") or parsed.get("PartA") or parsed.get("part_a") or (parsed if "text" in parsed else None)
+        if not isinstance(pa, dict) or not str(pa.get("text") or "").strip():
+            raise ValueError("partA.text 为空")
+        return {"partA": pa}, []
+    if section == "part_b":
+        pb = parsed.get("partB") or parsed.get("PartB") or parsed.get("part_b") or (parsed if "threeQuestions" in parsed else None)
+        if not isinstance(pb, dict):
+            raise ValueError("缺少 partB 对象")
+        three_q = pb.get("threeQuestions") or []
+        five_a = pb.get("fiveAnswers") or []
+        if len(three_q) != 3:
+            raise ValueError("partB.threeQuestions 必须正好 3 题")
+        if len(five_a) != 5:
+            raise ValueError("partB.fiveAnswers 必须正好 5 题")
+        dl = parsed.get("dialogueLines") or pb.get("dialogueLines")
+        if not isinstance(dl, list) or not dl:
+            dl = _parse_dialogue_lines_from_transcript(str(pb.get("dialogueTranscript") or ""))
+        if not isinstance(dl, list) or not dl:
+            raise ValueError("缺少有效的 dialogueLines 数组")
+        return {"partB": pb}, dl
+    if section == "part_c":
+        pc = parsed.get("partC") or parsed.get("PartC") or parsed.get("part_c") or (parsed if "storyTranscript" in parsed else None)
+        if not isinstance(pc, dict) or not str(pc.get("storyTranscript") or "").strip():
+            raise ValueError("partC.storyTranscript 为空")
+        if len(pc.get("keywords") or []) != 5:
+            raise ValueError("partC.keywords 必须正好 5 个")
+        return {"partC": pc}, []
+    return _parse_paper_response(raw)
+
+
+def _section_label_zh(section: str) -> str:
+    return {
+        "part_a": "Part A 模仿朗读",
+        "part_b": "Part B 角色扮演",
+        "part_c": "Part C 故事复述",
+    }.get(section, "全卷模拟")
+
+
+async def _run_section_generation(
     *,
     paper_id: str,
+    section: str,
     difficulty: str,
     topic: str,
     on_step=None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> tuple[Path, dict[str, str]]:
+    def _check_cancelled() -> None:
+        if is_cancelled is not None and is_cancelled():
+            raise asyncio.CancelledError()
+
+    def _emit(step_key: str, status: str, detail: str = "") -> None:
+        _check_cancelled()
+        if on_step is not None:
+            on_step(step_key, status, detail)
+
+    def _emit_prog(step_key: str, fraction: float, detail: str = "") -> None:
+        _check_cancelled()
+        if on_step is not None:
+            try:
+                on_step(step_key, "progress", detail, fraction)
+            except TypeError:
+                on_step(step_key, "running", detail)
+
+    label, guidance = DIFFICULTY_GUIDANCE[difficulty]
+    async with GEN_SEMAPHORE:
+        _check_cancelled()
+        tmpdir = tempfile.mkdtemp(prefix=f"celst-sec-{section}-")
+        try:
+            prefetched: Optional[dict] = None
+            video_meta: Optional[dict] = None
+
+            if section == "part_a":
+                _emit("video_clips", "running", "正在筛选 Part A 高清真视频片段...")
+                prefetched = await part_a_video.prefetch_random_part_a_clips(
+                    target_duration_sec=60.0,
+                    on_progress=lambda frac, msg: _emit_prog("video_clips", frac, msg),
+                )
+                _check_cancelled()
+                valid_clips = [
+                    c for c in (prefetched.get("clips") or [])
+                    if str(c.get("kind") or "") == "video" and str(c.get("url") or "").strip()
+                ]
+                clip_count = len(valid_clips)
+                total_clip_sec = sum(part_a_video._safe_float(c.get("duration_sec"), 0.0) for c in valid_clips)
+                theme = str(prefetched.get("theme") or "documentary")
+                if clip_count >= 1:
+                    dur_label = f"约 {int(round(total_clip_sec))}s · " if total_clip_sec > 0 else ""
+                    _emit("video_clips", "done", f"已获取 {clip_count} 段高清视频（{dur_label}{theme}）")
+                else:
+                    _emit("video_clips", "done", f"未获取可用高清视频，使用渐变背景（{theme}）")
+
+                prompt_text = (
+                    f"主题：{topic}\n难度要求（{label}）：{guidance}\n"
+                    f"【Part A 真实视频素材描述】\n{_format_clip_descriptions(prefetched)}\n"
+                    "请紧紧围绕上述视频素材画面编写 95~110 词（6~8 句）朗读短文，严禁括号。只输出 JSON。"
+                )
+            else:
+                prompt_text = (
+                    f"主题：{topic}\n难度要求（{label}）：{guidance}\n"
+                    f"请仅命制 {_section_label_zh(section)} 专项内容，只输出 JSON。"
+                )
+
+            _emit("llm_script", "running", f"正在按「{label}」命制 {_section_label_zh(section)}...")
+            llm_result = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                prefetched=prefetched,
+                override_prompt=prompt_text,
+                system_text=_SECTION_SYSTEM_PROMPTS[section],
+                parse_fn=lambda raw: _parse_section_response(raw, section),
+                on_progress=lambda frac, msg: _emit_prog("llm_script", frac, msg),
+            )
+            _check_cancelled()
+            provider = llm_result.provider
+            sec_payload, dialogue_lines = llm_result.parsed
+            _emit("llm_script", "done", f"引擎：{provider}")
+
+            _emit("contract_check", "running", "正在校验专项结构与词数...")
+            manifest: dict = {
+                "schemaVersion": 3,
+                "section": section,
+                "id": paper_id,
+                "title": f"{_section_label_zh(section)} · {topic}",
+                "description": f"由 OpenCELST AI 专项特训生成（{label}）",
+                "flow": _default_flow_dict(),
+                "partA": sec_payload.get("partA") or {"title": "Part A", "fullScore": 20, "modelAudio": "", "text": ""},
+                "partB": sec_payload.get("partB") or {"title": "Part B", "fullScore": 16, "scenarioZh": "", "dialogueAudio": "", "threeQuestions": [], "fiveAnswers": []},
+                "partC": sec_payload.get("partC") or {"title": "Part C", "fullScore": 24, "storyHintZh": "", "keywords": [], "storyAudio": "", "keyPoints": []},
+            }
+
+            part_a_words = 0
+            if section == "part_a":
+                raw_txt = str(manifest["partA"].get("text", ""))
+                cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_txt)).strip()
+                if not (95 <= count_english_words(cleaned) <= 115):
+                    _emit_prog("contract_check", 0.55, "正在精调 Part A 词数...")
+                    cleaned = await _adjust_part_a_text_length(cleaned, prefetched or {}, topic, paper_id, difficulty)
+                manifest["partA"]["text"] = cleaned
+                manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
+                sents = part_a_video.split_sentences(cleaned)
+                if sents:
+                    manifest["partA"]["highlightSentence"] = max(sents, key=len)
+                part_a_words = count_english_words(cleaned)
+                _emit("contract_check", "done", f"校验通过（Part A {part_a_words} 词）")
+            elif section == "part_b":
+                manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
+                manifest["partB"]["dialoguePlayCount"] = 1
+                for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
+                    q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
+                for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
+                    q["questionAudio"] = f"media/partB/question{i}.mp3"
+                _emit("contract_check", "done", "Part B 结构校验通过")
+            else:
+                raw_story = str(manifest["partC"].get("storyTranscript", ""))
+                cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_story)).strip()
+                if not (160 <= count_english_words(cleaned) <= 240):
+                    _emit_prog("contract_check", 0.55, "正在精调 Part C 词数...")
+                    cleaned = await _adjust_part_c_story_length(cleaned, topic, paper_id, difficulty)
+                manifest["partC"]["storyTranscript"] = cleaned
+                manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
+                manifest["partC"]["recordSec"] = 120
+                _emit("contract_check", "done", f"校验通过（Part C {count_english_words(cleaned)} 词）")
+
+            staged_papers_dir = Path(tmpdir) / "staged_papers"
+            staged_papers_dir.mkdir(parents=True, exist_ok=True)
+            zip_path = staged_papers_dir / f"{paper_id}.zip"
+
+            if section == "part_a":
+                _emit("part_a_audio", "running", "正在合成 Part A 朗读音频与毫秒级字幕...")
+                vid_out_dir = Path(tmpdir) / "partA_audio"
+                video_meta = await part_a_video.build_part_a_audio_and_playlist(
+                    part_a_text=manifest["partA"]["text"],
+                    out_dir=vid_out_dir,
+                    prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
+                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                )
+                manifest["partA"]["videoSource"] = video_meta["video_source"]
+                manifest["partA"]["subtitles"] = video_meta["subtitles"]
+                manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                    zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+                    zout.write(video_meta["audio_path"], arcname="media/partA/audio.mp3")
+                _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕")
+            else:
+                _emit("tts_packaging", "running", f"正在合成 {_section_label_zh(section)} 考试配音...")
+                work_dir = Path(tmpdir) / "work"
+                tts_tmp_dir = Path(tmpdir) / "tts_tmp"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                tts_tmp_dir.mkdir(parents=True, exist_ok=True)
+                (work_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                (work_dir / "dialogue_lines.json").write_text(json.dumps(dialogue_lines, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                _progress_re = re.compile(r"^PROGRESS\s+(\d+)/(\d+)\s*(.*)$")
+
+                def _on_tts_line(line: str) -> None:
+                    m = _progress_re.match(line.strip())
+                    if not m:
+                        return
+                    done_n = int(m.group(1))
+                    total_n = max(1, int(m.group(2)))
+                    msg = (m.group(3) or "").strip() or f"已完成配音 {done_n}/{total_n}"
+                    _emit_prog("tts_packaging", max(0.05, min(0.95, done_n / total_n)), msg)
+
+                rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_streaming_async(
+                    [
+                        sys.executable,
+                        str(TOOLS_DIR / "tts_packager.py"),
+                        "--in",
+                        str(work_dir),
+                        "--topic",
+                        topic,
+                        "--papers-dir",
+                        str(staged_papers_dir),
+                        "--section",
+                        section,
+                    ],
+                    on_stdout_line=_on_tts_line,
+                    timeout=180.0,
+                    env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
+                )
+                if rc != 0:
+                    detail = (proc_stderr or proc_stdout).decode("utf-8", "replace").strip()
+                    raise HTTPException(status_code=500, detail=f"配音打包失败: {detail}")
+                _emit("tts_packaging", "done", f"{_section_label_zh(section)} 配音已打包")
+
+            _emit("zip_verify", "running", "正在执行专项题包完整性校验...")
+            final_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
+            if final_errors:
+                raise HTTPException(status_code=500, detail=f"专项题包校验失败: {'; '.join(final_errors)}")
+            _check_cancelled()
+            final_zip = await asyncio.to_thread(_publish_generated_paper, zip_path, manifest, topic)
+
+            resp_headers = {
+                "Content-Disposition": f'attachment; filename="{paper_id}.zip"',
+                "X-Paper-Id": paper_id,
+                "X-Paper-Section": section,
+                "X-LLM-Provider": provider,
+                "X-Paper-Difficulty": difficulty,
+                "X-PartA-Words": str(part_a_words),
+            }
+            if video_meta:
+                resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
+                resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source_name", ""))
+            _emit("zip_verify", "done", f"题包校验通过（{final_zip.name}）")
+            return final_zip, resp_headers
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+async def _run_paper_generation(
+    *,
+    paper_id: str,
+    difficulty: str,
+    topic: str,
+    section: str = "full",
+    on_step=None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+) -> tuple[Path, dict[str, str]]:
+    if section in ("part_a", "part_b", "part_c"):
+        return await _run_section_generation(
+            paper_id=paper_id,
+            section=section,
+            difficulty=difficulty,
+            topic=topic,
+            on_step=on_step,
+            is_cancelled=is_cancelled,
+        )
     def _check_cancelled() -> None:
         if is_cancelled is not None and is_cancelled():
             raise asyncio.CancelledError()
@@ -1075,18 +1422,31 @@ async def _run_paper_generation(
         tmpdir = tempfile.mkdtemp(prefix="celst-srv-")
         try:
             current_step = "video_clips"
-            _emit(current_step, "running", "正在随机抓取 Part A 高清视频素材...")
+            _emit(current_step, "running", "正在筛选 Part A 约一分钟高清视频素材...")
             prefetched = await part_a_video.prefetch_random_part_a_clips(
-                clip_count=5,
+                target_duration_sec=60.0,
                 on_progress=lambda frac, msg: _emit_prog("video_clips", frac, msg),
             )
             _check_cancelled()
-            clip_count = len(prefetched.get("clips") or [])
+            valid_clips = [
+                c for c in (prefetched.get("clips") or [])
+                if str(c.get("kind") or "") == "video" and str(c.get("url") or "").strip()
+            ]
+            clip_count = len(valid_clips)
+            total_clip_sec = sum(part_a_video._safe_float(c.get("duration_sec"), 0.0) for c in valid_clips)
             theme = str(prefetched.get("theme") or "documentary")
+            if clip_count == 1:
+                dur_label = f"约 {int(round(total_clip_sec))}s · " if total_clip_sec > 0 else ""
+                done_detail = f"已获取 1 段高清长视频（{dur_label}{theme}）"
+            elif clip_count > 1:
+                dur_label = f"共约 {int(round(total_clip_sec))}s · " if total_clip_sec > 0 else ""
+                done_detail = f"已获取 {clip_count} 段高清视频（{dur_label}{theme}）"
+            else:
+                done_detail = f"未获取可用高清视频，使用渐变背景（{theme}）"
             _emit(
                 current_step,
                 "done",
-                f"已获取 {clip_count} 个片段（{theme}）",
+                done_detail,
             )
 
             current_step = "llm_script"
@@ -1353,12 +1713,31 @@ async def generate_paper(
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token)
+    user = auth.require_current_user(request)
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
     topic = random.choice(RANDOM_TOPICS)
     difficulty = _normalize_difficulty(req.difficulty)
+    section = _normalize_section(req.section)
     paper_id = _sanitize_id(req.paper_id)
+
+    try:
+        ai_gen_id = auth.get_store().reserve_ai_paper_generation(
+            user_id=str(user["user_id"]),
+            paper_id=paper_id,
+        )
+    except auth.core.ProRequiredError as exc:
+        return JSONResponse(
+            {
+                "ok": False,
+                "detail": str(exc),
+                "error": str(exc),
+                "code": exc.extra.get("code", "pro_required_ai_gen"),
+            },
+            status_code=403,
+            headers=_NO_CACHE_HEADERS,
+        )
 
     disconnected = False
     gen_task = asyncio.create_task(
@@ -1366,6 +1745,7 @@ async def generate_paper(
             paper_id=paper_id,
             difficulty=difficulty,
             topic=topic,
+            section=section,
             is_cancelled=lambda: disconnected,
         )
     )
@@ -1386,8 +1766,13 @@ async def generate_paper(
     watcher = asyncio.create_task(_watch_disconnect())
     try:
         zip_path, resp_headers = await gen_task
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="succeeded")
     except asyncio.CancelledError:
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="cancelled")
         await asyncio.to_thread(_unpublish_generated_paper, paper_id)
+        raise
+    except Exception:
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="failed")
         raise
     finally:
         watcher.cancel()
@@ -1408,8 +1793,10 @@ async def _execute_paper_job(
     paper_id: str,
     difficulty: str,
     topic: str,
+    section: str = "full",
+    ai_gen_id: Optional[int] = None,
 ) -> None:
-    last_step = "video_clips"
+    last_step = "llm_script" if section in ("part_b", "part_c") else "video_clips"
 
     def _on_step(
         step_key: str,
@@ -1438,20 +1825,29 @@ async def _execute_paper_job(
             paper_id=paper_id,
             difficulty=difficulty,
             topic=topic,
+            section=section,
             on_step=_on_step,
             is_cancelled=lambda: PAPER_JOBS.is_cancelled(job_id),
         )
         if PAPER_JOBS.is_cancelled(job_id):
             await asyncio.to_thread(_unpublish_generated_paper, paper_id)
             raise asyncio.CancelledError()
+        if ai_gen_id is not None:
+            auth.get_store().finish_ai_paper_generation(ai_gen_id, status="succeeded")
         PAPER_JOBS.mark_succeeded(job_id, zip_path=zip_path, headers=resp_headers)
     except asyncio.CancelledError:
+        if ai_gen_id is not None:
+            auth.get_store().finish_ai_paper_generation(ai_gen_id, status="cancelled")
         PAPER_JOBS.mark_cancelled(job_id)
         await asyncio.to_thread(_unpublish_generated_paper, paper_id)
         raise
     except HTTPException as exc:
+        if ai_gen_id is not None:
+            auth.get_store().finish_ai_paper_generation(ai_gen_id, status="failed")
         PAPER_JOBS.mark_failed(job_id, exc.detail, step_key=last_step)
     except Exception as exc:
+        if ai_gen_id is not None:
+            auth.get_store().finish_ai_paper_generation(ai_gen_id, status="failed")
         PAPER_JOBS.mark_failed(job_id, exc, step_key=last_step)
 
 
@@ -1497,9 +1893,11 @@ async def _parse_cancel_request_body(request: Request) -> CancelPaperJobRequest:
 @app.post("/api/generate-paper/jobs", status_code=202)
 async def create_generate_paper_job(
     req: GenerateRequest,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token)
+    user = auth.require_current_user(request)
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
@@ -1526,16 +1924,36 @@ async def create_generate_paper_job(
 
     topic = random.choice(RANDOM_TOPICS)
     difficulty = _normalize_difficulty(req.difficulty)
+    section = _normalize_section(req.section)
     paper_id = _sanitize_id(req.paper_id)
+    try:
+        ai_gen_id = auth.get_store().reserve_ai_paper_generation(
+            user_id=str(user["user_id"]),
+            paper_id=paper_id,
+        )
+    except auth.core.ProRequiredError as exc:
+        return JSONResponse(
+            {
+                "ok": False,
+                "detail": str(exc),
+                "error": str(exc),
+                "code": exc.extra.get("code", "pro_required_ai_gen"),
+            },
+            status_code=403,
+            headers=_NO_CACHE_HEADERS,
+        )
+
     pre_cancelled = PAPER_JOBS.consume_cancelled_paper_id(paper_id)
     snapshot = PAPER_JOBS.create_job(
         paper_id=paper_id,
         difficulty=difficulty,
         topic=topic,
         client_id=client_id,
+        section=section,
     )
     job_id = snapshot["job_id"]
     if pre_cancelled:
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="cancelled")
         cancelled_snap = PAPER_JOBS.mark_cancelled(job_id) or snapshot
         return JSONResponse(cancelled_snap, status_code=202, headers=_NO_CACHE_HEADERS)
 
@@ -1545,6 +1963,8 @@ async def create_generate_paper_job(
             paper_id=paper_id,
             difficulty=difficulty,
             topic=topic,
+            section=section,
+            ai_gen_id=ai_gen_id,
         )
     )
     _BACKGROUND_JOB_TASKS.add(task)
@@ -1633,6 +2053,7 @@ def _sanitize_http_headers(headers: dict[str, str]) -> dict[str, str]:
 @app.get("/api/generate-paper/jobs/{job_id}/download")
 def download_generate_paper_job(
     job_id: str,
+    request: Request,
     token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
@@ -1653,6 +2074,17 @@ def download_generate_paper_job(
     clean_headers = _sanitize_http_headers(
         {k: v for k, v in headers.items() if str(k).lower() != "content-disposition"}
     )
+    origin = (request.headers.get("origin") or "").strip()
+    if origin and _ALLOWED_ORIGIN_REGEX.match(origin):
+        cors_headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Vary": "Origin",
+        }
+    else:
+        cors_headers = {
+            "Access-Control-Allow-Origin": "*",
+        }
     return FileResponse(
         zip_path,
         media_type="application/zip",
@@ -1660,6 +2092,6 @@ def download_generate_paper_job(
         headers={
             **clean_headers,
             **_NO_CACHE_HEADERS,
-            "Access-Control-Allow-Origin": "*",
+            **cors_headers,
         },
     )

@@ -129,3 +129,6 @@
   Cloudflare-CDN-Cache-Control: no-store
   CDN-Cache-Control: no-store
   Pragma: no-cache
+
+/mail/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

@@ -47,68 +47,97 @@ class CelstEvaluator {
     this.httpClient,
   });
 
-  /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting.
+  /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting
+  /// or a single-section training session.
   Future<ExamRecord> evaluateFullExamBatch({
     required CelstPaper paper,
     required ExamRecordingBundle bundle,
     required String candidateNo,
     required int elapsedMs,
+    ExamSection section = ExamSection.full,
     void Function(int completed, int total, String stageLabel)? onProgress,
   }) async {
-    final total = bundle.totalItems;
+    final evalA = section == ExamSection.full || section == ExamSection.partA;
+    final evalB = section == ExamSection.full || section == ExamSection.partB;
+    final evalC = section == ExamSection.full || section == ExamSection.partC;
+    final total = (evalA ? 1 : 0) +
+        (evalB ? bundle.partBItems.length : 0) +
+        (evalC ? 1 : 0);
     var done = 0;
 
-    onProgress?.call(done, total, '正在上传评分：Part A 模仿朗读...');
-    final partA = await evaluatePartA(
-      partA: paper.partA,
-      audio: bundle.partAAudio,
+    PartAResult partA = const PartAResult(
+      score20: 0,
+      accuracy: 0,
+      fluency: 0,
+      integrity: 0,
     );
-    done += 1;
-    onProgress?.call(done, total, 'Part A 评分完成');
-
-    final partBResults = List<OpenQuestionResult?>.filled(bundle.partBItems.length, null);
-    // Evaluate Part B sequentially to avoid 10114/11202 concurrency throttling and key failover races.
-    const concurrency = 1;
-    var nextIdx = 0;
-
-    Future<void> worker() async {
-      while (true) {
-        final idx = nextIdx;
-        if (idx >= bundle.partBItems.length) break;
-        nextIdx += 1;
-        final item = bundle.partBItems[idx];
-        onProgress?.call(done, total, '正在上传评分：${item.label}...');
-        partBResults[idx] = await evaluateOpenQuestion(
-          label: item.label,
-          taskType: item.taskType,
-          prompt: item.prompt,
-          keyPoints: item.keyPoints,
-          fullScore: item.fullScore,
-          referenceAnswer: item.referenceAnswer,
-          audio: item.audio,
-        );
-        done += 1;
-        onProgress?.call(done, total, '${item.label} 评分完成');
-      }
+    if (evalA) {
+      onProgress?.call(done, total, '正在上传评分：Part A 模仿朗读...');
+      partA = await evaluatePartA(
+        partA: paper.partA,
+        audio: bundle.partAAudio,
+      );
+      done += 1;
+      onProgress?.call(done, total, 'Part A 评分完成');
     }
 
-    await Future.wait(List.generate(concurrency, (_) => worker()));
+    final partBResults = evalB
+        ? List<OpenQuestionResult?>.filled(bundle.partBItems.length, null)
+        : <OpenQuestionResult?>[];
+    if (evalB) {
+      // Evaluate Part B sequentially to avoid 10114/11202 concurrency throttling and key failover races.
+      const concurrency = 1;
+      var nextIdx = 0;
 
-    onProgress?.call(done, total, '正在上传评分：Part C 故事复述（长语音分段听写）...');
-    final partC = await evaluateOpenQuestion(
-      label: bundle.partCItem.label,
-      taskType: bundle.partCItem.taskType,
-      prompt: bundle.partCItem.prompt,
-      keyPoints: bundle.partCItem.keyPoints,
-      fullScore: bundle.partCItem.fullScore,
-      referenceAnswer: bundle.partCItem.referenceAnswer,
-      audio: bundle.partCItem.audio,
+      Future<void> worker() async {
+        while (true) {
+          final idx = nextIdx;
+          if (idx >= bundle.partBItems.length) break;
+          nextIdx += 1;
+          final item = bundle.partBItems[idx];
+          onProgress?.call(done, total, '正在上传评分：${item.label}...');
+          partBResults[idx] = await evaluateOpenQuestion(
+            label: item.label,
+            taskType: item.taskType,
+            prompt: item.prompt,
+            keyPoints: item.keyPoints,
+            fullScore: item.fullScore,
+            referenceAnswer: item.referenceAnswer,
+            audio: item.audio,
+          );
+          done += 1;
+          onProgress?.call(done, total, '${item.label} 评分完成');
+        }
+      }
+
+      await Future.wait(List.generate(concurrency, (_) => worker()));
+    }
+
+    OpenQuestionResult partC = const OpenQuestionResult(
+      label: 'Part C 故事复述',
+      prompt: '',
+      transcript: '',
+      score: 0,
+      fullScore: 24,
     );
-    done += 1;
+    if (evalC) {
+      onProgress?.call(done, total, '正在上传评分：Part C 故事复述（长语音分段听写）...');
+      partC = await evaluateOpenQuestion(
+        label: bundle.partCItem.label,
+        taskType: bundle.partCItem.taskType,
+        prompt: bundle.partCItem.prompt,
+        keyPoints: bundle.partCItem.keyPoints,
+        fullScore: bundle.partCItem.fullScore,
+        referenceAnswer: bundle.partCItem.referenceAnswer,
+        audio: bundle.partCItem.audio,
+      );
+      done += 1;
+    }
     onProgress?.call(done, total, '全部 $total 项评分完成，正在生成诊断成绩单');
 
     final record = ExamRecord(
       id: 'exam-${DateTime.now().millisecondsSinceEpoch}',
+      section: section,
       paperId: paper.id,
       paperTitle: paper.title,
       candidateNo: candidateNo,

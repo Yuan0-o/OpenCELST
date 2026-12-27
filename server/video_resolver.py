@@ -4,7 +4,7 @@
 支持平台：
   - Bilibili：解析 platform=html5 720p MP4 durl 直链（含 WBI 签名自动兜底与内存 TTL 缓存）
   - YouTube：返回合规的 youtube-nocookie.com IFrame API 嵌入描述与可选 oEmbed 元数据
-  - Coverr / Pixabay / Wikimedia：返回横屏无版权空镜直链列表（不下载视频字节）
+  - Pexels / Pixabay / Coverr / Wikimedia：返回横屏高清长视频（约一分钟）直链列表（零图片拼接、不下载视频字节）
 """
 from __future__ import annotations
 
@@ -364,11 +364,16 @@ async def resolve_youtube(video_id: str, *, origin: Optional[str] = None) -> dic
     return result
 
 
-async def resolve_stock_clips(query: str, count: int = 5) -> dict[str, Any]:
-    """纯元数据检索 Coverr -> Pixabay -> Wikimedia 直链列表（绝不下载视频字节）。"""
+async def resolve_stock_clips(
+    query: str,
+    count: int = 1,
+    min_duration: float = 45.0,
+) -> dict[str, Any]:
+    """纯元数据检索 Pexels -> Pixabay -> Coverr -> Wikimedia 横屏高清长视频直链（零静态图、绝不下载视频字节）。"""
     q = (query or "").strip() or "nature park"
-    safe_count = max(1, min(10, int(count or 5)))
-    cache_key = f"stock:{q.lower()}:{safe_count}"
+    safe_count = max(1, min(10, int(count or 1)))
+    safe_min_dur = max(0.0, min(300.0, float(min_duration if min_duration is not None else 45.0)))
+    cache_key = f"stock:{q.lower()}:{safe_count}:{int(safe_min_dur)}"
     cached = _resolve_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -377,35 +382,111 @@ async def resolve_stock_clips(query: str, count: int = 5) -> dict[str, Any]:
     clips: list[dict[str, Any]] = []
     sources_used: set[str] = set()
 
-    # 如果查询多条，用不同词组合或重复查询防去重耗尽
+    configured_providers = [
+        p for p in part_a_video._resolve_stock_provider_order()
+        if (
+            (p == "pexels" and part_a_video.resolve_pexels_keys())
+            or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
+            or (p == "coverr" and part_a_video.resolve_coverr_keys())
+        )
+    ]
+
+    thresholds: list[float] = [safe_min_dur]
+    for fallback_t in (part_a_video.PARTA_RELAXED_MIN_CLIP_SEC, part_a_video.PARTA_FLOOR_MIN_CLIP_SEC):
+        if fallback_t < safe_min_dur and fallback_t not in thresholds:
+            thresholds.append(fallback_t)
+
+    def _append_meta(meta: dict[str, Any]) -> None:
+        sources_used.add(meta["source"])
+        entry: dict[str, Any] = {
+            "url": meta["url"],
+            "fallbackUrl": meta.get("fallback_url"),
+            "posterUrl": meta.get("poster_url"),
+            "kind": "video",
+            "provider": meta["source"],
+            "assetId": meta.get("asset_id"),
+            "title": meta.get("title"),
+            "description": meta.get("description"),
+            "tags": meta.get("tags") or [],
+        }
+        dur_sec = part_a_video._safe_float(meta.get("duration_sec"), 0.0)
+        if dur_sec > 0:
+            entry["durationSec"] = round(dur_sec, 2)
+        w = part_a_video._safe_int(meta.get("width"), 0)
+        h = part_a_video._safe_int(meta.get("height"), 0)
+        if w > 0 and h > 0:
+            entry["width"] = w
+            entry["height"] = h
+        clips.append(entry)
+
     tokens = [t for t in q.split() if t]
     sub_queries = [q]
     if len(tokens) > 1:
         sub_queries.extend(tokens)
 
-    for i in range(safe_count):
-        cur_q = sub_queries[i % len(sub_queries)]
-        meta = await part_a_video._fetch_coverr_meta(cur_q, used)
-        if not meta:
-            meta = await part_a_video._fetch_pixabay_meta(cur_q, used)
-        if not meta:
-            meta = await part_a_video._fetch_wikimedia_image_meta(cur_q, used)
-        if meta:
-            sources_used.add(meta["source"])
-            clips.append({
-                "url": meta["url"],
-                "fallbackUrl": meta.get("fallback_url"),
-                "posterUrl": meta.get("poster_url"),
-                "kind": meta["kind"],
-                "provider": meta["source"],
-                "assetId": meta.get("asset_id"),
-                "title": meta.get("title"),
-                "description": meta.get("description"),
-                "tags": meta.get("tags") or [],
-            })
+    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
+    candidate_pool: list[dict[str, Any]] = []
+    for cur_q in sub_queries:
+        for provider in configured_providers:
+            cands = await part_a_video._collect_provider_candidates(
+                provider,
+                cur_q,
+                used,
+                coverr_headers_by_asset,
+                min_duration=0.0,
+                max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
+            )
+            if cands:
+                candidate_pool.extend(cands)
+        if candidate_pool and any(
+            part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+            for c in candidate_pool
+        ):
+            break
+
+    if candidate_pool:
+        picked_raw: list[dict[str, Any]] = []
+        for t in thresholds:
+            ranked = part_a_video._rank_long_candidates(
+                candidate_pool,
+                min_duration=t,
+                max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
+            )
+            if ranked:
+                for item in ranked:
+                    if len(picked_raw) >= safe_count:
+                        break
+                    aid = item.get("asset_id")
+                    dk = f"{item['source']}:{aid}" if aid else item["url"]
+                    if dk in used or item["url"] in used:
+                        continue
+                    used.add(dk)
+                    used.add(item["url"])
+                    picked_raw.append(item)
+                if picked_raw:
+                    break
+        if picked_raw:
+            await part_a_video._report_coverr_stats_for_clips(picked_raw, coverr_headers_by_asset)
+            for item in picked_raw:
+                _append_meta(item)
 
     if not clips:
-        raise RuntimeError(f"未检索到匹配素材: {q}")
+        for t in thresholds:
+            while len(clips) < safe_count:
+                meta = await part_a_video._fetch_wikimedia_video_meta(
+                    q,
+                    used,
+                    min_duration=t,
+                    max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
+                )
+                if not meta:
+                    break
+                _append_meta(meta)
+            if clips:
+                break
+
+    if not clips:
+        raise RuntimeError(f"未检索到匹配高清视频素材: {q}")
 
     primary_provider = clips[0]["provider"] if len(sources_used) == 1 else "stock_playlist"
     result = {

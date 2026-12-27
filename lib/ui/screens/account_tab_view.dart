@@ -7,7 +7,9 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/pro_redeem_dialog.dart';
 import '../widgets/tab_hero_card.dart';
+import '../widgets/verification_code_button.dart';
 import 'issue_screen.dart';
 
 class AccountTabView extends StatelessWidget {
@@ -41,9 +43,8 @@ class AccountTabView extends StatelessWidget {
           ),
           actions: [
             CelstAlertAction(
-              label: const Text('上传新头像'),
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop('upload'),
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(),
             ),
             if (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
               CelstAlertAction(
@@ -52,8 +53,9 @@ class AccountTabView extends StatelessWidget {
                 onPressed: () => Navigator.of(ctx).pop('reset'),
               ),
             CelstAlertAction(
-              label: const Text('取消'),
-              onPressed: () => Navigator.of(ctx).pop(),
+              label: const Text('上传新头像'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop('upload'),
             ),
           ],
         );
@@ -104,6 +106,99 @@ class AccountTabView extends StatelessWidget {
     }
   }
 
+  Future<void> _openChangeNicknameDialog(BuildContext context) async {
+    final user = authController.user;
+    if (user == null) return;
+    final ctrl = TextEditingController(text: user.username);
+    String? err;
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final p = CelstColors.of(ctx);
+          return CelstAlertDialog(
+            title: Text('修改昵称', style: IosText.headline(color: p.label)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '2–24 个字符，支持中英文、数字、空格、下划线、短横线与点号。',
+                  textAlign: TextAlign.center,
+                  style: IosText.caption1(color: p.secondaryLabel),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  maxLength: 24,
+                  autofocus: true,
+                  style: IosText.subheadline(color: p.label),
+                  decoration: const InputDecoration(
+                    labelText: '新昵称',
+                    counterText: '',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    err!,
+                    textAlign: TextAlign.center,
+                    style: IosText.caption1(color: p.red),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('取消'),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              CelstAlertAction(
+                label: Text(submitting ? '保存中' : '保存'),
+                isDefault: true,
+                onPressed: submitting
+                    ? () {}
+                    : () async {
+                        final nextName = ctrl.text.trim();
+                        if (nextName.length < 2 || nextName.length > 24) {
+                          setLocal(() => err = '昵称需为 2–24 个字符');
+                          return;
+                        }
+                        if (nextName == user.username) {
+                          setLocal(() => err = '新昵称与当前昵称相同');
+                          return;
+                        }
+                        setLocal(() {
+                          submitting = true;
+                          err = null;
+                        });
+                        try {
+                          await authController.updateUsername(nextName);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('昵称已更新')),
+                            );
+                          }
+                        } on AuthApiException catch (e) {
+                          setLocal(() {
+                            submitting = false;
+                            err = e.message;
+                          });
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    ctrl.dispose();
+  }
+
   Future<void> _openBindEmailDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null) return;
@@ -118,7 +213,7 @@ class AccountTabView extends StatelessWidget {
     final emailCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
     String? err;
-    bool sending = false;
+    String? info;
     bool submitting = false;
 
     await showDialog<void>(
@@ -133,7 +228,7 @@ class AccountTabView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '验证码将由 support@opencelst.cv 发送，30 分钟内有效。每 15 天可换绑一次。',
+                  '每个邮箱仅可对应一个账号与 ID；验证码将由 support@opencelst.cv 发送，30 分钟内有效，每 15 天可换绑一次。',
                   textAlign: TextAlign.center,
                   style: IosText.caption1(color: p.secondaryLabel),
                 ),
@@ -161,31 +256,29 @@ class AccountTabView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    GlassButton(
-                      variant: GlassButtonVariant.glass,
-                      onPressed: sending
-                          ? null
-                          : () async {
-                              setLocal(() {
-                                sending = true;
-                                err = null;
-                              });
-                              try {
-                                await authController.sendEmailCode(
-                                  email: emailCtrl.text.trim(),
-                                  purpose: 'bind_account',
-                                );
-                                setLocal(() => err = '验证码已发送，请查收邮件');
-                              } on AuthApiException catch (e) {
-                                setLocal(() => err = e.message);
-                              } finally {
-                                setLocal(() => sending = false);
-                              }
-                            },
-                      child: Text(sending ? '发送中' : '发送'),
+                    VerificationCodeButton(
+                      authController: authController,
+                      purpose: 'bind_account',
+                      emailProvider: () => emailCtrl.text,
+                      onBeforeSend: () => setLocal(() {
+                        err = null;
+                        info = null;
+                      }),
+                      onSent: (cooldown) => setLocal(() {
+                        err = null;
+                        info = '验证码已发送，请查收邮件（${cooldown}s 后可重发）';
+                      }),
+                      onError: (msg) => setLocal(() {
+                        info = null;
+                        err = msg;
+                      }),
                     ),
                   ],
                 ),
+                if (info != null) ...[
+                  const SizedBox(height: 8),
+                  Text(info!, textAlign: TextAlign.center, style: IosText.caption1(color: p.greenText)),
+                ],
                 if (err != null) ...[
                   const SizedBox(height: 8),
                   Text(err!, textAlign: TextAlign.center, style: IosText.caption1(color: p.red)),
@@ -206,6 +299,7 @@ class AccountTabView extends StatelessWidget {
                         setLocal(() {
                           submitting = true;
                           err = null;
+                          info = null;
                         });
                         try {
                           await authController.bindEmail(
@@ -410,6 +504,15 @@ class AccountTabView extends StatelessWidget {
                         onTap: () => _onAvatarTap(context),
                       ),
                       title: user?.username ?? '账号',
+                      onTitleTap: user != null
+                          ? () => _openChangeNicknameDialog(context)
+                          : null,
+                      showTitleEditIcon: user != null,
+                      badge: user == null
+                          ? null
+                          : (user.proPermanent
+                              ? '永久 Pro'
+                              : (user.isProActive ? 'Pro' : '免费版')),
                       subtitle: user != null
                           ? 'ID: ${user.userId} · ${user.hasEmail ? user.email : '未绑定邮箱'}'
                           : '未登录',
@@ -418,16 +521,6 @@ class AccountTabView extends StatelessWidget {
                     CelstGroupedList(
                       header: '账号与安全',
                       children: [
-                        CelstGroupedRow(
-                          icon: Icons.photo_camera_outlined,
-                          iconBg: p.teal,
-                          title: '头像设置',
-                          subtitle: (avatarUrl != null && avatarUrl.isNotEmpty)
-                              ? '已上传自定义头像'
-                              : '默认昵称首字母',
-                          showChevron: true,
-                          onTap: () => _onAvatarTap(context),
-                        ),
                         CelstGroupedRow(
                           icon: Icons.mail_outline_rounded,
                           iconBg: p.accent,
@@ -450,6 +543,80 @@ class AccountTabView extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (user != null) ...[
+                      SizedBox(height: desktop ? 16 : 14),
+                      CelstGroupedList(
+                        header: '会员与权益',
+                        children: [
+                          CelstGroupedRow(
+                            icon: Icons.workspace_premium_rounded,
+                            iconBg: user.isProActive ? p.orange : p.secondaryLabel,
+                            title: user.proPermanent
+                                ? 'OpenCELST 永久 Pro'
+                                : (user.isProActive
+                                    ? 'OpenCELST Pro'
+                                    : (user.proStatus == 'expired'
+                                        ? 'Pro 已到期'
+                                        : '免费版账号')),
+                            subtitle: user.proPermanent
+                                ? '测试账号永久权益 · 全部真题 / 无限 AI 生卷与模考'
+                                : (user.isProActive
+                                    ? '有效期至 ${user.proExpiresAt != null ? _formatDate(user.proExpiresAt!) : '-'} · 全部权益已解锁'
+                                    : '今日模考 ${user.quota.dailyExamUsed}/${user.quota.dailyExamLimit ?? 2} 次 · AI 生卷 ${user.quota.aiGenUsed}/${user.quota.aiGenLimit ?? 1} 次 · 限 26 年 A/B 卷'),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: user.isProActive ? p.greenBg : p.orangeBg,
+                                borderRadius: BorderRadius.circular(
+                                  IosRadius.capsule,
+                                ),
+                                border: Border.all(
+                                  color: user.isProActive
+                                      ? p.greenBorder
+                                      : p.orangeBorder,
+                                  width: 0.6,
+                                ),
+                              ),
+                              child: Text(
+                                user.isProActive ? '已开通' : '去升级',
+                                style: IosText.caption2(
+                                  color: user.isProActive
+                                      ? p.greenText
+                                      : p.orangeText,
+                                ).copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: IosText.tabular,
+                                ),
+                              ),
+                            ),
+                            showChevron: !user.proPermanent,
+                            onTap: user.proPermanent
+                                ? null
+                                : () => showProRedeemDialog(
+                                      context,
+                                      authController,
+                                    ),
+                          ),
+                          if (!user.proPermanent)
+                            CelstGroupedRow(
+                              icon: Icons.confirmation_number_outlined,
+                              iconBg: p.orange,
+                              title: user.isProActive
+                                  ? '使用兑换码续费 Pro'
+                                  : '使用兑换码升级 Pro',
+                              subtitle: '输入一次性 Pro 兑换码，按时长立即叠加权益',
+                              showChevron: true,
+                              onTap: () => showProRedeemDialog(
+                                context,
+                                authController,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                     SizedBox(height: desktop ? 16 : 14),
                     CelstGroupedList(
                       header: '反馈与支持',

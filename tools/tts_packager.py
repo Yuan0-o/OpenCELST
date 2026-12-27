@@ -123,24 +123,32 @@ def concat_with_silence(parts, dst, tmpdir):
          "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
-async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
+async def build_audio(manifest, dialogue_lines, out_root, tmpdir, section="full"):
     part_a_voice = resolve_part_a_voice()
-    part_a_rel = (manifest["partA"].get("modelAudio") or "media/partA/audio.mp3").strip()
-    dialogue_rel = (manifest["partB"].get("dialogueAudio") or "media/partB/dialogue.mp3").strip()
-    story_rel = (manifest["partC"].get("storyAudio") or "media/partC/story.mp3").strip()
+    include_a = section in ("full", "part_a")
+    include_b = section in ("full", "part_b")
+    include_c = section in ("full", "part_c")
+
+    part_a_rel = ((manifest.get("partA") or {}).get("modelAudio") or "media/partA/audio.mp3").strip()
+    dialogue_rel = ((manifest.get("partB") or {}).get("dialogueAudio") or "media/partB/dialogue.mp3").strip()
+    story_rel = ((manifest.get("partC") or {}).get("storyAudio") or "media/partC/story.mp3").strip()
 
     jobs = []  # (text, voice, rate, 相对路径)
-    jobs.append((manifest["partA"]["text"], part_a_voice, PARTA_RATE, part_a_rel))
-    for i, q in enumerate(manifest["partB"]["threeQuestions"], 1):
-        rel = (q.get("computerReplyAudio") or f"media/partB/reply{i}.mp3").strip()
-        jobs.append((q["computerReplyTranscript"], VOICE_M, RATE, rel))
-    for i, q in enumerate(manifest["partB"]["fiveAnswers"], 1):
-        rel = (q.get("questionAudio") or f"media/partB/question{i}.mp3").strip()
-        jobs.append((q["questionEn"], VOICE_M, RATE, rel))
-    jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, story_rel))
+    if include_a:
+        jobs.append((manifest["partA"]["text"], part_a_voice, PARTA_RATE, part_a_rel))
+    if include_b:
+        for i, q in enumerate(manifest["partB"]["threeQuestions"], 1):
+            rel = (q.get("computerReplyAudio") or f"media/partB/reply{i}.mp3").strip()
+            jobs.append((q["computerReplyTranscript"], VOICE_M, RATE, rel))
+        for i, q in enumerate(manifest["partB"]["fiveAnswers"], 1):
+            rel = (q.get("questionAudio") or f"media/partB/question{i}.mp3").strip()
+            jobs.append((q["questionEn"], VOICE_M, RATE, rel))
+    if include_c:
+        jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, story_rel))
 
+    active_dialogue_lines = dialogue_lines if include_b else []
     sem = asyncio.Semaphore(4)
-    total_ops = len(jobs) + len(dialogue_lines) + len(jobs) + len(dialogue_lines) + 2
+    total_ops = max(1, len(jobs) + len(active_dialogue_lines) + len(jobs) + len(active_dialogue_lines) + (2 if include_b else 1))
     done_ops = 0
 
     def _emit_progress(label):
@@ -161,11 +169,11 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         synth_tasks.append(_synth_bounded(text, voice, raw, f"已合成配音 {rel}", rate=rate))
 
     line_raws = []
-    for i, line in enumerate(dialogue_lines):
+    for i, line in enumerate(active_dialogue_lines):
         voice = VOICE_M if line["speaker"] == "M" else VOICE_F
         raw = os.path.join(tmpdir, f"line_{i}.mp3")
         line_raws.append((i, raw))
-        synth_tasks.append(_synth_bounded(line["text"], voice, raw, f"已合成对话句 {i + 1}/{len(dialogue_lines)}"))
+        synth_tasks.append(_synth_bounded(line["text"], voice, raw, f"已合成对话句 {i + 1}/{len(active_dialogue_lines)}"))
 
     await asyncio.gather(*synth_tasks)
 
@@ -173,7 +181,7 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
     for raw, voice, rel in job_raws:
         out_mp3 = os.path.join(out_root, rel)
         os.makedirs(os.path.dirname(out_mp3), exist_ok=True)
-        if rel == story_rel:
+        if include_c and rel == story_rel:
             normalize_part_c_audio(raw, out_mp3)
         else:
             to_mono_64k(raw, out_mp3)
@@ -181,19 +189,20 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         print(f"  配音完成 {rel} ({voice})", flush=True)
         _emit_progress(f"已转码 {rel}")
 
-    # Part B 双人对话：逐句转码（仅在 concat_with_silence 中执行一次 loudnorm）
-    line_files = []
-    for i, raw in line_raws:
-        mono = os.path.join(tmpdir, f"line_{i}_mono.mp3")
-        to_mono_64k_raw(raw, mono)
-        line_files.append(mono)
-        _emit_progress(f"已转码对话句 {i + 1}/{len(line_raws)}")
-    dialogue_out = os.path.join(out_root, dialogue_rel)
-    os.makedirs(os.path.dirname(dialogue_out), exist_ok=True)
-    concat_with_silence(line_files, dialogue_out, tmpdir)
-    built_files.append((dialogue_out, dialogue_rel))
-    print(f"  配音完成 {dialogue_rel}", flush=True)
-    _emit_progress("已拼接 Part B 双人对话")
+    if include_b:
+        # Part B 双人对话：逐句转码（仅在 concat_with_silence 中执行一次 loudnorm）
+        line_files = []
+        for i, raw in line_raws:
+            mono = os.path.join(tmpdir, f"line_{i}_mono.mp3")
+            to_mono_64k_raw(raw, mono)
+            line_files.append(mono)
+            _emit_progress(f"已转码对话句 {i + 1}/{len(line_raws)}")
+        dialogue_out = os.path.join(out_root, dialogue_rel)
+        os.makedirs(os.path.dirname(dialogue_out), exist_ok=True)
+        concat_with_silence(line_files, dialogue_out, tmpdir)
+        built_files.append((dialogue_out, dialogue_rel))
+        print(f"  配音完成 {dialogue_rel}", flush=True)
+        _emit_progress("已拼接 Part B 双人对话")
     return built_files, total_ops
 
 
@@ -223,12 +232,22 @@ def main():
                     help="含 manifest.json 与 dialogue_lines.json 的目录")
     ap.add_argument("--topic", required=True, help='主题，例如 "校园环保"（写入 index.json）')
     ap.add_argument("--papers-dir", default="papers", help="题库包输出目录，默认 papers")
+    ap.add_argument(
+        "--section",
+        default="full",
+        choices=("full", "part_a", "part_b", "part_c"),
+        help="打包板块：full（全卷，默认）| part_a | part_b | part_c",
+    )
     args = ap.parse_args()
 
     with open(os.path.join(args.in_dir, "manifest.json"), encoding="utf-8") as f:
         manifest = json.load(f)
-    with open(os.path.join(args.in_dir, "dialogue_lines.json"), encoding="utf-8") as f:
-        dialogue_lines = json.load(f)
+    dialogue_path = os.path.join(args.in_dir, "dialogue_lines.json")
+    if args.section in ("full", "part_b") or os.path.exists(dialogue_path):
+        with open(dialogue_path, encoding="utf-8") as f:
+            dialogue_lines = json.load(f)
+    else:
+        dialogue_lines = []
 
     if not shutil.which("ffmpeg"):
         print("错误：找不到 ffmpeg，请先安装", file=sys.stderr)
@@ -239,8 +258,10 @@ def main():
     try:
         out_root = os.path.join(tmpdir, "pack")
         os.makedirs(out_root, exist_ok=True)
-        print(f"正在为 {manifest['id']} 合成配音……", flush=True)
-        built_files, total_ops = asyncio.run(build_audio(manifest, dialogue_lines, out_root, tmpdir))
+        print(f"正在为 {manifest['id']} ({args.section}) 合成配音……", flush=True)
+        built_files, total_ops = asyncio.run(
+            build_audio(manifest, dialogue_lines, out_root, tmpdir, section=args.section)
+        )
 
         zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.zip")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:

@@ -239,6 +239,71 @@ class ValidatePackTest(unittest.TestCase):
             z.writestr("media/partA/video.mp4", b"v" * 10241)
         self.assertHas(validate_pack.validate(str(self.path)), "flow.partAPrepSec")
 
+    def test_section_only_packs_validate_cleanly(self):
+        # part_a only
+        ma = {
+            "schemaVersion": 3,
+            "section": "part_a",
+            "id": "sec-a-1",
+            "title": "Part A 专项",
+            "partA": {"text": "Hello world.", "modelAudio": "media/partA/audio.mp3"},
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(ma))
+            z.writestr("media/partA/audio.mp3", b"a" * 1025)
+        self.assertEqual(validate_pack.validate(str(self.path)), [])
+
+        # part_b only
+        mb = {
+            "schemaVersion": 3,
+            "section": "part_b",
+            "id": "sec-b-1",
+            "title": "Part B 专项",
+            "partB": {
+                "scenarioZh": "场景",
+                "dialogueAudio": "media/partB/dialogue.mp3",
+                "threeQuestions": [
+                    {"promptZh": "问", "computerReplyTranscript": "Yes.", "computerReplyAudio": f"media/partB/reply{i}.mp3"}
+                    for i in range(1, 4)
+                ],
+                "fiveAnswers": [
+                    {"questionEn": "Why?", "questionAudio": f"media/partB/question{i}.mp3"}
+                    for i in range(1, 6)
+                ],
+            },
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(mb))
+            for name in validate_pack.referenced_audio(mb, section="part_b"):
+                z.writestr(name, b"b" * 1025)
+        self.assertEqual(validate_pack.validate(str(self.path)), [])
+
+        # part_c only
+        mc = {
+            "schemaVersion": 3,
+            "section": "part_c",
+            "id": "sec-c-1",
+            "title": "Part C 专项",
+            "partC": {
+                "storyHintZh": "梗概",
+                "storyAudio": "media/partC/story.mp3",
+                "keywords": [{"en": "a", "zh": "甲"}],
+                "storyTranscript": "Story happened yesterday.",
+                "keyPoints": ["k1"],
+            },
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(mc))
+            z.writestr("media/partC/story.mp3", b"c" * 1025)
+        self.assertEqual(validate_pack.validate(str(self.path)), [])
+
+        # invalid section rejected
+        mc["section"] = "part_z"
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(mc))
+            z.writestr("media/partC/story.mp3", b"c" * 1025)
+        self.assertHas(validate_pack.validate(str(self.path)), "section")
+
 
 if __name__ == "__main__":
     unittest.main()

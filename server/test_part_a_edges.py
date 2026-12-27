@@ -47,30 +47,52 @@ class TimelineTest(unittest.TestCase):
                 starts = [s["speech_start_ms"] for s in p["slots"]]
                 self.assertEqual(starts, sorted(starts))
 
-    @unittest.expectedFailure  # 分别取整导致片段间出现 1ms 缝隙/重叠
     def test_playlist_is_contiguous(self):
+        clips_in = [
+            {"url": "u1", "source": "coverr", "duration_sec": 30.0},
+            {"url": "u2", "source": "coverr", "duration_sec": 35.0},
+        ]
         for k in range(1, 400):
             plan = pv.plan_timeline([5 + k / 997] * 7)
-            clips = pv.assemble_clip_playlist_source(plan["slots"], [{"url": "u"}], 60)["clips"]
+            clips = pv.assemble_clip_playlist_source(plan["slots"], clips_in, 60.0)["clips"]
+            self.assertEqual(clips[0]["startMs"], 0, f"k={k}")
+            self.assertEqual(clips[-1]["endMs"], 60000, f"k={k}")
             for a, b in zip(clips, clips[1:]):
                 self.assertEqual(a["endMs"], b["startMs"], f"k={k}")
 
 
 class PlaylistTest(unittest.TestCase):
-    slots = [{"speech_start_ms": i * 1000, "slot_sec": 1.0} for i in range(3)]
+    slots = [{"speech_start_ms": i * 1000, "slot_sec": 1.0} for i in range(6)]
 
     def test_no_usable_clips(self):
-        for clips in ([], None, [{"url": ""}, {"url": "  "}, {}]):
-            r = pv.assemble_clip_playlist_source(self.slots, clips, 3)
+        for clips in ([], None, [{"url": ""}, {"url": "  "}, {}, {"url": "https://x.jpg", "kind": "image"}]):
+            r = pv.assemble_clip_playlist_source(self.slots, clips, 60.0)
             self.assertEqual((r["clips"], r["provider"]), ([], "stock_playlist"))
 
-    def test_cycling_and_provider(self):
-        clips = [{"url": "a", "source": "coverr"}, {"url": "b", "source": "pixabay"}]
-        r = pv.assemble_clip_playlist_source(self.slots, clips, 3)
-        self.assertEqual([c["url"] for c in r["clips"]], ["a", "b", "a"])
+    def test_single_long_clip_not_chopped_per_sentence(self):
+        clips = [{"url": "https://cdn.example/long.mp4", "source": "pexels", "kind": "video", "duration_sec": 62.0}]
+        r = pv.assemble_clip_playlist_source(self.slots, clips, 60.0)
+        self.assertEqual(r["provider"], "pexels")
+        self.assertEqual(len(r["clips"]), 1)
+        self.assertEqual(r["clips"][0]["startMs"], 0)
+        self.assertEqual(r["clips"][0]["endMs"], 60000)
+        self.assertEqual(r["clips"][0]["durationSec"], 62.0)
+
+    def test_multi_clip_contiguous_and_provider(self):
+        clips = [
+            {"url": "a", "source": "coverr", "kind": "video", "duration_sec": 30.0},
+            {"url": "b", "source": "pixabay", "kind": "video", "duration_sec": 30.0},
+            {"url": "img", "source": "wikimedia", "kind": "image"},
+        ]
+        r = pv.assemble_clip_playlist_source(self.slots, clips, 60.0)
+        self.assertEqual([c["url"] for c in r["clips"]], ["a", "b"])
         self.assertEqual(r["provider"], "stock_playlist")
-        one = pv.assemble_clip_playlist_source(self.slots, clips[1:], 3)
+        self.assertEqual(r["clips"][0]["endMs"], r["clips"][1]["startMs"])
+        self.assertEqual(r["clips"][0]["startMs"], 0)
+        self.assertEqual(r["clips"][1]["endMs"], 60000)
+        one = pv.assemble_clip_playlist_source(self.slots, [clips[1]], 60.0)
         self.assertEqual(one["provider"], "pixabay")
+        self.assertEqual(len(one["clips"]), 1)
 
 
 if __name__ == "__main__":

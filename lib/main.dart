@@ -12,6 +12,8 @@ import 'core/auth/auth_controller.dart';
 import 'core/auth/web_auth_bridge.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/fonts/glyph_guard.dart';
+import 'core/history/exam_history_store.dart';
+import 'core/models/celst_paper.dart';
 import 'core/models/exam_result.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/video/mpv_env.dart';
@@ -25,6 +27,7 @@ import 'ui/screens/score_report_screen.dart';
 import 'ui/screens/sound_check_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
+import 'ui/widgets/pro_redeem_dialog.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -59,6 +62,7 @@ class OpenCelstApp extends StatefulWidget {
 enum _AppRoute { home, soundCheck, exam, report }
 
 class _OpenCelstAppState extends State<OpenCelstApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final XfKeyPool _keyPool = XfKeyPool();
   final PaperRepository _paperRepo = PaperRepository();
   final ThemeController _themeController = ThemeController();
@@ -66,8 +70,12 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   late final AuthController _authController = AuthController(
     apiBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
   );
+  late final ExamHistoryStore _historyStore = ExamHistoryStore(
+    authController: _authController,
+  );
   late final AppDeepLink _deepLink = readInitialAppDeepLink();
   bool _deepLinkConsumed = false;
+  bool _startingExam = false;
   int _lastSeenSessionGen = -1;
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
@@ -101,6 +109,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   void initState() {
     super.initState();
     GlyphGuard.scheduleIdlePreload();
+    _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _authController.addListener(_onAuthChanged);
     Future.wait([
       _keyPool.loadPersistedState(),
@@ -118,6 +127,10 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       _activeConfig = null;
       _lastRecord = null;
       _route = _AppRoute.home;
+      final uid = _authController.user?.userId;
+      if (uid != null && uid.isNotEmpty) {
+        unawaited(_historyStore.bindUser(uid, syncRemote: true));
+      }
     }
     if (mounted) setState(() {});
   }
@@ -125,9 +138,51 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   @override
   void dispose() {
     _authController.removeListener(_onAuthChanged);
+    _historyStore.dispose();
     _authController.dispose();
     _themeController.dispose();
     super.dispose();
+  }
+
+  Future<bool> _consumeExamStartOrPrompt(CelstPaper paper) async {
+    if (_startingExam) return false;
+    _startingExam = true;
+    try {
+      await _authController.startExamAttempt(paper.id, consume: true);
+      return true;
+    } on AuthApiException catch (e) {
+      if (e.statusCode == 403) {
+        final ctx = _navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          final upgraded = await showProRedeemDialog(
+            ctx,
+            _authController,
+            reasonMessage: e.message,
+          );
+          if (upgraded) {
+            try {
+              await _authController.startExamAttempt(paper.id, consume: true);
+              return true;
+            } catch (_) {
+              return false;
+            }
+          }
+        }
+        return false;
+      }
+      if (e.statusCode == 0 && _authController.user?.isProActive == true) {
+        return true;
+      }
+      final ctx = _navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+      return false;
+    } finally {
+      _startingExam = false;
+    }
   }
 
   @override
@@ -135,6 +190,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     return AnimatedBuilder(
       animation: _themeController,
       builder: (context, _) => MaterialApp(
+        navigatorKey: _navigatorKey,
         title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
         debugShowCheckedModeBanner: false,
         theme: CelstColors.theme(),
@@ -211,6 +267,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 paperRepository: _paperRepo,
                 aiPaperService: _aiPaperService,
                 authController: _authController,
+                historyStore: _historyStore,
                 initialTab: shouldOpenIssue ? HomeTab.account : HomeTab.home,
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
@@ -232,29 +289,25 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 },
                 onBack: () => setState(() => _route = _AppRoute.home),
                 onConfirmed: (vol, recVol) {
-                  setState(() {
-                    _activeConfig = _activeConfig!.copyWith(
-                      volume: vol,
-                      recordVolume: recVol,
-                    );
-                    _route = _AppRoute.exam;
-                  });
+                  final nextCfg = _activeConfig!.copyWith(
+                    volume: vol,
+                    recordVolume: recVol,
+                  );
+                  _activeConfig = nextCfg;
+                  unawaited(
+                    _consumeExamStartOrPrompt(nextCfg.paper).then((ok) {
+                      if (ok && mounted) {
+                        setState(() => _route = _AppRoute.exam);
+                      }
+                    }),
+                  );
                 },
               ),
             _AppRoute.exam => ExamFlowScreen(
                 config: _activeConfig!,
                 evaluator: _evaluator,
                 onFinished: (record) {
-                  final paper = _activeConfig?.paper;
-                  if (paper != null) {
-                    unawaited(
-                      _authController.saveExamHistory(
-                        record,
-                        paper.id,
-                        paper.title,
-                      ),
-                    );
-                  }
+                  unawaited(_historyStore.recordExam(record));
                   setState(() {
                     _lastRecord = record;
                     _route = _AppRoute.report;
@@ -267,9 +320,21 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 record: _lastRecord!,
                 volume: _activeConfig!.volume,
                 evaluator: _evaluator,
-                onRecordUpdated: (updated) =>
-                    setState(() => _lastRecord = updated),
-                onRetry: () => setState(() => _route = _AppRoute.exam),
+                onRecordUpdated: (updated) {
+                  unawaited(_historyStore.recordExam(updated));
+                  setState(() => _lastRecord = updated);
+                },
+                onRetry: () {
+                  final paper = _activeConfig?.paper;
+                  if (paper == null) return;
+                  unawaited(
+                    _consumeExamStartOrPrompt(paper).then((ok) {
+                      if (ok && mounted) {
+                        setState(() => _route = _AppRoute.exam);
+                      }
+                    }),
+                  );
+                },
                 onHome: () => setState(() => _route = _AppRoute.home),
               ),
           },

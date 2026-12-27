@@ -89,19 +89,20 @@ Headers:
 
 ---
 
-### 2.2 Coverr / Pixabay / Wikimedia（AI 生成卷主力素材源）
+### 2.2 Pexels / Pixabay / Coverr / Wikimedia（AI 生成卷高清长视频素材源）
 
-- **VPS 职责大幅瘦身**：
-  - `server/part_a_video.py` 删除全部视频/图片字节下载与 `ffmpeg` 视频拼接逻辑，仅调用各平台搜索 API 提取直链 URL 与元数据（`url`、`fallbackUrl`、`posterUrl`、`kind`、`assetId`、`title`）。
-  - Coverr 下载统计（`PATCH /videos/{id}/stats/downloads`）仍在选中素材元数据后按 API 规范轻量上报。
+- **长片段高清视频优先（零静态图片拼接）**：
+  - `server/part_a_video.py` 删除全部视频/图片字节下载与 `ffmpeg` 视频拼接逻辑，并移除 Wikimedia 静态位图抓取；仅调用各平台视频搜索 API 提取**横屏高清（>= 1280×720，优先 1080p）长片段视频（目标约 1 分钟，单段 >= 45s 优先）**直链元数据（`url`、`fallbackUrl`、`posterUrl`、`durationSec`、`width`、`height`、`kind: "video"`）。
+  - 供应商优先级默认 `Pexels -> Pixabay -> Coverr -> Wikimedia Commons HD 视频`（均支持多 Key 轮换与限流/失败自动冷却切换）。若仅检索到 15–44s 短片段，则挑选最少数量的最长高清视频无缝覆盖约 60s 时长（严格连续无 1ms 缝隙）。
+  - Coverr 下载统计（`PATCH /videos/{id}/stats/downloads`）仅对最终选中的素材轻量上报。
   - `server/app.py` 仅合成纯音频 `audio/partA.mp3`（`edge-tts` + `loudnorm` + 可选钢琴 BGM，约 480 KB），并将 `partA.videoSource`（`mode: "clip_playlist"`）写入 `manifest.json`。
   - **不再生成或打包 `video/partA.mp4`，`GET /videos/{filename}` 永久返回 `HTTP 410 Gone`**。
 - **客户端 `clipPlaylist` 同步机制**：
-  - **画面层**：`media_kit` 恒定静音（`volume = 0.0`）+ `PlaylistMode.single` 循环播放当前时间槽对应的 Coverr/Pixabay 视频直链；若为 Wikimedia 静态图（`kind == "image"`），则渲染 `Image.network` + Ken Burns 平滑缩放动画。
+  - **画面层**：全平台（Web 与 Native）均优先播放 **HD 主流地址**（失败时自动回退至 `fallbackUrl`），`media_kit` 恒定静音（`volume = 0.0`）+ `PlaylistMode.single` 播放当前时间槽对应的视频直链。
   - **音频与主时钟层**：
     - 听原音（`muted == false`）：由 `BoostedAudioPlayer` 播放 `.zip` 内置的 `audio/partA.mp3`，驱动画面片段切换与 `SubtitleCue` 字幕同步。
     - 消音跟读（`muted == true`）：完全静音，由高精度 `Stopwatch` + 50ms 定时器作为主时钟，严格按毫秒同步画面切换与 `SubtitleCue` 字幕。
-- **Token 时效说明**：Coverr 生产档直链带 `?token=`（一般至少 24 小时有效），若后续接入过期直链，可通过 `GET /api/video/resolve?provider=coverr&query=...` 重新获取。
+- **Token 时效说明**：Coverr 生产档直链带 `?token=`（一般至少 24 小时有效），若后续接入过期直链，可通过 `GET /api/video/resolve?provider=pexels&query=...&min_duration=45` 重新获取。
 
 ---
 
@@ -119,7 +120,7 @@ Headers:
 
 ```json
 {
-  "provider": "bilibili | youtube | coverr | pixabay | wikimedia | stock_playlist | direct_url",
+  "provider": "bilibili | youtube | pexels | pixabay | coverr | wikimedia | stock_playlist | direct_url",
   "mode": "single_stream | clip_playlist | youtube_embed",
   "hasAudioTrack": true,
   "bvid": "BV1MS4y1673R",
@@ -143,10 +144,13 @@ Headers:
       "posterUrl": "https://...",
       "kind": "video",
       "startMs": 0,
-      "endMs": 8500,
-      "provider": "coverr",
+      "endMs": 60000,
+      "provider": "pexels",
       "assetId": "abc123",
-      "title": "morning park"
+      "title": "morning park",
+      "durationSec": 62.0,
+      "width": 1920,
+      "height": 1080
     }
   ]
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""OpenCELST Part A 音频旁白合成与无版权素材直链播放列表管线（运行于洛杉矶 Linux VPS）。
+"""OpenCELST Part A 音频旁白合成与无版权高清长视频直链管线（运行于洛杉矶 Linux VPS）。
 
-零 VPS 视频存储设计：
+零 VPS 视频存储 & 零静态图拼接设计：
   - 绝不下载、转码、落盘或分发任何平台视频文件（.mp4 / .jpg）。
-  - 仅调用 Coverr / Pixabay / Wikimedia API 获取直链 URL 元数据，
-    写入 manifest.json 的 partA.videoSource（mode: clip_playlist），
-    由客户端直接从原平台 CDN 流式播放并循环对齐时间槽。
+  - 仅调用 Pexels / Pixabay / Coverr / Wikimedia Commons HD 视频 API 获取约一分钟
+    横屏高清视频直链元数据，写入 manifest.json 的 partA.videoSource（mode: clip_playlist），
+    由客户端直接从原平台 CDN 流式播放，禁止静态图片拼接。
   - VPS 仅负责轻量级 edge-tts 纯音频合成（58~62s partA.mp3，约 480 KB）
     以及毫秒级零误差字幕时间轴规划。
 """
@@ -40,7 +40,16 @@ PARTA_VOICE_RATE = "-6%"
 LOUDNORM_FILTER = "loudnorm=I=-11:TP=-1.0:LRA=7"
 
 DEFAULT_COVERR_COOLDOWN_SEC = 300.0
-_COVERR_KEY_INDEXED_RE = re.compile(r"^COVERR_API_KEY_(\d+)$")
+PARTA_TARGET_CLIP_SEC = 60.0
+PARTA_MIN_LONG_CLIP_SEC = 45.0
+PARTA_RELAXED_MIN_CLIP_SEC = 20.0
+PARTA_FLOOR_MIN_CLIP_SEC = 4.0
+PARTA_MAX_CLIP_SEC = 300.0
+PARTA_MIN_HD_WIDTH = 1280
+PARTA_MIN_HD_HEIGHT = 720
+PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
+DEFAULT_STOCK_PROVIDER_ORDER = ("pexels", "pixabay", "coverr")
+
 _COVERR_RATE_LIMIT_PATTERNS = (
     "rate limit",
     "rate_limit",
@@ -97,49 +106,58 @@ def active_voice_engine() -> str:
     return f"edge_tts ({resolve_part_a_voice()})"
 
 
-def _normalize_coverr_key(raw: str) -> str:
+def _normalize_api_key(raw: str) -> str:
     token = str(raw or "").strip()
     if token.lower().startswith("bearer "):
         token = token[7:].strip()
     return token
 
 
-def resolve_coverr_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
-    """按顺序收集并去重所有 Coverr API Key。
+def _normalize_coverr_key(raw: str) -> str:
+    return _normalize_api_key(raw)
+
+
+def _resolve_indexed_api_keys(
+    prefix: str,
+    env: Optional[Mapping[str, str]] = None,
+) -> list[str]:
+    """按顺序收集并去重某供应商的所有 API Key。
 
     收集顺序：
-      1. COVERR_API_KEY
-      2. COVERR_API_KEY_2, COVERR_API_KEY_3, ...（按数字下标升序）
-      3. COVERR_API_KEYS（支持逗号、分号、空白分隔）
+      1. <PREFIX>_API_KEY
+      2. <PREFIX>_API_KEY_2, <PREFIX>_API_KEY_3, ...（按数字下标升序）
+      3. <PREFIX>_API_KEYS（支持逗号、分号、空白分隔）
     """
     source = os.environ if env is None else env
     candidates: list[str] = []
+    upper = prefix.strip().upper()
+    indexed_re = re.compile(rf"^{re.escape(upper)}_API_KEY_(\d+)$")
 
-    primary = _normalize_coverr_key(str(source.get("COVERR_API_KEY", "") or ""))
+    primary = _normalize_api_key(str(source.get(f"{upper}_API_KEY", "") or ""))
     if primary:
         candidates.append(primary)
 
     indexed: list[tuple[int, str]] = []
     for k, v in source.items():
-        m = _COVERR_KEY_INDEXED_RE.match(str(k))
+        m = indexed_re.match(str(k))
         if m:
-            val = _normalize_coverr_key(str(v or ""))
+            val = _normalize_api_key(str(v or ""))
             if val:
                 indexed.append((int(m.group(1)), val))
     indexed.sort(key=lambda item: item[0])
     candidates.extend(val for _, val in indexed)
 
-    multi_raw = str(source.get("COVERR_API_KEYS", "") or "").strip()
+    multi_raw = str(source.get(f"{upper}_API_KEYS", "") or "").strip()
     if multi_raw:
         for segment in re.split(r"[,;\r\n]+", multi_raw):
             parts = segment.split()
             idx = 0
             while idx < len(parts):
                 if parts[idx].lower() == "bearer" and idx + 1 < len(parts):
-                    token = _normalize_coverr_key(parts[idx + 1])
+                    token = _normalize_api_key(parts[idx + 1])
                     idx += 2
                 else:
-                    token = _normalize_coverr_key(parts[idx])
+                    token = _normalize_api_key(parts[idx])
                     idx += 1
                 if token:
                     candidates.append(token)
@@ -153,8 +171,49 @@ def resolve_coverr_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
     return deduped
 
 
+def resolve_coverr_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Coverr API Key。"""
+    return _resolve_indexed_api_keys("COVERR", env)
+
+
+def resolve_pexels_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Pexels API Key。"""
+    return _resolve_indexed_api_keys("PEXELS", env)
+
+
+def resolve_pixabay_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Pixabay API Key。"""
+    return _resolve_indexed_api_keys("PIXABAY", env)
+
+
+def _resolve_min_long_clip_sec(env: Optional[Mapping[str, str]] = None) -> float:
+    source = os.environ if env is None else env
+    raw = str(source.get("PARTA_MIN_CLIP_SEC", "") or "").strip()
+    if not raw:
+        return PARTA_MIN_LONG_CLIP_SEC
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return PARTA_MIN_LONG_CLIP_SEC
+    return max(15.0, min(120.0, val))
+
+
+def _resolve_stock_provider_order(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    source = os.environ if env is None else env
+    raw = str(source.get("PARTA_VIDEO_PROVIDER_ORDER", "") or "").strip()
+    if not raw:
+        return list(DEFAULT_STOCK_PROVIDER_ORDER)
+    allowed = set(DEFAULT_STOCK_PROVIDER_ORDER)
+    picked: list[str] = []
+    for part in re.split(r"[,;\s]+", raw):
+        name = part.strip().lower()
+        if name in allowed and name not in picked:
+            picked.append(name)
+    return picked or list(DEFAULT_STOCK_PROVIDER_ORDER)
+
+
 class CoverrKeyRotator:
-    """Coverr 多 Key 轮询与限流/鉴权失败冷却器。"""
+    """多 Key 轮询与限流/鉴权失败冷却器（兼容 Coverr / Pexels / Pixabay）。"""
 
     def __init__(self, cooldown_sec: float = DEFAULT_COVERR_COOLDOWN_SEC) -> None:
         self.cooldown_sec = cooldown_sec
@@ -172,7 +231,7 @@ class CoverrKeyRotator:
         cooldown_sec: Optional[float] = None,
         now: Optional[float] = None,
     ) -> None:
-        key = _normalize_coverr_key(api_key)
+        key = _normalize_api_key(api_key)
         if not key:
             return
         current = time.monotonic() if now is None else now
@@ -180,7 +239,7 @@ class CoverrKeyRotator:
         self._cooldown_until[key] = current + dur
 
     def is_cooling_down(self, api_key: str, *, now: Optional[float] = None) -> bool:
-        key = _normalize_coverr_key(api_key)
+        key = _normalize_api_key(api_key)
         if not key:
             return False
         until = self._cooldown_until.get(key)
@@ -202,12 +261,23 @@ class CoverrKeyRotator:
         return rotated
 
 
+ApiKeyRotator = CoverrKeyRotator
+
 _DEFAULT_COVERR_ROTATOR = CoverrKeyRotator()
+_DEFAULT_PEXELS_ROTATOR = CoverrKeyRotator()
+_DEFAULT_PIXABAY_ROTATOR = CoverrKeyRotator()
 
 
 def reset_coverr_rotator() -> None:
     """重置全局 Coverr 轮询与冷却状态（主要供单元测试使用）。"""
     _DEFAULT_COVERR_ROTATOR.reset()
+
+
+def reset_stock_rotators() -> None:
+    """重置所有视频素材 API 供应商的轮询与冷却状态。"""
+    _DEFAULT_COVERR_ROTATOR.reset()
+    _DEFAULT_PEXELS_ROTATOR.reset()
+    _DEFAULT_PIXABAY_ROTATOR.reset()
 
 
 def _is_coverr_rate_limit(status_code: int, response: Any) -> bool:
@@ -243,14 +313,175 @@ def _parse_retry_after_sec(response: Any) -> Optional[float]:
     return min(max(sec, 1.0), 3600.0)
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    if num != num or num in (float("inf"), float("-inf")):
+        return default
+    return num
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_media_url(raw: Any) -> str:
+    url = str(raw or "").strip()
+    if url.startswith("//"):
+        return f"https:{url}"
+    return url
+
+
+def _pick_lower_fallback(
+    hd_streams: Sequence[tuple],
+    lower_streams: Sequence[tuple],
+    primary_url: str,
+    primary_w: int,
+    primary_h: int,
+) -> Optional[str]:
+    """Select a lower-resolution fallback stream distinct from primary_url."""
+    smaller_hd = [
+        (item[2], item[1], item[3])
+        for item in hd_streams
+        if item[3] != primary_url and (item[2] < primary_h or (item[2] == primary_h and item[1] < primary_w))
+    ]
+    if smaller_hd:
+        smaller_hd.sort(key=lambda t: (-t[0], -t[1]))
+        return smaller_hd[0][2]
+
+    lower_candidates = [
+        (item[0], item[1])
+        for item in lower_streams
+        if item[1] != primary_url
+    ]
+    if lower_candidates:
+        lower_candidates.sort(key=lambda t: -t[0])
+        return lower_candidates[0][1]
+
+    for item in hd_streams:
+        if item[3] != primary_url:
+            return item[3]
+    return None
+
+
+def _is_hd_landscape(width: int, height: int) -> bool:
+    return width >= PARTA_MIN_HD_WIDTH and height >= PARTA_MIN_HD_HEIGHT and width > height
+
+
+def _hd_stream_rank(height: int, width: int) -> tuple[int, int, int]:
+    """Ranking key (lower is better): prefer 1080p > 720p, then 1440p/2K before 4K."""
+    if PARTA_MIN_HD_HEIGHT <= height <= 1080:
+        return (0, 1080 - height, -width)
+    if height > 1080:
+        return (1, height - 1080, width)
+    return (2, PARTA_MIN_HD_HEIGHT - height, -width)
+
+
+def _rank_long_candidates(
+    candidates: Sequence[dict],
+    *,
+    target_sec: float = PARTA_TARGET_CLIP_SEC,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> list[dict]:
+    """Filter HD video candidates and prioritize ~1 minute duration with shuffling within buckets."""
+    del target_sec
+    bucket_ideal: list[dict] = []   # 52s..90s
+    bucket_good: list[dict] = []    # 45s..52s or 90s..150s
+    bucket_other: list[dict] = []   # any other qualifying clip
+
+    for c in candidates:
+        if not isinstance(c, dict):
+            continue
+        if str(c.get("kind") or "video").lower() != "video":
+            continue
+        if not str(c.get("url") or "").strip():
+            continue
+        dur = _safe_float(c.get("duration_sec"), 0.0)
+        if dur > max_duration:
+            continue
+        if min_duration > 0 and dur < min_duration:
+            continue
+
+        if 52.0 <= dur <= 90.0:
+            bucket_ideal.append(c)
+        elif (45.0 <= dur < 52.0) or (90.0 < dur <= 150.0):
+            bucket_good.append(c)
+        else:
+            bucket_other.append(c)
+
+    random.shuffle(bucket_ideal)
+    random.shuffle(bucket_good)
+    random.shuffle(bucket_other)
+    return bucket_ideal + bucket_good + bucket_other
+
+
+def _select_cover_clips(
+    candidates: Sequence[dict],
+    *,
+    target_sec: float = PARTA_TARGET_CLIP_SEC,
+    max_clips: int = 4,
+) -> list[dict]:
+    """Pick the fewest longest unique HD video clips whose durations sum to >= target_sec."""
+    unique: list[dict] = []
+    seen_keys: set[str] = set()
+    for c in candidates:
+        if not isinstance(c, dict):
+            continue
+        if str(c.get("kind") or "video").lower() != "video":
+            continue
+        url = str(c.get("url") or "").strip()
+        if not url:
+            continue
+        source = str(c.get("source") or "stock")
+        asset_id = str(c.get("asset_id") or "").strip()
+        dedup_key = f"{source}:{asset_id}" if asset_id else url
+        if dedup_key in seen_keys or url in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+        seen_keys.add(url)
+        unique.append(c)
+
+    if not unique:
+        return []
+
+    relaxed = [c for c in unique if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_RELAXED_MIN_CLIP_SEC]
+    pool = relaxed if relaxed else [
+        c for c in unique if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_FLOOR_MIN_CLIP_SEC
+    ]
+    if not pool:
+        pool = unique
+
+    # Longest-first (tiny random jitter breaks ties for variety)
+    pool.sort(key=lambda c: (-_safe_float(c.get("duration_sec"), 0.0), random.random()))
+
+    picked: list[dict] = []
+    total = 0.0
+    for c in pool:
+        picked.append(c)
+        total += max(0.0, _safe_float(c.get("duration_sec"), 0.0))
+        if total >= target_sec or len(picked) >= max_clips:
+            break
+    return picked
+
+
 def active_video_source() -> str:
-    sources = []
-    coverr_keys = resolve_coverr_keys()
-    if coverr_keys:
-        sources.append("coverr" if len(coverr_keys) == 1 else f"coverr x{len(coverr_keys)}")
-    if os.environ.get("PIXABAY_API_KEY", "").strip():
-        sources.append("pixabay")
-    sources.append("wikimedia_free")
+    provider_counts = {
+        "pexels": len(resolve_pexels_keys()),
+        "pixabay": len(resolve_pixabay_keys()),
+        "coverr": len(resolve_coverr_keys()),
+    }
+    sources: list[str] = []
+    for name in _resolve_stock_provider_order():
+        count = provider_counts.get(name, 0)
+        if count > 0:
+            sources.append(name if count == 1 else f"{name} x{count}")
+    sources.append("wikimedia_video_free")
     return " -> ".join(sources)
 
 
@@ -523,21 +754,239 @@ async def _synthesize_sentence(
     return target_voice
 
 
-async def _fetch_coverr_meta(
+async def _report_coverr_download_stat(
+    client: Any,
+    asset_id: Optional[str],
+    headers: Optional[dict[str, str]],
+) -> None:
+    if not asset_id or not headers:
+        return
+    try:
+        await client.patch(
+            f"https://api.coverr.co/videos/{asset_id}/stats/downloads",
+            headers=headers,
+        )
+    except Exception:
+        pass
+
+
+def _extract_pexels_title(video_obj: Mapping[str, Any], fallback: str) -> str:
+    page_url = str(video_obj.get("url") or "").strip()
+    m = re.search(r"/video/([^/?#]+?)(?:-\d+)?/?(?:[?#]|$)", page_url)
+    if m:
+        slug = m.group(1).replace("-", " ").replace("_", " ").strip()
+        if slug:
+            return slug
+    return fallback
+
+
+async def _fetch_pexels_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+    rotator: Optional[CoverrKeyRotator] = None,
+    use_popular: bool = False,
+) -> list[dict]:
+    keys = resolve_pexels_keys()
+    if not keys or httpx is None:
+        return []
+    active_rotator = _DEFAULT_PEXELS_ROTATOR if rotator is None else rotator
+    attempt_keys = active_rotator.ordered_keys(keys)
+    if not attempt_keys:
+        return []
+
+    queries = ["popular"] if use_popular else [query.strip()]
+    if not use_popular:
+        first_word = query.strip().split()[0] if query.strip() else ""
+        if first_word and first_word != query.strip():
+            queries.append(first_word)
+
+    failed_in_call: set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            for q in queries:
+                videos: Optional[list[dict]] = None
+                for key in attempt_keys:
+                    if key in failed_in_call or active_rotator.is_cooling_down(key):
+                        continue
+                    headers = {"Authorization": key}
+                    if use_popular:
+                        url = "https://api.pexels.com/v1/videos/popular"
+                        params: dict[str, Any] = {
+                            "per_page": 50,
+                            "min_width": PARTA_MIN_HD_WIDTH,
+                            "min_duration": max(1, int(min_duration)) if min_duration > 0 else 1,
+                            "max_duration": max(10, int(max_duration)),
+                        }
+                    else:
+                        url = "https://api.pexels.com/v1/videos/search"
+                        params = {
+                            "query": q,
+                            "orientation": "landscape",
+                            "per_page": 50,
+                        }
+                    try:
+                        r = await client.get(url, params=params, headers=headers)
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+
+                    status_code = int(getattr(r, "status_code", 200))
+                    if _is_coverr_rate_limit(status_code, r):
+                        active_rotator.mark_cooldown(key, cooldown_sec=_parse_retry_after_sec(r))
+                        failed_in_call.add(key)
+                        continue
+                    if status_code in (401, 403):
+                        active_rotator.mark_cooldown(key)
+                        failed_in_call.add(key)
+                        continue
+                    if status_code >= 400:
+                        failed_in_call.add(key)
+                        continue
+
+                    try:
+                        r.raise_for_status()
+                        payload = r.json()
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+                    if not isinstance(payload, dict):
+                        failed_in_call.add(key)
+                        continue
+
+                    videos = list(payload.get("videos") or [])
+                    break
+
+                if videos is None:
+                    if all(
+                        k in failed_in_call or active_rotator.is_cooling_down(k)
+                        for k in attempt_keys
+                    ):
+                        return []
+                    continue
+
+                candidates: list[dict] = []
+                for v in videos:
+                    if not isinstance(v, dict):
+                        continue
+                    vid_id = str(v.get("id") or "").strip()
+                    duration = _safe_float(v.get("duration"), 0.0)
+                    if duration > max_duration:
+                        continue
+                    if min_duration > 0 and duration < min_duration:
+                        continue
+
+                    raw_files = v.get("video_files") or []
+                    hd_files: list[tuple[tuple[int, int, int], int, int, str]] = []
+                    lower_files: list[tuple[int, str]] = []
+                    for vf in raw_files:
+                        if not isinstance(vf, dict):
+                            continue
+                        link = _normalize_media_url(vf.get("link"))
+                        ftype = str(vf.get("file_type") or "").lower()
+                        if not link or ("mp4" not in ftype and ".mp4" not in link.lower()):
+                            continue
+                        w = _safe_int(vf.get("width"), 0)
+                        h = _safe_int(vf.get("height"), 0)
+                        if _is_hd_landscape(w, h):
+                            hd_files.append((_hd_stream_rank(h, w), w, h, link))
+                        elif w > 0 and h > 0 and w > h:
+                            lower_files.append((h, link))
+
+                    if not hd_files:
+                        continue
+                    hd_files.sort(key=lambda item: item[0])
+                    _, best_w, best_h, primary_url = hd_files[0]
+
+                    fallback_url = _pick_lower_fallback(
+                        hd_files, lower_files, primary_url, best_w, best_h
+                    )
+
+                    dedup_key = f"pexels:{vid_id}" if vid_id else primary_url
+                    if dedup_key in used or primary_url in used:
+                        continue
+
+                    poster_url = _normalize_media_url(v.get("image")) or None
+                    if not poster_url:
+                        pics = v.get("video_pictures") or []
+                        if pics and isinstance(pics[0], dict):
+                            poster_url = _normalize_media_url(pics[0].get("picture")) or None
+
+                    title = _extract_pexels_title(v, q)
+                    tags = [t for t in title.lower().split() if len(t) > 2][:8]
+                    candidates.append({
+                        "url": primary_url,
+                        "fallback_url": fallback_url,
+                        "poster_url": poster_url,
+                        "kind": "video",
+                        "source": "pexels",
+                        "asset_id": vid_id or None,
+                        "title": title,
+                        "description": title,
+                        "tags": tags,
+                        "query": q,
+                        "duration_sec": round(duration, 2) if duration > 0 else 0.0,
+                        "width": best_w,
+                        "height": best_h,
+                    })
+
+                if candidates:
+                    return candidates
+    except Exception:
+        return []
+    return []
+
+
+async def _fetch_pexels_meta(
     query: str,
     used: set[str],
     out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
     *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
     rotator: Optional[CoverrKeyRotator] = None,
+    use_popular: bool = False,
 ) -> Optional[dict]:
     del out_path
+    candidates = await _fetch_pexels_candidates(
+        query,
+        used,
+        min_duration=min_duration,
+        max_duration=max_duration,
+        rotator=rotator,
+        use_popular=use_popular,
+    )
+    ranked = _rank_long_candidates(
+        candidates,
+        min_duration=min_duration,
+        max_duration=max_duration,
+    )
+    if not ranked:
+        return None
+    chosen = ranked[0]
+    vid_id = chosen.get("asset_id")
+    used.add(f"pexels:{vid_id}" if vid_id else chosen["url"])
+    used.add(chosen["url"])
+    return chosen
+
+
+async def _fetch_coverr_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = 0.0,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+    rotator: Optional[CoverrKeyRotator] = None,
+) -> tuple[list[dict], Optional[dict[str, str]]]:
     keys = resolve_coverr_keys()
     if not keys or httpx is None:
-        return None
+        return [], None
     active_rotator = _DEFAULT_COVERR_ROTATOR if rotator is None else rotator
     attempt_keys = active_rotator.ordered_keys(keys)
     if not attempt_keys:
-        return None
+        return [], None
 
     queries = [query.strip()]
     first_word = query.strip().split()[0] if query.strip() else ""
@@ -557,7 +1006,7 @@ async def _fetch_coverr_meta(
                     try:
                         r = await client.get(
                             "https://api.coverr.co/videos",
-                            params={"query": q, "urls": "true", "page_size": 12},
+                            params={"query": q, "urls": "true", "page_size": 40},
                             headers=headers,
                         )
                     except Exception:
@@ -596,35 +1045,40 @@ async def _fetch_coverr_meta(
                         k in failed_in_call or active_rotator.is_cooling_down(k)
                         for k in attempt_keys
                     ):
-                        return None
+                        return [], None
                     continue
 
-                random.shuffle(hits)
+                candidates: list[dict] = []
                 for hit in hits:
+                    if not isinstance(hit, dict):
+                        continue
                     if hit.get("is_vertical") is True:
                         continue
+                    max_w = _safe_int(hit.get("max_width") or hit.get("width"), 0)
+                    max_h = _safe_int(hit.get("max_height") or hit.get("height"), 0)
+                    if max_w > 0 and max_h > 0 and not _is_hd_landscape(max_w, max_h):
+                        continue
+                    duration = _safe_float(hit.get("duration"), 0.0)
+                    if duration > max_duration:
+                        continue
+                    if min_duration > 0 and duration < min_duration:
+                        continue
+
                     vid_id = str(hit.get("id", "")).strip()
                     urls = hit.get("urls") or {}
-                    link = urls.get("mp4") or urls.get("mp4_preview") or urls.get("mp4_download") or ""
-                    fallback_link = urls.get("mp4_preview") if urls.get("mp4") and urls.get("mp4_preview") != urls.get("mp4") else None
-                    poster_url = str(hit.get("thumbnail") or hit.get("poster") or "").strip() or None
-                    dedup_key = f"coverr:{vid_id}" if vid_id else link
-                    if not link or dedup_key in used or link in used:
+                    primary_link = _normalize_media_url(
+                        urls.get("mp4") or urls.get("mp4_download") or urls.get("mp4_preview")
+                    )
+                    preview_link = _normalize_media_url(urls.get("mp4_preview"))
+                    fallback_link = preview_link if (preview_link and preview_link != primary_link) else None
+                    poster_url = _normalize_media_url(hit.get("thumbnail") or hit.get("poster")) or None
+                    dedup_key = f"coverr:{vid_id}" if vid_id else primary_link
+                    if not primary_link or dedup_key in used or primary_link in used:
                         continue
-                    used.add(dedup_key)
-                    used.add(link)
-                    if vid_id and winning_headers is not None:
-                        try:
-                            await client.patch(
-                                f"https://api.coverr.co/videos/{vid_id}/stats/downloads",
-                                headers=winning_headers,
-                            )
-                        except Exception:
-                            pass
                     raw_tags = hit.get("tags") or []
                     tags = [str(t) for t in raw_tags if str(t).strip()][:8]
-                    return {
-                        "url": link,
+                    candidates.append({
+                        "url": primary_link,
                         "fallback_url": fallback_link,
                         "poster_url": poster_url,
                         "kind": "video",
@@ -634,213 +1088,782 @@ async def _fetch_coverr_meta(
                         "description": str(hit.get("description") or "").strip(),
                         "tags": tags,
                         "query": q,
-                    }
+                        "duration_sec": round(duration, 2) if duration > 0 else 0.0,
+                        "width": max_w if max_w > 0 else None,
+                        "height": max_h if max_h > 0 else None,
+                    })
+
+                if candidates:
+                    return candidates, winning_headers
     except Exception:
+        return [], None
+    return [], None
+
+
+async def _fetch_coverr_meta(
+    query: str,
+    used: set[str],
+    out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
+    *,
+    rotator: Optional[CoverrKeyRotator] = None,
+    min_duration: float = 0.0,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> Optional[dict]:
+    del out_path
+    candidates, winning_headers = await _fetch_coverr_candidates(
+        query,
+        used,
+        min_duration=min_duration,
+        max_duration=max_duration,
+        rotator=rotator,
+    )
+    ranked = _rank_long_candidates(
+        candidates,
+        min_duration=min_duration,
+        max_duration=max_duration,
+    )
+    if not ranked:
         return None
-    return None
+    chosen = ranked[0]
+    vid_id = chosen.get("asset_id")
+    used.add(f"coverr:{vid_id}" if vid_id else chosen["url"])
+    used.add(chosen["url"])
+    if vid_id and winning_headers is not None and httpx is not None:
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                await _report_coverr_download_stat(client, vid_id, winning_headers)
+        except Exception:
+            pass
+    return chosen
+
+
+async def _fetch_pixabay_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+    rotator: Optional[CoverrKeyRotator] = None,
+) -> list[dict]:
+    keys = resolve_pixabay_keys()
+    if not keys or httpx is None:
+        return []
+    active_rotator = _DEFAULT_PIXABAY_ROTATOR if rotator is None else rotator
+    attempt_keys = active_rotator.ordered_keys(keys)
+    if not attempt_keys:
+        return []
+
+    queries = [query.strip()]
+    first_word = query.strip().split()[0] if query.strip() else ""
+    if first_word and first_word != query.strip():
+        queries.append(first_word)
+
+    failed_in_call: set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            for q in queries:
+                hits: Optional[list[dict]] = None
+                for key in attempt_keys:
+                    if key in failed_in_call or active_rotator.is_cooling_down(key):
+                        continue
+                    try:
+                        r = await client.get(
+                            "https://pixabay.com/api/videos/",
+                            params={
+                                "key": key,
+                                "q": q,
+                                "video_type": "film",
+                                "safesearch": "true",
+                                "min_width": PARTA_MIN_HD_WIDTH,
+                                "min_height": PARTA_MIN_HD_HEIGHT,
+                                "per_page": 50,
+                                "page": 1,
+                            },
+                        )
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+
+                    status_code = int(getattr(r, "status_code", 200))
+                    if _is_coverr_rate_limit(status_code, r):
+                        active_rotator.mark_cooldown(key, cooldown_sec=_parse_retry_after_sec(r))
+                        failed_in_call.add(key)
+                        continue
+                    if status_code in (401, 403):
+                        active_rotator.mark_cooldown(key)
+                        failed_in_call.add(key)
+                        continue
+                    if status_code >= 400:
+                        failed_in_call.add(key)
+                        continue
+
+                    try:
+                        r.raise_for_status()
+                        payload = r.json()
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+                    if not isinstance(payload, dict):
+                        failed_in_call.add(key)
+                        continue
+
+                    hits = list(payload.get("hits") or [])
+                    break
+
+                if hits is None:
+                    if all(
+                        k in failed_in_call or active_rotator.is_cooling_down(k)
+                        for k in attempt_keys
+                    ):
+                        return []
+                    continue
+
+                candidates: list[dict] = []
+                for hit in hits:
+                    if not isinstance(hit, dict):
+                        continue
+                    duration = _safe_float(hit.get("duration"), 0.0)
+                    if duration > max_duration:
+                        continue
+                    if min_duration > 0 and duration < min_duration:
+                        continue
+
+                    vids = hit.get("videos") or {}
+                    hd_tiers: list[tuple[tuple[int, int, int], int, int, str, Optional[str]]] = []
+                    lower_tiers: list[tuple[int, str, Optional[str]]] = []
+                    for tier_name in ("large", "medium", "small", "tiny"):
+                        tier = vids.get(tier_name)
+                        if not isinstance(tier, dict):
+                            continue
+                        link = _normalize_media_url(tier.get("url"))
+                        if not link:
+                            continue
+                        w = _safe_int(tier.get("width"), 0)
+                        h = _safe_int(tier.get("height"), 0)
+                        thumb = _normalize_media_url(tier.get("thumbnail")) or None
+                        if _is_hd_landscape(w, h):
+                            hd_tiers.append((_hd_stream_rank(h, w), w, h, link, thumb))
+                        else:
+                            lower_tiers.append((h, link, thumb))
+
+                    if not hd_tiers:
+                        continue
+                    hd_tiers.sort(key=lambda item: item[0])
+                    _, best_w, best_h, primary_url, poster_url = hd_tiers[0]
+
+                    fallback_url = _pick_lower_fallback(
+                        hd_tiers, lower_tiers, primary_url, best_w, best_h
+                    )
+
+                    if not poster_url:
+                        for tname in ("medium", "small", "large"):
+                            tval = vids.get(tname)
+                            if isinstance(tval, dict) and tval.get("thumbnail"):
+                                poster_url = _normalize_media_url(tval.get("thumbnail")) or None
+                                break
+
+                    vid_id = str(hit.get("id") or "").strip()
+                    dedup_key = f"pixabay:{vid_id}" if vid_id else primary_url
+                    if dedup_key in used or primary_url in used:
+                        continue
+
+                    tags = [t.strip() for t in str(hit.get("tags") or "").split(",") if t.strip()][:8]
+                    candidates.append({
+                        "url": primary_url,
+                        "fallback_url": fallback_url,
+                        "poster_url": poster_url,
+                        "kind": "video",
+                        "source": "pixabay",
+                        "asset_id": vid_id or None,
+                        "title": ", ".join(tags[:3]) or q,
+                        "description": ", ".join(tags) or q,
+                        "tags": tags,
+                        "query": q,
+                        "duration_sec": round(duration, 2) if duration > 0 else 0.0,
+                        "width": best_w,
+                        "height": best_h,
+                    })
+
+                if candidates:
+                    return candidates
+    except Exception:
+        return []
+    return []
 
 
 async def _fetch_pixabay_meta(
     query: str,
     used: set[str],
     out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
+    *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+    rotator: Optional[CoverrKeyRotator] = None,
 ) -> Optional[dict]:
     del out_path
-    key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    if not key or httpx is None:
+    candidates = await _fetch_pixabay_candidates(
+        query,
+        used,
+        min_duration=min_duration,
+        max_duration=max_duration,
+        rotator=rotator,
+    )
+    ranked = _rank_long_candidates(
+        candidates,
+        min_duration=min_duration,
+        max_duration=max_duration,
+    )
+    if not ranked:
         return None
+    chosen = ranked[0]
+    vid_id = chosen.get("asset_id")
+    used.add(f"pixabay:{vid_id}" if vid_id else chosen["url"])
+    used.add(chosen["url"])
+    return chosen
+
+
+def _is_web_playable_video_mime(mime: str, url: str) -> bool:
+    m = (mime or "").lower()
+    u = (url or "").lower()
+    if "ogg" in m or "theora" in m or "quicktime" in m:
+        return False
+    if u.endswith(".ogv") or u.endswith(".ogg") or u.endswith(".mov"):
+        return False
+    return ("mp4" in m or "webm" in m or u.endswith(".mp4") or u.endswith(".webm"))
+
+
+def _has_latin_title(title: str) -> bool:
+    """True when title contains meaningful ASCII Latin words and no Hangul/CJK spam."""
+    if not title:
+        return False
+    has_ascii_word = bool(re.search(r"[A-Za-z]{3,}", title))
+    has_hangul = bool(re.search(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]", title))
+    return has_ascii_word and not has_hangul
+
+
+async def _fetch_wikimedia_video_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> list[dict]:
+    """免 Key 兜底：仅检索 Wikimedia Commons 横屏高清 WebM/MP4 视频，绝不使用静态图片。"""
+    if httpx is None:
+        return []
+    headers = {"User-Agent": "OpenCELST/0.0.1 (https://opencelst.cv)"}
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        return []
+    search_queries = [cleaned_query]
+    first_word = cleaned_query.split()[0]
+    if first_word and first_word != cleaned_query:
+        search_queries.append(first_word)
+
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            r = await client.get(
-                "https://pixabay.com/api/videos/",
-                params={"key": key, "q": query, "per_page": 10, "safesearch": "true", "page": random.randint(1, 2)},
-            )
-            r.raise_for_status()
-            hits = list(r.json().get("hits", []))
-            random.shuffle(hits)
-            for hit in hits:
-                vids = hit.get("videos", {})
-                cand = vids.get("medium") or vids.get("small") or vids.get("large") or {}
-                alt = vids.get("small") if vids.get("medium") and vids.get("small") != vids.get("medium") else None
-                link = str(cand.get("url") or "").strip()
-                fallback_link = str((alt or {}).get("url") or "").strip() or None
-                poster_url = str(cand.get("thumbnail") or "").strip() or None
-                if not link or link in used:
-                    continue
-                used.add(link)
-                tags = [t.strip() for t in str(hit.get("tags") or "").split(",") if t.strip()][:8]
-                return {
-                    "url": link,
-                    "fallback_url": fallback_link,
-                    "poster_url": poster_url,
-                    "kind": "video",
-                    "source": "pixabay",
-                    "asset_id": str(hit.get("id") or "").strip() or None,
-                    "title": ", ".join(tags[:3]) or query,
-                    "description": ", ".join(tags),
-                    "tags": tags,
-                    "query": query,
-                }
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=headers) as client:
+            for sq in search_queries:
+                r = await client.get(
+                    "https://commons.wikimedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "generator": "search",
+                        "gsrsearch": f"{sq} filemime:video/webm",
+                        "gsrnamespace": 6,
+                        "gsrlimit": 25,
+                        "prop": "videoinfo",
+                        "viprop": "url|size|mime|dimensions|duration|derivatives",
+                        "viurlwidth": 960,
+                        "format": "json",
+                    },
+                )
+                r.raise_for_status()
+                pages = list((r.json().get("query") or {}).get("pages", {}).values())
+                candidates: list[dict] = []
+                for page in pages:
+                    if not isinstance(page, dict):
+                        continue
+                    infos = page.get("videoinfo") or []
+                    if not infos or not isinstance(infos[0], dict):
+                        continue
+                    vinfo = infos[0]
+                    duration = _safe_float(vinfo.get("duration"), 0.0)
+                    if duration > max_duration:
+                        continue
+                    if min_duration > 0 and duration < min_duration:
+                        continue
+
+                    stream_candidates: list[tuple[tuple[int, int, int], int, int, str]] = []
+                    lower_streams: list[tuple[int, str]] = []
+
+                    for deriv in vinfo.get("derivatives") or []:
+                        if not isinstance(deriv, dict):
+                            continue
+                        src = _normalize_media_url(deriv.get("src"))
+                        dtype = str(deriv.get("type") or "")
+                        if not src or not _is_web_playable_video_mime(dtype, src):
+                            continue
+                        dw = _safe_int(deriv.get("width"), 0)
+                        dh = _safe_int(deriv.get("height"), 0)
+                        if _is_hd_landscape(dw, dh):
+                            stream_candidates.append((_hd_stream_rank(dh, dw), dw, dh, src))
+                        elif dw > 0 and dh > 0 and dw > dh:
+                            lower_streams.append((dh, src))
+
+                    orig_url = _normalize_media_url(vinfo.get("url"))
+                    orig_mime = str(vinfo.get("mime") or "")
+                    orig_size = _safe_int(vinfo.get("size"), 0)
+                    ow = _safe_int(vinfo.get("width"), 0)
+                    oh = _safe_int(vinfo.get("height"), 0)
+                    if (
+                        orig_url
+                        and _is_web_playable_video_mime(orig_mime, orig_url)
+                        and (orig_size <= 0 or orig_size <= PARTA_WIKIMEDIA_MAX_ORIG_BYTES)
+                    ):
+                        if _is_hd_landscape(ow, oh):
+                            stream_candidates.append((_hd_stream_rank(oh, ow), ow, oh, orig_url))
+                        elif ow > 0 and oh > 0 and ow > oh:
+                            lower_streams.append((oh, orig_url))
+
+                    if not stream_candidates:
+                        continue
+                    stream_candidates.sort(key=lambda item: item[0])
+                    _, best_w, best_h, primary_url = stream_candidates[0]
+
+                    fallback_url = _pick_lower_fallback(
+                        stream_candidates, lower_streams, primary_url, best_w, best_h
+                    )
+
+                    page_id = str(page.get("pageid") or "").strip()
+                    dedup_key = f"wikimedia:{page_id}" if page_id else primary_url
+                    if dedup_key in used or primary_url in used:
+                        continue
+
+                    raw_title = str(page.get("title") or sq).replace("File:", "")
+                    clean_title = re.sub(r"\.[a-zA-Z0-9]+$", "", raw_title).replace("_", " ").strip()
+                    poster_url = _normalize_media_url(vinfo.get("thumburl")) or None
+                    candidates.append({
+                        "url": primary_url,
+                        "fallback_url": fallback_url,
+                        "poster_url": poster_url,
+                        "kind": "video",
+                        "source": "wikimedia",
+                        "asset_id": page_id or None,
+                        "title": clean_title or sq,
+                        "description": clean_title or sq,
+                        "tags": [w for w in clean_title.split() if len(w) > 2][:6],
+                        "query": sq,
+                        "duration_sec": round(duration, 2) if duration > 0 else 0.0,
+                        "width": best_w,
+                        "height": best_h,
+                    })
+                if candidates:
+                    latin = [c for c in candidates if _has_latin_title(c["title"])]
+                    return latin if latin else candidates
+            return []
     except Exception:
-        return None
-    return None
+        return []
 
 
-async def _fetch_wikimedia_image_meta(
+async def _fetch_wikimedia_video_meta(
     query: str,
     used: set[str],
     out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
+    *,
+    min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
 ) -> Optional[dict]:
     del out_path
-    if httpx is None:
+    candidates = await _fetch_wikimedia_video_candidates(
+        query,
+        used,
+        min_duration=min_duration,
+        max_duration=max_duration,
+    )
+    ranked = _rank_long_candidates(
+        candidates,
+        min_duration=min_duration,
+        max_duration=max_duration,
+    )
+    if not ranked:
         return None
-    headers = {"User-Agent": "OpenCELST/0.0.1 (https://opencelst.cv)"}
+    chosen = ranked[0]
+    page_id = chosen.get("asset_id")
+    used.add(f"wikimedia:{page_id}" if page_id else chosen["url"])
+    used.add(chosen["url"])
+    return chosen
+
+
+def _report_picked_meta(
+    clips: Sequence[dict],
+    theme_name: str,
+    on_progress: Optional[Callable[[float, str], None]],
+) -> None:
+    if on_progress is None:
+        return
+    valid = [c for c in clips if str(c.get("kind") or "") == "video" and str(c.get("url") or "").strip()]
+    if not valid:
+        on_progress(0.95, f"未检索到可用高清长视频，已准备渐变背景（{theme_name}）")
+        return
+    total_dur = sum(_safe_float(c.get("duration_sec"), 0.0) for c in valid)
+    if len(valid) == 1:
+        dur_str = f"约 {int(round(total_dur))}s · " if total_dur > 0 else ""
+        on_progress(0.95, f"已筛选高清长视频（{dur_str}{theme_name}）")
+    else:
+        dur_str = f"共约 {int(round(total_dur))}s · " if total_dur > 0 else ""
+        on_progress(0.95, f"已筛选 {len(valid)} 段高清视频（{dur_str}{theme_name}）")
+
+
+async def _report_coverr_stats_for_clips(
+    clips: Sequence[dict],
+    headers_by_asset: Mapping[str, dict[str, str]],
+) -> None:
+    if not headers_by_asset or httpx is None:
+        return
+    targets = [
+        (str(c.get("asset_id")), headers_by_asset[str(c.get("asset_id"))])
+        for c in clips
+        if c.get("source") == "coverr" and c.get("asset_id") and str(c.get("asset_id")) in headers_by_asset
+    ]
+    if not targets:
+        return
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
-            r = await client.get(
-                "https://commons.wikimedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "generator": "search",
-                    "gsrsearch": f"{query} filetype:bitmap",
-                    "gsrnamespace": 6,
-                    "gsrlimit": 10,
-                    "prop": "imageinfo",
-                    "iiprop": "url|size|mime",
-                    "iiurlwidth": 960,
-                    "format": "json",
-                },
-            )
-            r.raise_for_status()
-            pages = list(r.json().get("query", {}).get("pages", {}).values())
-            random.shuffle(pages)
-            for page in pages:
-                infos = page.get("imageinfo", [])
-                if not infos:
-                    continue
-                info = infos[0]
-                w, h = info.get("width", 0), info.get("height", 0)
-                if w < 640 or h < 360 or w < h:
-                    continue
-                url = str(info.get("thumburl") or info.get("url") or "").strip()
-                fallback_url = str(info.get("url") or "").strip() or None
-                if fallback_url == url:
-                    fallback_url = None
-                if not url or url in used:
-                    continue
-                used.add(url)
-                raw_title = str(page.get("title") or query).replace("File:", "")
-                clean_title = re.sub(r"\.[a-zA-Z0-9]+$", "", raw_title).replace("_", " ").strip()
-                return {
-                    "url": url,
-                    "fallback_url": fallback_url,
-                    "poster_url": url,
-                    "kind": "image",
-                    "source": "wikimedia",
-                    "asset_id": str(page.get("pageid") or "").strip() or None,
-                    "title": clean_title or query,
-                    "description": clean_title,
-                    "tags": [w for w in clean_title.split() if len(w) > 2][:6],
-                    "query": query,
-                }
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            for asset_id, headers in targets:
+                await _report_coverr_download_stat(client, asset_id, headers)
     except Exception:
-        return None
-    return None
+        pass
+
+
+async def _collect_provider_candidates(
+    provider: str,
+    query: str,
+    used: set[str],
+    coverr_headers_by_asset: dict[str, dict[str, str]],
+    *,
+    min_duration: float = 0.0,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> list[dict]:
+    if provider == "pexels":
+        return await _fetch_pexels_candidates(
+            query,
+            used,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
+    if provider == "pixabay":
+        return await _fetch_pixabay_candidates(
+            query,
+            used,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
+    if provider == "coverr":
+        cands, winning_headers = await _fetch_coverr_candidates(
+            query,
+            used,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
+        if winning_headers:
+            for c in cands:
+                aid = c.get("asset_id")
+                if aid:
+                    coverr_headers_by_asset[str(aid)] = winning_headers
+        return cands
+    return []
 
 
 async def prefetch_random_part_a_clips(
     out_dir: Optional[Path] = None,
-    clip_count: int = 5,
+    clip_count: int = 1,
     on_progress: Optional[Callable[[float, str], None]] = None,
+    target_duration_sec: float = PARTA_TARGET_CLIP_SEC,
 ) -> dict:
-    """随机选择纪录片视觉主题，仅抓取 4~6 条素材直链元数据（绝不在 VPS 下载任何视频或图片）。"""
-    del out_dir  # 保持参数兼容，但不再写入磁盘
-    theme_name, queries = random.choice(DOCUMENTARY_SEED_THEMES)
-    picked_queries = list(queries)
-    random.shuffle(picked_queries)
-    picked_queries = picked_queries[: max(4, min(6, clip_count))]
-    total_q = max(1, len(picked_queries))
+    """随机选择纪录片视觉主题，筛选约一分钟横屏高清视频直链元数据（零图片拼接、零 VPS 落盘）。"""
+    del out_dir, clip_count
+    min_long_sec = _resolve_min_long_clip_sec()
+    configured_providers = [
+        p for p in _resolve_stock_provider_order()
+        if (
+            (p == "pexels" and resolve_pexels_keys())
+            or (p == "pixabay" and resolve_pixabay_keys())
+            or (p == "coverr" and resolve_coverr_keys())
+        )
+    ]
+
+    themes = list(DOCUMENTARY_SEED_THEMES)
+    random.shuffle(themes)
+    selected_themes = themes[:2]
+    primary_theme = selected_themes[0][0]
 
     used: set[str] = set()
-    clips: list[dict] = []
-    sources_used: set[str] = set()
+    collected_hd: list[dict] = []
+    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
 
-    for idx, q in enumerate(picked_queries, 1):
-        meta = await _fetch_coverr_meta(q, used)
-        if not meta:
-            meta = await _fetch_pixabay_meta(q, used)
-        if not meta:
-            meta = await _fetch_wikimedia_image_meta(q, used)
-        if meta:
-            sources_used.add(meta["source"])
-            clips.append(meta)
-        else:
-            sources_used.add("gradient_fallback")
-            clips.append({
-                "url": "",
-                "fallback_url": None,
-                "poster_url": None,
-                "kind": "none",
-                "source": "gradient_fallback",
-                "asset_id": None,
-                "title": q,
-                "description": f"scenic {theme_name} scene: {q}",
-                "tags": q.split(),
-                "query": q,
-            })
-        if on_progress is not None:
-            on_progress(
-                min(0.95, idx / total_q * 0.95),
-                f"已抓取 {idx}/{total_q} 个视频片段（{theme_name}）",
-            )
+    if on_progress is not None:
+        on_progress(0.15, f"正在检索高清长视频（{primary_theme}）...")
 
+    # Tier 1: Find a single ~1 minute (>= min_long_sec) HD landscape clip across configured APIs.
+    total_steps = max(1, len(selected_themes) * max(1, len(configured_providers)))
+    done_steps = 0
+    for theme_name, queries in selected_themes:
+        shuffled_q = list(queries)
+        random.shuffle(shuffled_q)
+        search_queries = [shuffled_q[0], theme_name] if shuffled_q else [theme_name]
+        for provider in configured_providers:
+            for q in search_queries[:2]:
+                cands = await _collect_provider_candidates(
+                    provider,
+                    q,
+                    used,
+                    coverr_headers_by_asset,
+                    min_duration=0.0,
+                    max_duration=PARTA_MAX_CLIP_SEC,
+                )
+                valid_hd = [
+                    c for c in cands
+                    if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_FLOOR_MIN_CLIP_SEC
+                    or _safe_float(c.get("duration_sec"), 0.0) == 0.0
+                ]
+                if not valid_hd:
+                    continue
+                collected_hd.extend(valid_hd)
+                long_ranked = _rank_long_candidates(
+                    valid_hd,
+                    target_sec=target_duration_sec,
+                    min_duration=min_long_sec,
+                    max_duration=PARTA_MAX_CLIP_SEC,
+                )
+                if long_ranked:
+                    chosen = long_ranked[0]
+                    await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
+                    used.add(f"{chosen['source']}:{chosen.get('asset_id')}" if chosen.get("asset_id") else chosen["url"])
+                    used.add(chosen["url"])
+                    _report_picked_meta([chosen], theme_name, on_progress)
+                    return {
+                        "theme": theme_name,
+                        "clips": [chosen],
+                        "video_source": chosen["source"],
+                        "keyframes_b64": [],
+                    }
+            done_steps += 1
+            if on_progress is not None:
+                on_progress(
+                    min(0.70, 0.15 + (done_steps / total_steps) * 0.55),
+                    f"正在筛选 {provider} 高清长视频（{theme_name}）...",
+                )
+
+    # Tier 1b: Pexels popular long HD video fallback (single request).
+    if "pexels" in configured_providers:
+        pop_cands = await _fetch_pexels_candidates(
+            "popular",
+            used,
+            min_duration=min_long_sec,
+            max_duration=180.0,
+            use_popular=True,
+        )
+        pop_ranked = _rank_long_candidates(
+            pop_cands,
+            target_sec=target_duration_sec,
+            min_duration=min_long_sec,
+            max_duration=180.0,
+        )
+        if pop_ranked:
+            chosen = pop_ranked[0]
+            used.add(f"pexels:{chosen.get('asset_id')}" if chosen.get("asset_id") else chosen["url"])
+            used.add(chosen["url"])
+            _report_picked_meta([chosen], primary_theme, on_progress)
+            return {
+                "theme": chosen.get("title") or primary_theme,
+                "clips": [chosen],
+                "video_source": "pexels",
+                "keyframes_b64": [],
+            }
+
+    # Tier 2: Minimal set of longest HD video clips summing to >= target_duration_sec.
+    if collected_hd:
+        picked = _select_cover_clips(collected_hd, target_sec=target_duration_sec, max_clips=4)
+        if picked:
+            await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
+            sources_used = sorted({str(c.get("source") or "stock") for c in picked})
+            _report_picked_meta(picked, primary_theme, on_progress)
+            return {
+                "theme": primary_theme,
+                "clips": picked,
+                "video_source": "+".join(sources_used),
+                "keyframes_b64": [],
+            }
+
+    # Tier 3: Keyless Wikimedia Commons HD video fallback (never static images).
+    if on_progress is not None:
+        on_progress(0.75, "正在尝试 Wikimedia 高清视频源...")
+    wiki_keywords = ["ocean", "mountain", "forest", "river", "sunset", "birds"]
+    random.shuffle(wiki_keywords)
+    wiki_collected: list[dict] = []
+    for kw in wiki_keywords[:3]:
+        w_cands = await _fetch_wikimedia_video_candidates(
+            kw,
+            used,
+            min_duration=PARTA_RELAXED_MIN_CLIP_SEC,
+            max_duration=PARTA_MAX_CLIP_SEC,
+        )
+        if not w_cands:
+            continue
+        wiki_collected.extend(w_cands)
+        long_wiki = _rank_long_candidates(
+            w_cands,
+            target_sec=target_duration_sec,
+            min_duration=min_long_sec,
+            max_duration=PARTA_MAX_CLIP_SEC,
+        )
+        if long_wiki:
+            chosen = long_wiki[0]
+            _report_picked_meta([chosen], kw, on_progress)
+            return {
+                "theme": chosen.get("title") or kw,
+                "clips": [chosen],
+                "video_source": "wikimedia",
+                "keyframes_b64": [],
+            }
+
+    if wiki_collected:
+        picked_wiki = _select_cover_clips(wiki_collected, target_sec=target_duration_sec, max_clips=4)
+        if picked_wiki:
+            _report_picked_meta(picked_wiki, primary_theme, on_progress)
+            return {
+                "theme": primary_theme,
+                "clips": picked_wiki,
+                "video_source": "wikimedia",
+                "keyframes_b64": [],
+            }
+
+    # Tier 4: Offline / all video APIs unavailable -> gradient fallback (never static images).
+    _report_picked_meta([], primary_theme, on_progress)
     return {
-        "theme": theme_name,
-        "clips": clips,
-        "video_source": "+".join(sorted(sources_used)) or "gradient_fallback",
+        "theme": primary_theme,
+        "clips": [{
+            "url": "",
+            "fallback_url": None,
+            "poster_url": None,
+            "kind": "none",
+            "source": "gradient_fallback",
+            "asset_id": None,
+            "title": primary_theme,
+            "description": f"scenic {primary_theme}",
+            "tags": primary_theme.split(),
+            "query": primary_theme,
+        }],
+        "video_source": "gradient_fallback",
         "keyframes_b64": [],
     }
 
 
+def _build_playlist_clip_entry(chosen: dict, start_ms: int, end_ms: int) -> dict:
+    provider = str(chosen.get("source") or "pexels")
+    entry: dict = {
+        "url": str(chosen["url"]).strip(),
+        "kind": "video",
+        "startMs": int(start_ms),
+        "endMs": int(end_ms),
+        "provider": provider,
+    }
+    if chosen.get("fallback_url"):
+        entry["fallbackUrl"] = str(chosen["fallback_url"]).strip()
+    if chosen.get("poster_url"):
+        entry["posterUrl"] = str(chosen["poster_url"]).strip()
+    if chosen.get("asset_id"):
+        entry["assetId"] = str(chosen["asset_id"]).strip()
+    if chosen.get("title"):
+        entry["title"] = str(chosen["title"]).strip()
+    dur_sec = _safe_float(chosen.get("duration_sec"), 0.0)
+    if dur_sec > 0:
+        entry["durationSec"] = round(dur_sec, 2)
+    w = _safe_int(chosen.get("width"), 0)
+    h = _safe_int(chosen.get("height"), 0)
+    if w > 0 and h > 0:
+        entry["width"] = w
+        entry["height"] = h
+    return entry
+
+
 def assemble_clip_playlist_source(slots: list[dict], clips: list[dict], total_sec: float) -> dict:
-    """根据时间槽与直链素材元数据拼装客户端统一的 partA.videoSource 对象。"""
-    valid_clips = [c for c in (clips or []) if str(c.get("url") or "").strip()]
+    """根据总时长与高清视频直链元数据拼装连续、无静态图的 partA.videoSource 对象。"""
+    valid_clips = [
+        c for c in (clips or [])
+        if isinstance(c, dict)
+        and str(c.get("kind") or "video").strip().lower() == "video"
+        and str(c.get("url") or "").strip()
+    ]
+    total_ms = int(round(max(_safe_float(total_sec, 0.0), 0.0) * 1000))
+    if total_ms <= 0 and slots:
+        last_slot = slots[-1]
+        total_ms = int(last_slot.get("speech_start_ms", 0)) + int(
+            round(_safe_float(last_slot.get("slot_sec"), 0.0) * 1000)
+        )
+
+    if not valid_clips or total_ms <= 0:
+        return {
+            "provider": "stock_playlist",
+            "mode": "clip_playlist",
+            "hasAudioTrack": False,
+            "durationMs": total_ms,
+            "clips": [],
+        }
+
+    eff_total_sec = total_ms / 1000.0
+    first_dur = _safe_float(valid_clips[0].get("duration_sec"), 0.0)
+    single_threshold = min(PARTA_MIN_LONG_CLIP_SEC, max(eff_total_sec * 0.75, 1.0))
+
+    # Single long HD video covers the entire ~1 minute Part A without chopping.
+    if len(valid_clips) == 1 or first_dur >= single_threshold:
+        chosen = valid_clips[0]
+        provider = str(chosen.get("source") or "pexels")
+        return {
+            "provider": provider,
+            "mode": "clip_playlist",
+            "hasAudioTrack": False,
+            "durationMs": total_ms,
+            "clips": [_build_playlist_clip_entry(chosen, 0, total_ms)],
+        }
+
+    # Multi-clip contiguous coverage (minimal prefix up to 4 HD videos, strictly gapless).
+    picked: list[dict] = []
+    acc_dur = 0.0
+    has_any_dur = any(_safe_float(c.get("duration_sec"), 0.0) > 0 for c in valid_clips)
+    for c in valid_clips:
+        picked.append(c)
+        acc_dur += max(0.0, _safe_float(c.get("duration_sec"), 0.0))
+        if len(picked) >= 4 or (has_any_dur and acc_dur >= eff_total_sec):
+            break
+
+    weights = [
+        _safe_float(c.get("duration_sec"), 0.0) if _safe_float(c.get("duration_sec"), 0.0) > 0 else 1.0
+        for c in picked
+    ]
+    weight_sum = sum(weights) or float(len(picked))
+
     playlist_clips: list[dict] = []
     providers_used: set[str] = set()
-
-    for i, slot in enumerate(slots):
-        start_ms = int(slot["speech_start_ms"])
-        end_ms = start_ms + int(round(float(slot["slot_sec"]) * 1000))
-        if valid_clips:
-            chosen = valid_clips[i % len(valid_clips)]
-            provider = str(chosen.get("source") or "coverr")
-            providers_used.add(provider)
-            entry: dict = {
-                "url": str(chosen["url"]).strip(),
-                "kind": str(chosen.get("kind") or "video"),
-                "startMs": start_ms,
-                "endMs": end_ms,
-                "provider": provider,
-            }
-            if chosen.get("fallback_url"):
-                entry["fallbackUrl"] = str(chosen["fallback_url"]).strip()
-            if chosen.get("poster_url"):
-                entry["posterUrl"] = str(chosen["poster_url"]).strip()
-            if chosen.get("asset_id"):
-                entry["assetId"] = str(chosen["asset_id"]).strip()
-            if chosen.get("title"):
-                entry["title"] = str(chosen["title"]).strip()
-            playlist_clips.append(entry)
+    cursor_ms = 0
+    for i, (chosen, w) in enumerate(zip(picked, weights)):
+        if i == len(picked) - 1:
+            end_ms = total_ms
+        else:
+            span_ms = max(1, int(round(total_ms * (w / weight_sum))))
+            remaining_clips = len(picked) - 1 - i
+            end_ms = min(total_ms - remaining_clips, cursor_ms + span_ms)
+        provider = str(chosen.get("source") or "pexels")
+        providers_used.add(provider)
+        playlist_clips.append(_build_playlist_clip_entry(chosen, cursor_ms, end_ms))
+        cursor_ms = end_ms
 
     primary_provider = next(iter(providers_used)) if len(providers_used) == 1 else "stock_playlist"
-    if not playlist_clips:
-        primary_provider = "stock_playlist"
-
     return {
         "provider": primary_provider,
         "mode": "clip_playlist",
         "hasAudioTrack": False,
-        "durationMs": int(round(total_sec * 1000)),
+        "durationMs": total_ms,
         "clips": playlist_clips,
     }
 
@@ -1006,26 +2029,92 @@ async def build_part_a_video(
     if not sentences:
         raise ValueError("partA.text is empty")
 
-    used: set[str] = set()
-    sources_used: set[str] = set()
-    clips: list[dict] = []
-    for i, sent in enumerate(sentences):
-        q = (
-            scene_queries[i].strip()
-            if scene_queries and i < len(scene_queries) and str(scene_queries[i]).strip()
-            else extract_scene_query(sent)
+    min_long_sec = _resolve_min_long_clip_sec()
+    candidate_queries: list[str] = []
+    if scene_queries:
+        candidate_queries.extend(str(q).strip() for q in scene_queries if str(q).strip())
+    candidate_queries.append(extract_scene_query(part_a_text))
+    if not candidate_queries:
+        candidate_queries = ["nature park"]
+
+    configured_providers = [
+        p for p in _resolve_stock_provider_order()
+        if (
+            (p == "pexels" and resolve_pexels_keys())
+            or (p == "pixabay" and resolve_pixabay_keys())
+            or (p == "coverr" and resolve_coverr_keys())
         )
-        meta = await _fetch_coverr_meta(q, used)
-        if not meta:
-            meta = await _fetch_pixabay_meta(q, used)
-        if not meta:
-            meta = await _fetch_wikimedia_image_meta(q, used)
-        if meta:
-            sources_used.add(meta["source"])
-            clips.append(meta)
-        else:
-            sources_used.add("gradient_fallback")
-            clips.append({"url": "", "kind": "none", "source": "gradient_fallback", "query": q})
+    ]
+
+    used: set[str] = set()
+    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
+    collected_hd: list[dict] = []
+    clips: list[dict] = []
+    sources_used: set[str] = set()
+
+    for q in candidate_queries[:3]:
+        for provider in configured_providers:
+            cands = await _collect_provider_candidates(
+                provider,
+                q,
+                used,
+                coverr_headers_by_asset,
+                min_duration=0.0,
+                max_duration=PARTA_MAX_CLIP_SEC,
+            )
+            valid_hd = [
+                c for c in cands
+                if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_FLOOR_MIN_CLIP_SEC
+                or _safe_float(c.get("duration_sec"), 0.0) == 0.0
+            ]
+            if not valid_hd:
+                continue
+            collected_hd.extend(valid_hd)
+            long_ranked = _rank_long_candidates(
+                valid_hd,
+                target_sec=PARTA_TARGET_CLIP_SEC,
+                min_duration=min_long_sec,
+                max_duration=PARTA_MAX_CLIP_SEC,
+            )
+            if long_ranked:
+                chosen = long_ranked[0]
+                await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
+                clips = [chosen]
+                sources_used.add(chosen["source"])
+                break
+        if clips:
+            break
+
+    if not clips and collected_hd:
+        picked = _select_cover_clips(collected_hd, target_sec=PARTA_TARGET_CLIP_SEC, max_clips=4)
+        if picked:
+            await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
+            clips = picked
+            sources_used.update(str(c.get("source") or "stock") for c in picked)
+
+    if not clips:
+        for q in candidate_queries[:2]:
+            meta = await _fetch_wikimedia_video_meta(
+                q,
+                used,
+                min_duration=PARTA_RELAXED_MIN_CLIP_SEC,
+                max_duration=PARTA_MAX_CLIP_SEC,
+            )
+            if meta:
+                clips = [meta]
+                sources_used.add("wikimedia")
+                break
+
+    if not clips:
+        sources_used.add("gradient_fallback")
+        clips = [{
+            "url": "",
+            "fallback_url": None,
+            "poster_url": None,
+            "kind": "none",
+            "source": "gradient_fallback",
+            "query": candidate_queries[0],
+        }]
 
     prefetched = {
         "theme": "custom",

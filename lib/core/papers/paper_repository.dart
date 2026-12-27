@@ -241,194 +241,227 @@ class PaperRepository {
     _requireText(manifest, 'id', '试卷ID');
     _requireText(manifest, 'title', '试卷标题');
 
+    final rawSection = (manifest['section'] as String?)?.trim().toLowerCase() ?? 'full';
+    if (!const {'full', 'part_a', 'part_b', 'part_c'}.contains(rawSection)) {
+      throw const FormatException('manifest.json 的 section 不受支持');
+    }
+    final checkA = rawSection == 'full' || rawSection == 'part_a';
+    final checkB = rawSection == 'full' || rawSection == 'part_b';
+    final checkC = rawSection == 'full' || rawSection == 'part_c';
+
     final rawPartA = manifest['partA'];
     final rawPartB = manifest['partB'];
     final rawPartC = manifest['partC'];
-    if (rawPartA is! Map<String, dynamic>) {
+    if (checkA && rawPartA is! Map<String, dynamic>) {
       throw const FormatException('manifest.json 缺少 partA 对象');
     }
-    if (rawPartB is! Map<String, dynamic>) {
+    if (checkB && rawPartB is! Map<String, dynamic>) {
       throw const FormatException('manifest.json 缺少 partB 对象');
     }
-    if (rawPartC is! Map<String, dynamic>) {
+    if (checkC && rawPartC is! Map<String, dynamic>) {
       throw const FormatException('manifest.json 缺少 partC 对象');
     }
 
-    final partA = Map<String, dynamic>.from(rawPartA);
-    final partB = Map<String, dynamic>.from(rawPartB);
-    final partC = Map<String, dynamic>.from(rawPartC);
+    final partA = rawPartA is Map<String, dynamic>
+        ? Map<String, dynamic>.from(rawPartA)
+        : <String, dynamic>{'title': 'Part A', 'modelAudio': '', 'text': ''};
+    final partB = rawPartB is Map<String, dynamic>
+        ? Map<String, dynamic>.from(rawPartB)
+        : <String, dynamic>{
+            'title': 'Part B',
+            'scenarioZh': '',
+            'dialogueAudio': '',
+            'threeQuestions': const <dynamic>[],
+            'fiveAnswers': const <dynamic>[],
+          };
+    final partC = rawPartC is Map<String, dynamic>
+        ? Map<String, dynamic>.from(rawPartC)
+        : <String, dynamic>{
+            'title': 'Part C',
+            'storyHintZh': '',
+            'keywords': const <dynamic>[],
+            'storyAudio': '',
+            'keyPoints': const <dynamic>[],
+          };
 
-    // Part A validation + optional videoAsset & SRT auto-binding
-    final partAText = _requireText(partA, 'text', 'Part A 朗读短文');
-    if (RegExp(r'[()\[\]]').hasMatch(partAText)) {
-      throw const FormatException('partA.text 不能包含括号 ( ) [ ]');
-    }
-
-    final existingVideoAsset = (partA['videoAsset'] as String?)?.trim() ?? '';
-    if (existingVideoAsset.isEmpty) {
-      if (assets['media/partA/video.mp4']?.isNotEmpty ?? false) {
-        partA['videoAsset'] = 'media/partA/video.mp4';
-      } else if (assets['video/partA.mp4']?.isNotEmpty ?? false) {
-        partA['videoAsset'] = 'video/partA.mp4';
+    if (checkA) {
+      // Part A validation + optional videoAsset & SRT auto-binding
+      final partAText = _requireText(partA, 'text', 'Part A 朗读短文');
+      if (RegExp(r'[()\[\]]').hasMatch(partAText)) {
+        throw const FormatException('partA.text 不能包含括号 ( ) [ ]');
       }
-    } else {
-      _requireAsset(assets, existingVideoAsset, 'Part A 视频');
-    }
-    final hasEmbeddedVideo = ((partA['videoAsset'] as String?)?.trim().isNotEmpty ?? false) &&
-        (assets[(partA['videoAsset'] as String).trim()]?.isNotEmpty ?? false);
 
-    final rawModelAudio = (partA['modelAudio'] as String?)?.trim() ?? '';
-    if (isV3 && rawModelAudio.isEmpty && hasEmbeddedVideo) {
-      // Schema v3 allows video-only Part A when videoAsset is embedded with its audio track.
-      partA['modelAudio'] = '';
-    } else {
-      final partAAudio = rawModelAudio.isNotEmpty
-          ? rawModelAudio
-          : (isV3 ? 'media/partA/audio.mp3' : 'audio/partA.mp3');
-      partA['modelAudio'] = partAAudio;
-      _requireAsset(assets, partAAudio, 'Part A 示范音频');
-    }
-
-    final rawVideoSource = partA['videoSource'];
-    if (rawVideoSource != null) {
-      if (rawVideoSource is! Map<String, dynamic>) {
-        throw const FormatException('partA.videoSource 必须为对象');
-      }
-      final provider = (rawVideoSource['provider'] as String?)?.trim() ?? '';
-      final mode = (rawVideoSource['mode'] as String?)?.trim() ?? '';
-      if (provider.isEmpty || mode.isEmpty) {
-        throw const FormatException('partA.videoSource 缺少 provider 或 mode');
-      }
-      final clips = rawVideoSource['clips'];
-      if (clips != null) {
-        if (clips is! List) {
-          throw const FormatException('partA.videoSource.clips 必须为数组');
+      final existingVideoAsset = (partA['videoAsset'] as String?)?.trim() ?? '';
+      if (existingVideoAsset.isEmpty) {
+        if (assets['media/partA/video.mp4']?.isNotEmpty ?? false) {
+          partA['videoAsset'] = 'media/partA/video.mp4';
+        } else if (assets['video/partA.mp4']?.isNotEmpty ?? false) {
+          partA['videoAsset'] = 'video/partA.mp4';
         }
-        for (var i = 0; i < clips.length; i++) {
-          final c = clips[i];
-          if (c is! Map<String, dynamic>) {
-            throw FormatException('partA.videoSource.clips[${i + 1}] 必须为对象');
+      } else {
+        _requireAsset(assets, existingVideoAsset, 'Part A 视频');
+      }
+      final hasEmbeddedVideo = ((partA['videoAsset'] as String?)?.trim().isNotEmpty ?? false) &&
+          (assets[(partA['videoAsset'] as String).trim()]?.isNotEmpty ?? false);
+
+      final rawModelAudio = (partA['modelAudio'] as String?)?.trim() ?? '';
+      if (isV3 && rawModelAudio.isEmpty && hasEmbeddedVideo) {
+        // Schema v3 allows video-only Part A when videoAsset is embedded with its audio track.
+        partA['modelAudio'] = '';
+      } else {
+        final partAAudio = rawModelAudio.isNotEmpty
+            ? rawModelAudio
+            : (isV3 ? 'media/partA/audio.mp3' : 'audio/partA.mp3');
+        partA['modelAudio'] = partAAudio;
+        _requireAsset(assets, partAAudio, 'Part A 示范音频');
+      }
+
+      final rawVideoSource = partA['videoSource'];
+      if (rawVideoSource != null) {
+        if (rawVideoSource is! Map<String, dynamic>) {
+          throw const FormatException('partA.videoSource 必须为对象');
+        }
+        final provider = (rawVideoSource['provider'] as String?)?.trim() ?? '';
+        final mode = (rawVideoSource['mode'] as String?)?.trim() ?? '';
+        if (provider.isEmpty || mode.isEmpty) {
+          throw const FormatException('partA.videoSource 缺少 provider 或 mode');
+        }
+        final clips = rawVideoSource['clips'];
+        if (clips != null) {
+          if (clips is! List) {
+            throw const FormatException('partA.videoSource.clips 必须为数组');
           }
-          final u = (c['url'] as String?)?.trim() ?? '';
-          if (u.isEmpty || (!u.startsWith('http://') && !u.startsWith('https://'))) {
-            throw FormatException('partA.videoSource.clips[${i + 1}] url 非法');
+          for (var i = 0; i < clips.length; i++) {
+            final c = clips[i];
+            if (c is! Map<String, dynamic>) {
+              throw FormatException('partA.videoSource.clips[${i + 1}] 必须为对象');
+            }
+            final u = (c['url'] as String?)?.trim() ?? '';
+            if (u.isEmpty || (!u.startsWith('http://') && !u.startsWith('https://'))) {
+              throw FormatException('partA.videoSource.clips[${i + 1}] url 非法');
+            }
+          }
+        }
+      }
+
+      final existingSubs = partA['subtitles'];
+      if ((existingSubs == null || (existingSubs is List && existingSubs.isEmpty)) &&
+          srtContent != null &&
+          srtContent.trim().isNotEmpty) {
+        final parsedCues = parseSrt(srtContent);
+        if (parsedCues.isEmpty) {
+          throw const FormatException('partA.srt 格式无效，未解析出有效字幕条目');
+        }
+        partA['subtitles'] = parsedCues.map((c) => c.toJson()).toList();
+      } else if (existingSubs != null) {
+        if (existingSubs is! List) {
+          throw const FormatException('partA.subtitles 必须为数组');
+        }
+        for (var i = 0; i < existingSubs.length; i++) {
+          final cue = existingSubs[i];
+          if (cue is! Map<String, dynamic>) {
+            throw FormatException('partA.subtitles[${i + 1}] 必须为对象');
+          }
+          final startMs = (cue['startMs'] as num?)?.toInt();
+          final endMs = (cue['endMs'] as num?)?.toInt();
+          final text = (cue['text'] as String?)?.trim() ?? '';
+          if (startMs == null || endMs == null || startMs < 0 || endMs < startMs) {
+            throw FormatException('partA.subtitles[${i + 1}] 时间轴非法');
+          }
+          if (text.isEmpty) {
+            throw FormatException('partA.subtitles[${i + 1}] 字幕文本为空');
           }
         }
       }
     }
 
-    final existingSubs = partA['subtitles'];
-    if ((existingSubs == null || (existingSubs is List && existingSubs.isEmpty)) &&
-        srtContent != null &&
-        srtContent.trim().isNotEmpty) {
-      final parsedCues = parseSrt(srtContent);
-      if (parsedCues.isEmpty) {
-        throw const FormatException('partA.srt 格式无效，未解析出有效字幕条目');
+    if (checkB) {
+      // Part B validation
+      _requireText(partB, 'scenarioZh', 'Part B 情景提示词');
+      final dialoguePlayCount = partB['dialoguePlayCount'];
+      if (dialoguePlayCount != null &&
+          (dialoguePlayCount is! int || dialoguePlayCount < 1 || dialoguePlayCount > 2)) {
+        throw const FormatException('partB.dialoguePlayCount 必须为 1 或 2');
       }
-      partA['subtitles'] = parsedCues.map((c) => c.toJson()).toList();
-    } else if (existingSubs != null) {
-      if (existingSubs is! List) {
-        throw const FormatException('partA.subtitles 必须为数组');
+      final dialogueAudio = (partB['dialogueAudio'] as String?)?.trim().isNotEmpty == true
+          ? (partB['dialogueAudio'] as String).trim()
+          : (isV3 ? 'media/partB/dialogue.mp3' : 'audio/partB_dialogue.mp3');
+      partB['dialogueAudio'] = dialogueAudio;
+      _requireAsset(assets, dialogueAudio, 'Part B 对话音频');
+
+      final threeQs = partB['threeQuestions'];
+      if (threeQs is! List || threeQs.length != 3) {
+        throw FormatException(
+          'partB.threeQuestions 必须正好为 3 题（当前 ${threeQs is List ? threeQs.length : 0} 题）',
+        );
       }
-      for (var i = 0; i < existingSubs.length; i++) {
-        final cue = existingSubs[i];
-        if (cue is! Map<String, dynamic>) {
-          throw FormatException('partA.subtitles[${i + 1}] 必须为对象');
+      for (var i = 0; i < threeQs.length; i++) {
+        final rawItem = threeQs[i];
+        if (rawItem is! Map<String, dynamic>) {
+          throw FormatException('partB.threeQuestions[${i + 1}] 格式错误');
         }
-        final startMs = (cue['startMs'] as num?)?.toInt();
-        final endMs = (cue['endMs'] as num?)?.toInt();
-        final text = (cue['text'] as String?)?.trim() ?? '';
-        if (startMs == null || endMs == null || startMs < 0 || endMs < startMs) {
-          throw FormatException('partA.subtitles[${i + 1}] 时间轴非法');
+        _requireText(rawItem, 'promptZh', 'Part B 三问第${i + 1}题中文提示');
+        _requireText(rawItem, 'computerReplyTranscript', 'Part B 三问第${i + 1}题电脑回答文本');
+        final rpc = rawItem['replyPlayCount'];
+        if (rpc != null && (rpc is! int || rpc < 1 || rpc > 2)) {
+          throw FormatException('partB.threeQuestions[${i + 1}].replyPlayCount 必须为 1 或 2');
         }
-        if (text.isEmpty) {
-          throw FormatException('partA.subtitles[${i + 1}] 字幕文本为空');
+        final replyAudio = (rawItem['computerReplyAudio'] as String?)?.trim() ?? '';
+        if (replyAudio.isEmpty) {
+          throw FormatException('partB.threeQuestions[${i + 1}] 缺少 computerReplyAudio');
         }
+        _requireAsset(assets, replyAudio, 'Part B 三问第${i + 1}题回答音频');
+      }
+
+      final fiveAns = partB['fiveAnswers'];
+      if (fiveAns is! List || fiveAns.length != 5) {
+        throw FormatException(
+          'partB.fiveAnswers 必须正好为 5 题（当前 ${fiveAns is List ? fiveAns.length : 0} 题）',
+        );
+      }
+      for (var i = 0; i < fiveAns.length; i++) {
+        final rawItem = fiveAns[i];
+        if (rawItem is! Map<String, dynamic>) {
+          throw FormatException('partB.fiveAnswers[${i + 1}] 格式错误');
+        }
+        _requireText(rawItem, 'questionEn', 'Part B 五答第${i + 1}题英文提问');
+        final qpc = rawItem['questionPlayCount'];
+        if (qpc != null && (qpc is! int || qpc < 1 || qpc > 2)) {
+          throw FormatException('partB.fiveAnswers[${i + 1}].questionPlayCount 必须为 1 或 2');
+        }
+        final qAudio = (rawItem['questionAudio'] as String?)?.trim() ?? '';
+        if (qAudio.isEmpty) {
+          throw FormatException('partB.fiveAnswers[${i + 1}] 缺少 questionAudio');
+        }
+        _requireAsset(assets, qAudio, 'Part B 五答第${i + 1}题提问音频');
       }
     }
 
-    // Part B validation
-    _requireText(partB, 'scenarioZh', 'Part B 情景提示词');
-    final dialoguePlayCount = partB['dialoguePlayCount'];
-    if (dialoguePlayCount != null &&
-        (dialoguePlayCount is! int || dialoguePlayCount < 1 || dialoguePlayCount > 2)) {
-      throw const FormatException('partB.dialoguePlayCount 必须为 1 或 2');
-    }
-    final dialogueAudio = (partB['dialogueAudio'] as String?)?.trim().isNotEmpty == true
-        ? (partB['dialogueAudio'] as String).trim()
-        : (isV3 ? 'media/partB/dialogue.mp3' : 'audio/partB_dialogue.mp3');
-    partB['dialogueAudio'] = dialogueAudio;
-    _requireAsset(assets, dialogueAudio, 'Part B 对话音频');
+    if (checkC) {
+      // Part C validation
+      _requireText(partC, 'storyHintZh', 'Part C 故事梗概提示词');
+      final keywords = partC['keywords'];
+      if (keywords is! List || keywords.isEmpty) {
+        throw const FormatException('partC.keywords 不能为空（建议提供 5 个关键词）');
+      }
+      final storyTranscript = _requireText(partC, 'storyTranscript', 'Part C 故事原文');
+      if (RegExp(r'[()\[\]]').hasMatch(storyTranscript)) {
+        throw const FormatException('partC.storyTranscript 不能包含括号 ( ) [ ]');
+      }
+      final storyAudio = (partC['storyAudio'] as String?)?.trim().isNotEmpty == true
+          ? (partC['storyAudio'] as String).trim()
+          : (isV3 ? 'media/partC/story.mp3' : 'audio/partC_story.mp3');
+      partC['storyAudio'] = storyAudio;
+      _requireAsset(assets, storyAudio, 'Part C 故事音频');
 
-    final threeQs = partB['threeQuestions'];
-    if (threeQs is! List || threeQs.length != 3) {
-      throw FormatException(
-        'partB.threeQuestions 必须正好为 3 题（当前 ${threeQs is List ? threeQs.length : 0} 题）',
-      );
-    }
-    for (var i = 0; i < threeQs.length; i++) {
-      final rawItem = threeQs[i];
-      if (rawItem is! Map<String, dynamic>) {
-        throw FormatException('partB.threeQuestions[${i + 1}] 格式错误');
+      final keyPoints = partC['keyPoints'];
+      if (keyPoints is! List || keyPoints.isEmpty) {
+        throw const FormatException('partC.keyPoints 不能为空');
       }
-      _requireText(rawItem, 'promptZh', 'Part B 三问第${i + 1}题中文提示');
-      _requireText(rawItem, 'computerReplyTranscript', 'Part B 三问第${i + 1}题电脑回答文本');
-      final rpc = rawItem['replyPlayCount'];
-      if (rpc != null && (rpc is! int || rpc < 1 || rpc > 2)) {
-        throw FormatException('partB.threeQuestions[${i + 1}].replyPlayCount 必须为 1 或 2');
-      }
-      final replyAudio = (rawItem['computerReplyAudio'] as String?)?.trim() ?? '';
-      if (replyAudio.isEmpty) {
-        throw FormatException('partB.threeQuestions[${i + 1}] 缺少 computerReplyAudio');
-      }
-      _requireAsset(assets, replyAudio, 'Part B 三问第${i + 1}题回答音频');
-    }
-
-    final fiveAns = partB['fiveAnswers'];
-    if (fiveAns is! List || fiveAns.length != 5) {
-      throw FormatException(
-        'partB.fiveAnswers 必须正好为 5 题（当前 ${fiveAns is List ? fiveAns.length : 0} 题）',
-      );
-    }
-    for (var i = 0; i < fiveAns.length; i++) {
-      final rawItem = fiveAns[i];
-      if (rawItem is! Map<String, dynamic>) {
-        throw FormatException('partB.fiveAnswers[${i + 1}] 格式错误');
-      }
-      _requireText(rawItem, 'questionEn', 'Part B 五答第${i + 1}题英文提问');
-      final qpc = rawItem['questionPlayCount'];
-      if (qpc != null && (qpc is! int || qpc < 1 || qpc > 2)) {
-        throw FormatException('partB.fiveAnswers[${i + 1}].questionPlayCount 必须为 1 或 2');
-      }
-      final qAudio = (rawItem['questionAudio'] as String?)?.trim() ?? '';
-      if (qAudio.isEmpty) {
-        throw FormatException('partB.fiveAnswers[${i + 1}] 缺少 questionAudio');
-      }
-      _requireAsset(assets, qAudio, 'Part B 五答第${i + 1}题提问音频');
-    }
-
-    // Part C validation
-    _requireText(partC, 'storyHintZh', 'Part C 故事梗概提示词');
-    final keywords = partC['keywords'];
-    if (keywords is! List || keywords.isEmpty) {
-      throw const FormatException('partC.keywords 不能为空（建议提供 5 个关键词）');
-    }
-    final storyTranscript = _requireText(partC, 'storyTranscript', 'Part C 故事原文');
-    if (RegExp(r'[()\[\]]').hasMatch(storyTranscript)) {
-      throw const FormatException('partC.storyTranscript 不能包含括号 ( ) [ ]');
-    }
-    final storyAudio = (partC['storyAudio'] as String?)?.trim().isNotEmpty == true
-        ? (partC['storyAudio'] as String).trim()
-        : (isV3 ? 'media/partC/story.mp3' : 'audio/partC_story.mp3');
-    partC['storyAudio'] = storyAudio;
-    _requireAsset(assets, storyAudio, 'Part C 故事音频');
-
-    final keyPoints = partC['keyPoints'];
-    if (keyPoints is! List || keyPoints.isEmpty) {
-      throw const FormatException('partC.keyPoints 不能为空');
     }
 
     final normalizedManifest = Map<String, dynamic>.from(manifest)
+      ..['section'] = rawSection
       ..['partA'] = partA
       ..['partB'] = partB
       ..['partC'] = partC;

@@ -109,7 +109,7 @@ async function api(path, opts){
   try {
     var r = await fetch(API + path, { method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body, signal: ctl.signal, credentials: opts.credentials || 'omit', cache: opts.cache || 'default' });
     var j = null; try { j = await r.json(); } catch (e) {}
-    if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; throw err; }
+    if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; err.data = j; if (j && typeof j.retry_after === 'number') err.retryAfter = j.retry_after; throw err; }
     return j;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('网络超时，请稍后再试');
@@ -127,7 +127,6 @@ def footer(current: str) -> str:
         ("https://opencelst.cv/changelog", "更新日志", ""),
     ]
     resource_links = [
-        ("https://app.opencelst.cv/issue", "反馈", ""),
         ("https://opencelst.cv/license", "许可证", ""),
         ("https://github.com/Yuan0-o/OpenCELST", "GitHub", ' target="_blank" rel="noopener"'),
     ]
@@ -645,7 +644,7 @@ AUTH_CSS = r"""
 .auth-input:focus,.auth-input:focus-visible{outline:none;border-color:var(--blue)}
 .auth-row{display:flex;gap:8px;align-items:center}
 .auth-row .auth-input{flex:1;min-width:0}
-.auth-code-btn{flex:none;height:46px;padding:0 14px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 13px inherit;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),opacity .18s}
+.auth-code-btn{flex:none;height:46px;padding:0 14px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 13px inherit;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),opacity .18s}
 .auth-code-btn:disabled{opacity:.55;cursor:not-allowed;color:var(--dim)}
 .auth-code-btn:active:not(:disabled){transform:scale(.96)}
 .auth-submit{width:100%;height:48px;border-radius:999px;font-size:15.5px;font-weight:600;margin-top:4px;-webkit-tap-highlight-color:transparent;outline:none}
@@ -760,15 +759,53 @@ function renderAvatarNode(el, user){
     el.textContent = (user && user.avatar_initial) || 'O';
   }
 }
-function startCountdown(btn, seconds, idleText){
-  var left = seconds;
-  btn.disabled = true;
-  btn.textContent = left + 's 后重发';
-  var tm = setInterval(function(){
-    left--;
-    if (left <= 0) { clearInterval(tm); btn.disabled = false; btn.textContent = idleText; }
-    else { btn.textContent = left + 's 后重发'; }
-  }, 1000);
+function runCountdownUntil(btn, endAt, idleText, storageKey){
+  if (btn._cdTimer) { clearInterval(btn._cdTimer); btn._cdTimer = 0; }
+  function clearKey(){
+    if (!storageKey) return;
+    try { sessionStorage.removeItem('oc_otp_cd_' + storageKey); } catch (e) {}
+  }
+  var last = -1;
+  function tick(){
+    var left = Math.ceil((endAt - Date.now()) / 1000);
+    if (left <= 0) {
+      if (btn._cdTimer) { clearInterval(btn._cdTimer); btn._cdTimer = 0; }
+      clearKey();
+      btn.disabled = false;
+      btn.textContent = idleText;
+      return false;
+    }
+    btn.disabled = true;
+    if (left !== last) {
+      last = left;
+      btn.textContent = left + 's 后重发';
+    }
+    return true;
+  }
+  if (tick()) {
+    btn._cdTimer = setInterval(tick, 250);
+  }
+}
+function startCountdown(btn, seconds, idleText, storageKey){
+  var sec = Math.max(1, Number(seconds) || 60);
+  var endAt = Date.now() + sec * 1000;
+  if (storageKey) {
+    try { sessionStorage.setItem('oc_otp_cd_' + storageKey, String(endAt)); } catch (e) {}
+  }
+  runCountdownUntil(btn, endAt, idleText, storageKey);
+}
+function restoreCountdown(btn, idleText, storageKey){
+  if (!storageKey) return false;
+  var endAt = 0;
+  try { endAt = Number(sessionStorage.getItem('oc_otp_cd_' + storageKey) || '0'); } catch (e) {}
+  if (endAt > Date.now()) {
+    runCountdownUntil(btn, endAt, idleText, storageKey);
+    return true;
+  }
+  if (endAt) {
+    try { sessionStorage.removeItem('oc_otp_cd_' + storageKey); } catch (e) {}
+  }
+  return false;
 }
 window.addEventListener('pageshow', function(e){
   if (e.persisted) location.reload();
@@ -909,24 +946,34 @@ $('loginForm').addEventListener('submit', async function(e){
   }
 });
 
+restoreCountdown($('rsSend'), '重新发送', 'reset_password');
+
 $('rsSend').addEventListener('click', async function(){
+  var btn = $('rsSend');
+  if (btn.disabled) return;
   $('rsErr').textContent = '';
   var email = $('rsEmail').value.trim();
   if (!email) { $('rsErr').textContent = '请先输入已绑定邮箱'; return; }
-  var btn = $('rsSend'); btn.disabled = true; btn.textContent = '发送中…';
+  var prevText = btn.textContent || '发送验证码';
+  btn.disabled = true; btn.textContent = '发送中…';
   try {
-    await api('/api/auth/email/send-code', {
+    var res = await api('/api/auth/email/send-code', {
       method:'POST',
       headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ email: email, purpose:'reset_password' }),
       credentials:'include',
       cache:'no-store'
     });
-    startCountdown(btn, 60, '发送验证码');
+    var cd = (res && res.resend_cooldown) || 60;
+    startCountdown(btn, cd, '重新发送', 'reset_password');
     toast('<span class="ck">✓</span><span>验证码已发送，30 分钟内有效</span>');
   } catch (ex) {
     $('rsErr').textContent = ex.message || '发送失败';
-    btn.disabled = false; btn.textContent = '发送验证码';
+    if (ex && ex.retryAfter > 0) {
+      startCountdown(btn, ex.retryAfter, '重新发送', 'reset_password');
+    } else {
+      btn.disabled = false; btn.textContent = prevText;
+    }
   }
 });
 
@@ -969,7 +1016,6 @@ SIGNUP_BODY = r"""<main>
     <section class="hero">
       <span class="eyebrow">Create Account</span>
       <h1><span class="grad">注册 OpenCELST</span></h1>
-      <p class="lead">系统将为你自动生成唯一 8 位数字用户 ID，注册完成自动登录。</p>
     </section>
 
     <div class="auth-wrap">
@@ -1006,7 +1052,7 @@ SIGNUP_BODY = r"""<main>
               <strong>绑定邮箱（非强制，建议填写）</strong>
               <span>支持找回密码</span>
             </div>
-            <p class="auth-opt-note">若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。邮箱每 15 天可换绑一次。</p>
+            <p class="auth-opt-note">每个邮箱仅可对应一个账号与 ID；若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。邮箱每 15 天可换绑一次。</p>
             <div class="auth-field">
               <input class="auth-input" type="email" id="email" placeholder="name@example.com（可选）" autocomplete="email" maxlength="120">
             </div>
@@ -1095,24 +1141,34 @@ $('logoutBtn').addEventListener('click', async function(){
   toast('<span class="ck">✓</span><span>已退出登录</span>');
 });
 
+restoreCountdown($('sendCodeBtn'), '重新发送', 'bind_signup');
+
 $('sendCodeBtn').addEventListener('click', async function(){
+  var btn = $('sendCodeBtn');
+  if (btn.disabled) return;
   $('err').textContent = '';
   var email = $('email').value.trim();
   if (!email) { $('err').textContent = '请先输入邮箱地址'; return; }
-  var btn = $('sendCodeBtn'); btn.disabled = true; btn.textContent = '发送中…';
+  var prevText = btn.textContent || '发送验证码';
+  btn.disabled = true; btn.textContent = '发送中…';
   try {
-    await api('/api/auth/email/send-code', {
+    var res = await api('/api/auth/email/send-code', {
       method:'POST',
       headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ email: email, purpose:'bind_signup', username: $('username').value.trim() }),
       credentials:'include',
       cache:'no-store'
     });
-    startCountdown(btn, 60, '发送验证码');
+    var cd = (res && res.resend_cooldown) || 60;
+    startCountdown(btn, cd, '重新发送', 'bind_signup');
     toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
   } catch (ex) {
     $('err').textContent = ex.message || '发送失败';
-    btn.disabled = false; btn.textContent = '发送验证码';
+    if (ex && ex.retryAfter > 0) {
+      startCountdown(btn, ex.retryAfter, '重新发送', 'bind_signup');
+    } else {
+      btn.disabled = false; btn.textContent = prevText;
+    }
   }
 });
 
@@ -2287,7 +2343,7 @@ def main() -> int:
             css=AUTH_CSS,
             body=ISSUE_GATE_BODY,
             js=ISSUE_GATE_JS,
-            current="反馈",
+            current="",
         ),
         LANDING / "login" / "index.html": page(
             parts,
@@ -2304,7 +2360,7 @@ def main() -> int:
         LANDING / "signup" / "index.html": page(
             parts,
             title="注册 · OpenCELST",
-            desc="注册 OpenCELST 账号，自动生成唯一 8 位数字用户 ID。",
+            desc="注册 OpenCELST 账号，登录后使用在线测评、成绩同步与问题反馈。",
             url="https://app.opencelst.cv/signup",
             pg="注册",
             csp=is_csp,

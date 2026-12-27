@@ -68,6 +68,25 @@ void main() {
       expect(plBack.clips.length, 2);
       expect(plBack.hasAudioTrack, isFalse);
 
+      final pexelsPlaylist = PartAVideoSource.stockPlaylist(
+        provider: VideoProvider.pexels,
+        clips: const [
+          VideoClipSegment(
+            url: 'https://cdn.pexels.com/videos/demo/1080p.mp4',
+            fallbackUrl: 'https://cdn.pexels.com/videos/demo/720p.mp4',
+            startMs: 0,
+            endMs: 60000,
+            provider: 'pexels',
+          ),
+        ],
+        durationMs: 60000,
+      );
+      final pexelsBack = PartAVideoSource.fromJson(pexelsPlaylist.toJson());
+      expect(pexelsBack.provider, VideoProvider.pexels);
+      expect(pexelsBack.mode, VideoPlaybackMode.clipPlaylist);
+      expect(pexelsBack.clips.single.startMs, 0);
+      expect(pexelsBack.clips.single.endMs, 60000);
+
       final direct = PartAVideoSource.directUrl(
         url: 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4',
         backupUrls: const ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4'],

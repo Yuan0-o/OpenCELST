@@ -8,10 +8,13 @@ import 'package:flutter/services.dart';
 
 import '../../core/ai/ai_paper_service.dart';
 import '../../core/audio/boosted_audio_player.dart';
+import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/fonts/glyph_guard.dart';
+import '../../core/history/exam_history_store.dart';
 import '../../core/models/celst_paper.dart';
+import '../../core/models/exam_result.dart';
 import '../../core/papers/paper_repository.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
@@ -20,10 +23,13 @@ import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/floating_glass_nav_bar.dart';
+import '../widgets/pro_redeem_dialog.dart';
 import '../widgets/tab_hero_card.dart';
 import 'account_tab_view.dart';
+import 'history_tab_view.dart';
 import 'issue_screen.dart';
 import 'placeholder_tab_views.dart';
+import 'section_training_tab_view.dart';
 
 enum HomeTab { home, sectionTraining, history, account }
 
@@ -34,6 +40,7 @@ class ExamStartConfig {
   final double volume;
   final double recordVolume;
   final CelstPaper paper;
+  final ExamSection section;
 
   const ExamStartConfig({
     required this.candidateNo,
@@ -42,9 +49,14 @@ class ExamStartConfig {
     required this.volume,
     this.recordVolume = 0.85,
     required this.paper,
+    this.section = ExamSection.full,
   });
 
-  ExamStartConfig copyWith({double? volume, double? recordVolume}) {
+  ExamStartConfig copyWith({
+    double? volume,
+    double? recordVolume,
+    ExamSection? section,
+  }) {
     return ExamStartConfig(
       candidateNo: candidateNo,
       candidateName: candidateName,
@@ -52,6 +64,7 @@ class ExamStartConfig {
       volume: volume ?? this.volume,
       recordVolume: recordVolume ?? this.recordVolume,
       paper: paper,
+      section: section ?? this.section,
     );
   }
 }
@@ -67,6 +80,7 @@ class HomeScreen extends StatefulWidget {
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
   final AuthController? authController;
+  final ExamHistoryStore? historyStore;
   final HomeTab initialTab;
   final bool openIssueOnStart;
   final String? initialIssueTicket;
@@ -80,6 +94,7 @@ class HomeScreen extends StatefulWidget {
     required this.paperRepository,
     this.aiPaperService,
     this.authController,
+    this.historyStore,
     this.initialTab = HomeTab.home,
     this.openIssueOnStart = false,
     this.initialIssueTicket,
@@ -116,7 +131,13 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   HomeTab _activeTab = HomeTab.home;
+  ExamSection _trainingSection = ExamSection.partA;
+  ExamHistoryStore? _localHistoryStore;
   final double _volume = 1.0;
+
+  ExamHistoryStore get _effectiveHistoryStore =>
+      widget.historyStore ??
+      (_localHistoryStore ??= ExamHistoryStore(authController: widget.authController));
   bool _loadingPaper = false;
   bool _generatingPaper = false;
   String? _statusMessage;
@@ -126,10 +147,64 @@ class _HomeScreenState extends State<HomeScreen> {
 
   CelstPaper? _selectedPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
+  final Set<String> _sessionGeneratedAiPaperIds = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
   bool _userPickedPaper = false;
+
+  UserAccount? get _currentUser => widget.authController?.user;
+  bool get _enforcePro => _currentUser != null;
+  bool get _isPro => _currentUser?.isProActive == true;
+
+  bool _isPaperLocked(OnlinePaperEntry entry) {
+    if (!_enforcePro || _isPro) return false;
+    if (_sessionGeneratedAiPaperIds.contains(entry.id)) return false;
+    return !_currentUser!.canAccessPaperId(entry.id);
+  }
+
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _promptUpgrade([String? reason]) async {
+    final auth = widget.authController;
+    if (auth == null || !mounted) return;
+    await showProRedeemDialog(context, auth, reasonMessage: reason);
+  }
+
+  Widget? _buildFreeQuotaChip() {
+    if (!_enforcePro || _isPro) return null;
+    final q = _currentUser!.quota;
+    final limit = q.dailyExamLimit ?? 2;
+    final rem = q.dailyExamRemaining ?? limit;
+    final p = CelstColors.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _promptUpgrade(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: rem > 0 ? p.orangeBg : p.redBg,
+          borderRadius: BorderRadius.circular(IosRadius.capsule),
+          border: Border.all(
+            color: rem > 0 ? p.orangeBorder : p.redBorder,
+            width: 0.6,
+          ),
+        ),
+        child: Text(
+          '今日剩余 $rem/$limit 次',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: IosText.caption2(color: rem > 0 ? p.orangeText : p.redText)
+              .copyWith(
+            fontWeight: FontWeight.w600,
+            fontFeatures: IosText.tabular,
+          ),
+        ),
+      ),
+    );
+  }
 
   final ScrollController _desktopListCtrl = ScrollController();
   late final List<ScrollController> _tabScrollCtrls = List.generate(
@@ -192,6 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
+    widget.authController?.addListener(_onAuthChanged);
     unawaited(
       (widget.aiPaperService ?? AiPaperService(widget.keyPool))
           .cancelOrphanedJobIfAny(),
@@ -213,7 +289,18 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.authController != widget.authController) {
+      oldWidget.authController?.removeListener(_onAuthChanged);
+      widget.authController?.addListener(_onAuthChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.authController?.removeListener(_onAuthChanged);
+    _localHistoryStore?.dispose();
     _aiCancelToken?.cancel();
     _aiCancelToken = null;
     _desktopListCtrl.dispose();
@@ -239,7 +326,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!_userPickedPaper &&
           _selectedOnline == null &&
           _onlinePapers.isNotEmpty) {
-        autoSelect = _onlinePapers.first;
+        final firstUnlocked = _onlinePapers.where((e) => !_isPaperLocked(e));
+        autoSelect = firstUnlocked.isNotEmpty
+            ? firstUnlocked.first
+            : _onlinePapers.first;
       }
     });
     if (autoSelect != null) {
@@ -321,6 +411,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _importZipPaper() async {
+    if (_enforcePro && !_isPro) {
+      await _promptUpgrade('导入本地 .zip 试卷为 Pro 会员专属权益，非 Pro 仅可使用 2026 年 A/B 真题与 1 套 AI 生成模拟卷。');
+      return;
+    }
     try {
       String fileName;
       Uint8List bytes;
@@ -361,6 +455,12 @@ class _HomeScreenState extends State<HomeScreen> {
     OnlinePaperEntry entry, {
     bool fromUser = true,
   }) async {
+    if (fromUser && _isPaperLocked(entry)) {
+      await _promptUpgrade(
+        '非 Pro 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Pro 解锁全部 48 套历年真题。',
+      );
+      return;
+    }
     if (fromUser) _userPickedPaper = true;
     final cached = _localPaperCache[entry.id];
     if (cached != null) {
@@ -409,6 +509,7 @@ class _HomeScreenState extends State<HomeScreen> {
         papers: candidates,
         selectedPaperId: _selectedOnline?.id,
         initialYearKey: _selectedYear,
+        isLocked: _isPaperLocked,
       ),
     );
     if (picked != null && mounted) {
@@ -417,11 +518,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openAiGenerateDialog() async {
+    if (_enforcePro && !_currentUser!.canGenerateAiPaper) {
+      await _promptUpgrade('非 Pro 账号仅支持 1 次 AI 生成模拟卷，升级 Pro 即可无限次 AI 生卷。');
+      return;
+    }
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
     var selectedDifficulty = ExamDifficulty.standard;
     Timer? elapsedTimer;
     AiGenerationCancelToken? activeToken;
     var elapsedSec = 0;
+    String? proRequiredMessage;
 
     void cancelActiveGeneration({bool clearState = true}) {
       elapsedTimer?.cancel();
@@ -590,6 +696,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   !mounted) {
                                 return;
                               }
+                              _sessionGeneratedAiPaperIds.add(paper.id);
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
@@ -598,9 +705,22 @@ class _HomeScreenState extends State<HomeScreen> {
                                 paper,
                                 status: '已生成模拟卷：${paper.title}',
                               );
+                              unawaited(widget.authController?.refreshMe());
                               if (ctx.mounted) Navigator.pop(ctx);
                             } on AiGenerationCancelledException {
                               return;
+                            } on AiProRequiredException catch (e) {
+                              if (token.isCancelled ||
+                                  _aiGenerationSeq != seq ||
+                                  !mounted) {
+                                return;
+                              }
+                              proRequiredMessage = e.message;
+                              setState(() {
+                                _generatingPaper = false;
+                                _aiProgress = null;
+                              });
+                              if (ctx.mounted) Navigator.pop(ctx);
                             } catch (e) {
                               if (token.isCancelled ||
                                   _aiGenerationSeq != seq ||
@@ -652,11 +772,35 @@ class _HomeScreenState extends State<HomeScreen> {
     } finally {
       cancelActiveGeneration(clearState: true);
     }
+    if (proRequiredMessage != null && mounted) {
+      await _promptUpgrade(proRequiredMessage);
+    }
   }
 
   void _enterSoundCheck() {
     final paper = _selectedPaper;
     if (paper == null) return;
+    if (_enforcePro && !_isPro) {
+      final allowedPaper =
+          _sessionGeneratedAiPaperIds.contains(paper.id) ||
+              _currentUser!.canAccessPaperId(paper.id);
+      if (!allowedPaper) {
+        unawaited(
+          _promptUpgrade(
+            '非 Pro 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Pro 解锁全部 48 套历年真题。',
+          ),
+        );
+        return;
+      }
+      if (!_currentUser!.hasDailyExamRemaining) {
+        unawaited(
+          _promptUpgrade(
+            '非 Pro 账号每天最多进行 2 次模考，今日次数已用完，升级 Pro 享无限次模考。',
+          ),
+        );
+        return;
+      }
+    }
     unlockAudioOnUserGesture();
     final user = widget.authController?.user;
     widget.onEnterSoundCheck(
@@ -688,11 +832,43 @@ class _HomeScreenState extends State<HomeScreen> {
                   index: _activeTab.index,
                   children: [
                     desktop ? _buildDesktopBody() : _buildMobileBody(),
-                    SectionTrainingPlaceholderView(
+                    SectionTrainingTabView(
                       scrollController: _tabScrollCtrls[1],
+                      catalogPapers: _onlinePapers,
+                      paperCache: _localPaperCache,
+                      sessionGeneratedAiPaperIds: _sessionGeneratedAiPaperIds,
+                      paperRepository: widget.paperRepository,
+                      aiPaperService: widget.aiPaperService,
+                      keyPool: widget.keyPool,
+                      authController: widget.authController,
+                      initialSection: _trainingSection,
+                      onSectionChanged: (s) => _trainingSection = s,
+                      isPaperLocked: _isPaperLocked,
+                      onStartTraining: (paper, section) {
+                        final user = widget.authController?.user;
+                        widget.onEnterSoundCheck(
+                          ExamStartConfig(
+                            candidateNo: user?.userId ?? '202700010088',
+                            candidateName: user?.username ?? '考生',
+                            practiceMode: true,
+                            volume: _volume,
+                            recordVolume: 0.85,
+                            paper: paper,
+                            section: section,
+                          ),
+                        );
+                      },
                     ),
-                    HistoryScoresPlaceholderView(
+                    HistoryTabView(
+                      historyStore: _effectiveHistoryStore,
                       scrollController: _tabScrollCtrls[2],
+                      onGoHome: () => setState(() => _activeTab = HomeTab.home),
+                      onTrainSection: (sec) {
+                        setState(() {
+                          _trainingSection = sec;
+                          _activeTab = HomeTab.sectionTraining;
+                        });
+                      },
                     ),
                     (widget.authController != null &&
                             widget.authController!.user != null)
@@ -1032,6 +1208,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                           ),
                                         ),
                                       ),
+                                      if (_buildFreeQuotaChip()
+                                          case final chip?) ...[
+                                        const SizedBox(width: IosSpacing.s8),
+                                        chip,
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -1115,6 +1296,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               badge: _badgeLabelFor(entry),
                                               isReal: isReal,
                                               selected: selected,
+                                              locked: _isPaperLocked(entry),
                                               icon: isLocal
                                                   ? Icons.auto_awesome_outlined
                                                   : (isReal
@@ -1162,6 +1344,7 @@ class _HomeScreenState extends State<HomeScreen> {
     String? badge,
     bool isReal = false,
     required bool selected,
+    bool locked = false,
     required IconData icon,
     required VoidCallback? onTap,
   }) {
@@ -1177,7 +1360,9 @@ class _HomeScreenState extends State<HomeScreen> {
               Icon(
                 icon,
                 size: 18,
-                color: selected ? p.accent : p.secondaryLabel,
+                color: selected
+                    ? p.accent
+                    : (locked ? p.tertiaryLabel : p.secondaryLabel),
               ),
               if (badge != null) ...[
                 const SizedBox(width: IosSpacing.s8),
@@ -1210,7 +1395,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: IosText.footnote(
-                        color: selected ? p.accentDark : p.label,
+                        color: selected
+                            ? p.accentDark
+                            : (locked ? p.secondaryLabel : p.label),
                       ).copyWith(
                         fontWeight:
                             selected ? FontWeight.w600 : FontWeight.w500,
@@ -1229,7 +1416,34 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-              if (selected)
+              if (locked)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: p.orangeBg,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                    border: Border.all(color: p.orangeBorder, width: 0.6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 11,
+                        color: p.orangeText,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        'Pro',
+                        style: IosText.caption2(color: p.orangeText).copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (selected)
                 Icon(Icons.check_rounded, size: 19, color: p.accent),
             ],
           ),
@@ -1424,10 +1638,16 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
-            child: Text(
-              '当前试卷',
-              style: IosText.footnote(color: p.secondaryLabel)
-                  .copyWith(fontWeight: FontWeight.w600),
+            child: Row(
+              children: [
+                Text(
+                  '当前试卷',
+                  style: IosText.footnote(color: p.secondaryLabel)
+                      .copyWith(fontWeight: FontWeight.w600),
+                ),
+                const Spacer(),
+                if (_buildFreeQuotaChip() case final chip?) Flexible(child: chip),
+              ],
             ),
           ),
           const SizedBox(height: IosSpacing.s4),
@@ -1550,11 +1770,13 @@ class _PaperPickerSheet extends StatefulWidget {
   final List<OnlinePaperEntry> papers;
   final String? selectedPaperId;
   final String initialYearKey;
+  final bool Function(OnlinePaperEntry entry)? isLocked;
 
   const _PaperPickerSheet({
     required this.papers,
     required this.selectedPaperId,
     required this.initialYearKey,
+    this.isLocked,
   });
 
   @override
@@ -1741,6 +1963,8 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
                               children: groups[gIdx].entries.map((entry) {
                                 final selected =
                                     entry.id == widget.selectedPaperId;
+                                final locked =
+                                    widget.isLocked?.call(entry) == true;
                                 return CelstGroupedRow(
                                   title: entry.title,
                                   subtitle: entry.topic,
@@ -1749,13 +1973,49 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
                                     horizontal: IosSpacing.s16,
                                     vertical: 10,
                                   ),
-                                  trailing: selected
-                                      ? Icon(
-                                          Icons.check_rounded,
-                                          size: 20,
-                                          color: p.accent,
+                                  trailing: locked
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: p.orangeBg,
+                                            borderRadius: BorderRadius.circular(
+                                              IosRadius.capsule,
+                                            ),
+                                            border: Border.all(
+                                              color: p.orangeBorder,
+                                              width: 0.6,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.lock_outline_rounded,
+                                                size: 11,
+                                                color: p.orangeText,
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Text(
+                                                'Pro',
+                                                style: IosText.caption2(
+                                                  color: p.orangeText,
+                                                ).copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         )
-                                      : null,
+                                      : (selected
+                                          ? Icon(
+                                              Icons.check_rounded,
+                                              size: 20,
+                                              color: p.accent,
+                                            )
+                                          : null),
                                   onTap: () {
                                     triggerIosHaptic(selection: true);
                                     Navigator.of(context).pop(entry);

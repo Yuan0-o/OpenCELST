@@ -18,8 +18,11 @@ import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/audio/volume_curve.dart';
+import 'package:opencelst/core/auth/account_models.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/fonts/glyph_guard.dart';
+import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
@@ -2882,6 +2885,331 @@ Welcome to CELST.
       expect(firstClientId, isNotEmpty);
       expect(firstClientId, secondClientId);
       expect(prefs.getString('opencelst_ai_active_job_v1'), isNull);
+    });
+  });
+
+  group('Pro membership & quota rules', () {
+    test('UserAccount parses permanent, timed Pro, and free quotas accurately', () {
+      final permanent = UserAccount.fromJson({
+        'user_id': '10000001',
+        'username': 'ZZY',
+        'is_pro': true,
+        'pro_permanent': true,
+        'pro_status': 'permanent',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 5,
+          'ai_gen_limit': null,
+          'ai_gen_remaining': null,
+          'daily_exam_used': 9,
+          'daily_exam_limit': null,
+          'daily_exam_remaining': null,
+          'daily_exam_day': '2026-12-27',
+          'allowed_ai_paper_ids': <String>[],
+        },
+      });
+      expect(permanent.isProActive, isTrue);
+      expect(permanent.proPermanent, isTrue);
+      expect(permanent.canGenerateAiPaper, isTrue);
+      expect(permanent.hasDailyExamRemaining, isTrue);
+      expect(permanent.canAccessPaperId('2018-E'), isTrue);
+
+      final free = UserAccount.fromJson({
+        'user_id': '10000003',
+        'username': 'Student',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 1,
+          'ai_gen_limit': 1,
+          'ai_gen_remaining': 0,
+          'daily_exam_used': 2,
+          'daily_exam_limit': 2,
+          'daily_exam_remaining': 0,
+          'daily_exam_day': '2026-12-27',
+          'allowed_ai_paper_ids': ['celst-ai-own'],
+        },
+      });
+      expect(free.isProActive, isFalse);
+      expect(free.canGenerateAiPaper, isFalse);
+      expect(free.hasDailyExamRemaining, isFalse);
+      expect(free.canAccessPaperId('2026-A'), isTrue);
+      expect(free.canAccessPaperId('2026-B'), isTrue);
+      expect(free.canAccessPaperId('celst-ai-own'), isTrue);
+      expect(free.canAccessPaperId('2026-C'), isFalse);
+      expect(free.canAccessPaperId('2025-A'), isFalse);
+    });
+
+    test('AuthController redeemProCode and startExamAttempt update state and surface 403 code', () async {
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/account/pro/redeem') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['code'], 'PRO-ABCD-EFGH-JKLM');
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'duration_days': 30,
+              'pro_expires_at': 1762592000,
+              'user': {
+                'user_id': '10000003',
+                'username': 'Student',
+                'is_pro': true,
+                'pro_permanent': false,
+                'pro_expires_at': 1762592000,
+                'pro_status': 'active',
+                'created_at': 1760000000,
+                'quota': {
+                  'free_real_papers': ['2026-A', '2026-B'],
+                  'ai_gen_used': 1,
+                  'ai_gen_limit': null,
+                  'ai_gen_remaining': null,
+                  'daily_exam_used': 2,
+                  'daily_exam_limit': null,
+                  'daily_exam_remaining': null,
+                  'daily_exam_day': '2026-12-27',
+                  'allowed_ai_paper_ids': ['celst-ai-own'],
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/account/exam/start') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '今日次数已用完',
+              'code': 'pro_required_daily_limit',
+            }),
+            403,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      final res = await auth.redeemProCode('PRO-ABCD-EFGH-JKLM');
+      expect(res.durationDays, 30);
+      expect(auth.user?.isProActive, isTrue);
+      expect(auth.user?.proStatus, 'active');
+
+      await expectLater(
+        () => auth.startExamAttempt('2026-A'),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 403)
+              .having((e) => e.code, 'code', 'pro_required_daily_limit'),
+        ),
+      );
+    });
+
+    test('AuthController sendEmailCode tracks 60s resend cooldown and syncs 429 retry_after', () async {
+      var callCount = 0;
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/auth/email/send-code') {
+          callCount++;
+          if (callCount == 1) {
+            return http.Response(
+              jsonEncode({'ok': true, 'expires_in': 1800, 'resend_cooldown': 60}),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '发送太频繁，请 42 秒后再试',
+              'retry_after': 42,
+            }),
+            429,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      expect(auth.emailCodeCooldownRemaining('bind_signup'), 0);
+
+      final cd = await auth.sendEmailCode(
+        email: 'user@example.com',
+        purpose: 'bind_signup',
+      );
+      expect(cd, 60);
+
+      final now = DateTime.now();
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', now: now),
+        inInclusiveRange(58, 60),
+      );
+      expect(
+        auth.emailCodeCooldownRemaining(
+          'bind_signup',
+          now: now.add(const Duration(seconds: 61)),
+        ),
+        0,
+      );
+
+      await expectLater(
+        () => auth.sendEmailCode(
+          email: 'user@example.com',
+          purpose: 'reset_password',
+        ),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 429)
+              .having((e) => e.retryAfter, 'retryAfter', 42),
+        ),
+      );
+      expect(
+        auth.emailCodeCooldownRemaining('reset_password'),
+        inInclusiveRange(40, 42),
+      );
+    });
+
+    test('AiPaperService throws AiProRequiredException on HTTP 403 without falling back to local LLM', () async {
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '非 Pro 账号仅支持 1 次 AI 生成模拟卷',
+              'code': 'pro_required_ai_gen',
+            }),
+            403,
+          );
+        }
+        return http.Response('unexpected', 500);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(
+        apiBaseUrl: 'https://api.opencelst.cv',
+        sparkApiKey: 'should-not-be-called',
+      ));
+
+      await expectLater(
+        () => svc.generatePaper(),
+        throwsA(
+          isA<AiProRequiredException>()
+              .having((e) => e.code, 'code', 'pro_required_ai_gen'),
+        ),
+      );
+    });
+  });
+
+  group('Section training & exam history store', () {
+    test('ExamSection parsing and section-only ZIP import work cleanly', () {
+      expect(ExamSection.fromCode('part_a'), ExamSection.partA);
+      expect(ExamSection.fromCode('part_b'), ExamSection.partB);
+      expect(ExamSection.fromCode('part_c'), ExamSection.partC);
+      expect(ExamSection.fromCode('unknown'), ExamSection.full);
+      expect(ExamSection.partA.isSectionTraining, isTrue);
+      expect(ExamSection.full.isSectionTraining, isFalse);
+
+      final archive = Archive();
+      final manifest = jsonEncode({
+        'schemaVersion': 3,
+        'section': 'part_a',
+        'id': 'sec-a-test',
+        'title': 'Part A 朗读专项',
+        'partA': {
+          'title': 'Part A',
+          'fullScore': 20,
+          'modelAudio': 'media/partA/audio.mp3',
+          'text': 'Morning light shines gently over the quiet mountain lake.',
+        },
+      });
+      final manifestBytes = utf8.encode(manifest);
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final audioBytes = Uint8List.fromList(List.filled(2048, 7));
+      archive.addFile(ArchiveFile('media/partA/audio.mp3', audioBytes.length, audioBytes));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final paper = PaperRepository.importFromZipBytes(zipBytes, fileName: 'sec_a.zip');
+      expect(paper.section, 'part_a');
+      expect(paper.partA.text, contains('Morning light'));
+    });
+
+    test('ExamHistoryStore records, computes summary stats, and deletes entries', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = ExamHistoryStore();
+      await store.bindUser('12345678', syncRemote: false);
+      expect(store.entries, isEmpty);
+
+      final now = DateTime.now();
+      await store.recordExam(ExamRecord(
+        id: 'rec-full-1',
+        section: ExamSection.full,
+        paperId: '2026-A',
+        paperTitle: '2026年 A卷',
+        candidateNo: '12345678',
+        finishedAt: now.subtract(const Duration(days: 1)),
+        elapsedMs: 1200000,
+        partA: const PartAResult(score20: 18, accuracy: 90, fluency: 88, integrity: 95),
+        partBQuestions: const [
+          OpenQuestionResult(
+            label: '三问1',
+            prompt: 'p',
+            transcript: 't',
+            score: 12,
+            fullScore: 16,
+          ),
+        ],
+        partC: const OpenQuestionResult(
+          label: 'Part C',
+          prompt: 'p',
+          transcript: 't',
+          score: 12,
+          fullScore: 24,
+        ),
+      ));
+      await store.recordExam(ExamRecord(
+        id: 'rec-sec-a',
+        section: ExamSection.partA,
+        paperId: '2026-B',
+        paperTitle: '2026年 B卷',
+        candidateNo: '12345678',
+        finishedAt: now,
+        elapsedMs: 180000,
+        partA: const PartAResult(score20: 19, accuracy: 94, fluency: 92, integrity: 98),
+        partBQuestions: const [],
+        partC: const OpenQuestionResult(
+          label: 'Part C',
+          prompt: '',
+          transcript: '',
+          score: 0,
+          fullScore: 24,
+        ),
+      ));
+
+      expect(store.entries.length, 2);
+      final stats = store.summary;
+      expect(stats.totalCount, 2);
+      expect(stats.fullCount, 1);
+      expect(stats.partACount, 1);
+      expect(stats.weakestSection, ExamSection.partC);
+      expect(stats.streakDays, greaterThanOrEqualTo(1));
+
+      await store.deleteEntry('rec-sec-a');
+      expect(store.entries.length, 1);
+      expect(store.entries.first.id, 'rec-full-1');
     });
   });
 }

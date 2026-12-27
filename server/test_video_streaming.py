@@ -84,6 +84,7 @@ class VideoResolverUnitTests(unittest.TestCase):
         self.assertNotIn("write_bytes(", src_code)
         self.assertNotIn("libx264", src_code)
         self.assertNotIn("partA.mp4", src_code)
+        self.assertNotIn("filetype:bitmap", src_code)
 
         plan = part_a_video.plan_timeline([6.0, 7.0, 6.5, 7.5, 6.0])
         self.assertGreaterEqual(plan["total_sec"], 40.0)
@@ -91,30 +92,36 @@ class VideoResolverUnitTests(unittest.TestCase):
             plan["slots"],
             [
                 {
-                    "url": "https://storage.coverr.co/s/clip1.mp4",
-                    "fallback_url": "https://storage.coverr.co/p/clip1.mp4",
-                    "poster_url": "https://storage.coverr.co/t/clip1.jpg",
-                    "kind": "video",
-                    "source": "coverr",
-                    "asset_id": "c1",
-                    "title": "Park Morning",
-                },
-                {
                     "url": "https://upload.wikimedia.org/wikipedia/commons/test.jpg",
                     "kind": "image",
                     "source": "wikimedia",
                     "asset_id": "w1",
                     "title": "Forest",
                 },
+                {
+                    "url": "https://cdn.pexels.com/videos/clip1-1080p.mp4",
+                    "fallback_url": "https://cdn.pexels.com/videos/clip1-720p.mp4",
+                    "poster_url": "https://images.pexels.com/videos/clip1.jpg",
+                    "kind": "video",
+                    "source": "pexels",
+                    "asset_id": "c1",
+                    "title": "Park Morning",
+                    "duration_sec": 62.0,
+                    "width": 1920,
+                    "height": 1080,
+                },
             ],
-            plan["total_sec"],
+            60.0,
         )
         self.assertEqual(playlist["mode"], "clip_playlist")
-        self.assertEqual(playlist["provider"], "stock_playlist")
+        self.assertEqual(playlist["provider"], "pexels")
         self.assertFalse(playlist["hasAudioTrack"])
-        self.assertEqual(len(playlist["clips"]), 5)
+        self.assertEqual(len(playlist["clips"]), 1)
+        self.assertEqual(playlist["clips"][0]["kind"], "video")
         self.assertEqual(playlist["clips"][0]["startMs"], 0)
-        self.assertGreater(playlist["clips"][0]["endMs"], playlist["clips"][0]["startMs"])
+        self.assertEqual(playlist["clips"][0]["endMs"], 60000)
+        self.assertEqual(playlist["clips"][0]["width"], 1920)
+        self.assertEqual(playlist["clips"][0]["height"], 1080)
 
     def test_server_app_zero_video_storage_contract(self) -> None:
         app_code = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")

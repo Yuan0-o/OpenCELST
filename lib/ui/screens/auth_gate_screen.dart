@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../core/auth/auth_controller.dart';
@@ -7,6 +5,7 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../widgets/verification_code_button.dart';
 
 /// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
 /// Web 端已由 `app.opencelst.cv/login` / `app.opencelst.cv/signup` 承担门禁，
@@ -35,14 +34,10 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   final TextEditingController _regCodeCtrl = TextEditingController();
 
   bool _busy = false;
-  bool _sendingCode = false;
-  int _codeCooldown = 0;
-  Timer? _cooldownTimer;
   String? _error;
 
   @override
   void dispose() {
-    _cooldownTimer?.cancel();
     _identCtrl.dispose();
     _loginPwCtrl.dispose();
     _regNameCtrl.dispose();
@@ -51,23 +46,6 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     _regEmailCtrl.dispose();
     _regCodeCtrl.dispose();
     super.dispose();
-  }
-
-  void _startCooldown() {
-    _cooldownTimer?.cancel();
-    setState(() => _codeCooldown = 60);
-    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) {
-        t.cancel();
-        return;
-      }
-      if (_codeCooldown <= 1) {
-        t.cancel();
-        setState(() => _codeCooldown = 0);
-      } else {
-        setState(() => _codeCooldown--);
-      }
-    });
   }
 
   Future<void> _submitLogin() async {
@@ -89,35 +67,6 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
       if (mounted) setState(() => _error = '登录失败，请稍后重试');
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sendSignupCode() async {
-    final email = _regEmailCtrl.text.trim();
-    if (email.isEmpty) {
-      setState(() => _error = '请先输入邮箱地址');
-      return;
-    }
-    setState(() {
-      _sendingCode = true;
-      _error = null;
-    });
-    try {
-      await widget.authController.sendEmailCode(
-        email: email,
-        purpose: 'bind_signup',
-        username: _regNameCtrl.text.trim(),
-      );
-      if (mounted) {
-        _startCooldown();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('验证码已发送，30 分钟内有效')),
-        );
-      }
-    } on AuthApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _sendingCode = false);
     }
   }
 
@@ -213,7 +162,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     final codeCtrl = TextEditingController();
     final pwCtrl = TextEditingController();
     String? dialogErr;
-    bool sending = false;
+    String? dialogInfo;
     bool submitting = false;
 
     await showDialog<void>(
@@ -241,33 +190,36 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       child: _iosField(p, codeCtrl, '6 位验证码', keyboardType: TextInputType.number),
                     ),
                     const SizedBox(width: 8),
-                    GlassButton(
-                      variant: GlassButtonVariant.glass,
-                      onPressed: sending
-                          ? null
-                          : () async {
-                              setLocal(() {
-                                sending = true;
-                                dialogErr = null;
-                              });
-                              try {
-                                await widget.authController.sendEmailCode(
-                                  email: emailCtrl.text.trim(),
-                                  purpose: 'reset_password',
-                                );
-                                setLocal(() => dialogErr = '验证码已发送，30 分钟内有效');
-                              } on AuthApiException catch (e) {
-                                setLocal(() => dialogErr = e.message);
-                              } finally {
-                                setLocal(() => sending = false);
-                              }
-                            },
-                      child: Text(sending ? '发送中' : '发送'),
+                    VerificationCodeButton(
+                      authController: widget.authController,
+                      purpose: 'reset_password',
+                      emailProvider: () => emailCtrl.text,
+                      emptyEmailMessage: '请先输入已绑定邮箱',
+                      onBeforeSend: () => setLocal(() {
+                        dialogErr = null;
+                        dialogInfo = null;
+                      }),
+                      onSent: (cooldown) => setLocal(() {
+                        dialogErr = null;
+                        dialogInfo = '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）';
+                      }),
+                      onError: (msg) => setLocal(() {
+                        dialogInfo = null;
+                        dialogErr = msg;
+                      }),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 _iosField(p, pwCtrl, '新密码（6–72 位）', obscureText: true),
+                if (dialogInfo != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    dialogInfo!,
+                    textAlign: TextAlign.center,
+                    style: IosText.caption1(color: p.greenText),
+                  ),
+                ],
                 if (dialogErr != null) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -292,6 +244,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         setLocal(() {
                           submitting = true;
                           dialogErr = null;
+                          dialogInfo = null;
                         });
                         try {
                           await widget.authController.resetPassword(
@@ -402,14 +355,14 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         textAlign: TextAlign.center,
                         style: IosText.title2(color: p.label),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _mode == _AuthMode.login
-                            ? '登录后使用在线评测与问题反馈'
-                            : '系统将自动生成唯一 8 位数字 ID',
-                        textAlign: TextAlign.center,
-                        style: IosText.footnote(color: p.secondaryLabel),
-                      ),
+                      if (_mode == _AuthMode.login) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '登录后使用在线评测与问题反馈',
+                          textAlign: TextAlign.center,
+                          style: IosText.footnote(color: p.secondaryLabel),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       CelstSegmentedControl<_AuthMode>(
                         value: _mode,
@@ -477,7 +430,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '未绑定邮箱忘记密码将无法找回。',
+                                '每个邮箱仅可对应一个账号与 ID；未绑定邮箱忘记密码将无法找回。',
                                 style: IosText.caption2(color: p.orange),
                               ),
                               const SizedBox(height: 8),
@@ -500,16 +453,28 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  GlassButton(
-                                    variant: GlassButtonVariant.glass,
-                                    onPressed: (_sendingCode || _codeCooldown > 0)
-                                        ? null
-                                        : _sendSignupCode,
-                                    child: Text(
-                                      _codeCooldown > 0
-                                          ? '${_codeCooldown}s'
-                                          : (_sendingCode ? '发送中' : '发送'),
-                                    ),
+                                  VerificationCodeButton(
+                                    authController: widget.authController,
+                                    purpose: 'bind_signup',
+                                    emailProvider: () => _regEmailCtrl.text,
+                                    usernameProvider: () => _regNameCtrl.text,
+                                    onBeforeSend: () =>
+                                        setState(() => _error = null),
+                                    onSent: (cooldown) {
+                                      if (!mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）',
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    onError: (msg) {
+                                      if (!mounted) return;
+                                      setState(() => _error = msg);
+                                    },
                                   ),
                                 ],
                               ),

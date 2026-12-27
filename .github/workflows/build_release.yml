@@ -1310,6 +1310,12 @@ jobs:
             landing/license/index.html \
             landing/login/index.html \
             landing/signup/index.html \
+            landing/mail/logo@2x.png \
+            landing/mail/noise.png \
+            landing/mail/founder1.jpg \
+            landing/mail/founder2.jpg \
+            landing/mail/bimi-logo.svg \
+            landing/mail/support-avatar.png \
             landing/_headers \
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \
@@ -1334,7 +1340,7 @@ jobs:
           mkdir -p dist/stage/web dist/stage/landing dist/stage/server/assets
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
-          cp -a landing/issue landing/changelog landing/license landing/login landing/signup dist/stage/landing/
+          cp -a landing/issue landing/changelog landing/license landing/login landing/signup landing/mail dist/stage/landing/
           cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
           cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
           chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
@@ -1631,17 +1637,20 @@ jobs:
                   res_html = m_res.group(1)
                   assert 'href="https://opencelst.cv/license">MIT 许可证</a>' in res_html, "missing opencelst.cv/license link in .m-res"
                   assert 'href="https://opencelst.cv/changelog">更新日志</a>' in res_html, "missing opencelst.cv/changelog link in .m-res"
-                  assert 'href="https://app.opencelst.cv/issue">问题反馈</a>' in res_html, "missing app.opencelst.cv/issue link in .m-res"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/"
                   assert 'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>' in res_html, "missing GitHub repo link in .m-res"
                   assert "<svg" not in res_html.lower(), "unexpected arrow <svg> remaining in .m-res"
                   assert res_html.index("MIT 许可证") < res_html.index("GitHub 仓库"), "MIT 许可证 must appear before GitHub 仓库"
                   assert 'href="https://opencelst.cv/download' in text_u, "missing opencelst.cv/download link"
               elif url == "https://opencelst.cv/download":
                   assert "OpenCELST" in text_u, "opencelst.cv/download missing OpenCELST"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/download"
               elif url == "https://opencelst.cv/changelog":
                   assert "更新日志" in text_u, "opencelst.cv/changelog missing 更新日志"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/changelog"
               elif url == "https://opencelst.cv/license":
                   assert "MIT License" in text_u, "opencelst.cv/license missing MIT License"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/license"
               elif url == "https://app.opencelst.cv/login":
                   assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
                   assert "app.opencelst.cv/signup" in text_u, "app.opencelst.cv/login missing signup link"

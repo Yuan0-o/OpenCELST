@@ -117,6 +117,7 @@ class CelstFlowConfig {
 
 class CelstPaper {
   final int schemaVersion;
+  final String section;
   final String id;
   final String title;
   final String? description;
@@ -132,6 +133,7 @@ class CelstPaper {
 
   const CelstPaper({
     this.schemaVersion = 1,
+    this.section = 'full',
     required this.id,
     required this.title,
     this.description,
@@ -366,22 +368,49 @@ class CelstPaper {
     final flowConfig = rawFlow is Map<String, dynamic>
         ? CelstFlowConfig.fromJson(rawFlow)
         : const CelstFlowConfig();
+    final rawSection = (json['section'] as String?)?.trim().toLowerCase() ?? 'full';
+    final section = const {'full', 'part_a', 'part_b', 'part_c'}.contains(rawSection)
+        ? rawSection
+        : 'full';
+    final rawPartA = json['partA'];
+    final rawPartB = json['partB'];
+    final rawPartC = json['partC'];
     return CelstPaper(
       schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 1,
+      section: section,
       id: json['id'] as String? ?? 'custom-paper',
       title: json['title'] as String? ?? '未命名模拟卷',
       description: json['description'] as String?,
       flow: flowConfig,
       prompts: promptsMap,
-      partA: PartAData.fromJson(json['partA'] as Map<String, dynamic>),
-      partB: PartBData.fromJson(json['partB'] as Map<String, dynamic>),
-      partC: PartCData.fromJson(json['partC'] as Map<String, dynamic>),
+      partA: rawPartA is Map<String, dynamic>
+          ? PartAData.fromJson(rawPartA)
+          : const PartAData(title: 'Part A', modelAudio: '', text: ''),
+      partB: rawPartB is Map<String, dynamic>
+          ? PartBData.fromJson(rawPartB)
+          : const PartBData(
+              title: 'Part B',
+              scenarioZh: '',
+              dialogueAudio: '',
+              threeQuestions: [],
+              fiveAnswers: [],
+            ),
+      partC: rawPartC is Map<String, dynamic>
+          ? PartCData.fromJson(rawPartC)
+          : const PartCData(
+              title: 'Part C',
+              storyHintZh: '',
+              keywords: [],
+              storyAudio: '',
+              keyPoints: [],
+            ),
       audioAssets: audioAssets,
     );
   }
 
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
+        if (section != 'full') 'section': section,
         'id': id,
         'title': title,
         if (description != null) 'description': description,

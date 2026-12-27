@@ -22,8 +22,29 @@ PAPER_JOB_STEPS: tuple[tuple[str, str, int], ...] = (
     ("zip_verify", "封装校验标准 .zip 题包", 5),
 )
 
-_STEP_INDEX = {key: idx for idx, (key, _, _) in enumerate(PAPER_JOB_STEPS)}
-_STEP_WEIGHT = {key: weight for key, _, weight in PAPER_JOB_STEPS}
+SECTION_JOB_STEPS: dict[str, tuple[tuple[str, str, int], ...]] = {
+    "full": PAPER_JOB_STEPS,
+    "part_a": (
+        ("video_clips", "抓取 Part A 高清视频片段", 25),
+        ("llm_script", "AI 命制 Part A 朗读短文", 25),
+        ("contract_check", "校验短文结构与词数", 10),
+        ("part_a_audio", "合成 Part A 朗读与字幕时间轴", 35),
+        ("zip_verify", "封装校验标准 .zip 题包", 5),
+    ),
+    "part_b": (
+        ("llm_script", "AI 命制 Part B 角色扮演", 35),
+        ("contract_check", "校验对话与问答结构", 10),
+        ("tts_packaging", "合成 Part B 全部考试配音", 50),
+        ("zip_verify", "封装校验标准 .zip 题包", 5),
+    ),
+    "part_c": (
+        ("llm_script", "AI 命制 Part C 故事复述", 40),
+        ("contract_check", "校验故事结构与词数", 10),
+        ("tts_packaging", "合成 Part C 故事配音", 45),
+        ("zip_verify", "封装校验标准 .zip 题包", 5),
+    ),
+}
+
 _TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
 _SECRET_PATTERNS = (
@@ -53,13 +74,24 @@ def sanitize_error_text(text: Any, max_len: int = 800) -> str:
     return msg
 
 
-def _compute_progress(steps: list[dict[str, Any]], status: str, prev: int) -> int:
+def _step_defs_for_section(section: str) -> tuple[tuple[str, str, int], ...]:
+    return SECTION_JOB_STEPS.get(section, PAPER_JOB_STEPS)
+
+
+def _compute_progress(
+    steps: list[dict[str, Any]],
+    status: str,
+    prev: int,
+    section: str = "full",
+) -> int:
     if status == "succeeded":
         return 100
-    total_weight = sum(w for _, _, w in PAPER_JOB_STEPS) or 100
+    defs = _step_defs_for_section(section)
+    weight_map = {key: weight for key, _, weight in defs}
+    total_weight = sum(weight_map.values()) or 100
     score = 0.0
     for step in steps:
-        weight = _STEP_WEIGHT.get(step["key"], 0)
+        weight = weight_map.get(step["key"], 0)
         st = step["status"]
         if st == "done":
             score += weight
@@ -70,6 +102,13 @@ def _compute_progress(steps: list[dict[str, Any]], status: str, prev: int) -> in
     if status in ("queued", "running"):
         pct = max(0, min(99, pct))
     return max(prev, pct)
+
+
+def _rec_step_index(rec: dict[str, Any], step_key: str) -> Optional[int]:
+    for idx, step in enumerate(rec["steps"]):
+        if step["key"] == step_key:
+            return idx
+    return None
 
 
 class PaperJobStore:
@@ -137,9 +176,12 @@ class PaperJobStore:
         difficulty: str,
         topic: str,
         client_id: str = "",
+        section: str = "full",
     ) -> dict[str, Any]:
         now = time.time()
         job_id = uuid.uuid4().hex
+        norm_section = section if section in SECTION_JOB_STEPS else "full"
+        defs = _step_defs_for_section(norm_section)
         steps = [
             {
                 "key": key,
@@ -148,17 +190,18 @@ class PaperJobStore:
                 "detail": "",
                 "progress": 0.0,
             }
-            for key, label, _ in PAPER_JOB_STEPS
+            for key, label, _ in defs
         ]
         rec: dict[str, Any] = {
             "job_id": job_id,
             "paper_id": paper_id,
+            "section": norm_section,
             "client_id": (client_id or "").strip(),
             "difficulty": difficulty,
             "topic": topic,
             "status": "queued",
             "progress": 0,
-            "current_step": PAPER_JOB_STEPS[0][0],
+            "current_step": defs[0][0],
             "message": "任务已排队，准备开始出卷...",
             "steps": steps,
             "error": None,
@@ -174,14 +217,14 @@ class PaperJobStore:
             return self._snapshot_locked(rec, now)
 
     def start_step(self, job_id: str, step_key: str, detail: str = "") -> None:
-        if step_key not in _STEP_INDEX:
-            return
         now = time.time()
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None or rec["status"] in _TERMINAL_STATUSES:
                 return
-            idx = _STEP_INDEX[step_key]
+            idx = _rec_step_index(rec, step_key)
+            if idx is None:
+                return
             for i, step in enumerate(rec["steps"]):
                 if i < idx and step["status"] in ("pending", "running"):
                     step["status"] = "done"
@@ -195,7 +238,7 @@ class PaperJobStore:
             rec["current_step"] = step_key
             rec["message"] = detail or rec["steps"][idx]["label"]
             rec["progress"] = _compute_progress(
-                rec["steps"], rec["status"], rec["progress"]
+                rec["steps"], rec["status"], rec["progress"], rec.get("section", "full")
             )
             rec["updated_at"] = now
 
@@ -206,15 +249,15 @@ class PaperJobStore:
         fraction: float,
         detail: str = "",
     ) -> None:
-        if step_key not in _STEP_INDEX:
-            return
         now = time.time()
         clamped_frac = max(0.0, min(0.99, float(fraction)))
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None or rec["status"] in _TERMINAL_STATUSES:
                 return
-            idx = _STEP_INDEX[step_key]
+            idx = _rec_step_index(rec, step_key)
+            if idx is None:
+                return
             for i, step in enumerate(rec["steps"]):
                 if i < idx and step["status"] in ("pending", "running"):
                     step["status"] = "done"
@@ -229,19 +272,19 @@ class PaperJobStore:
             if detail:
                 rec["message"] = detail
             rec["progress"] = _compute_progress(
-                rec["steps"], rec["status"], rec["progress"]
+                rec["steps"], rec["status"], rec["progress"], rec.get("section", "full")
             )
             rec["updated_at"] = now
 
     def complete_step(self, job_id: str, step_key: str, detail: str = "") -> None:
-        if step_key not in _STEP_INDEX:
-            return
         now = time.time()
         with self._lock:
             rec = self._jobs.get(job_id)
             if rec is None or rec["status"] in _TERMINAL_STATUSES:
                 return
-            idx = _STEP_INDEX[step_key]
+            idx = _rec_step_index(rec, step_key)
+            if idx is None:
+                return
             for i, step in enumerate(rec["steps"]):
                 if i <= idx and step["status"] in ("pending", "running"):
                     step["status"] = "done"
@@ -254,7 +297,7 @@ class PaperJobStore:
             rec["current_step"] = step_key
             rec["message"] = detail or f"已完成：{rec['steps'][idx]['label']}"
             rec["progress"] = _compute_progress(
-                rec["steps"], rec["status"], rec["progress"]
+                rec["steps"], rec["status"], rec["progress"], rec.get("section", "full")
             )
             rec["updated_at"] = now
 
@@ -313,7 +356,7 @@ class PaperJobStore:
                 step["progress"] = 1.0
             rec["status"] = "succeeded"
             rec["progress"] = 100
-            rec["current_step"] = PAPER_JOB_STEPS[-1][0]
+            rec["current_step"] = rec["steps"][-1]["key"]
             rec["message"] = "模拟卷已生成并校验完成"
             rec["error"] = None
             rec["zip_path"] = str(zip_path)
@@ -333,10 +376,12 @@ class PaperJobStore:
             rec = self._jobs.get(job_id)
             if rec is None or rec["status"] == "cancelled":
                 return
-            target_key = step_key if step_key in _STEP_INDEX else rec["current_step"]
-            if target_key not in _STEP_INDEX:
-                target_key = PAPER_JOB_STEPS[0][0]
-            idx = _STEP_INDEX[target_key]
+            idx = _rec_step_index(rec, step_key) if step_key else None
+            if idx is None:
+                idx = _rec_step_index(rec, rec["current_step"])
+            if idx is None:
+                idx = 0
+            target_key = rec["steps"][idx]["key"]
             rec["steps"][idx]["status"] = "failed"
             rec["steps"][idx]["detail"] = clean
             rec["status"] = "failed"
@@ -426,6 +471,7 @@ class PaperJobStore:
         return {
             "job_id": rec["job_id"],
             "paper_id": rec["paper_id"],
+            "section": rec.get("section", "full"),
             "difficulty": rec["difficulty"],
             "topic": rec["topic"],
             "status": rec["status"],

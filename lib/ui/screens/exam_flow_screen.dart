@@ -196,6 +196,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   RecordedOpenItem? _partCItem;
 
   CelstPaper get paper => widget.config.paper;
+  ExamSection get _section => widget.config.section;
   double _volume = 1.0;
 
   int get _totalSec => _totalMs <= 0 ? 0 : (_totalMs / 1000.0).ceil();
@@ -280,7 +281,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       }
     });
 
-    final start = widget.startAtPartC ? ExamInitialStage.partC : widget.initialStage;
+    final start = widget.startAtPartC
+        ? ExamInitialStage.partC
+        : (widget.initialStage == ExamInitialStage.intro && _section.isSectionTraining
+            ? switch (_section) {
+                ExamSection.partA => ExamInitialStage.partAIntro,
+                ExamSection.partB => ExamInitialStage.partBIntro,
+                ExamSection.partC => ExamInitialStage.partCIntro,
+                ExamSection.full => ExamInitialStage.intro,
+              }
+            : widget.initialStage);
     _stage = switch (start) {
       ExamInitialStage.intro => _Stage.examIntro,
       ExamInitialStage.partAIntro => _Stage.aIntro,
@@ -1060,7 +1070,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
           _partAAudio = await _recorder.stop();
-          await _enterStage(_Stage.bIntro);
+          if (_section == ExamSection.partA) {
+            await _enterStage(_Stage.grading);
+          } else {
+            await _enterStage(_Stage.bIntro);
+          }
 
         // Part B: Intro -> ScenarioPrep(30s) -> Red 3-2-1 -> Dialogue(1x)
         //         -> AskPrompt -> 3x(20s->10s->reply1->[2.7s->reply2])
@@ -1077,7 +1091,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           } else if (paper.partB.fiveAnswers.isNotEmpty) {
             await _enterStage(_Stage.bAnsPrompt);
           } else {
-            await _enterStage(_Stage.cIntro);
+            await _enterStage(_section == ExamSection.partB ? _Stage.grading : _Stage.cIntro);
           }
         case _Stage.bAskPrompt:
           _bIndex = 0;
@@ -1108,7 +1122,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             _bIndex = 0;
             await _enterStage(_Stage.bAnsPrompt);
           } else {
-            await _enterStage(_Stage.cIntro);
+            await _enterStage(_section == ExamSection.partB ? _Stage.grading : _Stage.cIntro);
           }
         case _Stage.bAskReplyGap:
           await _enterStage(_Stage.bAskReply2);
@@ -1120,7 +1134,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             _bIndex = 0;
             await _enterStage(_Stage.bAnsPrompt);
           } else {
-            await _enterStage(_Stage.cIntro);
+            await _enterStage(_section == ExamSection.partB ? _Stage.grading : _Stage.cIntro);
           }
         case _Stage.bAnsPrompt:
           _bIndex = 0;
@@ -1149,7 +1163,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             _bIndex += 1;
             await _enterStage(_ansStartStageForIndex(_bIndex));
           } else {
-            await _enterStage(_Stage.cIntro);
+            await _enterStage(_section == ExamSection.partB ? _Stage.grading : _Stage.cIntro);
           }
 
         // Part C: Intro -> PromptRead(15s) -> Listen1 -> 5s -> Listen2 -> Prep(60s)
@@ -1222,6 +1236,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       bundle: bundle,
       candidateNo: widget.config.candidateNo,
       elapsedMs: elapsedMs,
+      section: _section,
       onProgress: (done, total, msg) {
         if (!mounted) return;
         setState(() {
@@ -1345,6 +1360,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   String get _headerTitle {
+    if (_section.isSectionTraining && _partNumber != 4) {
+      return '${_section.shortLabel} 特训';
+    }
     return switch (_partNumber) {
       0 => '英语听说考试',
       1 => 'Part A 模仿朗读',

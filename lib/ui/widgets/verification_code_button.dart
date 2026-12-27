@@ -1,0 +1,178 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../ios/ios_ui.dart';
+import '../theme/ios_tokens.dart';
+
+/// Capsule frosted-glass button for sending email verification codes with a
+/// wall-clock-accurate resend cooldown backed by [AuthController].
+class VerificationCodeButton extends StatefulWidget {
+  final AuthController authController;
+  final String purpose;
+  final String Function() emailProvider;
+  final String Function()? usernameProvider;
+  final String emptyEmailMessage;
+  final String idleLabel;
+  final String resendLabel;
+  final VoidCallback? onBeforeSend;
+  final ValueChanged<int>? onSent;
+  final ValueChanged<String>? onError;
+
+  const VerificationCodeButton({
+    super.key,
+    required this.authController,
+    required this.purpose,
+    required this.emailProvider,
+    this.usernameProvider,
+    this.emptyEmailMessage = '请先输入邮箱地址',
+    this.idleLabel = '发送验证码',
+    this.resendLabel = '重新发送',
+    this.onBeforeSend,
+    this.onSent,
+    this.onError,
+  });
+
+  @override
+  State<VerificationCodeButton> createState() => _VerificationCodeButtonState();
+}
+
+class _VerificationCodeButtonState extends State<VerificationCodeButton> {
+  Timer? _timer;
+  bool _sending = false;
+  bool _hasSentOnce = false;
+  int _remaining = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCooldown(notify: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant VerificationCodeButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.authController != widget.authController ||
+        oldWidget.purpose != widget.purpose) {
+      _syncCooldown(notify: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _syncCooldown({required bool notify}) {
+    final left = widget.authController.emailCodeCooldownRemaining(widget.purpose);
+    if (left > 0) {
+      _hasSentOnce = true;
+      _ensureTimer();
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+    if (notify && mounted) {
+      if (left != _remaining) {
+        setState(() => _remaining = left);
+      }
+    } else {
+      _remaining = left;
+    }
+  }
+
+  void _ensureTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final left =
+          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      if (left <= 0) {
+        t.cancel();
+        _timer = null;
+      }
+      if (left != _remaining) {
+        setState(() => _remaining = left);
+      }
+    });
+  }
+
+  Future<void> _handleTap() async {
+    if (_sending || _remaining > 0) return;
+    final email = widget.emailProvider().trim();
+    if (email.isEmpty) {
+      widget.onError?.call(widget.emptyEmailMessage);
+      return;
+    }
+    widget.onBeforeSend?.call();
+    setState(() => _sending = true);
+    try {
+      final username = widget.usernameProvider?.call().trim();
+      final cooldown = await widget.authController.sendEmailCode(
+        email: email,
+        purpose: widget.purpose,
+        username: (username != null && username.isNotEmpty) ? username : null,
+      );
+      if (!mounted) return;
+      _hasSentOnce = true;
+      final left =
+          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      setState(() {
+        _sending = false;
+        _remaining = left > 0 ? left : cooldown;
+      });
+      if (_remaining > 0) _ensureTimer();
+      widget.onSent?.call(cooldown);
+    } on AuthApiException catch (e) {
+      if (!mounted) return;
+      final left =
+          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      if (left > 0) {
+        _hasSentOnce = true;
+      }
+      setState(() {
+        _sending = false;
+        _remaining = left;
+      });
+      if (left > 0) _ensureTimer();
+      widget.onError?.call(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      widget.onError?.call('发送失败，请稍后重试');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String label;
+    if (_sending) {
+      label = '发送中…';
+    } else if (_remaining > 0) {
+      label = '${_remaining}s 后重发';
+    } else if (_hasSentOnce) {
+      label = widget.resendLabel;
+    } else {
+      label = widget.idleLabel;
+    }
+
+    return GlassButton(
+      variant: GlassButtonVariant.glass,
+      onPressed: (_sending || _remaining > 0) ? null : _handleTap,
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        style: IosText.footnote().copyWith(
+          fontWeight: FontWeight.w600,
+          fontFeatures: IosText.tabular,
+        ),
+      ),
+    );
+  }
+}

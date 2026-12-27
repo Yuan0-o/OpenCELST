@@ -1,6 +1,7 @@
 enum VideoProvider {
   bilibili('bilibili'),
   youtube('youtube'),
+  pexels('pexels'),
   coverr('coverr'),
   pixabay('pixabay'),
   wikimedia('wikimedia'),
@@ -124,7 +125,7 @@ class VideoClipSegment {
 
 /// Unified Part A video source descriptor supporting:
 /// - Bilibili html5 direct streaming + local cache (`single_stream`)
-/// - Coverr / Pixabay / Wikimedia remote clip playlists (`clip_playlist`)
+/// - Pexels / Pixabay / Coverr / Wikimedia HD video playlists (`clip_playlist`)
 /// - YouTube nocookie IFrame Player API embed (`youtube_embed`)
 /// - Direct MP4 URL (`direct_url`)
 class PartAVideoSource {

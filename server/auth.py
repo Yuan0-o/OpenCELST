@@ -38,9 +38,12 @@ LIMIT_REG_IP_24H = core.SlidingWindowLimiter(5, 86400)
 LIMIT_REG_GLOBAL_1H = core.SlidingWindowLimiter(30, 3600)
 LIMIT_LOGIN_FAIL_ACCT = core.SlidingWindowLimiter(5, 900)
 LIMIT_LOGIN_FAIL_IP = core.SlidingWindowLimiter(10, 900)
-LIMIT_OTP_EMAIL_60S = core.SlidingWindowLimiter(1, 60)
+LIMIT_OTP_EMAIL_60S = core.SlidingWindowLimiter(1, core.EMAIL_CODE_RESEND_COOLDOWN_SEC)
 LIMIT_OTP_EMAIL_1H = core.SlidingWindowLimiter(5, 3600)
 LIMIT_OTP_IP_1H = core.SlidingWindowLimiter(8, 3600)
+LIMIT_REDEEM_USER_10M = core.SlidingWindowLimiter(6, 600)
+LIMIT_REDEEM_IP_10M = core.SlidingWindowLimiter(12, 600)
+LIMIT_USERNAME_USER_10M = core.SlidingWindowLimiter(6, 600)
 REPLAY_GUARD = core.ChallengeReplayGuard()
 
 _STORE: Optional[core.AccountStore] = None
@@ -94,6 +97,7 @@ def auth_health_status() -> dict[str, Any]:
         "pillow_enabled": bool(core.HAS_PILLOW),
         "mail_configured": mail_configured(),
         "turnstile": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+        "pro_enabled": True,
         "user_count": user_count,
     }
 
@@ -104,6 +108,17 @@ def _client_ip(request: Request) -> str:
     if not ip and request.client:
         ip = request.client.host
     return ip or "unknown"
+
+
+def _request_location(request: Request) -> str:
+    h = request.headers
+    country = (h.get("cf-ipcountry") or "").strip().upper()
+    if country in ("XX", "T1"):
+        country = ""
+    city_or_region = (h.get("cf-ipcity") or h.get("cf-region") or "").strip()
+    if country and city_or_region:
+        return f"{country}, {city_or_region}"
+    return country
 
 
 def _is_https(request: Request) -> bool:
@@ -372,7 +387,7 @@ async def send_email_code(request: Request):
             store.check_email_bind_allowed(target_uid, email)
         elif purpose == "bind_signup":
             if store.find_user_by_email(email):
-                return _err("该邮箱已被其他账号绑定", 409)
+                return _err(core.EMAIL_ALREADY_BOUND_MSG, 409)
             nickname = str(payload.get("username") or "").strip()[:24]
         elif purpose == "reset_password":
             found = store.find_user_by_email(email)
@@ -384,18 +399,37 @@ async def send_email_code(request: Request):
         return _err(str(exc), exc.status_code, exc.extra)
 
     if not LIMIT_OTP_EMAIL_60S.hit(email):
-        return _err("发送太频繁，请 60 秒后再试", 429)
+        wait_sec = max(1, LIMIT_OTP_EMAIL_60S.retry_after(email))
+        return _err(f"发送太频繁，请 {wait_sec} 秒后再试", 429, {"retry_after": wait_sec})
     if not LIMIT_OTP_EMAIL_1H.hit(email):
         return _err("该邮箱本小时验证码发送次数已达上限", 429)
     if not LIMIT_OTP_IP_1H.hit(iph):
         return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
 
     code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
-    subject, html_body, text_body = core.render_verification_email(code, nickname=nickname, purpose=purpose)
+    device = core.summarize_device_from_ua(request.headers.get("user-agent", ""), request.headers)
+    location = _request_location(request)
+    subject, html_body, text_body = core.render_verification_email(
+        code,
+        nickname=nickname,
+        purpose=purpose,
+        email=email,
+        user_id=target_uid or "",
+        ip=ip,
+        device=device,
+        location=location,
+    )
     sent = await send_email(email, subject, html_body, text_body)
     if not sent:
+        LIMIT_OTP_EMAIL_60S.release_last(email)
         return _err("验证码邮件发送失败，请稍后重试", 502)
-    return _json({"ok": True, "expires_in": core.EMAIL_CODE_TTL_SEC})
+    return _json(
+        {
+            "ok": True,
+            "expires_in": core.EMAIL_CODE_TTL_SEC,
+            "resend_cooldown": core.EMAIL_CODE_RESEND_COOLDOWN_SEC,
+        }
+    )
 
 
 @router.post("/api/auth/register")
@@ -561,6 +595,28 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
     return _json({"ok": True, "user": updated})
 
 
+@router.post("/api/account/username")
+async def account_change_username(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    uid = str(user["user_id"])
+    if not LIMIT_USERNAME_USER_10M.hit(uid):
+        return _err("修改昵称过于频繁，请稍后再试", 429)
+    try:
+        row = get_store().change_username(
+            user_id=uid,
+            new_username=str(payload.get("username") or ""),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    return _json({"ok": True, "user": updated})
+
+
 @router.post("/api/account/password")
 async def account_change_password(request: Request, user: dict[str, Any] = Depends(require_current_user)):
     try:
@@ -658,3 +714,72 @@ async def account_save_history(request: Request, user: dict[str, Any] = Depends(
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
     return _json({"ok": True, "record": saved}, status=201)
+
+
+@router.delete("/api/account/history/{record_id}")
+async def account_delete_history(record_id: str, user: dict[str, Any] = Depends(require_current_user)):
+    deleted = get_store().delete_exam_record(str(user["user_id"]), record_id)
+    if not deleted:
+        return _err("记录不存在", 404)
+    return _json({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Pro 会员兑换码与模考配额（/api/account/pro/*、/api/account/exam/*）
+# ---------------------------------------------------------------------------
+
+
+@router.post("/api/account/pro/redeem")
+async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    uid = str(user["user_id"])
+    iph = core.hash_ip(_client_ip(request), _auth_secret())
+    if not LIMIT_REDEEM_USER_10M.hit(uid) or not LIMIT_REDEEM_IP_10M.hit(iph):
+        return _err("兑换尝试过于频繁，请 10 分钟后再试", 429)
+
+    store = get_store()
+    try:
+        row, info = store.redeem_pro_code(user_id=uid, code=str(payload.get("code") or ""))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    return _json(
+        {
+            "ok": True,
+            "user": updated,
+            "duration_days": info["duration_days"],
+            "pro_expires_at": info["pro_expires_at"],
+        }
+    )
+
+
+@router.post("/api/account/exam/start")
+async def account_exam_start(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    paper_id = str(payload.get("paper_id") or "").strip()
+    consume = bool(payload.get("consume", True))
+    store = get_store()
+    try:
+        row = store.check_and_record_exam_start(
+            user_id=str(user["user_id"]),
+            paper_id=paper_id,
+            consume=consume,
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    return _json({"ok": True, "user": updated})

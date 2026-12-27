@@ -124,10 +124,35 @@ class ExamRecordingBundle {
   int get totalItems => 1 + partBItems.length + 1;
 }
 
+enum ExamSection {
+  full('full', '全真模考', '全卷', 60.0),
+  partA('part_a', 'Part A · 模仿朗读', 'Part A', 20.0),
+  partB('part_b', 'Part B · 角色扮演', 'Part B', 16.0),
+  partC('part_c', 'Part C · 故事复述', 'Part C', 24.0);
+
+  final String code;
+  final String label;
+  final String shortLabel;
+  final double fullScore;
+
+  const ExamSection(this.code, this.label, this.shortLabel, this.fullScore);
+
+  bool get isSectionTraining => this != ExamSection.full;
+
+  static ExamSection fromCode(String? raw) {
+    final key = (raw ?? '').trim().toLowerCase();
+    for (final s in ExamSection.values) {
+      if (s.code == key) return s;
+    }
+    return ExamSection.full;
+  }
+}
+
 class ExamRecord {
   final String id;
   final String userId; // Reserved for phase-2 cloud account sync
   final bool synced; // Reserved for phase-2 cloud account sync
+  final ExamSection section;
   final String paperId;
   final String paperTitle;
   final String candidateNo;
@@ -142,6 +167,7 @@ class ExamRecord {
     required this.id,
     this.userId = 'local',
     this.synced = false,
+    this.section = ExamSection.full,
     required this.paperId,
     required this.paperTitle,
     required this.candidateNo,
@@ -153,7 +179,10 @@ class ExamRecord {
     this.recordingBundle,
   });
 
+  bool get isSectionTraining => section.isSectionTraining;
+
   ExamRecord copyWith({
+    ExamSection? section,
     PartAResult? partA,
     List<OpenQuestionResult>? partBQuestions,
     OpenQuestionResult? partC,
@@ -162,6 +191,7 @@ class ExamRecord {
       id: id,
       userId: userId,
       synced: synced,
+      section: section ?? this.section,
       paperId: paperId,
       paperTitle: paperTitle,
       candidateNo: candidateNo,
@@ -181,6 +211,19 @@ class ExamRecord {
 
   double get rawTotal60 =>
       (partA.score20 + partBScore16 + partC.score).clamp(0, 60);
+
+  double get effectiveScore => switch (section) {
+        ExamSection.full => rawTotal60,
+        ExamSection.partA => partA.score20.clamp(0, 20),
+        ExamSection.partB => partBScore16,
+        ExamSection.partC => partC.score.clamp(0, 24),
+      };
+
+  double get effectiveFullScore => section.fullScore;
+
+  double get normalizedRatio => effectiveFullScore > 0
+      ? (effectiveScore / effectiveFullScore).clamp(0.0, 1.0)
+      : 0.0;
 
   /// Guangdong CELST official conversion: round(rawTotal60 / 3)
   int get gaokaoScore20 => computeGaokaoScore20(rawTotal60);

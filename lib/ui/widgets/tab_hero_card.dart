@@ -300,6 +300,37 @@ class CelstTabHeroBadge extends StatelessWidget {
             child: tile,
           );
         }
+        final showBadge = image != null || (initial != null && initial.isNotEmpty);
+        final interactiveTile = showBadge
+            ? Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  tile,
+                  Positioned(
+                    right: -2,
+                    bottom: -2,
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: p.secondaryGroupedBg,
+                          width: 2.0,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.photo_camera_rounded,
+                        size: 11,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : tile;
         return Semantics(
           button: true,
           label: _semanticLabel,
@@ -309,7 +340,7 @@ class CelstTabHeroBadge extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: onTap,
-                child: tile,
+                child: interactiveTile,
               ),
             ),
           ),
@@ -335,6 +366,8 @@ class CelstTabHeroCard extends StatelessWidget {
   final String? badge;
   final String subtitle;
   final Widget? trailing;
+  final VoidCallback? onTitleTap;
+  final bool showTitleEditIcon;
 
   const CelstTabHeroCard({
     super.key,
@@ -345,6 +378,8 @@ class CelstTabHeroCard extends StatelessWidget {
     this.badge,
     required this.subtitle,
     this.trailing,
+    this.onTitleTap,
+    this.showTitleEditIcon = false,
   });
 
   @override
@@ -393,12 +428,41 @@ class CelstTabHeroCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: titleStyle,
-                          ),
+                          child: onTitleTap == null
+                              ? Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: titleStyle,
+                                )
+                              : MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: onTitleTap,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: titleStyle,
+                                          ),
+                                        ),
+                                        if (showTitleEditIcon) ...[
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            Icons.edit_rounded,
+                                            size: 16,
+                                            color: p.secondaryLabel,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
                         ),
                         if (badgeText != null && badgeText.isNotEmpty) ...[
                           const SizedBox(width: 10),

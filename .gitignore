@@ -33,6 +33,7 @@ __pycache__/
 server/.env
 server/.venv/
 server/generated_papers/
+server/generated_mail_preview/
 server/data/
 
 # External binary resources fetched from Yuan0-o/OpenCELST-resources via tools/fetch_resources.py

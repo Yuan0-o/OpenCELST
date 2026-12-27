@@ -133,6 +133,11 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     super.initState();
     _volume = widget.volume;
     _selectedWord = _pickDefaultWord(widget.record.partA.words);
+    _tabIndex = switch (widget.record.section) {
+      ExamSection.partB => 1,
+      ExamSection.partC => 2,
+      _ => 0,
+    };
   }
 
   @override
@@ -202,6 +207,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     final desktop = isDesktopLandscape(context);
     final compact = !desktop;
     final rec = widget.record;
+    final isSection = rec.isSectionTraining;
 
     return BackNavigationGuard(
       onBackRequested: _exitToHome,
@@ -209,7 +215,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         body: Column(
           children: [
             CelstTopBar(
-              title: '模考诊断成绩单',
+              title: isSection ? '${rec.section.label} · 诊断报告' : '模考诊断成绩单',
               activePart: 4,
               volume: _volume,
               showExit: true,
@@ -234,8 +240,10 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                         children: [
                           _buildHeroBanner(rec, compact),
                           const SizedBox(height: 12),
-                          _buildTabs(compact),
-                          const SizedBox(height: 10),
+                          if (!isSection) ...[
+                            _buildTabs(compact),
+                            const SizedBox(height: 10),
+                          ],
                           if (_toast != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 8),
@@ -244,7 +252,13 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.of(context).accentDark),
                               ),
                             ),
-                          switch (_tabIndex) {
+                          switch (isSection
+                              ? switch (rec.section) {
+                                  ExamSection.partB => 1,
+                                  ExamSection.partC => 2,
+                                  _ => 0,
+                                }
+                              : _tabIndex) {
                             0 => _buildPartATab(compact),
                             1 => _buildPartBTab(),
                             _ => _buildPartCTab(),
@@ -266,6 +280,112 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   Widget _buildHeroBanner(ExamRecord rec, bool compact) {
     final p = CelstColors.of(context);
     final ringSize = compact ? 92.0 : 112.0;
+
+    if (rec.isSectionTraining) {
+      final secColor = switch (rec.section) {
+        ExamSection.partA => p.green,
+        ExamSection.partB => p.indigo,
+        ExamSection.partC => p.orange,
+        ExamSection.full => p.accent,
+      };
+      final ratio = rec.normalizedRatio;
+      final scoreText = rec.effectiveScore.toStringAsFixed(1);
+      final fullText = rec.effectiveFullScore.toStringAsFixed(0);
+      return GlassSurface(
+        material: GlassMaterial.regular,
+        shape: CelstShape.squircle(
+          IosRadius.lg,
+          side: BorderSide(color: p.borderSubtle, width: 0.7),
+        ),
+        glow: secColor.withValues(alpha: p.isDark ? 0.22 : 0.12),
+        backdrop: false,
+        padding: EdgeInsets.all(compact ? 16 : 24),
+        child: Row(
+          children: [
+            SizedBox(
+              width: ringSize,
+              height: ringSize,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CustomPaint(
+                    size: Size(ringSize, ringSize),
+                    painter: _ActivityRingsPainter(
+                      overallRatio: ratio,
+                      partARatio: ratio,
+                      partBRatio: 0,
+                      partCRatio: 0,
+                      trackColor: p.fill,
+                      mainColor: secColor,
+                      partAColor: secColor.withValues(alpha: 0.35),
+                      partBColor: Colors.transparent,
+                      partCColor: Colors.transparent,
+                    ),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$scoreText / $fullText',
+                        style: TextStyle(
+                          color: p.label,
+                          fontSize: compact ? 14 : 16,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: IosText.tabular,
+                        ),
+                      ),
+                      Text(
+                        '${(ratio * 100).round()}%',
+                        style: IosText.caption2(color: secColor).copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: IosText.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: compact ? 16 : 24),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: secColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(IosRadius.capsule),
+                    ),
+                    child: Text(
+                      '板块特训',
+                      style: IosText.caption2(color: secColor).copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    rec.paperTitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: (compact
+                            ? IosText.headline(color: p.label)
+                            : IosText.title3(color: p.label))
+                        .copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    rec.section.label,
+                    style: IosText.footnote(color: p.secondaryLabel),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     final scoreRings = SizedBox(
       width: ringSize,

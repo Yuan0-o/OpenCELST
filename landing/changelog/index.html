@@ -356,7 +356,6 @@ footer a.cur{color:var(--text)}
       </div>
       <div class="foot-col">
         <h4>资源</h4>
-        <a href="https://app.opencelst.cv/issue">反馈</a>
         <a href="https://opencelst.cv/license">许可证</a>
         <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>
       </div>
@@ -388,7 +387,7 @@ async function api(path, opts){
   try {
     var r = await fetch(API + path, { method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body, signal: ctl.signal, credentials: opts.credentials || 'omit', cache: opts.cache || 'default' });
     var j = null; try { j = await r.json(); } catch (e) {}
-    if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; throw err; }
+    if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; err.data = j; if (j && typeof j.retry_after === 'number') err.retryAfter = j.retry_after; throw err; }
     return j;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('网络超时，请稍后再试');

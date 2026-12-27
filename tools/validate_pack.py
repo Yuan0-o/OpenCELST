@@ -27,21 +27,34 @@ def _is_finite_num(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def referenced_audio(manifest):
+VALID_SECTIONS = ("full", "part_a", "part_b", "part_c")
+
+
+def _normalize_section(manifest):
+    raw = str(manifest.get("section") or "full").strip().lower()
+    if raw not in VALID_SECTIONS:
+        return None
+    return raw
+
+
+def referenced_audio(manifest, section="full"):
     schema = manifest.get("schemaVersion", 1)
-    part_a = manifest["partA"]
-    part_b = manifest["partB"]
-    part_c = manifest["partC"]
     paths = []
-    model_audio = part_a.get("modelAudio")
-    if isinstance(model_audio, str) and model_audio.strip():
-        paths.append(model_audio.strip())
-    elif not (isinstance(schema, int) and schema >= 3 and str(part_a.get("videoAsset") or "").strip()):
-        paths.append(part_a["modelAudio"])
-    paths.append(part_b["dialogueAudio"])
-    paths.append(part_c["storyAudio"])
-    paths += [q["computerReplyAudio"] for q in part_b["threeQuestions"]]
-    paths += [q["questionAudio"] for q in part_b["fiveAnswers"]]
+    if section in ("full", "part_a"):
+        part_a = manifest["partA"]
+        model_audio = part_a.get("modelAudio")
+        if isinstance(model_audio, str) and model_audio.strip():
+            paths.append(model_audio.strip())
+        elif not (isinstance(schema, int) and schema >= 3 and str(part_a.get("videoAsset") or "").strip()):
+            paths.append(part_a["modelAudio"])
+    if section in ("full", "part_b"):
+        part_b = manifest["partB"]
+        paths.append(part_b["dialogueAudio"])
+        paths += [q["computerReplyAudio"] for q in part_b["threeQuestions"]]
+        paths += [q["questionAudio"] for q in part_b["fiveAnswers"]]
+    if section in ("full", "part_c"):
+        part_c = manifest["partC"]
+        paths.append(part_c["storyAudio"])
     prompts = manifest.get("prompts")
     if isinstance(prompts, dict):
         for v in prompts.values():
@@ -100,76 +113,87 @@ def validate(path):
                 if not isinstance(v, str) or not v.strip():
                     errors.append(f"manifest.json 的 prompts.{k} 须为非空路径字符串")
 
+    section = _normalize_section(manifest)
+    if section is None:
+        errors.append(f"manifest.json 的 section 不受支持（仅支持 full/part_a/part_b/part_c）：{manifest.get('section')!r}")
+        section = "full"
+
     part_a = manifest.get("partA")
     part_b = manifest.get("partB")
     part_c = manifest.get("partC")
     if not isinstance(part_a, dict):
         part_a = {}
-        errors.append("manifest.json 缺少 partA 对象")
+        if section in ("full", "part_a"):
+            errors.append("manifest.json 缺少 partA 对象")
     if not isinstance(part_b, dict):
         part_b = {}
-        errors.append("manifest.json 缺少 partB 对象")
+        if section in ("full", "part_b"):
+            errors.append("manifest.json 缺少 partB 对象")
     if not isinstance(part_c, dict):
         part_c = {}
-        errors.append("manifest.json 缺少 partC 对象")
+        if section in ("full", "part_c"):
+            errors.append("manifest.json 缺少 partC 对象")
 
-    part_a_text = part_a.get("text")
-    if not isinstance(part_a_text, str) or not part_a_text.strip():
-        errors.append("partA.text 不能为空")
-    elif re.search(r"[()\[\]]", part_a_text):
-        errors.append("partA.text 包含括号 ( ) [ ]")
+    if section in ("full", "part_a"):
+        part_a_text = part_a.get("text")
+        if not isinstance(part_a_text, str) or not part_a_text.strip():
+            errors.append("partA.text 不能为空")
+        elif re.search(r"[()\[\]]", part_a_text):
+            errors.append("partA.text 包含括号 ( ) [ ]")
 
-    if not isinstance(part_b.get("scenarioZh"), str) or not part_b.get("scenarioZh", "").strip():
-        errors.append("partB.scenarioZh 不能为空")
+    if section in ("full", "part_b"):
+        if not isinstance(part_b.get("scenarioZh"), str) or not part_b.get("scenarioZh", "").strip():
+            errors.append("partB.scenarioZh 不能为空")
 
-    dialogue_pc = part_b.get("dialoguePlayCount")
-    if dialogue_pc is not None and (not isinstance(dialogue_pc, int) or isinstance(dialogue_pc, bool) or dialogue_pc not in (1, 2)):
-        errors.append(f"partB.dialoguePlayCount 须为 1 或 2（实际 {dialogue_pc!r}）")
+        dialogue_pc = part_b.get("dialoguePlayCount")
+        if dialogue_pc is not None and (not isinstance(dialogue_pc, int) or isinstance(dialogue_pc, bool) or dialogue_pc not in (1, 2)):
+            errors.append(f"partB.dialoguePlayCount 须为 1 或 2（实际 {dialogue_pc!r}）")
 
-    three_qs = part_b.get("threeQuestions", [])
-    if not isinstance(three_qs, list) or len(three_qs) != 3:
-        errors.append(f"threeQuestions 应为 3 题，实际 {len(three_qs) if isinstance(three_qs, list) else 0} 题")
-    else:
-        for idx, q in enumerate(three_qs, 1):
-            if not isinstance(q, dict):
-                errors.append(f"threeQuestions[{idx}] 须为对象")
-                continue
-            if not str(q.get("promptZh") or "").strip():
-                errors.append(f"threeQuestions[{idx}] 缺少 promptZh")
-            if not str(q.get("computerReplyTranscript") or "").strip():
-                errors.append(f"threeQuestions[{idx}] 缺少 computerReplyTranscript")
-            rpc = q.get("replyPlayCount")
-            if rpc is not None and (not isinstance(rpc, int) or isinstance(rpc, bool) or rpc not in (1, 2)):
-                errors.append(f"threeQuestions[{idx}].replyPlayCount 须为 1 或 2")
+        three_qs = part_b.get("threeQuestions", [])
+        if not isinstance(three_qs, list) or len(three_qs) != 3:
+            errors.append(f"threeQuestions 应为 3 题，实际 {len(three_qs) if isinstance(three_qs, list) else 0} 题")
+        else:
+            for idx, q in enumerate(three_qs, 1):
+                if not isinstance(q, dict):
+                    errors.append(f"threeQuestions[{idx}] 须为对象")
+                    continue
+                if not str(q.get("promptZh") or "").strip():
+                    errors.append(f"threeQuestions[{idx}] 缺少 promptZh")
+                if not str(q.get("computerReplyTranscript") or "").strip():
+                    errors.append(f"threeQuestions[{idx}] 缺少 computerReplyTranscript")
+                rpc = q.get("replyPlayCount")
+                if rpc is not None and (not isinstance(rpc, int) or isinstance(rpc, bool) or rpc not in (1, 2)):
+                    errors.append(f"threeQuestions[{idx}].replyPlayCount 须为 1 或 2")
 
-    five_ans = part_b.get("fiveAnswers", [])
-    if not isinstance(five_ans, list) or len(five_ans) != 5:
-        errors.append(f"fiveAnswers 应为 5 题，实际 {len(five_ans) if isinstance(five_ans, list) else 0} 题")
-    else:
-        for idx, q in enumerate(five_ans, 1):
-            if not isinstance(q, dict):
-                errors.append(f"fiveAnswers[{idx}] 须为对象")
-                continue
-            if not str(q.get("questionEn") or "").strip():
-                errors.append(f"fiveAnswers[{idx}] 缺少 questionEn")
-            qpc = q.get("questionPlayCount")
-            if qpc is not None and (not isinstance(qpc, int) or isinstance(qpc, bool) or qpc not in (1, 2)):
-                errors.append(f"fiveAnswers[{idx}].questionPlayCount 须为 1 或 2")
+        five_ans = part_b.get("fiveAnswers", [])
+        if not isinstance(five_ans, list) or len(five_ans) != 5:
+            errors.append(f"fiveAnswers 应为 5 题，实际 {len(five_ans) if isinstance(five_ans, list) else 0} 题")
+        else:
+            for idx, q in enumerate(five_ans, 1):
+                if not isinstance(q, dict):
+                    errors.append(f"fiveAnswers[{idx}] 须为对象")
+                    continue
+                if not str(q.get("questionEn") or "").strip():
+                    errors.append(f"fiveAnswers[{idx}] 缺少 questionEn")
+                qpc = q.get("questionPlayCount")
+                if qpc is not None and (not isinstance(qpc, int) or isinstance(qpc, bool) or qpc not in (1, 2)):
+                    errors.append(f"fiveAnswers[{idx}].questionPlayCount 须为 1 或 2")
 
-    if not isinstance(part_c.get("storyHintZh"), str) or not part_c.get("storyHintZh", "").strip():
-        errors.append("partC.storyHintZh 不能为空")
-    if not isinstance(part_c.get("keywords"), list) or not part_c.get("keywords"):
-        errors.append("partC.keywords 不能为空")
-    story_transcript = part_c.get("storyTranscript")
-    if not isinstance(story_transcript, str) or not story_transcript.strip():
-        errors.append("partC.storyTranscript 不能为空")
-    elif re.search(r"[()\[\]]", story_transcript):
-        errors.append("partC.storyTranscript 包含括号 ( ) [ ]")
-    if not isinstance(part_c.get("keyPoints"), list) or not part_c.get("keyPoints"):
-        errors.append("partC.keyPoints 不能为空")
+    if section in ("full", "part_c"):
+        if not isinstance(part_c.get("storyHintZh"), str) or not part_c.get("storyHintZh", "").strip():
+            errors.append("partC.storyHintZh 不能为空")
+        if not isinstance(part_c.get("keywords"), list) or not part_c.get("keywords"):
+            errors.append("partC.keywords 不能为空")
+        story_transcript = part_c.get("storyTranscript")
+        if not isinstance(story_transcript, str) or not story_transcript.strip():
+            errors.append("partC.storyTranscript 不能为空")
+        elif re.search(r"[()\[\]]", story_transcript):
+            errors.append("partC.storyTranscript 包含括号 ( ) [ ]")
+        if not isinstance(part_c.get("keyPoints"), list) or not part_c.get("keyPoints"):
+            errors.append("partC.keyPoints 不能为空")
 
     try:
-        for audio in referenced_audio(manifest):
+        for audio in referenced_audio(manifest, section=section):
             if not isinstance(audio, str) or not audio.strip():
                 errors.append(f"音频路径非法：{audio!r}")
                 continue
@@ -180,16 +204,17 @@ def validate(path):
     except (KeyError, TypeError) as e:
         errors.append(f"manifest.json 缺少字段 {e}")
 
-    video_asset = part_a.get("videoAsset")
-    if video_asset:
-        if video_asset not in names:
-            errors.append(f"缺少视频文件 {video_asset}")
-        elif names[video_asset] <= 10240:
-            errors.append(f"视频文件 {video_asset} 过小（{names[video_asset]} 字节，须 > 10KB）")
-    elif schema_version >= 3 and not str(part_a.get("modelAudio") or "").strip():
-        errors.append("schemaVersion 3 下 partA.modelAudio 与 partA.videoAsset 不能同时为空")
+    if section in ("full", "part_a"):
+        video_asset = part_a.get("videoAsset")
+        if video_asset:
+            if video_asset not in names:
+                errors.append(f"缺少视频文件 {video_asset}")
+            elif names[video_asset] <= 10240:
+                errors.append(f"视频文件 {video_asset} 过小（{names[video_asset]} 字节，须 > 10KB）")
+        elif schema_version >= 3 and not str(part_a.get("modelAudio") or "").strip():
+            errors.append("schemaVersion 3 下 partA.modelAudio 与 partA.videoAsset 不能同时为空")
 
-    subtitles = part_a.get("subtitles")
+    subtitles = part_a.get("subtitles") if section in ("full", "part_a") else None
     if subtitles is not None:
         if not isinstance(subtitles, list):
             errors.append("partA.subtitles 须为数组")
@@ -206,7 +231,7 @@ def validate(path):
                 if not txt:
                     errors.append(f"partA.subtitles[{idx}] text 为空")
 
-    vt = part_a.get("videoTimeline")
+    vt = part_a.get("videoTimeline") if section in ("full", "part_a") else None
     if vt is not None:
         if not isinstance(vt, dict):
             errors.append("partA.videoTimeline 须为对象")
@@ -228,7 +253,7 @@ def validate(path):
             ):
                 errors.append("partA.videoTimeline.recEndSec 须大于 recStartSec")
 
-    vs = part_a.get("videoSource")
+    vs = part_a.get("videoSource") if section in ("full", "part_a") else None
     if vs is not None:
         if not isinstance(vs, dict):
             errors.append("partA.videoSource 须为对象")

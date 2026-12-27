@@ -111,12 +111,16 @@ class ResolveCoverrKeysTests(unittest.TestCase):
 
     def test_active_video_source_reflects_key_count(self) -> None:
         cases = [
-            ({}, "wikimedia_free"),
-            ({"COVERR_API_KEY_2": "k2"}, "coverr -> wikimedia_free"),
-            ({"COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2"}, "coverr x2 -> wikimedia_free"),
+            ({}, "wikimedia_video_free"),
+            ({"COVERR_API_KEY_2": "k2"}, "coverr -> wikimedia_video_free"),
+            ({"COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2"}, "coverr x2 -> wikimedia_video_free"),
             (
-                {"COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2", "PIXABAY_API_KEY": "px"},
-                "coverr x2 -> pixabay -> wikimedia_free",
+                {"PEXELS_API_KEY": "px1", "COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2", "PIXABAY_API_KEY": "pb"},
+                "pexels -> pixabay -> coverr x2 -> wikimedia_video_free",
+            ),
+            (
+                {"PEXELS_API_KEY": "px1", "PEXELS_API_KEY_2": "px2", "PIXABAY_API_KEY": "pb"},
+                "pexels x2 -> pixabay -> wikimedia_video_free",
             ),
         ]
         for env, expected in cases:
@@ -257,9 +261,324 @@ class FetchCoverrMetaRotationTests(unittest.TestCase):
         self.assertEqual(calls2, [])
 
 
+class LongHdStockProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        pv.reset_stock_rotators()
+
+    def test_resolve_pexels_and_pixabay_keys(self) -> None:
+        env = {
+            "PEXELS_API_KEY": "px-1",
+            "PEXELS_API_KEY_2": "px-2",
+            "PEXELS_API_KEYS": "px-1, px-3",
+            "PIXABAY_API_KEY": "pb-1",
+            "PIXABAY_API_KEY_3": "pb-3",
+            "PIXABAY_API_KEY_2": "pb-2",
+        }
+        self.assertEqual(pv.resolve_pexels_keys(env), ["px-1", "px-2", "px-3"])
+        self.assertEqual(pv.resolve_pixabay_keys(env), ["pb-1", "pb-2", "pb-3"])
+
+    def test_pexels_long_hd_filtering_and_raw_auth_header(self) -> None:
+        payload = {
+            "videos": [
+                {
+                    "id": 101,
+                    "duration": 62,
+                    "url": "https://www.pexels.com/video/ocean-waves-sunset-101/",
+                    "image": "https://images.pexels.com/videos/101/poster.jpg",
+                    "video_files": [
+                        {"file_type": "video/mp4", "width": 3840, "height": 2160, "link": "https://cdn.pexels.com/101-4k.mp4"},
+                        {"file_type": "video/mp4", "width": 1920, "height": 1080, "link": "https://cdn.pexels.com/101-1080p.mp4"},
+                        {"file_type": "video/mp4", "width": 640, "height": 360, "link": "https://cdn.pexels.com/101-360p.mp4"},
+                    ],
+                },
+                {
+                    "id": 102,
+                    "duration": 65,
+                    "url": "https://www.pexels.com/video/portrait-clip-102/",
+                    "video_files": [
+                        {"file_type": "video/mp4", "width": 1080, "height": 1920, "link": "https://cdn.pexels.com/102-vert.mp4"},
+                    ],
+                },
+                {
+                    "id": 103,
+                    "duration": 18,
+                    "url": "https://www.pexels.com/video/too-short-103/",
+                    "video_files": [
+                        {"file_type": "video/mp4", "width": 1920, "height": 1080, "link": "https://cdn.pexels.com/103-short.mp4"},
+                    ],
+                },
+                {
+                    "id": 104,
+                    "duration": 70,
+                    "url": "https://www.pexels.com/video/sd-only-104/",
+                    "video_files": [
+                        {"file_type": "video/mp4", "width": 640, "height": 360, "link": "https://cdn.pexels.com/104-sd.mp4"},
+                    ],
+                },
+            ]
+        }
+
+        def handler(method, url, params, headers):
+            if headers.get("Authorization") == "px-bad":
+                return _FakeResponse(429, text="rate limit", headers={"Retry-After": "60"})
+            self.assertEqual(headers.get("Authorization"), "px-good")
+            self.assertFalse(headers["Authorization"].lower().startswith("bearer "))
+            return _FakeResponse(200, payload)
+
+        fake_httpx, calls = _make_fake_httpx(handler)
+        env = {"PEXELS_API_KEY": "px-bad", "PEXELS_API_KEY_2": "px-good"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv._fetch_pexels_meta("ocean waves", set(), min_duration=45.0))
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res["asset_id"], "101")
+        self.assertEqual(res["url"], "https://cdn.pexels.com/101-1080p.mp4")
+        self.assertEqual(res["fallback_url"], "https://cdn.pexels.com/101-360p.mp4")
+        self.assertEqual(res["title"], "ocean waves sunset")
+        self.assertEqual(res["kind"], "video")
+        self.assertEqual(res["duration_sec"], 62.0)
+        self.assertEqual(res["width"], 1920)
+        self.assertEqual(res["height"], 1080)
+        self.assertTrue(pv._DEFAULT_PEXELS_ROTATOR.is_cooling_down("px-bad"))
+        self.assertEqual(len(calls), 2)
+
+    def test_pixabay_long_hd_filtering_prefers_hd_over_small(self) -> None:
+        payload = {
+            "hits": [
+                {
+                    "id": 201,
+                    "duration": 58,
+                    "tags": "forest, river, mist",
+                    "videos": {
+                        "large": {"url": "https://cdn.pixabay.com/201-1080.mp4", "width": 1920, "height": 1080, "thumbnail": "https://cdn.pixabay.com/201.jpg"},
+                        "medium": {"url": "https://cdn.pixabay.com/201-720.mp4", "width": 1280, "height": 720},
+                        "small": {"url": "https://cdn.pixabay.com/201-540.mp4", "width": 960, "height": 540},
+                    },
+                },
+                {
+                    "id": 202,
+                    "duration": 15,
+                    "tags": "short clip",
+                    "videos": {
+                        "large": {"url": "https://cdn.pixabay.com/202-1080.mp4", "width": 1920, "height": 1080},
+                    },
+                },
+                {
+                    "id": 203,
+                    "duration": 70,
+                    "tags": "vertical clip",
+                    "videos": {
+                        "large": {"url": "https://cdn.pixabay.com/203-vert.mp4", "width": 720, "height": 1280},
+                    },
+                },
+            ]
+        }
+
+        def handler(method, url, params, headers):
+            if params["key"] == "pb-1":
+                return _FakeResponse(429, text="quota exceeded")
+            self.assertEqual(params["key"], "pb-2")
+            return _FakeResponse(200, payload)
+
+        fake_httpx, calls = _make_fake_httpx(handler)
+        env = {"PIXABAY_API_KEY": "pb-1", "PIXABAY_API_KEY_2": "pb-2"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv._fetch_pixabay_meta("forest river", set(), min_duration=45.0))
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res["asset_id"], "201")
+        self.assertEqual(res["url"], "https://cdn.pixabay.com/201-1080.mp4")
+        self.assertEqual(res["fallback_url"], "https://cdn.pixabay.com/201-720.mp4")
+        self.assertEqual(res["duration_sec"], 58.0)
+        self.assertTrue(pv._DEFAULT_PIXABAY_ROTATOR.is_cooling_down("pb-1"))
+        self.assertEqual(len(calls), 2)
+
+    def test_coverr_min_duration_and_hd_landscape_filter(self) -> None:
+        short_hit = {
+            "id": "cov-short",
+            "is_vertical": False,
+            "duration": 12.5,
+            "max_width": 1920,
+            "max_height": 1080,
+            "urls": {"mp4": "https://storage.coverr.co/s/short.mp4", "mp4_preview": "https://storage.coverr.co/p/short.mp4"},
+        }
+        sd_hit = {
+            "id": "cov-sd",
+            "is_vertical": False,
+            "duration": 60.0,
+            "max_width": 854,
+            "max_height": 480,
+            "urls": {"mp4": "https://storage.coverr.co/s/sd.mp4"},
+        }
+        long_hit = {
+            "id": "cov-long",
+            "is_vertical": False,
+            "duration": 55.0,
+            "max_width": 1920,
+            "max_height": 1080,
+            "title": "Long Harbor View",
+            "urls": {"mp4": "https://storage.coverr.co/s/long.mp4", "mp4_preview": "https://storage.coverr.co/p/long.mp4"},
+        }
+        fake_httpx, _ = _make_fake_httpx(lambda *_: _FakeResponse(200, {"hits": [short_hit, sd_hit, long_hit]}))
+        env = {"COVERR_API_KEY": "c1"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv._fetch_coverr_meta("harbor", set(), min_duration=45.0))
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res["asset_id"], "cov-long")
+        self.assertEqual(res["url"], "https://storage.coverr.co/s/long.mp4")
+        self.assertEqual(res["fallback_url"], "https://storage.coverr.co/p/long.mp4")
+
+    def test_wikimedia_video_fallback_normalizes_urls_and_rejects_ogv(self) -> None:
+        payload = {
+            "query": {
+                "pages": {
+                    "10": {
+                        "pageid": 10,
+                        "title": "File:Old_Ogg_Clip.ogv",
+                        "videoinfo": [
+                            {
+                                "duration": 65.0,
+                                "width": 1920,
+                                "height": 1080,
+                                "mime": "application/ogg",
+                                "url": "https://upload.wikimedia.org/old.ogv",
+                                "derivatives": [
+                                    {"src": "//upload.wikimedia.org/old_480.webm", "type": "video/webm; codecs=\"vp9\"", "width": 854, "height": 480},
+                                ],
+                            }
+                        ],
+                    },
+                    "20": {
+                        "pageid": 20,
+                        "title": "File:Ocean_In_Bloom.webm",
+                        "videoinfo": [
+                            {
+                                "duration": 60.7,
+                                "width": 3840,
+                                "height": 2160,
+                                "mime": "video/webm",
+                                "url": "//upload.wikimedia.org/ocean_4k.webm",
+                                "thumburl": "//upload.wikimedia.org/ocean_thumb.jpg",
+                                "derivatives": [
+                                    {"src": "//upload.wikimedia.org/ocean_1080.webm", "type": "video/webm; codecs=\"vp9\"", "width": 1920, "height": 1080},
+                                    {"src": "//upload.wikimedia.org/ocean_720.webm", "type": "video/webm; codecs=\"vp9\"", "width": 1280, "height": 720},
+                                ],
+                            }
+                        ],
+                    },
+                }
+            }
+        }
+        fake_httpx, calls = _make_fake_httpx(lambda *_: _FakeResponse(200, payload))
+        with mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv._fetch_wikimedia_video_meta("ocean", set(), min_duration=45.0))
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res["kind"], "video")
+        self.assertEqual(res["source"], "wikimedia")
+        self.assertEqual(res["url"], "https://upload.wikimedia.org/ocean_1080.webm")
+        self.assertEqual(res["fallback_url"], "https://upload.wikimedia.org/ocean_720.webm")
+        self.assertEqual(res["poster_url"], "https://upload.wikimedia.org/ocean_thumb.jpg")
+        self.assertIn("filemime:video/webm", calls[0]["params"]["gsrsearch"])
+        self.assertEqual(calls[0]["params"]["prop"], "videoinfo")
+
+    def test_prefetch_collects_short_coverr_videos_instead_of_dropping(self) -> None:
+        short_hits = [
+            {
+                "id": f"s{i}",
+                "is_vertical": False,
+                "duration": 7.5,
+                "max_width": 1920,
+                "max_height": 1080,
+                "urls": {"mp4": f"https://storage.coverr.co/s/s{i}.mp4"},
+            }
+            for i in range(4)
+        ]
+        fake_httpx, _ = _make_fake_httpx(lambda *_: _FakeResponse(200, {"hits": short_hits}))
+        env = {"COVERR_API_KEY": "c-key"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv.prefetch_random_part_a_clips(target_duration_sec=60.0))
+        self.assertEqual(res["video_source"], "coverr")
+        self.assertEqual(len(res["clips"]), 4)
+        self.assertTrue(all(c["kind"] == "video" for c in res["clips"]))
+        playlist = pv.assemble_clip_playlist_source([], res["clips"], 60.0)
+        self.assertEqual(len(playlist["clips"]), 4)
+        self.assertEqual(playlist["clips"][0]["startMs"], 0)
+        self.assertEqual(playlist["clips"][-1]["endMs"], 60000)
+        for a, b in zip(playlist["clips"], playlist["clips"][1:]):
+            self.assertEqual(a["endMs"], b["startMs"])
+
+    def test_prefetch_stops_early_with_single_long_hd_clip(self) -> None:
+        long_clip = {
+            "id": 900,
+            "duration": 61,
+            "url": "https://www.pexels.com/video/quiet-park-morning-900/",
+            "video_files": [
+                {"file_type": "video/mp4", "width": 1920, "height": 1080, "link": "https://cdn.pexels.com/900-1080p.mp4"},
+            ],
+        }
+        fake_httpx, calls = _make_fake_httpx(lambda *_: _FakeResponse(200, {"videos": [long_clip]}))
+        env = {"PEXELS_API_KEY": "px-1", "PIXABAY_API_KEY": "pb-1", "COVERR_API_KEY": "c-1"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv.prefetch_random_part_a_clips(target_duration_sec=60.0))
+        self.assertEqual(res["video_source"], "pexels")
+        self.assertEqual(len(res["clips"]), 1)
+        self.assertEqual(res["clips"][0]["kind"], "video")
+        self.assertEqual(res["clips"][0]["duration_sec"], 61.0)
+        self.assertEqual(len(calls), 1)
+
+    def test_prefetch_combines_minimal_hd_clips_when_only_medium_length_available(self) -> None:
+        hits = [
+            {
+                "id": "c1",
+                "is_vertical": False,
+                "duration": 35.0,
+                "max_width": 1920,
+                "max_height": 1080,
+                "urls": {"mp4": "https://storage.coverr.co/s/c1.mp4"},
+            },
+            {
+                "id": "c2",
+                "is_vertical": False,
+                "duration": 30.0,
+                "max_width": 1920,
+                "max_height": 1080,
+                "urls": {"mp4": "https://storage.coverr.co/s/c2.mp4"},
+            },
+            {
+                "id": "c3",
+                "is_vertical": False,
+                "duration": 22.0,
+                "max_width": 1920,
+                "max_height": 1080,
+                "urls": {"mp4": "https://storage.coverr.co/s/c3.mp4"},
+            },
+        ]
+        fake_httpx, calls = _make_fake_httpx(lambda *_: _FakeResponse(200, {"hits": hits}))
+        env = {"COVERR_API_KEY": "c-key"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv.prefetch_random_part_a_clips(target_duration_sec=60.0))
+        self.assertEqual(res["video_source"], "coverr")
+        self.assertEqual(len(res["clips"]), 2)
+        self.assertEqual([c["asset_id"] for c in res["clips"]], ["c1", "c2"])
+        self.assertTrue(all(c["kind"] == "video" for c in res["clips"]))
+        patch_calls = [c for c in calls if c["method"] == "PATCH"]
+        self.assertEqual(len(patch_calls), 2)
+
+    def test_prefetch_never_returns_images_when_all_apis_fail(self) -> None:
+        fake_httpx, _ = _make_fake_httpx(lambda *_: _FakeResponse(503, text="down"))
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(pv, "httpx", fake_httpx):
+            res = asyncio.run(pv.prefetch_random_part_a_clips(target_duration_sec=60.0))
+        self.assertEqual(res["video_source"], "gradient_fallback")
+        self.assertTrue(all(c["kind"] != "image" for c in res["clips"]))
+
+
 class CoverrSecretHygieneTests(unittest.TestCase):
     def test_env_example_has_empty_coverr_keys(self) -> None:
         content = (ROOT_DIR / "server" / ".env.example").read_text(encoding="utf-8")
+        self.assertRegex(content, re.compile(r"^PEXELS_API_KEY=$", re.MULTILINE))
+        self.assertRegex(content, re.compile(r"^PIXABAY_API_KEY=$", re.MULTILINE))
         self.assertRegex(content, re.compile(r"^COVERR_API_KEY=$", re.MULTILINE))
         self.assertRegex(content, re.compile(r"^COVERR_API_KEY_2=$", re.MULTILINE))
 

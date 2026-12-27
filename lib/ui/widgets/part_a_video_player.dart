@@ -16,7 +16,7 @@ import 'youtube_embed_view.dart';
 /// Unified cross-platform Part A video player supporting:
 /// 1) `singleStream`: Bilibili html5 direct MP4 (with HTTP headers + backup mirrors + local cache),
 ///    legacy direct URL, or bundled `videoBytes`.
-/// 2) `clipPlaylist`: Coverr / Pixabay / Wikimedia muted stock loop + Ken Burns images
+/// 2) `clipPlaylist`: Pexels / Pixabay / Coverr / Wikimedia muted HD video loop
 ///    synchronized to `externalAudioBytes` (listen) or a high-precision `Stopwatch` (muted shadowing).
 /// 3) `youtubeEmbed`: YouTube nocookie IFrame Player API bridge (`postMessage` control).
 ///
@@ -76,8 +76,8 @@ class PartAVideoPlayer extends StatefulWidget {
     this.onVideoFailed,
   });
 
-  /// Orders clip playback URIs, preferring lightweight streams (e.g. 360p/preview)
-  /// on Web/mobile connections while preserving HD-first on native platforms.
+  /// Orders clip playback URIs. Callers default to HD-first playback across all
+  /// platforms and fall back to lower-resolution URIs only when the HD stream fails.
   static List<String> preferredClipUris(
     ResolvedVideoClip clip, {
     required bool preferLightweight,
@@ -456,7 +456,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (clip.isImage) return;
     final uris = PartAVideoPlayer.preferredClipUris(
       clip,
-      preferLightweight: kIsWeb,
+      preferLightweight: false,
     );
     final nextIdx = _clipUriAttemptIdx + 1;
     if (nextIdx < uris.length) {
@@ -623,7 +623,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     final uris = PartAVideoPlayer.preferredClipUris(
       clip,
-      preferLightweight: kIsWeb,
+      preferLightweight: false,
     );
     if (uris.isEmpty) {
       _failedClipIndices.add(idx);

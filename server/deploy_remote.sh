@@ -390,6 +390,17 @@ if [ -n "${LANDING_ROOT:-}" ]; then
   sync_static_page "$BUNDLE_DIR/landing/download.html" "${LANDING_ROOT}/download" "opencelst.cv/download"
   sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${LANDING_ROOT}/changelog" "opencelst.cv/changelog"
   sync_static_page "$BUNDLE_DIR/landing/license/index.html" "${LANDING_ROOT}/license" "opencelst.cv/license"
+  if [ -d "$BUNDLE_DIR/landing/mail" ]; then
+    run_priv install -d -m 0755 "${LANDING_ROOT}/mail"
+    for mail_asset in "$BUNDLE_DIR/landing/mail"/*; do
+      [ -f "$mail_asset" ] || continue
+      mail_name="$(basename "$mail_asset")"
+      tmp_mail="${LANDING_ROOT}/mail/.${mail_name}.tmp.$$"
+      run_priv install -m 0644 "$mail_asset" "$tmp_mail"
+      run_priv mv -f "$tmp_mail" "${LANDING_ROOT}/mail/${mail_name}"
+    done
+    echo "Synced opencelst.cv/mail -> ${LANDING_ROOT}/mail/"
+  fi
   run_priv chmod -R a+rX "${LANDING_ROOT}"
   grep -q "MIT License" "${LANDING_ROOT}/license/index.html" || {
     echo "ERROR: ${LANDING_ROOT}/license/index.html missing 'MIT License'" >&2

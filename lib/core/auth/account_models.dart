@@ -1,3 +1,52 @@
+class AccountQuota {
+  final List<String> freeRealPapers;
+  final int aiGenUsed;
+  final int? aiGenLimit;
+  final int? aiGenRemaining;
+  final int dailyExamUsed;
+  final int? dailyExamLimit;
+  final int? dailyExamRemaining;
+  final String dailyExamDay;
+  final Set<String> allowedAiPaperIds;
+
+  const AccountQuota({
+    this.freeRealPapers = const ['2026-A', '2026-B'],
+    this.aiGenUsed = 0,
+    this.aiGenLimit = 1,
+    this.aiGenRemaining = 1,
+    this.dailyExamUsed = 0,
+    this.dailyExamLimit = 2,
+    this.dailyExamRemaining = 2,
+    this.dailyExamDay = '',
+    this.allowedAiPaperIds = const {},
+  });
+
+  factory AccountQuota.defaultFree() => const AccountQuota();
+
+  factory AccountQuota.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return AccountQuota.defaultFree();
+    final rawFree = json['free_real_papers'];
+    final freePapers = rawFree is List
+        ? rawFree.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const ['2026-A', '2026-B'];
+    final rawAiIds = json['allowed_ai_paper_ids'];
+    final aiIds = rawAiIds is List
+        ? rawAiIds.map((e) => e.toString()).where((e) => e.isNotEmpty).toSet()
+        : <String>{};
+    return AccountQuota(
+      freeRealPapers: freePapers.isEmpty ? const ['2026-A', '2026-B'] : freePapers,
+      aiGenUsed: (json['ai_gen_used'] as num?)?.toInt() ?? 0,
+      aiGenLimit: (json['ai_gen_limit'] as num?)?.toInt(),
+      aiGenRemaining: (json['ai_gen_remaining'] as num?)?.toInt(),
+      dailyExamUsed: (json['daily_exam_used'] as num?)?.toInt() ?? 0,
+      dailyExamLimit: (json['daily_exam_limit'] as num?)?.toInt(),
+      dailyExamRemaining: (json['daily_exam_remaining'] as num?)?.toInt(),
+      dailyExamDay: (json['daily_exam_day'] ?? '').toString(),
+      allowedAiPaperIds: aiIds,
+    );
+  }
+}
+
 class UserAccount {
   final String userId;
   final String username;
@@ -8,6 +57,11 @@ class UserAccount {
   final int? passwordChangeAvailableAt;
   final String? avatarUrl;
   final String avatarInitial;
+  final bool isPro;
+  final bool proPermanent;
+  final int? proExpiresAt;
+  final String proStatus;
+  final AccountQuota quota;
   final int createdAt;
 
   const UserAccount({
@@ -20,10 +74,29 @@ class UserAccount {
     this.passwordChangeAvailableAt,
     this.avatarUrl,
     required this.avatarInitial,
+    this.isPro = false,
+    this.proPermanent = false,
+    this.proExpiresAt,
+    this.proStatus = 'free',
+    this.quota = const AccountQuota(),
     required this.createdAt,
   });
 
   bool get hasEmail => email != null && email!.trim().isNotEmpty;
+
+  bool get isProActive => proPermanent || isPro;
+
+  bool get canGenerateAiPaper =>
+      isProActive || (quota.aiGenRemaining == null || quota.aiGenRemaining! > 0);
+
+  bool get hasDailyExamRemaining =>
+      isProActive ||
+      (quota.dailyExamRemaining == null || quota.dailyExamRemaining! > 0);
+
+  bool canAccessPaperId(String paperId) =>
+      isProActive ||
+      quota.freeRealPapers.contains(paperId) ||
+      quota.allowedAiPaperIds.contains(paperId);
 
   bool get canRebindEmail {
     final avail = emailRebindAvailableAt;
@@ -43,6 +116,16 @@ class UserAccount {
     final fallbackInit = username.trim().isNotEmpty
         ? username.trim()[0].toUpperCase()
         : 'O';
+    final rawQuota = json['quota'];
+    final quotaMap = rawQuota is Map<String, dynamic>
+        ? rawQuota
+        : (rawQuota is Map ? Map<String, dynamic>.from(rawQuota) : null);
+    final proPerm = json['pro_permanent'] == true;
+    final proFlag = json['is_pro'] == true || proPerm;
+    final rawStatus = (json['pro_status'] ?? '').toString().trim();
+    final resolvedStatus = rawStatus.isNotEmpty
+        ? rawStatus
+        : (proPerm ? 'permanent' : (proFlag ? 'active' : 'free'));
     return UserAccount(
       userId: (json['user_id'] ?? '').toString(),
       username: username,
@@ -55,6 +138,11 @@ class UserAccount {
           (json['password_change_available_at'] as num?)?.toInt(),
       avatarUrl: json['avatar_url']?.toString(),
       avatarInitial: rawInitial.isNotEmpty ? rawInitial : fallbackInit,
+      isPro: proFlag,
+      proPermanent: proPerm,
+      proExpiresAt: (json['pro_expires_at'] as num?)?.toInt(),
+      proStatus: resolvedStatus,
+      quota: AccountQuota.fromJson(quotaMap),
       createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
     );
   }

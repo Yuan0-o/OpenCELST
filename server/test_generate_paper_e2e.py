@@ -993,6 +993,33 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         anull_filter_cmds = [c for c in ffmpeg_cmds if "anull" in c]
         self.assertEqual(len(anull_filter_cmds), 0)
 
+    def test_paper_job_store_section_steps_progress(self) -> None:
+        store = paper_job_store.PaperJobStore()
+        for sec, expected_first in (
+            ("part_a", "video_clips"),
+            ("part_b", "llm_script"),
+            ("part_c", "llm_script"),
+        ):
+            snap = store.create_job(
+                paper_id=f"sec-{sec}",
+                difficulty="standard",
+                topic="测试",
+                section=sec,
+            )
+            self.assertEqual(snap["section"], sec)
+            self.assertEqual(snap["steps"][0]["key"], expected_first)
+            store.start_step(snap["job_id"], expected_first, detail="运行中")
+            store.complete_step(snap["job_id"], expected_first, detail="完成")
+            cur = store.get_job(snap["job_id"])
+            assert cur is not None
+            self.assertGreater(cur["progress"], 0)
+            self.assertLess(cur["progress"], 100)
+            store.mark_succeeded(snap["job_id"], zip_path=f"/tmp/{sec}.zip")
+            done = store.get_job(snap["job_id"])
+            assert done is not None
+            self.assertEqual(done["progress"], 100)
+            self.assertEqual(done["status"], "succeeded")
+
 
 if __name__ == "__main__":
     unittest.main()
