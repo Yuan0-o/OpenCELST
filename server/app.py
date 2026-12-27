@@ -1125,7 +1125,7 @@ async def _run_paper_generation(
                         "--papers-dir",
                         str(staged_papers_dir),
                     ],
-                    timeout=150.0,
+                    timeout=210.0,
                     capture_output=True,
                     env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
                 )

@@ -228,7 +228,7 @@ jobs:
 
           with zipfile.ZipFile(zip_path, "r") as zf:
               names = zf.namelist()
-              mp3_files = sorted(n for n in names if n.startswith("audio/") and n.endswith(".mp3"))
+              mp3_files = sorted(n for n in names if n.startswith(("audio/", "media/")) and n.endswith(".mp3"))
               manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
               part_a = manifest.get("partA") or {}
               part_c = manifest.get("partC") or {}

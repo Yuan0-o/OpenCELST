@@ -56,12 +56,12 @@ def proxy():
     return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
 
 
-async def synth(text, voice, out_path, rate=RATE):
+async def synth(text, voice, out_path, rate=RATE, timeout=30.0):
     last_err = None
     for attempt in range(3):
         try:
             communicate = edge_tts.Communicate(text, voice, rate=rate, proxy=proxy())
-            await communicate.save(out_path)
+            await asyncio.wait_for(communicate.save(out_path), timeout=timeout)
             return
         except Exception as exc:
             last_err = exc
@@ -81,6 +81,11 @@ def probe_duration(path):
         text=True,
     ).strip()
     return max(0.1, float(out))
+
+
+def to_mono_64k_raw(src, dst):
+    """Transcode to mono 24kHz 64kbps without loudnorm (for intermediate dialogue lines)."""
+    run(["ffmpeg", "-y", "-i", src, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
 def to_mono_64k(src, dst):
@@ -134,10 +139,30 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         jobs.append((q["questionEn"], VOICE_M, RATE, rel))
     jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, story_rel))
 
-    built_files = []
+    sem = asyncio.Semaphore(4)
+
+    async def _synth_bounded(text, voice, out_path, rate=RATE):
+        async with sem:
+            await synth(text, voice, out_path, rate=rate)
+
+    synth_tasks = []
+    job_raws = []
     for idx, (text, voice, rate, rel) in enumerate(jobs):
         raw = os.path.join(tmpdir, f"raw_{idx}.mp3")
-        await synth(text, voice, raw, rate=rate)
+        job_raws.append((raw, voice, rel))
+        synth_tasks.append(_synth_bounded(text, voice, raw, rate=rate))
+
+    line_raws = []
+    for i, line in enumerate(dialogue_lines):
+        voice = VOICE_M if line["speaker"] == "M" else VOICE_F
+        raw = os.path.join(tmpdir, f"line_{i}.mp3")
+        line_raws.append((i, raw))
+        synth_tasks.append(_synth_bounded(line["text"], voice, raw))
+
+    await asyncio.gather(*synth_tasks)
+
+    built_files = []
+    for raw, voice, rel in job_raws:
         out_mp3 = os.path.join(out_root, rel)
         os.makedirs(os.path.dirname(out_mp3), exist_ok=True)
         if rel == story_rel:
@@ -147,14 +172,11 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         built_files.append((out_mp3, rel))
         print(f"  配音完成 {rel} ({voice})")
 
-    # Part B 双人对话：逐句合成（男女声交替）后句间 0.5 秒静音合并
+    # Part B 双人对话：逐句转码（仅在 concat_with_silence 中执行一次 loudnorm）
     line_files = []
-    for i, line in enumerate(dialogue_lines):
-        voice = VOICE_M if line["speaker"] == "M" else VOICE_F
-        raw = os.path.join(tmpdir, f"line_{i}.mp3")
-        await synth(line["text"], voice, raw)
+    for i, raw in line_raws:
         mono = os.path.join(tmpdir, f"line_{i}_mono.mp3")
-        to_mono_64k(raw, mono)
+        to_mono_64k_raw(raw, mono)
         line_files.append(mono)
     dialogue_out = os.path.join(out_root, dialogue_rel)
     os.makedirs(os.path.dirname(dialogue_out), exist_ok=True)
