@@ -262,6 +262,16 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(ac.avatar_initial("kevin"), "K")
         self.assertEqual(ac.avatar_initial("  zzy"), "Z")
 
+    def test_clear_auth_cookies_uses_valid_starlette_kwargs(self) -> None:
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        fn_start = auth_src.index("def _clear_auth_cookies(")
+        fn_end = auth_src.index("\n\ndef ", fn_start)
+        fn_body = auth_src[fn_start:fn_end]
+        self.assertIn("response.delete_cookie(SESSION_COOKIE_NAME", fn_body)
+        self.assertIn("response.delete_cookie(AUTH_HINT_COOKIE_NAME", fn_body)
+        self.assertNotIn("max_age", fn_body)
+        self.assertNotIn("expires", fn_body)
+
 
 if __name__ == "__main__":
     unittest.main()

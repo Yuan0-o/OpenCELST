@@ -153,16 +153,14 @@ def _clear_auth_cookies(response: JSONResponse, request: Request) -> None:
     domain = _cookie_domain(request)
     secure = _is_https(request) or bool(domain)
     kwargs: dict[str, Any] = {
-        "max_age": 0,
-        "expires": 0,
         "path": "/",
         "secure": secure,
         "samesite": "lax",
     }
     if domain:
         kwargs["domain"] = domain
-    response.delete_cookie(SESSION_COOKIE_NAME, **kwargs)
-    response.delete_cookie(AUTH_HINT_COOKIE_NAME, **kwargs)
+    response.delete_cookie(SESSION_COOKIE_NAME, httponly=True, **kwargs)
+    response.delete_cookie(AUTH_HINT_COOKIE_NAME, httponly=False, **kwargs)
 
 
 def _json(data: Any, status: int = 200, *, cache: str = "no-store") -> JSONResponse:

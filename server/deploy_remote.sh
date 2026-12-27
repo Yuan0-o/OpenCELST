@@ -390,6 +390,7 @@ if [ -n "${LANDING_ROOT:-}" ]; then
   sync_static_page "$BUNDLE_DIR/landing/download.html" "${LANDING_ROOT}/download" "opencelst.cv/download"
   sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${LANDING_ROOT}/changelog" "opencelst.cv/changelog"
   sync_static_page "$BUNDLE_DIR/landing/license/index.html" "${LANDING_ROOT}/license" "opencelst.cv/license"
+  run_priv chmod -R a+rX "${LANDING_ROOT}"
   grep -q "MIT License" "${LANDING_ROOT}/license/index.html" || {
     echo "ERROR: ${LANDING_ROOT}/license/index.html missing 'MIT License'" >&2
     exit 1
@@ -448,6 +449,12 @@ fi
 
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
+
+if [ -n "${LANDING_ROOT:-}" ]; then
+  echo "=== [C2] Landing subpath diagnostics ==="
+  ls -ld "${LANDING_ROOT}" "${LANDING_ROOT}/download" "${LANDING_ROOT}/download/index.html" 2>&1 || true
+  grep -nE "^\s*(server_name|root|location|include|deny|allow|try_files|autoindex)" /etc/nginx/sites-enabled/*landing* /etc/nginx/sites-available/*landing* /etc/nginx/snippets/opencelst-nocache-static.conf 2>/dev/null || true
+fi
 
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"
