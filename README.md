@@ -14,31 +14,29 @@
   <a href="https://opencelst.cv/download">下载客户端</a>
 </p>
 
-**OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS（Universal DMG）/ Linux（单文件 AppImage）** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / macOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
 ## 核心特性
 
 - **全真 CELST 机考与极简响应式界面**
-  - 自适应桌面横屏与手机竖屏布局，前端界面保持极简。
+  - 自适应桌面横屏与手机竖屏布局，排版布局合理。
   - **首页选卷与 AI 出卷**：支持按年份筛选并下拉选择内置题库（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-E`）、严格导入符合规范的 `.zip`  试卷包，以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题。
-  - **独立设备试音页**：进入后停顿 **1.5 秒** 再自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（不支持手动停止，可点击「跳过试音」直接进入考试）。
-  - **完整机考流程（1:1 还原广东高考 CELST）**：开场导语（`assets/audio/exam_intro.mp3`，页面清爽无底部进度条）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 2.7 秒）] → 五答说明 → 5×[引导语 + 2.7 秒停顿 + 提问 1 遍 + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述）。
+  - **独立设备试音页**：进入后自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（可点击「跳过试音」直接进入考试）。
+  - **完整机考流程（1:1 还原广东高考英语听说考试）**：开场导语（`assets/audio/exam_intro.mp3`，）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 2.7 秒）] → 五答说明 → 5×[引导语 + 2.7 秒停顿 + 提问 1 遍 + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述）。
 - **考后统一批量评分与诊断成绩单**
   - 考中录音全程暂存于内存（零 `dart:io File` 依赖，规避考中网络抖动），交卷后统一并发上传评分。
   - 按广东高考规则 `round(卷面 60 分 ÷ 3)` 折算为 **20 分制**：
     - **Part A**：准确度 / 流利度 / 完整度三维评分、红黄绿逐词着色、错词音素提示与切片回放、个人录音与示范原音对比。
     - **Part B / C**：语音转写文本、核心要点命中/遗漏诊断与参考答案对比。
-  - 某题上传评分失败时录音仍保留在本地内存中，可在成绩单页面直接点击「重新上传评分」重试。
 - **多账号密钥池与多引擎自动容灾**
   - 源码仓库 **0 明文密钥**，所有凭证在构建阶段通过 **GitHub Secrets / `--dart-define`** 注入。
   - `XfKeyPool` 支持讯飞多账号轮询：遇到 `11200`（总额度耗尽/未授权）、`11201`（当日上限）或 `10114` / `11202` / `11203`（并发或 QPS 限流）时自动冷却并切换下一可用账号，无缝重推内存音频。
   - 开放题判分与 AI 出卷当前仅走 **讯飞星火 spark-x2.6-4b** 单链路，并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及预留 AI 助手）保留可扩展通道。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
-- **标准化题库包 `.zip`（Schema v3，兼容 v1/v2）与 AI 出卷体系**
+- **标准化题库包 `.zip`与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `media/` 媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，同时向后兼容旧版 `audio/` / `video/` 目录布局。
-  - 支持客户端实时 AI 出卷、GitHub Actions 手动出卷、本地 Python 脚本出卷与可选 FastAPI 实时配音后端。
 - **全平台云端自动构建与发布**
   - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
 
@@ -57,7 +55,7 @@
 
 ## 导入试卷 ZIP 格式规范（Schema v3，`.zip`）
 
-客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)（同时完整兼容旧版 Schema v1/v2 的 `audio/` 与 `video/` 布局）。
+客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)
 
 ### 1. 压缩包目录结构（Schema v3，位于 ZIP 根目录）
 
@@ -85,9 +83,9 @@ my-paper.zip
         └── *.mp3
 ```
 
-> 音频建议使用 MP3（单声道、64kbps、24kHz），所有文字与 JSON 文件须为 **UTF-8** 编码。若 ZIP 内存在 `media/partA/video.mp4` 或 `media/partA/subtitles.srt`（兼容旧版 `video/partA.mp4`、`video/partA.srt`、`subtitles/partA.srt`），即使未在 `manifest.json` 中显式填写路径，系统也会自动绑定与解析。
+> 音频建议使用 MP3（单声道、64kbps、24kHz），所有文字与 JSON 文件须为 **UTF-8** 编码。若 ZIP 内存在 `media/partA/video.mp4` 或 `media/partA/subtitles.srt`，即使未在 `manifest.json` 中显式填写路径，系统也会自动绑定与解析。
 
-### 2. `manifest.json` 完整示例（Schema v3）
+### 2. `manifest.json` 完整示例
 
 ```json
 {
@@ -209,30 +207,10 @@ zip -r my-paper.zip manifest.json media/
 python3 tools/validate_pack.py my-paper.zip
 ```
 
----
-
-## AI 出卷与配音
-
-项目提供三种出卷与配音方式：
-
-1. **客户端首页「AI 生成新卷」**：选择难度（`基础入门` / `标准实战` / `进阶突破` / `极限挑战`），系统自动**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**及随机主题（不支持用户指定主题），当前走 **自建配音后端（讯飞星火 spark-x2.6-4b 单链路）→ 本地星火 spark-x2.6-4b**，并为未来多 AI 接入保留扩展通道；生成完成后自动填入首页「选择历年真题」框内。
-2. **GitHub Actions 手动出卷**：在 Actions 页手动触发 [generate_paper.yml](.github/workflows/generate_paper.yml)，填入主题（`topic`）和试卷 ID（`paper_id`），自动调用 OpenAI 兼容接口生成剧本、使用 `edge-tts` + `ffmpeg` 合成配音、校验并提交到 `papers/`（建议在非 `main` 分支触发后通过 PR 合并回 `main`）。
-3. **本地命令行 / 自建配音服务**：
-   - 安装依赖（需系统已安装 `ffmpeg`）：`pip install -r tools/requirements.txt`
-   - 设置环境变量 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL` 后依次运行：
-     ```bash
-     python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-004 --out work/celst-ai-004
-     python tools/tts_packager.py --in work/celst-ai-004 --topic "校园环保"
-     python tools/validate_pack.py papers/celst-ai-004.zip
-     ```
-   - 如需为客户端提供 15～30 秒实时带配音出卷接口，可参考 [server/DEPLOY_LA_VPS.md](server/DEPLOY_LA_VPS.md) 一键部署 `server/app.py`（FastAPI + `edge-tts` + Caddy）。
-
----
-
 ## 合规与免责声明
 
-- 本项目为独立开发的非营利性开源英语听说学习与模拟训练工具，与任何商业软件或官方考试机构无隶属关系。
-- 公开仓库**不包含**任何第三方 API 密钥、受版权保护的商业软件提取内容或未授权真题音视频；使用者请自行准备合法授权的模拟练习素材及官方 API 凭证。
+- 本项目为独立开发的开源的非营利性非公益英语听说学习与模拟训练工具，与任何商业软件或官方考试机构无隶属关系。
+- 本项目**不包含**任何担保；使用者请自行准备合法授权的模拟练习素材。
 - 模拟评分结果仅供日常学习与练习参考，不代表正式考试成绩。
 - 请勿在公开仓库或公开分享的构建产物中暴露个人实名 API 凭证。
 
