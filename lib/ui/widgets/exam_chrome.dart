@@ -5,7 +5,6 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
-import '../theme/theme_controller.dart';
 import 'live_waveform.dart';
 
 /// Translucent iOS chrome top navigation bar adapting to desktop landscape vs mobile portrait.
@@ -100,22 +99,11 @@ class CelstTopBar extends StatelessWidget {
     );
   }
 
-  IconData _themeModeIcon(ThemeMode mode) => switch (mode) {
-        ThemeMode.light => Icons.light_mode_rounded,
-        ThemeMode.dark => Icons.dark_mode_rounded,
-        ThemeMode.system => Icons.brightness_auto_rounded,
-      };
-
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
     final p = CelstColors.of(context);
-    final themeCtrl = ThemeControllerScope.maybeOf(context);
     final canShowVolume = showVolumeControl && onVolumeChanged != null;
-    final showThemeButton = activePart == 0 &&
-        !canShowVolume &&
-        onSkipStep == null &&
-        themeCtrl != null;
 
     final clampedOpacity = inlineTitleOpacity.clamp(0.0, 1.0);
     final titleAndBadgeRow = Row(
@@ -347,66 +335,6 @@ class CelstTopBar extends StatelessWidget {
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             tooltip: '放音音量',
-          ),
-        ],
-        if (showThemeButton) ...[
-          SizedBox(width: desktop ? 6 : 2),
-          PopupMenuButton<ThemeMode>(
-            tooltip: '外观主题',
-            initialValue: themeCtrl.mode,
-            color: GlassSpec.of(GlassMaterial.thick).tint(isDark: p.isDark),
-            onSelected: (m) {
-              triggerIosHaptic(selection: true);
-              themeCtrl.setMode(m);
-            },
-            itemBuilder: (_) => const [
-              (ThemeMode.system, '跟随系统', Icons.brightness_auto_rounded),
-              (ThemeMode.light, '浅色模式', Icons.light_mode_rounded),
-              (ThemeMode.dark, '深色模式', Icons.dark_mode_rounded),
-            ].map((item) {
-              final active = themeCtrl.mode == item.$1;
-              return PopupMenuItem<ThemeMode>(
-                value: item.$1,
-                height: IosSpacing.s44,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item.$3,
-                      size: 17,
-                      color: active ? p.accent : p.secondaryLabel,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      item.$2,
-                      style: IosText.subheadline(
-                        color: active ? p.accent : p.label,
-                      ).copyWith(
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                    if (active) ...[
-                      const SizedBox(width: 12),
-                      Icon(Icons.check_rounded, size: 16, color: p.accent),
-                    ],
-                  ],
-                ),
-              );
-            }).toList(),
-            child: Container(
-              width: desktop ? 34 : 30,
-              height: desktop ? 34 : 30,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: p.fill,
-                borderRadius: BorderRadius.circular(IosRadius.capsule),
-              ),
-              child: Icon(
-                _themeModeIcon(themeCtrl.mode),
-                color: p.accent,
-                size: desktop ? 18 : 17,
-              ),
-            ),
           ),
         ],
         if (onSkipStep != null) ...[

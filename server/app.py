@@ -95,7 +95,10 @@ async def _unhandled_exception_handler(request, exc: Exception):
 
 app.include_router(community.router)
 
-GEN_SEMAPHORE = asyncio.Semaphore(2)
+MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
+MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "2")))
+JOB_CLIENT_STALE_SEC = max(60.0, float(os.environ.get("JOB_CLIENT_STALE_SEC", "120")))
+GEN_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_PAPER_JOBS)
 XF_SEMAPHORE = asyncio.Semaphore(4)
 PAPER_JOBS = paper_job_store.PaperJobStore()
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
@@ -142,11 +145,13 @@ class GenerateRequest(BaseModel):
     topic: Optional[str] = None
     paper_id: Optional[str] = None
     difficulty: str = "standard"
+    client_id: Optional[str] = None
 
 
 class CancelPaperJobRequest(BaseModel):
     job_id: Optional[str] = None
     paper_id: Optional[str] = None
+    access_token: Optional[str] = None
 
 
 class GradeOpenRequest(BaseModel):
@@ -325,19 +330,55 @@ def _parse_dialogue_lines_from_transcript(transcript: str) -> list[dict]:
 
 
 def _parse_paper_response(raw: str) -> tuple[dict, list]:
-    """解析并校验大模型返回的试卷结构（词数留给后续自动改写环节修正）。"""
+    """解析并校验大模型返回的试卷结构（兼容顶层 partA/B/C 与常见蛇形键名，词数留给后续自动改写环节修正）。"""
+    def _pick_alias(d: dict, canonical: str, aliases: tuple[str, ...]) -> None:
+        if canonical not in d or d[canonical] is None:
+            for alt in aliases:
+                if alt in d and d[alt] is not None:
+                    d[canonical] = d[alt]
+                    break
+
     parsed = apg.extract_json(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("返回内容不是 JSON 对象")
+    _pick_alias(parsed, "partA", ("PartA", "part_a", "part_A"))
+    _pick_alias(parsed, "partB", ("PartB", "part_b", "part_B"))
+    _pick_alias(parsed, "partC", ("PartC", "part_c", "part_C"))
+    _pick_alias(parsed, "dialogueLines", ("dialogue_lines", "DialogueLines"))
+
     manifest = parsed.get("manifest")
     dialogue_lines = parsed.get("dialogueLines")
-    if not isinstance(manifest, dict):
+    if isinstance(manifest, dict):
+        _pick_alias(manifest, "partA", ("PartA", "part_a", "part_A"))
+        _pick_alias(manifest, "partB", ("PartB", "part_b", "part_B"))
+        _pick_alias(manifest, "partC", ("PartC", "part_c", "part_C"))
+        for k in ("partA", "partB", "partC"):
+            if not isinstance(manifest.get(k), dict) and isinstance(parsed.get(k), dict):
+                manifest[k] = parsed[k]
+    elif isinstance(parsed.get("partA"), dict) or isinstance(parsed.get("partB"), dict) or isinstance(parsed.get("partC"), dict):
+        manifest = {
+            k: v
+            for k, v in parsed.items()
+            if k not in ("dialogueLines", "dialogue_lines", "DialogueLines")
+        }
+    else:
         raise ValueError("缺少 manifest 对象")
+
     part_a = manifest.get("partA")
     part_b = manifest.get("partB")
     part_c = manifest.get("partC")
     if not isinstance(part_a, dict) or not isinstance(part_b, dict) or not isinstance(part_c, dict):
         raise ValueError("manifest 缺少 partA/partB/partC 对象")
+
+    _pick_alias(part_b, "dialogueTranscript", ("dialogue_transcript",))
+    _pick_alias(part_b, "dialogueLines", ("dialogue_lines", "DialogueLines"))
+    _pick_alias(part_b, "threeQuestions", ("three_questions", "ThreeQuestions"))
+    _pick_alias(part_b, "fiveAnswers", ("five_answers", "FiveAnswers"))
+    _pick_alias(part_c, "storyTranscript", ("story_transcript",))
+    _pick_alias(part_c, "storyHintZh", ("story_hint_zh",))
+
     if not isinstance(dialogue_lines, list) or not dialogue_lines:
-        nested_lines = manifest.get("dialogueLines")
+        nested_lines = manifest.get("dialogueLines") or part_b.get("dialogueLines")
         if isinstance(nested_lines, list) and nested_lines:
             dialogue_lines = nested_lines
         else:
@@ -353,11 +394,16 @@ def _parse_paper_response(raw: str) -> tuple[dict, list]:
     if len(three_q) != 3:
         raise ValueError("partB.threeQuestions 必须正好 3 题")
     for idx, q in enumerate(three_q, 1):
+        if isinstance(q, dict):
+            _pick_alias(q, "promptZh", ("prompt_zh",))
+            _pick_alias(q, "computerReplyTranscript", ("computer_reply_transcript",))
         if not isinstance(q, dict) or not str(q.get("promptZh") or "").strip() or not str(q.get("computerReplyTranscript") or "").strip():
             raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
     if len(five_a) != 5:
         raise ValueError("partB.fiveAnswers 必须正好 5 题")
     for idx, q in enumerate(five_a, 1):
+        if isinstance(q, dict):
+            _pick_alias(q, "questionEn", ("question_en",))
         if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
             raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")
     if not str(part_c.get("storyTranscript") or "").strip():
@@ -375,6 +421,7 @@ async def _generate_with_failover(
     override_prompt: Optional[str] = None,
     system_text: Optional[str] = None,
     parse_fn=None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> llm_failover.FailoverResult:
     prompt_text = override_prompt or _build_user_prompt(topic, paper_id, difficulty, prefetched)
     keyframes_b64 = None
@@ -386,6 +433,7 @@ async def _generate_with_failover(
             system_text=system_text or apg.SYSTEM_PROMPT,
             keyframes_b64=keyframes_b64,
             parse_fn=parse_fn,
+            on_progress=on_progress,
         )
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
@@ -994,6 +1042,14 @@ async def _run_paper_generation(
         if on_step is not None:
             on_step(step_key, status, detail)
 
+    def _emit_prog(step_key: str, fraction: float, detail: str = "") -> None:
+        _check_cancelled()
+        if on_step is not None:
+            try:
+                on_step(step_key, "progress", detail, fraction)
+            except TypeError:
+                on_step(step_key, "running", detail)
+
     current_step = "video_clips"
     _check_cancelled()
     async with GEN_SEMAPHORE:
@@ -1002,7 +1058,10 @@ async def _run_paper_generation(
         try:
             current_step = "video_clips"
             _emit(current_step, "running", "正在随机抓取 Part A 高清视频素材...")
-            prefetched = await part_a_video.prefetch_random_part_a_clips(clip_count=5)
+            prefetched = await part_a_video.prefetch_random_part_a_clips(
+                clip_count=5,
+                on_progress=lambda frac, msg: _emit_prog("video_clips", frac, msg),
+            )
             _check_cancelled()
             clip_count = len(prefetched.get("clips") or [])
             theme = str(prefetched.get("theme") or "documentary")
@@ -1020,6 +1079,7 @@ async def _run_paper_generation(
                 difficulty,
                 prefetched=prefetched,
                 parse_fn=_parse_paper_response,
+                on_progress=lambda frac, msg: _emit_prog("llm_script", frac, msg),
             )
             _check_cancelled()
             provider = llm_result.provider
@@ -1031,6 +1091,7 @@ async def _run_paper_generation(
 
             current_step = "contract_check"
             _emit(current_step, "running", "正在校验真题结构与各题词数...")
+            _emit_prog(current_step, 0.25, "正在规范化试卷结构与字段...")
             # Normalize Schema v3 paths, title, flow timings, Part C 2min record time & sanitize forbidden brackets
             manifest["schemaVersion"] = 3
             manifest["id"] = paper_id
@@ -1071,7 +1132,7 @@ async def _run_paper_generation(
             need_c = not (160 <= count_english_words(part_c_story) <= 240)
             if need_a and need_c:
                 _check_cancelled()
-                _emit(current_step, "running", "正在精调 Part A 与 Part C 词数...")
+                _emit_prog(current_step, 0.50, "正在精调 Part A 与 Part C 词数...")
                 adjusted_a, adjusted_c = await asyncio.gather(
                     _adjust_part_a_text_length(
                         part_a_text, prefetched, topic, paper_id, difficulty
@@ -1088,7 +1149,7 @@ async def _run_paper_generation(
                 manifest["partC"]["storyTranscript"] = adjusted_c
             elif need_a:
                 _check_cancelled()
-                _emit(current_step, "running", "正在精调 Part A 词数...")
+                _emit_prog(current_step, 0.55, "正在精调 Part A 词数...")
                 adjusted = await _adjust_part_a_text_length(
                     part_a_text, prefetched, topic, paper_id, difficulty
                 )
@@ -1099,7 +1160,7 @@ async def _run_paper_generation(
                     manifest["partA"]["highlightSentence"] = max(sents, key=len)
             elif need_c:
                 _check_cancelled()
-                _emit(current_step, "running", "正在精调 Part C 词数...")
+                _emit_prog(current_step, 0.55, "正在精调 Part C 词数...")
                 manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
                     part_c_story, topic, paper_id, difficulty
                 )
@@ -1110,6 +1171,7 @@ async def _run_paper_generation(
             for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
                 q["questionAudio"] = f"media/partB/question{i}.mp3"
 
+            _emit_prog(current_step, 0.90, "正在执行全卷契约校验...")
             errors = apg.check(manifest, dialogue_lines)
             if errors:
                 raise HTTPException(status_code=503, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")
@@ -1132,8 +1194,22 @@ async def _run_paper_generation(
             )
 
             _check_cancelled()
+            _progress_re = re.compile(r"^PROGRESS\s+(\d+)/(\d+)\s*(.*)$")
+
+            def _on_tts_line(line: str) -> None:
+                m = _progress_re.match(line.strip())
+                if not m:
+                    return
+                done_n = int(m.group(1))
+                total_n = max(1, int(m.group(2)))
+                detail_msg = (m.group(3) or "").strip() or f"已完成配音步骤 {done_n}/{total_n}"
+                frac = max(0.05, min(0.92, (done_n / total_n) * 0.92))
+                _emit_prog("tts_packaging", frac, detail_msg)
+
+            # NOTE: keep _run_subprocess_streaming_async backed by the same process-group
+            # termination logic as _run_subprocess_async.
             try:
-                rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_async(
+                rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_streaming_async(
                     [
                         sys.executable,
                         str(TOOLS_DIR / "tts_packager.py"),
@@ -1144,8 +1220,8 @@ async def _run_paper_generation(
                         "--papers-dir",
                         str(staged_papers_dir),
                     ],
+                    on_stdout_line=_on_tts_line,
                     timeout=210.0,
-                    capture_output=True,
                     env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
                 )
             except asyncio.TimeoutError:
@@ -1172,8 +1248,10 @@ async def _run_paper_generation(
                     part_a_text=manifest["partA"]["text"],
                     out_dir=vid_out_dir,
                     prefetched=prefetched,
+                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
                 )
                 _check_cancelled()
+                _emit_prog("part_a_audio", 0.95, "正在封装 Part A 字幕与播放列表...")
                 repacked_ok = await asyncio.to_thread(
                     _repack_part_a_metadata,
                     zip_path,
@@ -1221,11 +1299,13 @@ async def _run_paper_generation(
 
             current_step = "zip_verify"
             _emit(current_step, "running", "正在执行最终题包完整性校验...")
+            _emit_prog(current_step, 0.30, "正在校验题包结构与音轨...")
             final_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
             if final_errors:
                 raise HTTPException(status_code=500, detail=f"最终题包校验失败: {'; '.join(final_errors)}")
 
             _check_cancelled()
+            _emit_prog(current_step, 0.70, "正在写入题库索引...")
             final_zip = await asyncio.to_thread(_publish_generated_paper, zip_path, manifest, topic)
 
             resp_headers = {
@@ -1313,13 +1393,25 @@ async def _execute_paper_job(
 ) -> None:
     last_step = "video_clips"
 
-    def _on_step(step_key: str, status: str, detail: str = "") -> None:
+    def _on_step(
+        step_key: str,
+        status: str,
+        detail: str = "",
+        fraction: Optional[float] = None,
+    ) -> None:
         nonlocal last_step
         if PAPER_JOBS.is_cancelled(job_id):
             raise asyncio.CancelledError()
         last_step = step_key
         if status == "running":
             PAPER_JOBS.start_step(job_id, step_key, detail=detail)
+        elif status == "progress":
+            PAPER_JOBS.update_step_progress(
+                job_id,
+                step_key,
+                0.0 if fraction is None else fraction,
+                detail=detail,
+            )
         elif status == "done":
             PAPER_JOBS.complete_step(job_id, step_key, detail=detail)
 
@@ -1345,17 +1437,43 @@ async def _execute_paper_job(
         PAPER_JOBS.mark_failed(job_id, exc, step_key=last_step)
 
 
-def _cancel_job_id(job_id: str) -> Optional[dict]:
+def _cancel_job_id(job_id: str, reason: str = "用户已取消出卷") -> Optional[dict]:
     current = PAPER_JOBS.get_job(job_id)
     if current is None:
         return None
     if current["status"] in ("queued", "running"):
-        snapshot = PAPER_JOBS.mark_cancelled(job_id) or current
+        snapshot = PAPER_JOBS.mark_cancelled(job_id, reason=reason) or current
         task = _BACKGROUND_JOB_TASKS_BY_ID.get(job_id)
         if task is not None and not task.done():
             task.cancel()
         return snapshot
     return current
+
+
+def _reap_stale_jobs() -> None:
+    for stale_id in PAPER_JOBS.find_stale_active_job_ids(JOB_CLIENT_STALE_SEC):
+        _cancel_job_id(stale_id, reason="客户端已离开页面，任务已自动中止")
+
+
+async def _parse_cancel_request_body(request: Request) -> CancelPaperJobRequest:
+    try:
+        raw = await request.body()
+    except Exception:
+        return CancelPaperJobRequest()
+    text = (raw or b"").decode("utf-8", "replace").strip()
+    if not text:
+        return CancelPaperJobRequest()
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return CancelPaperJobRequest()
+    if not isinstance(obj, dict):
+        return CancelPaperJobRequest()
+    return CancelPaperJobRequest(
+        job_id=str(obj.get("job_id") or "").strip() or None,
+        paper_id=str(obj.get("paper_id") or "").strip() or None,
+        access_token=str(obj.get("access_token") or "").strip() or None,
+    )
 
 
 @app.post("/api/generate-paper/jobs", status_code=202)
@@ -1367,6 +1485,27 @@ async def create_generate_paper_job(
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
+    _reap_stale_jobs()
+
+    # If the same client already has an in-flight job (e.g. reopened page), abort it first
+    # so old subprocesses stop immediately and cannot overload the VPS.
+    client_id = (req.client_id or "").strip()[:80]
+    if client_id:
+        old_tasks: list[asyncio.Task] = []
+        for old_jid in PAPER_JOBS.active_job_ids_for_client(client_id):
+            _cancel_job_id(old_jid, reason="检测到新任务或页面重启，旧任务已自动中止")
+            t = _BACKGROUND_JOB_TASKS_BY_ID.get(old_jid)
+            if t is not None and not t.done():
+                old_tasks.append(t)
+        if old_tasks:
+            await asyncio.wait(old_tasks, timeout=2.0)
+
+    if PAPER_JOBS.count_active_jobs() >= MAX_QUEUED_PAPER_JOBS:
+        raise HTTPException(
+            status_code=503,
+            detail="服务器当前出卷任务较忙，请稍后重试",
+        )
+
     topic = random.choice(RANDOM_TOPICS)
     difficulty = _normalize_difficulty(req.difficulty)
     paper_id = _sanitize_id(req.paper_id)
@@ -1375,6 +1514,7 @@ async def create_generate_paper_job(
         paper_id=paper_id,
         difficulty=difficulty,
         topic=topic,
+        client_id=client_id,
     )
     job_id = snapshot["job_id"]
     if pre_cancelled:
@@ -1403,10 +1543,12 @@ async def create_generate_paper_job(
 
 @app.post("/api/generate-paper/jobs/cancel")
 async def cancel_generate_paper_job_by_ref(
-    req: CancelPaperJobRequest,
+    request: Request,
+    token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    req = await _parse_cancel_request_body(request)
+    _check_token((x_access_token or req.access_token or token))
     raw_job_id = (req.job_id or "").strip()
     if raw_job_id:
         snapshot = _cancel_job_id(raw_job_id)
@@ -1434,6 +1576,8 @@ async def get_generate_paper_job(
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token)
+    _reap_stale_jobs()
+    PAPER_JOBS.touch_job(job_id)
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -1443,9 +1587,12 @@ async def get_generate_paper_job(
 @app.post("/api/generate-paper/jobs/{job_id}/cancel")
 async def cancel_generate_paper_job(
     job_id: str,
+    request: Request,
+    token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    req = await _parse_cancel_request_body(request)
+    _check_token((x_access_token or req.access_token or token))
     snapshot = _cancel_job_id(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")

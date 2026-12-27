@@ -1230,7 +1230,7 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         self.assertEqual(out2, '{"fallback":true}')
         self.assertEqual(len(retry_payloads), 2)
 
-        # Verify Gemini 2.5 omits thinkingConfig
+        # Verify Gemini 2.5 defaults to thinkingBudget=0 to avoid ReadTimeout on long JSON outputs
         g25_payloads: list[dict] = []
 
         def handler_g25(url, payload, headers):
@@ -1244,7 +1244,10 @@ class CoArenaAndMultiProviderTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx_25}):
             out3 = asyncio.run(lf.call_gemini(gem25_specs[0], prompt_text="p", system_text="s"))
         self.assertEqual(out3, '{"ok":25}')
-        self.assertNotIn("thinkingConfig", g25_payloads[0]["generationConfig"])
+        self.assertEqual(
+            g25_payloads[0]["generationConfig"].get("thinkingConfig"),
+            {"thinkingBudget": 0},
+        )
 
     def test_coarena_switched_off_from_chat_completions_is_cached(self) -> None:
         env = {

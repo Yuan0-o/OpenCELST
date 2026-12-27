@@ -22,6 +22,7 @@ class AiGenerationProgressView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final pct = (progress.progress.clamp(0.0, 1.0) * 100).round();
     final elapsed = elapsedSecOverride ?? progress.elapsedSec;
     final fillFrac = progress.failed
@@ -89,7 +90,11 @@ class AiGenerationProgressView extends StatelessWidget {
             ),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: FractionallySizedBox(
+              child: AnimatedFractionallySizedBox(
+                duration: disableAnim
+                    ? Duration.zero
+                    : const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
                 widthFactor: fillFrac,
                 child: Container(
                   height: 7,

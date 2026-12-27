@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 try:
     import httpx
@@ -409,6 +409,64 @@ async def _run_subprocess_async(
     return int(proc.returncode or 0), stdout or b"", stderr or b""
 
 
+async def _run_subprocess_streaming_async(
+    cmd: Sequence[str],
+    *,
+    on_stdout_line: Optional[Callable[[str], None]] = None,
+    timeout: Optional[float] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=(os.name == "posix"),
+        env=dict(env) if env is not None else None,
+    )
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+
+    async def _pump_stdout() -> None:
+        if proc.stdout is None:
+            return
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            stdout_chunks.append(line)
+            if on_stdout_line is not None:
+                try:
+                    on_stdout_line(line.decode("utf-8", "replace").rstrip("\r\n"))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
+
+    async def _pump_stderr() -> None:
+        if proc.stderr is None:
+            return
+        while True:
+            chunk = await proc.stderr.read(4096)
+            if not chunk:
+                break
+            stderr_chunks.append(chunk)
+
+    async def _drive() -> int:
+        await asyncio.gather(_pump_stdout(), _pump_stderr())
+        return int(await proc.wait())
+
+    try:
+        rc = (
+            await asyncio.wait_for(_drive(), timeout=timeout)
+            if timeout is not None
+            else await _drive()
+        )
+    except BaseException:
+        await _terminate_subprocess(proc)
+        raise
+    return rc, b"".join(stdout_chunks), b"".join(stderr_chunks)
+
+
 async def _probe_duration_async(path: Path) -> float:
     rc, out, err = await _run_subprocess_async(
         [
@@ -693,6 +751,7 @@ async def _fetch_wikimedia_image_meta(
 async def prefetch_random_part_a_clips(
     out_dir: Optional[Path] = None,
     clip_count: int = 5,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> dict:
     """随机选择纪录片视觉主题，仅抓取 4~6 条素材直链元数据（绝不在 VPS 下载任何视频或图片）。"""
     del out_dir  # 保持参数兼容，但不再写入磁盘
@@ -700,12 +759,13 @@ async def prefetch_random_part_a_clips(
     picked_queries = list(queries)
     random.shuffle(picked_queries)
     picked_queries = picked_queries[: max(4, min(6, clip_count))]
+    total_q = max(1, len(picked_queries))
 
     used: set[str] = set()
     clips: list[dict] = []
     sources_used: set[str] = set()
 
-    for q in picked_queries:
+    for idx, q in enumerate(picked_queries, 1):
         meta = await _fetch_coverr_meta(q, used)
         if not meta:
             meta = await _fetch_pixabay_meta(q, used)
@@ -728,6 +788,11 @@ async def prefetch_random_part_a_clips(
                 "tags": q.split(),
                 "query": q,
             })
+        if on_progress is not None:
+            on_progress(
+                min(0.95, idx / total_q * 0.95),
+                f"已抓取 {idx}/{total_q} 个视频片段（{theme_name}）",
+            )
 
     return {
         "theme": theme_name,
@@ -784,6 +849,7 @@ async def build_part_a_audio_and_playlist(
     part_a_text: str,
     out_dir: Path,
     prefetched: dict,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> dict:
     """仅合成 58~62s Part A 纯音频 (partA.mp3) 并产出 Coverr 等素材直链播放列表，零 .mp4 产出。"""
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -805,10 +871,17 @@ async def build_part_a_audio_and_playlist(
         td_path = Path(td)
         sent_mp3s: list[Path] = [td_path / f"s{i}.mp3" for i in range(len(sentences))]
         synth_sem = asyncio.Semaphore(4)
+        total_sents = max(1, len(sentences))
+        done_sents = 0
 
         async def _synth_indexed(sent: str, out_path: Path) -> None:
+            nonlocal done_sents
             async with synth_sem:
                 await _synthesize_sentence(sent, out_path, voice=voice_name)
+                done_sents += 1
+                if on_progress is not None:
+                    frac = 0.05 + (done_sents / total_sents) * 0.40
+                    on_progress(frac, f"已合成 Part A 朗读句 {done_sents}/{total_sents}")
 
         await asyncio.gather(
             *[_synth_indexed(sent, sp) for sent, sp in zip(sentences, sent_mp3s)]
@@ -816,6 +889,8 @@ async def build_part_a_audio_and_playlist(
         raw_durations: list[float] = [
             await _probe_duration_async(sp) for sp in sent_mp3s
         ]
+        if on_progress is not None:
+            on_progress(0.55, "正在计算毫秒级字幕时间轴...")
 
         plan = plan_timeline(raw_durations)
         speed = plan["speed"]
@@ -864,6 +939,9 @@ async def build_part_a_audio_and_playlist(
             audio_parts.append(adj_wav)
             if gap_wav is not None:
                 audio_parts.append(gap_wav)
+            if on_progress is not None:
+                frac = 0.55 + ((i + 1) / total_sents) * 0.23
+                on_progress(frac, f"正在对齐第 {i + 1}/{total_sents} 句语速...")
 
         a_list = td_path / "a_list.txt"
         a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")
@@ -871,6 +949,8 @@ async def build_part_a_audio_and_playlist(
         await _run_ffmpeg_checked(
             ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(narr_wav)]
         )
+        if on_progress is not None:
+            on_progress(0.88, "正在混音 Part A 旁白与背景音...")
 
         if bgm_enabled and DEFAULT_BGM_MP3.exists():
             fade_out = max(1.0, total_sec - 2.2)
@@ -895,6 +975,8 @@ async def build_part_a_audio_and_playlist(
                 ]
             )
         final_dur = await _probe_duration_async(out_audio)
+        if on_progress is not None:
+            on_progress(0.94, "正在写入字幕与视频播放列表...")
     video_source_obj = assemble_clip_playlist_source(slots, clips, final_dur)
     return {
         "audio_path": str(out_audio),

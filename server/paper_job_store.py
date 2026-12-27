@@ -64,10 +64,11 @@ def _compute_progress(steps: list[dict[str, Any]], status: str, prev: int) -> in
         if st == "done":
             score += weight
         elif st == "running":
-            score += weight * 0.35
+            frac = max(0.0, min(0.99, float(step.get("progress", 0.0))))
+            score += weight * frac
     pct = int(round(score * 100.0 / total_weight))
     if status in ("queued", "running"):
-        pct = max(0, min(98, pct))
+        pct = max(0, min(99, pct))
     return max(prev, pct)
 
 
@@ -135,16 +136,24 @@ class PaperJobStore:
         paper_id: str,
         difficulty: str,
         topic: str,
+        client_id: str = "",
     ) -> dict[str, Any]:
         now = time.time()
         job_id = uuid.uuid4().hex
         steps = [
-            {"key": key, "label": label, "status": "pending", "detail": ""}
+            {
+                "key": key,
+                "label": label,
+                "status": "pending",
+                "detail": "",
+                "progress": 0.0,
+            }
             for key, label, _ in PAPER_JOB_STEPS
         ]
         rec: dict[str, Any] = {
             "job_id": job_id,
             "paper_id": paper_id,
+            "client_id": (client_id or "").strip(),
             "difficulty": difficulty,
             "topic": topic,
             "status": "queued",
@@ -157,6 +166,7 @@ class PaperJobStore:
             "zip_path": None,
             "created_at": now,
             "updated_at": now,
+            "last_seen_at": now,
         }
         with self._lock:
             self._jobs[job_id] = rec
@@ -175,13 +185,49 @@ class PaperJobStore:
             for i, step in enumerate(rec["steps"]):
                 if i < idx and step["status"] in ("pending", "running"):
                     step["status"] = "done"
+                    step["progress"] = 1.0
                 elif i == idx:
                     step["status"] = "running"
+                    step["progress"] = max(float(step.get("progress", 0.0)), 0.05)
                     if detail:
                         step["detail"] = detail
             rec["status"] = "running"
             rec["current_step"] = step_key
             rec["message"] = detail or rec["steps"][idx]["label"]
+            rec["progress"] = _compute_progress(
+                rec["steps"], rec["status"], rec["progress"]
+            )
+            rec["updated_at"] = now
+
+    def update_step_progress(
+        self,
+        job_id: str,
+        step_key: str,
+        fraction: float,
+        detail: str = "",
+    ) -> None:
+        if step_key not in _STEP_INDEX:
+            return
+        now = time.time()
+        clamped_frac = max(0.0, min(0.99, float(fraction)))
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None or rec["status"] in _TERMINAL_STATUSES:
+                return
+            idx = _STEP_INDEX[step_key]
+            for i, step in enumerate(rec["steps"]):
+                if i < idx and step["status"] in ("pending", "running"):
+                    step["status"] = "done"
+                    step["progress"] = 1.0
+                elif i == idx:
+                    step["status"] = "running"
+                    step["progress"] = max(float(step.get("progress", 0.0)), clamped_frac)
+                    if detail:
+                        step["detail"] = detail
+            rec["status"] = "running"
+            rec["current_step"] = step_key
+            if detail:
+                rec["message"] = detail
             rec["progress"] = _compute_progress(
                 rec["steps"], rec["status"], rec["progress"]
             )
@@ -199,6 +245,7 @@ class PaperJobStore:
             for i, step in enumerate(rec["steps"]):
                 if i <= idx and step["status"] in ("pending", "running"):
                     step["status"] = "done"
+                    step["progress"] = 1.0
                     if i == idx and detail:
                         step["detail"] = detail
                 elif i == idx and detail:
@@ -210,6 +257,44 @@ class PaperJobStore:
                 rec["steps"], rec["status"], rec["progress"]
             )
             rec["updated_at"] = now
+
+    def touch_job(self, job_id: str) -> None:
+        now = time.time()
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is not None:
+                rec["last_seen_at"] = now
+
+    def active_job_ids_for_client(self, client_id: str) -> list[str]:
+        target = (client_id or "").strip()
+        if not target:
+            return []
+        with self._lock:
+            return [
+                jid
+                for jid, rec in self._jobs.items()
+                if rec.get("client_id") == target
+                and rec["status"] in ("queued", "running")
+            ]
+
+    def count_active_jobs(self) -> int:
+        with self._lock:
+            return sum(
+                1
+                for rec in self._jobs.values()
+                if rec["status"] in ("queued", "running")
+            )
+
+    def find_stale_active_job_ids(self, stale_seconds: float) -> list[str]:
+        now = time.time()
+        threshold = max(1.0, float(stale_seconds))
+        with self._lock:
+            return [
+                jid
+                for jid, rec in self._jobs.items()
+                if rec["status"] in ("queued", "running")
+                and (now - float(rec.get("last_seen_at", rec["created_at"]))) > threshold
+            ]
 
     def mark_succeeded(
         self,
@@ -225,6 +310,7 @@ class PaperJobStore:
                 return
             for step in rec["steps"]:
                 step["status"] = "done"
+                step["progress"] = 1.0
             rec["status"] = "succeeded"
             rec["progress"] = 100
             rec["current_step"] = PAPER_JOB_STEPS[-1][0]
@@ -347,7 +433,16 @@ class PaperJobStore:
             "current_step": rec["current_step"],
             "message": rec["message"],
             "elapsed_sec": max(0, int(round(now - rec["created_at"]))),
-            "steps": [dict(s) for s in rec["steps"]],
+            "steps": [
+                {
+                    "key": s["key"],
+                    "label": s["label"],
+                    "status": s["status"],
+                    "detail": s["detail"],
+                    "progress": round(float(s.get("progress", 0.0)), 3),
+                }
+                for s in rec["steps"]
+            ],
             "error": rec["error"],
             "headers": dict(rec["headers"]),
             "download_ready": rec["status"] == "succeeded" and bool(rec["zip_path"]),

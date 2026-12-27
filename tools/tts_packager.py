@@ -140,24 +140,32 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
     jobs.append((manifest["partC"]["storyTranscript"], VOICE_F, RATE, story_rel))
 
     sem = asyncio.Semaphore(4)
+    total_ops = len(jobs) + len(dialogue_lines) + len(jobs) + len(dialogue_lines) + 2
+    done_ops = 0
 
-    async def _synth_bounded(text, voice, out_path, rate=RATE):
+    def _emit_progress(label):
+        nonlocal done_ops
+        done_ops = min(total_ops, done_ops + 1)
+        print(f"PROGRESS {done_ops}/{total_ops} {label}", flush=True)
+
+    async def _synth_bounded(text, voice, out_path, label, rate=RATE):
         async with sem:
             await synth(text, voice, out_path, rate=rate)
+            _emit_progress(label)
 
     synth_tasks = []
     job_raws = []
     for idx, (text, voice, rate, rel) in enumerate(jobs):
         raw = os.path.join(tmpdir, f"raw_{idx}.mp3")
         job_raws.append((raw, voice, rel))
-        synth_tasks.append(_synth_bounded(text, voice, raw, rate=rate))
+        synth_tasks.append(_synth_bounded(text, voice, raw, f"已合成配音 {rel}", rate=rate))
 
     line_raws = []
     for i, line in enumerate(dialogue_lines):
         voice = VOICE_M if line["speaker"] == "M" else VOICE_F
         raw = os.path.join(tmpdir, f"line_{i}.mp3")
         line_raws.append((i, raw))
-        synth_tasks.append(_synth_bounded(line["text"], voice, raw))
+        synth_tasks.append(_synth_bounded(line["text"], voice, raw, f"已合成对话句 {i + 1}/{len(dialogue_lines)}"))
 
     await asyncio.gather(*synth_tasks)
 
@@ -170,7 +178,8 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         else:
             to_mono_64k(raw, out_mp3)
         built_files.append((out_mp3, rel))
-        print(f"  配音完成 {rel} ({voice})")
+        print(f"  配音完成 {rel} ({voice})", flush=True)
+        _emit_progress(f"已转码 {rel}")
 
     # Part B 双人对话：逐句转码（仅在 concat_with_silence 中执行一次 loudnorm）
     line_files = []
@@ -178,12 +187,14 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir):
         mono = os.path.join(tmpdir, f"line_{i}_mono.mp3")
         to_mono_64k_raw(raw, mono)
         line_files.append(mono)
+        _emit_progress(f"已转码对话句 {i + 1}/{len(line_raws)}")
     dialogue_out = os.path.join(out_root, dialogue_rel)
     os.makedirs(os.path.dirname(dialogue_out), exist_ok=True)
     concat_with_silence(line_files, dialogue_out, tmpdir)
     built_files.append((dialogue_out, dialogue_rel))
-    print(f"  配音完成 {dialogue_rel}")
-    return built_files
+    print(f"  配音完成 {dialogue_rel}", flush=True)
+    _emit_progress("已拼接 Part B 双人对话")
+    return built_files, total_ops
 
 
 def update_index(papers_dir, manifest, topic):
@@ -228,16 +239,17 @@ def main():
     try:
         out_root = os.path.join(tmpdir, "pack")
         os.makedirs(out_root, exist_ok=True)
-        print(f"正在为 {manifest['id']} 合成配音……")
-        built_files = asyncio.run(build_audio(manifest, dialogue_lines, out_root, tmpdir))
+        print(f"正在为 {manifest['id']} 合成配音……", flush=True)
+        built_files, total_ops = asyncio.run(build_audio(manifest, dialogue_lines, out_root, tmpdir))
 
         zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.zip")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(os.path.join(args.in_dir, "manifest.json"), "manifest.json")
             for abs_path, arcname in sorted(built_files, key=lambda item: item[1]):
                 z.write(abs_path, arcname)
+        print(f"PROGRESS {total_ops}/{total_ops} 已打包题包音频", flush=True)
         size_mb = os.path.getsize(zip_path) / 1024 / 1024
-        print(f"已打包 {zip_path}（{size_mb:.2f} MB）")
+        print(f"已打包 {zip_path}（{size_mb:.2f} MB）", flush=True)
         update_index(args.papers_dir, manifest, args.topic)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

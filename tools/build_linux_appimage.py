@@ -478,7 +478,7 @@ def _write_appdata_xml(
     url_el = ET.SubElement(root_el, "url", {"type": "homepage"})
     url_el.text = "https://github.com/Yuan0-o/OpenCELST"
     releases = ET.SubElement(root_el, "releases")
-    ET.SubElement(releases, "release", {"version": version, "date": "2026-12-26"})
+    ET.SubElement(releases, "release", {"version": version, "date": "2027-01-01"})
     custom = ET.SubElement(root_el, "custom")
     vc_el = ET.SubElement(custom, "value", {"key": "opencelst::versionCode"})
     vc_el.text = str(build_number)

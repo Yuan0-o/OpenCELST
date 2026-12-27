@@ -613,6 +613,29 @@ server {{
         self.assertIsNotNone(m_ln, "landing/license/index.html missing .lic-note")
         self.assertIn(mailto, m_ln.group(1))
 
+    def test_landing_no_focus_boxes_year_2027_and_wechat_contact(self) -> None:
+        landing_dir = ROOT_DIR / "landing"
+        for rel in (
+            "index.html",
+            "download.html",
+            "changelog/index.html",
+            "issue/index.html",
+            "license/index.html",
+        ):
+            page_html = (landing_dir / rel).read_text(encoding="utf-8")
+            self.assertIn("-webkit-tap-highlight-color:transparent !important", page_html, rel)
+            self.assertIn("outline:none !important", page_html, rel)
+            self.assertNotIn("outline:2px solid", page_html, rel)
+            self.assertIn('<span id="yr">2027</span>', page_html, rel)
+
+        for rel in ("index.html", "download.html"):
+            page_html = (landing_dir / rel).read_text(encoding="utf-8")
+            self.assertIn("Math.max(2027, new Date().getFullYear())", page_html, rel)
+
+        issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("可选 · 邮箱或微信", issue_html)
+        self.assertNotIn("邮箱或 QQ", issue_html)
+
 
 if __name__ == "__main__":
     unittest.main()

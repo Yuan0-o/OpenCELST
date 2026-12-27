@@ -89,7 +89,6 @@ section[id]{scroll-margin-top:72px}
 .nav-links a.cur::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;border-radius:2px;background:var(--grad)}
 .icon-btn{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--surface);transition:background .2s,border-color .2s}
 .icon-btn:hover{background:var(--surface-2)}
-.icon-btn:focus-visible,.btn:focus-visible,.menu a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 #themeBtn svg{position:absolute;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .4s cubic-bezier(.2,.8,.2,1),opacity .3s}
 html[data-theme=dark] #themeBtn .i-moon,html[data-theme=light] #themeBtn .i-sun{transform:rotate(-90deg) scale(.6);opacity:0}
 html[data-theme=dark] #themeBtn .i-sun,html[data-theme=light] #themeBtn .i-moon{transform:none;opacity:1}
@@ -436,6 +435,9 @@ body{
   .btn,.btn-primary,.btn-ghost,.icon-btn,.back{transition:none}
   .btn:active,.btn-primary:active,.btn-ghost:active,.icon-btn:active,.back:active{transform:none}
 }
+*,*::before,*::after{-webkit-tap-highlight-color:transparent !important}
+a,button,input,textarea,select,summary,[tabindex],[role="button"],.brand,.logo,.btn,.icon-btn,.back,.chip span,.opt,.tabs a,.nav-links a,.menu a,footer a{-webkit-tap-highlight-color:transparent !important;outline:none !important}
+*:focus,*:focus-visible,*:focus-within,*:active{outline:none !important}
 </style>
 </head>
 <body>
@@ -720,7 +722,7 @@ body{
 
 <footer>
   <div class="wrap">
-    <div>© <span id="yr">2026</span> OpenCELST · MIT License · <!--email_off--><a class="foot-mail" href="mailto:support@opencelst.cv">support@opencelst.cv</a><!--/email_off--><br><span class="fine">本项目为开源学习工具，与广东省教育考试院无关联。</span></div>
+    <div>© <span id="yr">2027</span> OpenCELST · MIT License · <!--email_off--><a class="foot-mail" href="mailto:support@opencelst.cv">support@opencelst.cv</a><!--/email_off--><br><span class="fine">本项目为开源学习工具，与广东省教育考试院无关联。</span></div>
     <nav>
       <a href="https://app.opencelst.cv" target="_blank" rel="noopener">在线测评</a>
       <a href="https://download.opencelst.cv">下载</a>
@@ -735,7 +737,7 @@ body{
 <script>
 (function(){
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  document.getElementById('yr').textContent = new Date().getFullYear();
+  document.getElementById('yr').textContent = Math.max(2027, new Date().getFullYear());
 
   // nav state
   var nav = document.getElementById('nav');

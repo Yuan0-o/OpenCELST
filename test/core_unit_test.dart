@@ -2584,7 +2584,7 @@ Welcome to CELST.
       expect(svc.pollInterval, const Duration(milliseconds: 10));
       final defaultSvc = AiPaperService(XfKeyPool());
       expect(defaultSvc.backendJobTimeout, const Duration(seconds: 360));
-      expect(defaultSvc.pollInterval, const Duration(milliseconds: 2000));
+      expect(defaultSvc.pollInterval, const Duration(milliseconds: 900));
 
       await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
 
@@ -2606,6 +2606,74 @@ Welcome to CELST.
         seen,
         contains('POST /api/generate-paper/jobs/job-timeout-1/cancel'),
       );
+    });
+
+    test('AiPaperService sends stable client_id and cancels orphaned job on startup', () async {
+      final seen = <String>[];
+      String? firstClientId;
+      String? secondClientId;
+      var postCount = 0;
+
+      SharedPreferences.setMockInitialValues({
+        'opencelst_ai_active_job_v1': 'orphan-job-99',
+      });
+
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/orphan-job-99/cancel') {
+          return http.Response(jsonEncode({'job_id': 'orphan-job-99', 'status': 'cancelled'}), 200);
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          postCount += 1;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (postCount == 1) {
+            firstClientId = body['client_id']?.toString();
+          } else {
+            secondClientId = body['client_id']?.toString();
+          }
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-cid-$postCount',
+              'status': 'failed',
+              'progress': 10,
+              'current_step': 'video_clips',
+              'error': 'stop',
+              'elapsed_sec': 1,
+              'steps': const [],
+            }),
+            202,
+          );
+        }
+        if (req.method == 'GET' && req.url.path.startsWith('/api/generate-paper/jobs/job-cid-')) {
+          return http.Response(
+            jsonEncode({
+              'job_id': req.url.pathSegments.last,
+              'status': 'failed',
+              'progress': 10,
+              'current_step': 'video_clips',
+              'error': 'stop',
+              'elapsed_sec': 1,
+              'steps': const [],
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(XfKeyPool(), httpClient: client, pollInterval: Duration.zero);
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+      await svc.cancelOrphanedJobIfAny();
+      expect(seen, contains('POST /api/generate-paper/jobs/orphan-job-99/cancel'));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('opencelst_ai_active_job_v1'), isNull);
+
+      await expectLater(() => svc.generatePaper(), throwsA(isA<StateError>()));
+      await expectLater(() => svc.generatePaper(), throwsA(isA<StateError>()));
+      expect(firstClientId, isNotNull);
+      expect(firstClientId, isNotEmpty);
+      expect(firstClientId, secondClientId);
+      expect(prefs.getString('opencelst_ai_active_job_v1'), isNull);
     });
   });
 }

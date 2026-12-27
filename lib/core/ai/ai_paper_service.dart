@@ -14,6 +14,7 @@ import '../xfyun/xf_spark_grader.dart';
 import 'azure_tts_client.dart';
 import 'gemini_client.dart';
 import 'openai_compat_client.dart';
+import 'web_job_exit_guard.dart';
 
 enum ExamDifficulty {
   basic(
@@ -355,6 +356,8 @@ class AiPaperService {
   static const String _envGemini = String.fromEnvironment('GEMINI_API_KEY');
 
   static const String _prefsKey = 'opencelst_ai_paper_cfg_v1';
+  static const String _clientIdPrefsKey = 'opencelst_ai_client_id_v1';
+  static const String _activeJobPrefsKey = 'opencelst_ai_active_job_v1';
 
   static const Duration defaultBackendJobTimeout = Duration(seconds: 360);
 
@@ -383,9 +386,68 @@ class AiPaperService {
     this.geminiClientFactory,
     this.sparkGraderFactory,
     this.httpClient,
-    this.pollInterval = const Duration(milliseconds: 2000),
+    this.pollInterval = const Duration(milliseconds: 900),
     this.backendJobTimeout = defaultBackendJobTimeout,
   });
+
+  Future<String> _getOrCreateClientId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = (prefs.getString(_clientIdPrefsKey) ?? '').trim();
+      if (existing.isNotEmpty) return existing;
+      final generated =
+          'cli-${DateTime.now().millisecondsSinceEpoch}-${_rng.nextInt(0x1000000).toRadixString(16).padLeft(6, '0')}';
+      await prefs.setString(_clientIdPrefsKey, generated);
+      return generated;
+    } catch (_) {
+      return 'cli-${DateTime.now().millisecondsSinceEpoch}-${_rng.nextInt(0x10000).toRadixString(16)}';
+    }
+  }
+
+  Future<void> _saveActiveJobRef(String jobId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_activeJobPrefsKey, jobId);
+    } catch (_) {}
+  }
+
+  Future<void> _clearActiveJobRef({String? onlyJobId}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (onlyJobId != null) {
+        final cur = prefs.getString(_activeJobPrefsKey);
+        if (cur != onlyJobId) return;
+      }
+      await prefs.remove(_activeJobPrefsKey);
+    } catch (_) {}
+  }
+
+  /// Cancels any orphaned backend paper-generation job left behind by a
+  /// force-closed tab or browser crash on the previous visit.
+  Future<void> cancelOrphanedJobIfAny() async {
+    if (!_config.hasBackendServer) return;
+    String oldJobId = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      oldJobId = (prefs.getString(_activeJobPrefsKey) ?? '').trim();
+      if (oldJobId.isEmpty) return;
+      await prefs.remove(_activeJobPrefsKey);
+    } catch (_) {
+      return;
+    }
+    final base = _config.apiBaseUrl.endsWith('/')
+        ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
+        : _config.apiBaseUrl;
+    final headers = <String, String>{
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+    };
+    await _notifyBackendCancel(
+      base,
+      oldJobId,
+      headers,
+      reuseClient: httpClient,
+    );
+  }
 
   AiPaperConfig get config => _config;
   bool get hasAnyEngine =>
@@ -1108,10 +1170,17 @@ class AiPaperService {
     final downloadHeaders = <String, String>{
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
     };
+    final clientId = await _getOrCreateClientId();
     final body = jsonEncode({
       'paper_id': paperId,
       'difficulty': difficulty.code,
+      'client_id': clientId,
     });
+    final exitGuard = installWebJobExitGuard(
+      cancelUrl: '$base/api/generate-paper/jobs/cancel',
+      paperId: paperId,
+      accessToken: _config.apiToken,
+    );
     final ownsClient = httpClient == null;
     final client = httpClient ?? http.Client();
     var clientClosed = false;
@@ -1241,6 +1310,8 @@ class AiPaperService {
           throw StateError('出卷任务缺少 job_id');
         }
         activeJobId = jobId;
+        exitGuard.updateJobId(jobId);
+        await _saveActiveJobRef(jobId);
         if (cancelToken?.isCancelled == true) {
           notifyCancelJob(jobId);
           throw const AiGenerationCancelledException();
@@ -1503,6 +1574,11 @@ class AiPaperService {
     } finally {
       cancelToken?.removeListener(onCancel);
       estTimer?.cancel();
+      exitGuard.dispose();
+      final jidToClear = activeJobId;
+      if (jidToClear != null && jidToClear.isNotEmpty) {
+        unawaited(_clearActiveJobRef(onlyJobId: jidToClear));
+      }
       if (ownsClient && !clientClosed) {
         clientClosed = true;
         client.close();

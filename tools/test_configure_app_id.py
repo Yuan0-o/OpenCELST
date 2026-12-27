@@ -22,7 +22,7 @@ import configure_app_id as mod  # noqa: E402
 SAMPLE_APPINFO_XCCONFIG = """// Application-level settings for the Runner target.
 PRODUCT_NAME = opencelst
 PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst
-PRODUCT_COPYRIGHT = Copyright © 2026 cv.opencelst. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2027 cv.opencelst. All rights reserved.
 """
 
 SAMPLE_MACOS_PBXPROJ = """// !$*UTF8*$!

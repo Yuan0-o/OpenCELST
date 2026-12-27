@@ -17,7 +17,6 @@ class SectionTrainingPlaceholderView extends StatelessWidget {
     return _PlaceholderTabBody(
       scrollController: scrollController,
       title: '板块特训',
-      badge: '即将上线',
       subtitle: '按题型拆分专项突破，针对薄弱环节高效提分',
       features: const [
         _PlaceholderFeature(
@@ -53,7 +52,6 @@ class HistoryScoresPlaceholderView extends StatelessWidget {
     return _PlaceholderTabBody(
       scrollController: scrollController,
       title: '历史成绩',
-      badge: '即将上线',
       subtitle: '功能开发中，敬请期待',
     );
   }
@@ -69,7 +67,6 @@ class AccountPlaceholderView extends StatelessWidget {
     return _PlaceholderTabBody(
       scrollController: scrollController,
       title: '账号',
-      badge: '即将上线',
       subtitle: '功能开发中，敬请期待',
       headerExtra: const _AppearanceSettingsSection(),
     );
@@ -185,7 +182,7 @@ class _PlaceholderFeature {
 class _PlaceholderTabBody extends StatelessWidget {
   final ScrollController? scrollController;
   final String title;
-  final String badge;
+  final String? badge;
   final String subtitle;
   final Widget? headerExtra;
   final List<_PlaceholderFeature> features;
@@ -193,7 +190,7 @@ class _PlaceholderTabBody extends StatelessWidget {
   const _PlaceholderTabBody({
     this.scrollController,
     required this.title,
-    required this.badge,
+    this.badge,
     required this.subtitle,
     this.headerExtra,
     this.features = const [],

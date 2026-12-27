@@ -95,6 +95,9 @@ jobs:
 
           idx = Path("web/index.html")
           html = ensure_web_shell_chrome(idx.read_text(encoding="utf-8"))
+          no_focus_style = '<style id="oc-no-focus-box">*,*::before,*::after{-webkit-tap-highlight-color:transparent !important;outline:none !important;}*:focus,*:focus-visible,*:focus-within,*:active{outline:none !important;}</style>'
+          if 'id="oc-no-focus-box"' not in html and "</head>" in html:
+              html = html.replace("</head>", f"  {no_focus_style}\n</head>", 1)
           idx.write_text(html, encoding="utf-8")
           PY
       - name: Cache self-hosted CanvasKit fallback fonts

@@ -9,12 +9,17 @@ import '../theme/ios_tokens.dart';
 /// Height of the floating frosted glass navigation pill (excluding safe area & margin).
 const double kFloatingNavBarHeight = 64.0;
 
+/// Bottom distance from screen bottom to the floating capsule (1.15x base clearance).
+double floatingNavBottomOffset(BuildContext context) {
+  final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final baseGap = isDesktopLandscape(context) ? 16.0 : 12.0;
+  return (bottomInset + baseGap) * 1.15;
+}
+
 /// Bottom padding for scrollable bodies so content clears the floating glass nav bar
 /// and the system home indicator / gesture bar on all platforms.
 double floatingNavBottomClearance(BuildContext context) {
-  final bottomInset = MediaQuery.paddingOf(context).bottom;
-  final floatGap = isDesktopLandscape(context) ? 16.0 : 12.0;
-  return bottomInset + floatGap + kFloatingNavBarHeight + 16.0;
+  return floatingNavBottomOffset(context) + kFloatingNavBarHeight + 16.0;
 }
 
 class FloatingNavItem {
@@ -195,7 +200,7 @@ class FloatingGlassNavBar extends StatelessWidget {
       padding: EdgeInsets.only(
         left: math.max(desktop ? 24.0 : 16.0, safePad.left),
         right: math.max(desktop ? 24.0 : 16.0, safePad.right),
-        bottom: safePad.bottom + (desktop ? 16.0 : 12.0),
+        bottom: floatingNavBottomOffset(context),
       ),
       child: Center(
         heightFactor: 1.0,

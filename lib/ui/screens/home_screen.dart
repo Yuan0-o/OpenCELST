@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/ai/ai_paper_service.dart';
-import '../../core/app_version.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/fonts/glyph_guard.dart';
@@ -18,7 +18,6 @@ import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
-import '../widgets/exam_chrome.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/tab_hero_card.dart';
 import 'placeholder_tab_views.dart';
@@ -126,11 +125,6 @@ class _HomeScreenState extends State<HomeScreen> {
     HomeTab.values.length,
     (_) => ScrollController(),
   );
-  final List<double> _tabScrollOffsets = List.filled(
-    HomeTab.values.length,
-    0.0,
-  );
-  final List<VoidCallback> _tabScrollListeners = [];
 
   bool _isRealPaper(OnlinePaperEntry e) =>
       e.isRealExam ||
@@ -166,11 +160,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return topic.isNotEmpty ? '${e.title} · $topic' : e.title;
   }
 
-  double _computeTopBarOpacity(double offset, {required bool disableAnim}) {
-    if (disableAnim) return offset >= 32.0 ? 1.0 : 0.0;
-    return ((offset - 20.0) / 24.0).clamp(0.0, 1.0);
-  }
-
   Widget _buildFilterChips({
     bool compact = false,
     double horizontalPadding = IosSpacing.s16,
@@ -191,24 +180,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    for (var i = 0; i < _tabScrollCtrls.length; i++) {
-      final idx = i;
-      final ctrl = _tabScrollCtrls[idx];
-      void listener() {
-        if (!mounted || !ctrl.hasClients) return;
-        final nextOffset = ctrl.offset.clamp(0.0, double.infinity);
-        final prevOffset = _tabScrollOffsets[idx];
-        final prevOp = ((prevOffset - 20.0) / 24.0).clamp(0.0, 1.0);
-        final nextOp = ((nextOffset - 20.0) / 24.0).clamp(0.0, 1.0);
-        _tabScrollOffsets[idx] = nextOffset;
-        if (idx == _activeTab.index && (nextOp - prevOp).abs() > 0.004) {
-          setState(() {});
-        }
-      }
-
-      _tabScrollListeners.add(listener);
-      ctrl.addListener(listener);
-    }
+    unawaited(
+      (widget.aiPaperService ?? AiPaperService(widget.keyPool))
+          .cancelOrphanedJobIfAny(),
+    );
     _loadOnlinePapers();
   }
 
@@ -217,10 +192,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _aiCancelToken?.cancel();
     _aiCancelToken = null;
     _desktopListCtrl.dispose();
-    for (var i = 0; i < _tabScrollCtrls.length; i++) {
-      _tabScrollCtrls[i]
-        ..removeListener(_tabScrollListeners[i])
-        ..dispose();
+    for (final ctrl in _tabScrollCtrls) {
+      ctrl.dispose();
     }
     super.dispose();
   }
@@ -401,13 +374,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openPaperPickerSheet() async {
-    if (_onlinePapers.isEmpty || _loadingPaper) return;
+    final candidates = _filteredOnlinePapers;
+    if (candidates.isEmpty || _loadingPaper) return;
     triggerIosHaptic(selection: true);
     final picked = await showCelstSheet<OnlinePaperEntry>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _PaperPickerSheet(
-        papers: _onlinePapers,
+        papers: candidates,
         selectedPaperId: _selectedOnline?.id,
         initialYearKey: _selectedYear,
       ),
@@ -661,7 +635,7 @@ class _HomeScreenState extends State<HomeScreen> {
     unlockAudioOnUserGesture();
     widget.onEnterSoundCheck(
       ExamStartConfig(
-        candidateNo: '202600010088',
+        candidateNo: '202700010088',
         candidateName: '考生',
         practiceMode: false,
         volume: _volume,
@@ -674,65 +648,47 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
-    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final (topTitle, topBadge) = switch (_activeTab) {
-      HomeTab.home => ('OpenCELST', 'v$kAppVersion'),
-      HomeTab.sectionTraining => ('板块特训', '即将上线'),
-      HomeTab.history => ('历史成绩', '即将上线'),
-      HomeTab.account => ('账号', '即将上线'),
-    };
-    final topBarOpacity = _computeTopBarOpacity(
-      _tabScrollOffsets[_activeTab.index],
-      disableAnim: disableAnim,
-    );
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              CelstTopBar(
-                title: topTitle,
-                badge: topBadge,
-                activePart: 0,
-                inlineTitleOpacity: topBarOpacity,
-              ),
-              Expanded(
-                child: SafeArea(
-                  top: false,
-                  bottom: false,
-                  child: IndexedStack(
-                    index: _activeTab.index,
-                    children: [
-                      desktop ? _buildDesktopBody() : _buildMobileBody(),
-                      SectionTrainingPlaceholderView(
-                        scrollController: _tabScrollCtrls[1],
-                      ),
-                      HistoryScoresPlaceholderView(
-                        scrollController: _tabScrollCtrls[2],
-                      ),
-                      AccountPlaceholderView(
-                        scrollController: _tabScrollCtrls[3],
-                      ),
-                    ],
-                  ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: celstSystemUiOverlayStyle(Theme.of(context).brightness),
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: SafeArea(
+                top: false,
+                bottom: false,
+                child: IndexedStack(
+                  index: _activeTab.index,
+                  children: [
+                    desktop ? _buildDesktopBody() : _buildMobileBody(),
+                    SectionTrainingPlaceholderView(
+                      scrollController: _tabScrollCtrls[1],
+                    ),
+                    HistoryScoresPlaceholderView(
+                      scrollController: _tabScrollCtrls[2],
+                    ),
+                    AccountPlaceholderView(
+                      scrollController: _tabScrollCtrls[3],
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: FloatingGlassNavBar(
-              selectedIndex: _activeTab.index,
-              items: _navItems,
-              onSelected: (index) {
-                setState(() => _activeTab = HomeTab.values[index]);
-              },
             ),
-          ),
-        ],
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: FloatingGlassNavBar(
+                selectedIndex: _activeTab.index,
+                items: _navItems,
+                onSelected: (index) {
+                  setState(() => _activeTab = HomeTab.values[index]);
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -752,7 +708,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       title: 'OpenCELST',
-      badge: '真题模拟',
       subtitle: '广东省普通高考英语听说模拟',
       trailing: trailing,
     );
@@ -1641,6 +1596,25 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
             child: Row(
               children: [
                 Text('选择在线试卷', style: IosText.headline(color: p.label)),
+                if (widget.initialYearKey != 'all') ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: p.accentSoft,
+                      borderRadius: BorderRadius.circular(IosRadius.capsule),
+                      border: Border.all(color: p.accentBorder, width: 0.6),
+                    ),
+                    child: Text(
+                      '${widget.initialYearKey} 年',
+                      style: IosText.caption2(color: p.accentDark).copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: IosText.tabular,
+                      ),
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),

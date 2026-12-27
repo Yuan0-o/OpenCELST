@@ -69,6 +69,7 @@ Performance rule: scrolling list cards MUST pass `backdrop: false` to `GlassSurf
 
 - Reduced transparency is strictly OS-driven (`MediaQuery.highContrast` and Web `prefers-reduced-transparency: reduce`) with no in-app toggle; legacy `opencelst_reduce_transparency_v1` prefs are cleared automatically on startup.
 - `MediaQuery.disableAnimations` / `prefers-reduced-motion: reduce` disables ambient mesh motion, press scale spring, and switches top-bar title collapse to instant step transitions.
+- **No Click/Tap Focus Boxes**: All static sites and Flutter Web permanently suppress browser blue focus outlines and tap highlight boxes (`-webkit-tap-highlight-color: transparent !important; outline: none !important;`).
 - Light mode uses dark status bar icons (`Brightness.dark`) over light `#F9F9F9` chrome glass; dark mode uses light icons (`Brightness.light`).
 
 ## 6. Test Finder Invariants

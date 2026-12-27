@@ -133,7 +133,7 @@ def footer(current: str) -> str:
         out.append(f'      <a href="{href}"{attrs}>{label}</a>')
     out.append('      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>')
     return (
-        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2026</span> OpenCELST · MIT License · <!--email_off--><a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a><!--/email_off--></div>\n    <nav>\n"
+        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2027</span> OpenCELST · MIT License · <!--email_off--><a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a><!--/email_off--></div>\n    <nav>\n"
         + "\n".join(out)
         + "\n    </nav>\n  </div>\n</footer>"
     )
@@ -338,7 +338,6 @@ ISSUE_CSS = r"""
 .chip input{position:absolute;opacity:0;pointer-events:none}
 .chip span{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 14px;border-radius:99px;border:1px solid var(--line2);background:var(--surface);font-size:14px;cursor:pointer;transition:border-color .2s,background .2s}
 .chip input:checked+span{border-color:transparent;background:linear-gradient(var(--bg2),var(--bg2)) padding-box,var(--grad) border-box;font-weight:600}
-.chip input:focus-visible+span{outline:2px solid var(--cyan);outline-offset:2px}
 .chk{display:flex;align-items:flex-start;gap:8px;font-size:13.5px;color:var(--muted);cursor:pointer}
 .chk input{margin-top:4px;accent-color:var(--cyan);width:16px;height:16px}
 .chk code{font:12px var(--mono);color:var(--text)}
@@ -436,7 +435,7 @@ ISSUE_BODY = r"""<main>
             <input type="text" id="nickname" maxlength="24" placeholder="匿名用户" autocomplete="nickname">
           </div>
           <div>
-            <label class="l" for="contact">联系方式<small>可选 · 邮箱或 QQ</small></label>
+            <label class="l" for="contact">联系方式<small>可选 · 邮箱或微信</small></label>
             <input type="text" id="contact" maxlength="100" placeholder="方便我们追问细节" autocomplete="email">
           </div>
         </div>

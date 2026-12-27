@@ -72,7 +72,7 @@ def _make_linux_appdir(
     root = ET.Element("component", {"type": "desktop-application"})
     ET.SubElement(root, "id").text = app_id
     releases = ET.SubElement(root, "releases")
-    ET.SubElement(releases, "release", {"version": version, "date": "2026-12-26"})
+    ET.SubElement(releases, "release", {"version": version, "date": "2027-01-01"})
     if not legacy and version_code is not None:
         custom = ET.SubElement(root, "custom")
         val = ET.SubElement(custom, "value", {"key": "opencelst::versionCode"})

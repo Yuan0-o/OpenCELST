@@ -6,12 +6,13 @@ import '../theme/squircle.dart';
 import 'floating_glass_nav_bar.dart';
 
 /// Shared scroll padding for all four top-level tabs so the topmost large title
-/// header starts at the exact same offset below [CelstTopBar] on every platform.
+/// header starts at the exact same raised offset below the status bar on every platform.
 EdgeInsets celstTabScrollPadding(BuildContext context) {
   final desktop = isDesktopLandscape(context);
+  final safeTop = MediaQuery.paddingOf(context).top;
   return EdgeInsets.fromLTRB(
     desktop ? 24 : 16,
-    desktop ? 8 : 4,
+    safeTop + (desktop ? 35.2 : 28.8),
     desktop ? 24 : 16,
     floatingNavBottomClearance(context),
   );

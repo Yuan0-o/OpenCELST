@@ -1047,31 +1047,11 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    final homeTopBar = tester.getRect(find.byType(CelstTopBar));
-    expect(homeTopBar.top, 0);
-    expect(homeTopBar.height, 96);
-    expect(
-      tester
-          .getRect(
-            find.descendant(
-              of: find.byType(CelstTopBar),
-              matching: find.text('OpenCELST'),
-            ),
-          )
-          .top,
-      greaterThanOrEqualTo(48),
-    );
-    expect(
-      tester
-          .getRect(
-            find.descendant(
-              of: find.byType(CelstTopBar),
-              matching: find.text('v0.0.1'),
-            ),
-          )
-          .top,
-      greaterThanOrEqualTo(48),
-    );
+    expect(find.byType(CelstTopBar), findsNothing);
+    expect(find.text('真题模拟'), findsNothing);
+    expect(find.text('即将上线'), findsNothing);
+    final homeHeroRect = tester.getRect(find.byType(CelstTabHeroCard));
+    expect(homeHeroRect.top, closeTo(48 + 28.8, 0.5));
     expect(find.byType(FloatingGlassNavBar), findsOneWidget);
     final homeNavPill = find.descendant(
       of: find.byType(FloatingGlassNavBar),
@@ -1079,13 +1059,10 @@ void main() {
     );
     expect(homeNavPill, findsOneWidget);
     final homeNavRect = tester.getRect(homeNavPill);
-    expect(homeNavRect.bottom, lessThanOrEqualTo(844 - 34));
+    expect(homeNavRect.bottom, closeTo(844 - (34 + 12) * 1.15, 0.5));
     expect(tester.getRect(find.text('进入考试')).bottom, lessThanOrEqualTo(homeNavRect.top));
     final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-      find.descendant(
-        of: find.byType(CelstTopBar),
-        matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-      ),
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
     );
     expect(region.value.statusBarColor, Colors.transparent);
     expect(region.value.statusBarIconBrightness, Brightness.dark);
@@ -1243,17 +1220,10 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    final homeTopBar = tester.getRect(find.byType(CelstTopBar));
-    expect(homeTopBar.top, 0);
-    expect(homeTopBar.height, 80);
-    final homeTitleRect = tester.getRect(
-      find.descendant(
-        of: find.byType(CelstTopBar),
-        matching: find.text('OpenCELST'),
-      ),
-    );
-    expect(homeTitleRect.top, greaterThanOrEqualTo(24));
-    expect(homeTitleRect.left, greaterThanOrEqualTo(48));
+    expect(find.byType(CelstTopBar), findsNothing);
+    final homeHeroRect = tester.getRect(find.byType(CelstTabHeroCard));
+    expect(homeHeroRect.top, closeTo(24 + 35.2, 0.5));
+    expect(homeHeroRect.left, greaterThanOrEqualTo(48));
     final startBtnRect = tester.getRect(find.text('进入考试'));
     expect(startBtnRect.bottom, lessThanOrEqualTo(390 - 21));
     expect(startBtnRect.right, lessThanOrEqualTo(844 - 48));
@@ -1265,7 +1235,7 @@ void main() {
     final landscapeNavRect = tester.getRect(landscapeNavPill);
     expect(landscapeNavRect.left, greaterThanOrEqualTo(48));
     expect(landscapeNavRect.right, lessThanOrEqualTo(844 - 48));
-    expect(landscapeNavRect.bottom, lessThanOrEqualTo(390 - 21));
+    expect(landscapeNavRect.bottom, closeTo(390 - (21 + 16) * 1.15, 0.5));
 
     // ExamFlowScreen (partA)
     final paper = buildTestPaper();
@@ -1714,7 +1684,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(SectionTrainingPlaceholderView), findsOneWidget);
       expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
-      expect(find.text('即将上线'), findsWidgets);
+      expect(find.text('即将上线'), findsNothing);
 
       // Switch to 历史成绩
       await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
@@ -1967,7 +1937,7 @@ void main() {
         findsNothing,
       );
 
-      // 2. HomeScreen across all 4 tabs
+      // 2. HomeScreen across all 4 tabs has no CelstTopBar or volume/theme toggle in top bar
       await tester.pumpWidget(
         MaterialApp(
           theme: CelstColors.theme(),
@@ -1990,20 +1960,14 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
         expect(tester.takeException(), isNull);
         expect(
-          find.descendant(
-            of: find.byType(CelstTopBar),
-            matching: find.byIcon(Icons.volume_up_rounded),
-          ),
+          find.byType(CelstTopBar),
           findsNothing,
-          reason: 'Home tab $tabLabel at ${spec.size} must not show top-bar volume icon',
+          reason: 'Home tab $tabLabel at ${spec.size} must not render legacy CelstTopBar',
         );
         expect(
-          find.descendant(
-            of: find.byType(CelstTopBar),
-            matching: find.byType(Slider),
-          ),
+          find.byType(PopupMenuButton<ThemeMode>),
           findsNothing,
-          reason: 'Home tab $tabLabel at ${spec.size} must not show top-bar volume slider',
+          reason: 'Home tab $tabLabel at ${spec.size} must not show top-right theme toggle button',
         );
       }
 
@@ -2202,7 +2166,7 @@ void main() {
   });
 
   testWidgets(
-      'All four tabs share identical top bar and CelstTabHeroCard geometry across viewports and themes',
+      'All four tabs have no legacy CelstTopBar or status badges and share identical CelstTabHeroCard geometry across viewports and themes',
       (tester) async {
     final cases = [
       (size: const Size(360, 640), theme: CelstColors.theme(), label: 'mobile-360-light'),
@@ -2233,7 +2197,6 @@ void main() {
       final isDesktop = c.size.width >= 720 && c.size.width > c.size.height;
       final isWideDesktop = c.size.width >= 1280 && c.size.height >= 720;
 
-      Rect? homeTopBarRect;
       Rect? homeHeroRect;
 
       for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
@@ -2243,28 +2206,17 @@ void main() {
         }
         expect(tester.takeException(), isNull, reason: '${c.label} -> $tabLabel');
 
-        final topBarFinder = find.byType(CelstTopBar);
-        expect(topBarFinder, findsOneWidget, reason: '${c.label} -> $tabLabel');
-        final topBarRect = tester.getRect(topBarFinder);
+        expect(find.byType(CelstTopBar), findsNothing, reason: '${c.label} -> $tabLabel must not have legacy CelstTopBar');
+        expect(find.text('真题模拟'), findsNothing, reason: '${c.label} -> $tabLabel');
+        expect(find.text('即将上线'), findsNothing, reason: '${c.label} -> $tabLabel');
 
         final heroFinder = find.byType(CelstTabHeroCard);
         expect(heroFinder, findsOneWidget, reason: '${c.label} -> $tabLabel');
         final heroRect = tester.getRect(heroFinder);
 
         if (tabLabel == '首页') {
-          homeTopBarRect = topBarRect;
           homeHeroRect = heroRect;
-          expect(
-            find.descendant(of: heroFinder, matching: find.text('真题模拟')),
-            findsOneWidget,
-            reason: '${c.label} home hero badge',
-          );
         } else {
-          expect(topBarRect.top, closeTo(homeTopBarRect!.top, 0.5), reason: '${c.label} -> $tabLabel topBar.top');
-          expect(topBarRect.left, closeTo(homeTopBarRect.left, 0.5), reason: '${c.label} -> $tabLabel topBar.left');
-          expect(topBarRect.right, closeTo(homeTopBarRect.right, 0.5), reason: '${c.label} -> $tabLabel topBar.right');
-          expect(topBarRect.height, closeTo(homeTopBarRect.height, 0.5), reason: '${c.label} -> $tabLabel topBar.height');
-
           expect(heroRect.left, closeTo(homeHeroRect!.left, 0.5), reason: '${c.label} -> $tabLabel hero.left');
           expect(heroRect.top, closeTo(homeHeroRect.top, 0.5), reason: '${c.label} -> $tabLabel hero.top');
           expect(heroRect.right, closeTo(homeHeroRect.right, 0.5), reason: '${c.label} -> $tabLabel hero.right');
@@ -2376,7 +2328,7 @@ void main() {
   });
 
   testWidgets(
-      'Mobile paper picker opens iOS sheet, chip strip stays within card bounds, Account hides reduceTransparency, and top bar deduplicates titles',
+      'Mobile paper picker opens iOS sheet, strictly filters by selected year, chip strip stays within card bounds, Account hides reduceTransparency, and no legacy top bar renders even after scroll',
       (tester) async {
     final realRepo = PaperRepository();
     final realCatalog = await tester.runAsync(() => realRepo.fetchOnlineCatalog());
@@ -2401,9 +2353,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // 1. At rest, top bar inline title is hidden (opacity == 0) so no duplicate visible title
-    final homeTopOpacity = tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey));
-    expect(homeTopOpacity.opacity, 0.0);
+    // 1. No legacy CelstTopBar at rest or after scrolling
+    expect(find.byType(CelstTopBar), findsNothing);
+    expect(find.byKey(CelstTopBar.inlineTitleKey), findsNothing);
+    await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(find.byType(CelstTopBar), findsNothing);
+    await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, 160));
+    await tester.pumpAndSettle();
 
     // 2. First chip is cleanly inside the mobile paper card bounds
     final cardRect = tester.getRect(find.byKey(HomeScreen.mobilePaperCardKey));
@@ -2424,15 +2381,27 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.textContaining(secondPaper.title), findsWidgets);
 
-    // 4. Switching to 板块特训 & 账号: top bar stays deduplicated and 减少透明度 is completely gone
+    // 3b. Selecting year '2024' restricts the online paper picker sheet strictly to 2024 papers
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '2024'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '2024'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择在线试卷'));
+    await tester.pumpAndSettle();
+    expect(find.text('2024 年真题'), findsOneWidget);
+    expect(find.text('2026 年真题'), findsNothing);
+    expect(find.text('2025 年真题'), findsNothing);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+
+    // 4. Switching to 板块特训 & 账号: no legacy top bar and 减少透明度 is completely gone
     final nav = find.byType(FloatingGlassNavBar);
     await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
     await tester.pumpAndSettle();
-    expect(tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey)).opacity, 0.0);
+    expect(find.byType(CelstTopBar), findsNothing);
 
     await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
     await tester.pumpAndSettle();
-    expect(tester.widget<Opacity>(find.byKey(CelstTopBar.inlineTitleKey)).opacity, 0.0);
+    expect(find.byType(CelstTopBar), findsNothing);
     expect(find.text('减少透明度'), findsNothing);
     expect(find.byType(Switch), findsNothing);
 

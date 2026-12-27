@@ -571,6 +571,78 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "questionEn"):
             parse_paper(json.dumps({"manifest": bad_manifest}, ensure_ascii=False))
 
+        # Root-level partA/partB/partC with snake_case aliases are normalized cleanly
+        root_alias_payload = {
+            "id": "root-alias",
+            "title": "AI 模拟卷 · 别名测试",
+            "part_a": bad_manifest["partA"],
+            "part_b": {
+                "dialogue_transcript": bad_manifest["partB"]["dialogueTranscript"],
+                "three_questions": [
+                    {
+                        "prompt_zh": q["promptZh"],
+                        "computer_reply_transcript": q["computerReplyTranscript"],
+                    }
+                    for q in bad_manifest["partB"]["threeQuestions"]
+                ],
+                "five_answers": [
+                    {
+                        "question_en": "What did Tom do?" if not q["questionEn"] else q["questionEn"],
+                    }
+                    for q in bad_manifest["partB"]["fiveAnswers"]
+                ],
+            },
+            "part_c": {
+                "story_transcript": bad_manifest["partC"]["storyTranscript"],
+                "story_hint_zh": bad_manifest["partC"]["storyHintZh"],
+                "keywords": bad_manifest["partC"]["keywords"],
+            },
+        }
+        norm_manifest, norm_lines = parse_paper(json.dumps(root_alias_payload, ensure_ascii=False))
+        self.assertIn("partA", norm_manifest)
+        self.assertEqual(len(norm_manifest["partB"]["threeQuestions"]), 3)
+        self.assertEqual(len(norm_manifest["partB"]["fiveAnswers"]), 5)
+        self.assertEqual(len(norm_lines), 2)
+
+    def test_paper_job_store_fine_grained_progress_and_client_tracking(self) -> None:
+        import time
+        from server.paper_job_store import PaperJobStore
+
+        store = PaperJobStore()
+        created = store.create_job(
+            paper_id="prog-1",
+            difficulty="standard",
+            topic="测试",
+            client_id="cli-abc",
+        )
+        jid = created["job_id"]
+        self.assertEqual(store.count_active_jobs(), 1)
+        self.assertEqual(store.active_job_ids_for_client("cli-abc"), [jid])
+
+        # Starting llm_script (weight 35) after video_clips (weight 15) must NOT jump by +12%
+        store.complete_step(jid, "video_clips")
+        store.start_step(jid, "llm_script")
+        s_start = store.get_job(jid)
+        assert s_start is not None
+        self.assertLessEqual(s_start["progress"], 18)
+
+        store.update_step_progress(jid, "llm_script", 0.30, detail="partB")
+        s_mid = store.get_job(jid)
+        assert s_mid is not None
+        self.assertGreater(s_mid["progress"], s_start["progress"])
+        self.assertLess(s_mid["progress"], 35)
+
+        store.update_step_progress(jid, "llm_script", 0.80, detail="partC")
+        s_hi = store.get_job(jid)
+        assert s_hi is not None
+        self.assertGreater(s_hi["progress"], s_mid["progress"])
+
+        # Stale detection respects touch_job
+        store._jobs[jid]["last_seen_at"] = time.time() - 200.0
+        self.assertEqual(store.find_stale_active_job_ids(120.0), [jid])
+        store.touch_job(jid)
+        self.assertEqual(store.find_stale_active_job_ids(120.0), [])
+
     def test_paper_job_store_cancel_is_terminal_and_idempotent(self) -> None:
         from server.paper_job_store import PaperJobStore
 

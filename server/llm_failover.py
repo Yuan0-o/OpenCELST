@@ -1129,6 +1129,45 @@ def _is_gemini_fast_abort_error(exc: Exception) -> bool:
     )
 
 
+def _emit_llm_stream_progress(
+    buf_text: str,
+    on_progress: Optional[Callable[[float, str], None]],
+    *,
+    last_emit_len: int,
+    last_stage: str,
+    provider_label: str = "",
+) -> tuple[int, str]:
+    if on_progress is None:
+        return last_emit_len, last_stage
+    cur_len = len(buf_text)
+    stage = last_stage
+    lower = buf_text.lower()
+    if '"dialoguelines"' in lower or '"dialogue_lines"' in lower:
+        stage = "正在生成对话台词..."
+    elif '"partc"' in lower or '"part_c"' in lower:
+        stage = "正在命制 Part C 故事复述..."
+    elif '"fiveanswers"' in lower or '"five_answers"' in lower:
+        stage = "正在命制 Part B 五答..."
+    elif '"threequestions"' in lower or '"three_questions"' in lower:
+        stage = "正在命制 Part B 三问..."
+    elif '"partb"' in lower or '"part_b"' in lower:
+        stage = "正在命制 Part B 角色扮演..."
+    elif '"parta"' in lower or '"part_a"' in lower:
+        stage = "正在命制 Part A 模仿朗读..."
+    elif not stage:
+        stage = f"正在等待 {provider_label} 输出剧本..." if provider_label else "正在生成剧本..."
+    if stage != last_stage or (cur_len - last_emit_len) >= 180:
+        frac = max(0.06, min(0.92, cur_len / 5200.0))
+        try:
+            on_progress(frac, stage)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        return cur_len, stage
+    return last_emit_len, last_stage
+
+
 async def call_gemini(
     spec: ProviderSpec,
     *,
@@ -1138,10 +1177,12 @@ async def call_gemini(
     temperature: float = 0.7,
     timeout: float = 40.0,
     max_output_tokens: Optional[int] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{spec.model}:generateContent"
+    stream_url = f"https://generativelanguage.googleapis.com/v1beta/models/{spec.model}:streamGenerateContent?alt=sse"
     parts: list[dict[str, Any]] = [{"text": prompt_text}]
     if keyframes_b64:
         for kf in list(keyframes_b64)[:4]:
@@ -1154,6 +1195,13 @@ async def call_gemini(
         generation_config["maxOutputTokens"] = max_output_tokens
     if spec.thinking_level:
         generation_config["thinkingConfig"] = {"thinkingLevel": spec.thinking_level.upper()}
+    elif str(spec.model or "").strip().lower().startswith("gemini-2.5"):
+        raw_budget = os.environ.get("GEMINI_THINKING_BUDGET", "0").strip()
+        try:
+            budget = max(0, int(raw_budget))
+        except ValueError:
+            budget = 0
+        generation_config["thinkingConfig"] = {"thinkingBudget": budget}
     payload = {
         "system_instruction": {"parts": [{"text": system_text}]},
         "contents": [{"role": "user", "parts": parts}],
@@ -1163,9 +1211,52 @@ async def call_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": spec.api_key,
     }
-    overall_deadline = time.monotonic() + max(timeout * 1.5, 130.0)
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
+        if on_progress is not None and callable(getattr(client, "stream", None)):
+            try:
+                async with client.stream("POST", stream_url, json=payload, headers=headers) as sr:
+                    ct = str(getattr(sr, "headers", {}).get("content-type", "")).lower()
+                    if sr.status_code < 400 and "event-stream" in ct:
+                        chunks: list[str] = []
+                        last_len = 0
+                        last_stage = ""
+                        async for line in sr.aiter_lines():
+                            sline = str(line or "").strip()
+                            if not sline.startswith("data:"):
+                                continue
+                            raw_ev = sline[5:].strip()
+                            if not raw_ev or raw_ev == "[DONE]":
+                                continue
+                            try:
+                                ev = json.loads(raw_ev)
+                            except Exception:
+                                continue
+                            cands = ev.get("candidates") or []
+                            if not cands:
+                                continue
+                            ev_parts = ((cands[0] or {}).get("content") or {}).get("parts") or []
+                            for p in ev_parts:
+                                if isinstance(p, Mapping) and not p.get("thought"):
+                                    txt = str(p.get("text") or "")
+                                    if txt:
+                                        chunks.append(txt)
+                            last_len, last_stage = _emit_llm_stream_progress(
+                                "".join(chunks),
+                                on_progress,
+                                last_emit_len=last_len,
+                                last_stage=last_stage,
+                                provider_label=spec.name,
+                            )
+                        joined = "".join(chunks)
+                        if joined.strip():
+                            return joined
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Fall back to standard non-streaming generateContent below.
+                pass
+
         r = await client.post(url, json=payload, headers=headers)
         if r.status_code == 400 and "thinkingConfig" in generation_config:
             lower_body = (r.text or "").lower()
@@ -1228,6 +1319,7 @@ async def call_openai_compat(
     temperature: float = 0.7,
     timeout: float = 90.0,
     json_mode: bool = True,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> str:
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -1287,6 +1379,49 @@ async def call_openai_compat(
     overall_deadline = time.monotonic() + max(timeout * 1.5, 130.0)
     client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
     async with httpx.AsyncClient(timeout=client_timeout) as client:
+        if on_progress is not None and callable(getattr(client, "stream", None)):
+            stream_payload = {**payload, "stream": True}
+            try:
+                async with client.stream("POST", url, json=stream_payload, headers=headers) as sr:
+                    ct = str(getattr(sr, "headers", {}).get("content-type", "")).lower()
+                    if sr.status_code < 400 and "event-stream" in ct:
+                        chunks: list[str] = []
+                        last_len = 0
+                        last_stage = ""
+                        async for line in sr.aiter_lines():
+                            sline = str(line or "").strip()
+                            if not sline.startswith("data:"):
+                                continue
+                            raw_ev = sline[5:].strip()
+                            if not raw_ev or raw_ev == "[DONE]":
+                                continue
+                            try:
+                                ev = json.loads(raw_ev)
+                            except Exception:
+                                continue
+                            choices = ev.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = (choices[0] or {}).get("delta") or {}
+                            txt = str(delta.get("content") or "")
+                            if txt:
+                                chunks.append(txt)
+                                last_len, last_stage = _emit_llm_stream_progress(
+                                    strip_thinking_tags("".join(chunks)),
+                                    on_progress,
+                                    last_emit_len=last_len,
+                                    last_stage=last_stage,
+                                    provider_label=spec.name,
+                                )
+                        cleaned_stream = strip_thinking_tags("".join(chunks)).strip()
+                        if cleaned_stream:
+                            return cleaned_stream
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Fall back to non-streaming POST below.
+                pass
+
         r = await client.post(url, json=payload, headers=headers)
         if r.status_code in (400, 404) and spec.model != spec.model.lower():
             lower_body = (r.text or "").lower()
@@ -1382,6 +1517,7 @@ async def _try_gemini_rotated(
     per_key_timeout: float = 40.0,
     max_total_sec: float = 50.0,
     thinking_level: str = "",
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[Optional[FailoverResult], list[str], bool]:
     """按轮询顺序尝试全部未冷却的 Gemini Key；超时/网络不可达/404 立即快速中断切备用引擎。"""
     errors: list[str] = []
@@ -1421,6 +1557,7 @@ async def _try_gemini_rotated(
                     keyframes_b64=keyframes_b64,
                     temperature=temperature,
                     timeout=per_key_timeout,
+                    on_progress=on_progress,
                 ),
                 timeout=per_key_timeout + 2.0,
             )
@@ -1502,6 +1639,7 @@ async def _try_openai_compat_group(
     logger: Callable[[str], None],
     timeout: float = 90.0,
     max_models: int = 4,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[Optional[FailoverResult], list[str], bool]:
     """执行一个 OpenAI 兼容供应商组（支持多 Key 轮询 + 动态模型发现 + 模型级降级）。"""
     errors: list[str] = []
@@ -1571,13 +1709,20 @@ async def _try_openai_compat_group(
             parse_retried = False
             while True:
                 attempt_temp = min(temperature, 0.3) if parse_retried else temperature
+                attempt_prompt = (
+                    prompt_text
+                    + "\n注意：必须输出包含 manifest.partA、manifest.partB、manifest.partC 和 dialogueLines 的完整合法 JSON 对象。"
+                    if parse_retried
+                    else prompt_text
+                )
                 try:
                     raw = await call_openai_compat(
                         call_spec,
-                        prompt_text=prompt_text,
+                        prompt_text=attempt_prompt,
                         system_text=system_text,
                         temperature=attempt_temp,
                         timeout=timeout,
+                        on_progress=on_progress,
                     )
                     try:
                         parsed = parse_fn(raw) if parse_fn is not None else None
@@ -1678,6 +1823,7 @@ async def generate_with_failover(
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[GeminiKeyRotator] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> FailoverResult:
     """出题与通用调用容灾：按优先级链遍历全部已配置供应商（默认 Spark -> CoArena -> Gemini -> 扩展 -> OpenAI）。"""
     source = os.environ if env is None else env
@@ -1713,6 +1859,7 @@ async def generate_with_failover(
                 per_key_timeout=75.0,
                 max_total_sec=85.0,
                 thinking_level=first.thinking_level,
+                on_progress=on_progress,
             )
             failed_label = first.provider_id or "gemini"
         else:
@@ -1725,6 +1872,7 @@ async def generate_with_failover(
                 all_secrets=all_secrets,
                 logger=logger,
                 timeout=110.0,
+                on_progress=on_progress,
             )
             failed_label = first.name
 
