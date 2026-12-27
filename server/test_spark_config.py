@@ -144,13 +144,11 @@ class SparkConfigTests(unittest.TestCase):
         self.assertIsNone(re.search(r"ak-[A-Za-z0-9]{12,}", wf_src))
         self.assertIsNone(re.search(r"AIza[A-Za-z0-9_-]{20,}", wf_src))
 
-        gen_wf = (ROOT_DIR / ".github" / "workflows" / "generate_paper.yml").read_text(
-            encoding="utf-8"
-        )
-        for name in ("SPARK_API_KEY", "LLM_EXTRA_PROVIDERS", "LLM_GENERATION_ORDER"):
-            self.assertIn(f"secrets.{name}", gen_wf)
-        for removed in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "COARENA_API_KEY"):
-            self.assertNotIn(removed, gen_wf)
+        for removed_wf in ("generate_paper.yml", "smoke_generate_paper.yml"):
+            self.assertFalse(
+                (ROOT_DIR / ".github" / "workflows" / removed_wf).exists(),
+                f"{removed_wf} must be removed",
+            )
 
     def test_dart_sources_migrated_to_spark_x26_4b(self) -> None:
         grader_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "xf_spark_grader.dart").read_text(
