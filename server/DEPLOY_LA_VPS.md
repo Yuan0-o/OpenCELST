@@ -85,7 +85,7 @@ sudo systemctl restart opencelst-api
 
 ---
 
-## 附：问题反馈 / 更新日志子站（issue.opencelst.cv · changelog.opencelst.cv）
+## 附：问题反馈 / 更新日志（app.opencelst.cv/issue · opencelst.cv/changelog）
 
 后端已内置在 `server/community.py`（路由 `/api/community/*`），随 `app.py` 一起启动，无需另起服务。
 
@@ -98,14 +98,14 @@ sudo systemctl restart opencelst-api
 | `POST /api/community/feedback/{工单号}/reply` | 提交者补充说明 |
 | `POST /api/community/webhook` | GitHub webhook（可选） |
 
-**隐私设计**：网站上没有任何列出反馈的接口；公开仓库的 issue 无法设为私密，所以反馈只同步到一个 **private** 仓库（`FEEDBACK_REPO`），服务端每 10 分钟核验 `private=true`，不是私有仓库就拒绝同步、只存在 VPS 本地。联系方式只存在 VPS 的 `server/data/feedback/*.json`（权限 600），不会写进任何 issue。你在私有仓库 issue 下的回复，只有持查看密钥的提交者本人能在 issue.opencelst.cv 看到。
+**隐私设计**：网站上没有任何列出反馈的接口；公开仓库的 issue 无法设为私密，所以反馈只同步到一个 **private** 仓库（`FEEDBACK_REPO`），服务端每 10 分钟核验 `private=true`，不是私有仓库就拒绝同步、只存在 VPS 本地。联系方式只存在 VPS 的 `server/data/feedback/*.json`（权限 600），不会写进任何 issue。你在私有仓库 issue 下的回复，只有登录对应账号的提交者本人能在 App 内或 `app.opencelst.cv/issue` 看到。
 
 **上线步骤**：
 
 1. 在 GitHub 新建私有仓库（例如 `Yuan0-o/OpenCELST-feedback`）。
 2. 生成 fine-grained PAT：Repository access 只选这个私有仓库（再加上 `OpenCELST` 只读也可），权限 *Issues: Read and write*、*Metadata: Read-only*。或者建一个 GitHub App（权限相同）并安装到该仓库。
 3. 在 `server/.env` 填 `FEEDBACK_REPO`、`GH_TOKEN`（或 `GH_APP_*`）、`FEEDBACK_KEY_PEPPER`（`python3 -c "import secrets;print(secrets.token_urlsafe(32))"`）。星火 `SPARK_API_KEY` 已经有了，更新日志改写直接生效。
-4. （建议）Cloudflare → Turnstile 新建站点，域名填 `issue.opencelst.cv`，把 site key / secret 填进 `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET`。
+4. （建议）Cloudflare → Turnstile 新建站点，域名填 `app.opencelst.cv`，把 site key / secret 填进 `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET`。
 5. 在仓库目录执行 `git pull && server/.venv/bin/pip install -r server/requirements.txt && sudo systemctl restart opencelst-api`，然后 `curl https://api.opencelst.cv/api/community/changelog | head -c 300` 验证。
 6. 维护者通知：私有仓库的新 issue 会按 GitHub 默认设置给仓库所有者发邮件 / App 推送，不需要另配。
 
@@ -116,7 +116,7 @@ sudo systemctl restart opencelst-api
 推送 `main` 后，只有前 7 个构建/测试/发布 Job **全部绿灯**，第 8 个 Job `8. Auto-Deploy to VPS (App + API + Sites)` 才会自动执行：
 1. 同步最新版 `OpenCELST-Web-Bundle` 到 `app.opencelst.cv` 站点根目录（带防缓存戳与 `version.json` 校验）。
 2. 在 VPS 后端仓库执行 `git fetch origin main && git reset --hard origin/main`（保留 `server/.env`、`.venv`、`data/`、`generated_papers/`），按 `requirements.txt` 哈希增量更新依赖，重启 `opencelst-api` 并等待 `/health` 返回 `status: ok`。
-3. 同步 5 个单文件静态站：`landing/index.html` → `opencelst.cv`、`landing/download.html` → `download.opencelst.cv`、`landing/issue/index.html` → `issue.opencelst.cv`、`landing/changelog/index.html` → `changelog.opencelst.cv`、`landing/license/index.html` → `license.opencelst.cv`。
+3. 同步双域名架构站点：`landing/index.html` → `opencelst.cv`、`landing/download.html` → `opencelst.cv/download`、`landing/changelog/index.html` → `opencelst.cv/changelog`、`landing/license/index.html` → `opencelst.cv/license`；`landing/login/index.html`、`landing/signup/index.html`、`landing/issue/index.html` → `app.opencelst.cv/{login,signup,issue}`；旧子域名自动 301 重定向至新路径。
 4. 自动幂等配置 Nginx/Caddy 防缓存响应头（对 `index.html`、`flutter_service_worker.js`、`flutter_bootstrap.js`、`flutter.js`、`version.json`、`manifest.json`、`papers/index.json` 设置 `no-store, no-cache, must-revalidate`，对 `main.dart.js` 设置 `no-cache, must-revalidate`），校验失败自动回滚。
 5. 若配置了 `CF_API_TOKEN` + `CF_ZONE_ID`，自动刷新 Cloudflare 边缘缓存；最后对全部线上入口做 HTTP 200 / `build_number` / `Cache-Control` 实测校验。
 

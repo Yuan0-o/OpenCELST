@@ -1,6 +1,6 @@
 # OpenCELST Design System — Modern iOS (iOS 18 / iOS 26 Liquid Glass)
 
-All OpenCELST client platforms (Flutter Web, Android, Windows, macOS, Linux, iOS) and static sites (`opencelst.cv`, `download.opencelst.cv`, `issue.opencelst.cv`, `changelog.opencelst.cv`, `license.opencelst.cv`) share one unified design system modeled after modern iOS Liquid Glass.
+All OpenCELST client platforms (Flutter Web, Android, Windows, macOS, Linux, iOS) and static sites (`opencelst.cv`, `opencelst.cv/download`, `opencelst.cv/changelog`, `opencelst.cv/license`, `app.opencelst.cv/login`, `app.opencelst.cv/signup`, `app.opencelst.cv/issue`) share one unified design system modeled after modern iOS Liquid Glass.
 
 - Flutter tokens: [`lib/ui/theme/ios_tokens.dart`](../lib/ui/theme/ios_tokens.dart), [`lib/ui/theme/squircle.dart`](../lib/ui/theme/squircle.dart), [`lib/ui/theme/celst_theme.dart`](../lib/ui/theme/celst_theme.dart)
 - Reusable widgets: [`lib/ui/ios/`](../lib/ui/ios/ios_ui.dart)

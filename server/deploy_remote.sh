@@ -258,44 +258,37 @@ fi
 
 echo "=== [B] Discover webroots & sync Web bundle + static sites ==="
 CACHE_TOOL="$BUNDLE_DIR/server/configure_web_cache_headers.py"
-if [ -z "${VPS_LICENSE_ROOT:-}" ]; then
-  run_priv python3 "$CACHE_TOOL" --ensure-static-vhost license.opencelst.cv \
-    || echo "WARN: Could not auto-provision license.opencelst.cv vhost"
-fi
-if [ -z "${VPS_LOGIN_ROOT:-}" ]; then
-  run_priv python3 "$CACHE_TOOL" --ensure-static-vhost login.opencelst.cv \
-    || echo "WARN: Could not auto-provision login.opencelst.cv vhost"
-fi
-if [ -z "${VPS_SIGNUP_ROOT:-}" ]; then
-  run_priv python3 "$CACHE_TOOL" --ensure-static-vhost signup.opencelst.cv \
-    || echo "WARN: Could not auto-provision signup.opencelst.cv vhost"
-fi
 eval "$(python3 "$CACHE_TOOL" --discover-roots)"
-
-if [ -z "${LICENSE_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
-  LICENSE_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-license"
-fi
-if [ -z "${LOGIN_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
-  LOGIN_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-login"
-fi
-if [ -z "${SIGNUP_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
-  SIGNUP_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-signup"
-fi
 
 echo "Resolved webroots:"
 echo "  app.opencelst.cv       -> ${APP_WEB_ROOT:-<not found>}"
 echo "  opencelst.cv           -> ${LANDING_ROOT:-<not found>}"
-echo "  download.opencelst.cv  -> ${DOWNLOAD_ROOT:-<not found>}"
-echo "  issue.opencelst.cv     -> ${ISSUE_ROOT:-<not found>}"
-echo "  changelog.opencelst.cv -> ${CHANGELOG_ROOT:-<not found>}"
-echo "  license.opencelst.cv   -> ${LICENSE_ROOT:-<not found>}"
-echo "  login.opencelst.cv     -> ${LOGIN_ROOT:-<not found>}"
-echo "  signup.opencelst.cv    -> ${SIGNUP_ROOT:-<not found>}"
+echo "  [legacy] download      -> ${DOWNLOAD_ROOT:-<not found>}"
+echo "  [legacy] issue         -> ${ISSUE_ROOT:-<not found>}"
+echo "  [legacy] changelog     -> ${CHANGELOG_ROOT:-<not found>}"
+echo "  [legacy] license       -> ${LICENSE_ROOT:-<not found>}"
+echo "  [legacy] login         -> ${LOGIN_ROOT:-<not found>}"
+echo "  [legacy] signup        -> ${SIGNUP_ROOT:-<not found>}"
 
 if [ -z "${APP_WEB_ROOT:-}" ]; then
   echo "ERROR: Could not discover webroot for app.opencelst.cv (set VPS_APP_WEB_ROOT)." >&2
   exit 1
 fi
+if [ -z "${LANDING_ROOT:-}" ]; then
+  echo "WARN: Could not discover webroot for opencelst.cv (set VPS_LANDING_ROOT)." >&2
+fi
+
+# Stage app subpaths (/login, /signup, /issue) into $BUNDLE_DIR/web/ before rsync --delete
+for sub in login signup issue; do
+  src_page="$BUNDLE_DIR/landing/${sub}/index.html"
+  if [ -f "$src_page" ]; then
+    mkdir -p "$BUNDLE_DIR/web/${sub}"
+    install -m 0644 "$src_page" "$BUNDLE_DIR/web/${sub}/index.html"
+    echo "Staged app.opencelst.cv/${sub} into web bundle."
+  else
+    echo "WARN: Missing source file $src_page for app.opencelst.cv/${sub}"
+  fi
+done
 
 run_priv mkdir -p "$APP_WEB_ROOT"
 if command -v rsync >/dev/null 2>&1; then
@@ -352,19 +345,60 @@ sync_static_page() {
   echo "Synced ${label} -> ${target_dir}/index.html"
 }
 
-sync_static_page "$BUNDLE_DIR/landing/index.html" "${LANDING_ROOT:-}" "opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/download.html" "${DOWNLOAD_ROOT:-}" "download.opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/issue/index.html" "${ISSUE_ROOT:-}" "issue.opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${CHANGELOG_ROOT:-}" "changelog.opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/license/index.html" "${LICENSE_ROOT:-}" "license.opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/login/index.html" "${LOGIN_ROOT:-}" "login.opencelst.cv"
-sync_static_page "$BUNDLE_DIR/landing/signup/index.html" "${SIGNUP_ROOT:-}" "signup.opencelst.cv"
-if [ -n "${LICENSE_ROOT:-}" ]; then
-  grep -q "MIT License" "${LICENSE_ROOT}/index.html" || {
-    echo "ERROR: ${LICENSE_ROOT}/index.html missing 'MIT License'" >&2
+sync_legacy_redirect() {
+  local target_dir="$1"
+  local dest_url="$2"
+  local label="$3"
+  if [ -z "$target_dir" ]; then
+    return 0
+  fi
+  if [ "$target_dir" = "${LANDING_ROOT:-}" ] || [ "$target_dir" = "${APP_WEB_ROOT:-}" ]; then
+    echo "WARN: Skipping legacy redirect stub for ${label} (shares canonical root ${target_dir})"
+    return 0
+  fi
+  run_priv mkdir -p "$target_dir"
+  local tmp_file="${target_dir}/.index.html.tmp.$$"
+  run_priv python3 - "$tmp_file" "$dest_url" <<'PY'
+import html, json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+dest = sys.argv[2]
+esc_url = html.escape(dest, quote=True)
+js_url = json.dumps(dest)
+out.write_text(
+    "<!DOCTYPE html>\n"
+    '<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n'
+    f'<meta http-equiv="refresh" content="0;url={esc_url}">\n'
+    f'<link rel="canonical" href="{esc_url}">\n'
+    "<title>Redirecting…</title>\n"
+    f"<script>location.replace({js_url}+location.search+location.hash);</script>\n"
+    "</head>\n"
+    f'<body><p>已迁移至 <a href="{esc_url}">{esc_url}</a></p></body>\n</html>\n',
+    encoding="utf-8",
+)
+PY
+  run_priv chmod 0644 "$tmp_file"
+  run_priv mv -f "$tmp_file" "${target_dir}/index.html"
+  echo "Wrote legacy redirect stub ${label} -> ${dest_url}"
+}
+
+if [ -n "${LANDING_ROOT:-}" ]; then
+  sync_static_page "$BUNDLE_DIR/landing/index.html" "${LANDING_ROOT}" "opencelst.cv"
+  sync_static_page "$BUNDLE_DIR/landing/download.html" "${LANDING_ROOT}/download" "opencelst.cv/download"
+  sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${LANDING_ROOT}/changelog" "opencelst.cv/changelog"
+  sync_static_page "$BUNDLE_DIR/landing/license/index.html" "${LANDING_ROOT}/license" "opencelst.cv/license"
+  grep -q "MIT License" "${LANDING_ROOT}/license/index.html" || {
+    echo "ERROR: ${LANDING_ROOT}/license/index.html missing 'MIT License'" >&2
     exit 1
   }
 fi
+
+sync_legacy_redirect "${DOWNLOAD_ROOT:-}" "https://opencelst.cv/download" "download.opencelst.cv"
+sync_legacy_redirect "${CHANGELOG_ROOT:-}" "https://opencelst.cv/changelog" "changelog.opencelst.cv"
+sync_legacy_redirect "${LICENSE_ROOT:-}" "https://opencelst.cv/license" "license.opencelst.cv"
+sync_legacy_redirect "${ISSUE_ROOT:-}" "https://app.opencelst.cv/issue" "issue.opencelst.cv"
+sync_legacy_redirect "${LOGIN_ROOT:-}" "https://app.opencelst.cv/login" "login.opencelst.cv"
+sync_legacy_redirect "${SIGNUP_ROOT:-}" "https://app.opencelst.cv/signup" "signup.opencelst.cv"
 
 echo "=== [B2] Sync 48-paper 720p media pack -> /var/www/opencelst-media ==="
 MEDIA_RELEASE_TAG="media-2016-2026"

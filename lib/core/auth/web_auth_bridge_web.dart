@@ -32,7 +32,13 @@ String? currentWebUrl() {
 AppDeepLink readInitialAppDeepLink() {
   try {
     final uri = Uri.parse(web.window.location.href);
-    final tab = uri.queryParameters['tab']?.trim();
+    var tab = uri.queryParameters['tab']?.trim();
+    if (tab == null || tab.isEmpty) {
+      final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+      if (path == '/issue') {
+        tab = 'issue';
+      }
+    }
     final ticket = uri.queryParameters['ticket']?.trim();
     return AppDeepLink(
       tab: (tab != null && tab.isNotEmpty) ? tab : null,
@@ -45,7 +51,7 @@ AppDeepLink readInitialAppDeepLink() {
 
 void redirectToLogin({String? nextUrl, bool loggedOut = false}) {
   try {
-    final base = Uri.parse('https://login.opencelst.cv/');
+    final base = Uri.parse('https://app.opencelst.cv/login');
     final params = <String, String>{};
     if (loggedOut) {
       params['logged_out'] = '1';

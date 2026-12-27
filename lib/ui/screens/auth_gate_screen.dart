@@ -9,7 +9,7 @@ import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
 /// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
-/// Web 端已由 `login.opencelst.cv` / `signup.opencelst.cv` 承担门禁，
+/// Web 端已由 `app.opencelst.cv/login` / `app.opencelst.cv/signup` 承担门禁，
 /// 该页面同时作为退出登录后禁止返回上一个账户的隔离屏障。
 class AuthGateScreen extends StatefulWidget {
   final AuthController authController;

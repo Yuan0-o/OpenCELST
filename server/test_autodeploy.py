@@ -190,6 +190,8 @@ class AutoDeployTests(unittest.TestCase):
             self.assertFalse((snippets / cwch.APP_NOCACHE_SNIPPET_NAME).exists())
             self.assertFalse((snippets / cwch.STATIC_NOCACHE_SNIPPET_NAME).exists())
             self.assertFalse((snippets / cwch.MEDIA_SNIPPET_NAME).exists())
+            for snip_name in cwch.LEGACY_REDIRECT_SNIPPET_NAMES.values():
+                self.assertFalse((snippets / snip_name).exists())
             self.assertEqual([p.name for p in enabled.iterdir()], ["app.conf"])
 
     def test_apply_nginx_media_snippet_injects_into_api_proxy_and_app(self) -> None:
@@ -256,6 +258,9 @@ server {
             self.assertTrue(changed)
             self.assertEqual(updated.count(cwch.CADDY_NOCACHE_MARKER), 2)
             self.assertIn("flutter_service_worker.js", updated)
+            self.assertIn("/login*", updated)
+            self.assertIn("@oc_legacy_redir not path /.well-known/*", updated)
+            self.assertIn("redir @oc_legacy_redir https://opencelst.cv/download{uri} permanent", updated)
 
             updated2, changed2 = cwch.inject_caddy_nocache(updated)
             self.assertFalse(changed2)
@@ -404,14 +409,14 @@ server {
 
         self.assertIn("SPDX: MIT", license_html)
         self.assertIn("https://github.com/Yuan0-o/OpenCELST/blob/main/LICENSE", license_html)
-        self.assertIn("https://license.opencelst.cv", license_html)
+        self.assertIn("https://opencelst.cv/license", license_html)
         self.assertIn("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:", license_html)
 
         index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
         m_res = re.search(r'<div class="m-res">(.*?)</div>', index_html, re.S)
         self.assertIsNotNone(m_res, "landing/index.html missing .m-res menu block")
         res_html = m_res.group(1)
-        self.assertIn('href="https://license.opencelst.cv">MIT 许可证</a>', res_html)
+        self.assertIn('href="https://opencelst.cv/license">MIT 许可证</a>', res_html)
         self.assertIn(
             'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>',
             res_html,
@@ -429,7 +434,7 @@ server {
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             m_foot = re.search(r"<footer>(.*?)</footer>", page_html, re.S)
             self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
-            self.assertIn('href="https://license.opencelst.cv"', m_foot.group(1), f"landing/{rel} footer missing license link")
+            self.assertIn('href="https://opencelst.cv/license"', m_foot.group(1), f"landing/{rel} footer missing license link")
 
     def test_license_domain_discovery_and_ensure_nginx_static_vhost(self) -> None:
         sample_changelog_tpl = """
@@ -491,7 +496,7 @@ server {{
             discovered = cwch.discover_nginx_webroots([enabled])
             self.assertEqual(discovered[cwch.LICENSE_DOMAIN], expected_license_root)
 
-            # No-cache snippet injection picks up license.opencelst.cv
+            # Legacy redirect snippet injection picks up license.opencelst.cv (NOT static nocache)
             res_hdr = cwch.apply_nginx_cache_headers(
                 nginx_root=nginx_root,
                 snippet_dir=snippets,
@@ -499,7 +504,13 @@ server {{
                 reload_cmd=[sys.executable, "-c", "pass"],
             )
             self.assertIn(cwch.LICENSE_DOMAIN, res_hdr["injected_domains"])
-            self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, cfg_path.read_text(encoding="utf-8"))
+            cfg_after = cfg_path.read_text(encoding="utf-8")
+            self.assertIn(cwch.LEGACY_REDIRECT_SNIPPET_NAMES[cwch.LICENSE_DOMAIN], cfg_after)
+            self.assertNotIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, cfg_after)
+            redir_snip = (snippets / cwch.LEGACY_REDIRECT_SNIPPET_NAMES[cwch.LICENSE_DOMAIN]).read_text(encoding="utf-8")
+            self.assertIn("return 301 https://opencelst.cv/license$is_args$args;", redir_snip)
+            self.assertIn(".well-known", redir_snip)
+            self.assertNotIn("add_header", redir_snip)
 
             # 2) Idempotent on second call
             res2 = cwch.ensure_nginx_static_vhost(
@@ -618,11 +629,11 @@ server {{
         self.assertTrue(spans[1].startswith("下载慢"))
         self.assertTrue(spans[2].startswith("安装遇到问题"))
         self.assertIn(mailto, m_fn.group(1))
-        self.assertIn('href="https://issue.opencelst.cv"', m_fn.group(1))
+        self.assertIn('href="https://app.opencelst.cv/issue"', m_fn.group(1))
 
         # issue/index.html is now a pure auth-gate redirecting into app/login
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("login.opencelst.cv", issue_html)
+        self.assertIn("app.opencelst.cv/login", issue_html)
         self.assertNotIn('id="lookup"', issue_html)
         self.assertNotIn("X-Feedback-Key", issue_html)
 
@@ -653,7 +664,8 @@ server {{
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             self.assertIn("Math.max(2027, new Date().getFullYear())", page_html, rel)
             self.assertIn("oc_auth_hint=1", page_html, rel)
-            self.assertIn("login.opencelst.cv", page_html, rel)
+            self.assertIn("app.opencelst.cv/login", page_html, rel)
+            self.assertNotIn("https://login.opencelst.cv", page_html, rel)
 
     def test_landing_online_load_copy_and_copy_protection_allowlist(self) -> None:
         index_html = (ROOT_DIR / "landing" / "index.html").read_text(encoding="utf-8")
@@ -785,18 +797,18 @@ server {{
         login_html = (landing_dir / "login" / "index.html").read_text(encoding="utf-8")
         signup_html = (landing_dir / "signup" / "index.html").read_text(encoding="utf-8")
 
-        # issue.opencelst.cv must be a strict auth gate with zero legacy form/key bypass
+        # issue page must be a strict auth gate with zero legacy form/key bypass
         for tok in (
             "https://api.opencelst.cv/api/auth/me",
             "credentials:'include'",
             "cache:'no-store'",
-            "https://login.opencelst.cv/?next=",
+            "https://app.opencelst.cv/login?next=",
             "https://app.opencelst.cv/",
             "e.persisted",
             "location.reload()",
         ):
             self.assertIn(tok, issue_html, tok)
-        for removed in ('id="lookup"', 'id="form"', "X-Feedback-Key", "oc-feedback-tickets"):
+        for removed in ('id="lookup"', 'id="form"', "X-Feedback-Key", "oc-feedback-tickets", "https://login.opencelst.cv"):
             self.assertNotIn(removed, issue_html, removed)
 
         # login & signup pages enforce single session, safe next URL, PoW, unbound-email warning
@@ -807,10 +819,11 @@ server {{
             "/api/auth/password-reset",
             "safeNextUrl",
             "BroadcastChannel('oc-auth')",
-            "signup.opencelst.cv",
+            "https://app.opencelst.cv/signup",
             "e.persisted",
         ):
             self.assertIn(tok, login_html, tok)
+        self.assertNotIn("https://signup.opencelst.cv", login_html)
 
         for tok in (
             "/api/auth/register",
@@ -819,10 +832,11 @@ server {{
             "solvePow",
             "noEmailAlert",
             "永远失去该账号的访问权限，无法找回",
-            "login.opencelst.cv",
+            "https://app.opencelst.cv/login",
             "e.persisted",
         ):
             self.assertIn(tok, signup_html, tok)
+        self.assertNotIn("https://login.opencelst.cv", signup_html)
 
         # In-app issue screen preserves modern iOS issue UI without access keys
         issue_dart = (ROOT_DIR / "lib" / "ui" / "screens" / "issue_screen.dart").read_text(encoding="utf-8")
@@ -830,7 +844,7 @@ server {{
             self.assertIn(tok, issue_dart, tok)
         self.assertNotIn("X-Feedback-Key", issue_dart)
 
-        # Cache header tool manages login & signup with no-store
+        # Cache header tool manages canonical paths & legacy redirects with no-store
         self.assertIn("login.opencelst.cv", cwch.ALL_DOMAINS)
         self.assertIn("signup.opencelst.cv", cwch.ALL_DOMAINS)
         self.assertIn("no-store", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
@@ -849,6 +863,114 @@ server {{
                     check=False,
                 )
                 self.assertEqual(proc.returncode, 0, f"{name} JS syntax error: {proc.stderr}")
+
+            # Verify safeNextUrl rejects /login and /signup loops while allowing /issue and /
+            m_safe = re.search(
+                r"var DEFAULT_NEXT = .*?;\nfunction safeNextUrl\(raw\)\{.*?\n\}",
+                login_html,
+                re.S,
+            )
+            self.assertIsNotNone(m_safe, "Missing safeNextUrl in login/index.html")
+            safe_js = (
+                "const location = { href: 'https://app.opencelst.cv/login' };\n"
+                + m_safe.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(safeNextUrl('https://app.opencelst.cv/login'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('https://app.opencelst.cv/login/index.html?x=1'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('https://app.opencelst.cv/signup'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('https://login.opencelst.cv/'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('https://signup.opencelst.cv/'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('https://app.opencelst.cv/issue?ticket=OC-12345678'), 'https://app.opencelst.cv/issue?ticket=OC-12345678');\n"
+                + "assert.strictEqual(safeNextUrl('https://evil.example/phish'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('http://localhost:8080/login'), 'https://app.opencelst.cv/');\n"
+                + "assert.strictEqual(safeNextUrl('http://localhost:8080/issue'), 'http://localhost:8080/issue');\n"
+                + "console.log('node safeNextUrl OK');\n"
+            )
+            proc_safe = subprocess.run([node, "-e", safe_js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc_safe.returncode, 0, f"safeNextUrl check failed: {proc_safe.stderr}")
+
+            # Verify isHomeUrl does not hijack app.opencelst.cv/ when clicked from app.opencelst.cv/login
+            m_home = re.search(r"function isHomeUrl\(u\)\{.*?\n\}", login_html, re.S)
+            self.assertIsNotNone(m_home, "Missing isHomeUrl in login/index.html")
+            home_js = (
+                "const location = { origin: 'https://app.opencelst.cv', pathname: '/login' };\n"
+                + m_home.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(isHomeUrl(new URL('https://app.opencelst.cv/')), false);\n"
+                + "assert.strictEqual(isHomeUrl(new URL('https://app.opencelst.cv/index.html')), false);\n"
+                + "assert.strictEqual(isHomeUrl(new URL('https://opencelst.cv/')), true);\n"
+                + "assert.strictEqual(isHomeUrl(new URL('https://www.opencelst.cv/')), true);\n"
+                + "assert.strictEqual(isHomeUrl(new URL('https://opencelst.cv/download')), false);\n"
+                + "console.log('node isHomeUrl OK');\n"
+            )
+            proc_home = subprocess.run([node, "-e", home_js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc_home.returncode, 0, f"isHomeUrl check failed: {proc_home.stderr}")
+
+    def test_two_domain_snippets_legacy_redirects_and_deploy_contract(self) -> None:
+        # 1) Canonical snippets contain exact-match subpath rules + try_files + convenience 301s
+        for slug in ("login", "signup", "issue"):
+            self.assertIn(f"location = /{slug} {{", cwch.APP_NOCACHE_NGINX_SNIPPET)
+            self.assertIn(f"try_files /{slug}/index.html =404;", cwch.APP_NOCACHE_NGINX_SNIPPET)
+        for slug in ("download", "changelog", "license"):
+            self.assertIn(f"location = /{slug} {{", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
+            self.assertIn(f"try_files /{slug}/index.html =404;", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
+        self.assertIn("location = /download.html {\n    return 301 https://opencelst.cv/download$is_args$args;", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
+        for slug in ("issue", "login", "signup"):
+            self.assertIn(f"return 301 https://app.opencelst.cv/{slug}$is_args$args;", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
+
+        # 2) Legacy redirect snippets never inject into a server block sharing a canonical domain
+        shared_vhost = """
+server {
+    listen 443 ssl;
+    server_name opencelst.cv download.opencelst.cv;
+    root /var/www/opencelst-landing;
+    index index.html;
+}
+server {
+    listen 443 ssl;
+    server_name changelog.opencelst.cv;
+    root /var/www/opencelst-changelog;
+    index index.html;
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            enabled.mkdir()
+            (enabled / "sites.conf").write_text(shared_vhost, encoding="utf-8")
+
+            res = cwch.apply_nginx_cache_headers(
+                nginx_root=nginx_root,
+                snippet_dir=snippets,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertTrue(res["reloaded"])
+            sites_text = (enabled / "sites.conf").read_text(encoding="utf-8")
+            self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, sites_text)
+            self.assertNotIn(cwch.LEGACY_REDIRECT_SNIPPET_NAMES[cwch.DOWNLOAD_DOMAIN], sites_text)
+            self.assertIn(cwch.LEGACY_REDIRECT_SNIPPET_NAMES[cwch.CHANGELOG_DOMAIN], sites_text)
+
+            # Second run is idempotent
+            res2 = cwch.apply_nginx_cache_headers(
+                nginx_root=nginx_root,
+                snippet_dir=snippets,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertFalse(res2["reloaded"])
+            self.assertFalse(res2["snippets_changed"])
+
+        # 3) deploy_remote.sh stages login/signup/issue into web bundle, syncs download/changelog/license under LANDING_ROOT, and writes legacy redirect stubs
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        self.assertIn("for sub in login signup issue; do", deploy_sh)
+        self.assertIn('install -m 0644 "$src_page" "$BUNDLE_DIR/web/${sub}/index.html"', deploy_sh)
+        self.assertIn('"${LANDING_ROOT}/download"', deploy_sh)
+        self.assertIn('"${LANDING_ROOT}/changelog"', deploy_sh)
+        self.assertIn('"${LANDING_ROOT}/license"', deploy_sh)
+        self.assertIn("sync_legacy_redirect", deploy_sh)
+        self.assertNotIn("--ensure-static-vhost", deploy_sh)
 
 
 if __name__ == "__main__":

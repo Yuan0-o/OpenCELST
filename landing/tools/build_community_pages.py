@@ -123,12 +123,12 @@ async function api(path, opts){
 def footer(current: str) -> str:
     product_links = [
         ("https://app.opencelst.cv", "在线测评", ' target="_blank" rel="noopener"'),
-        ("https://download.opencelst.cv", "下载", ""),
-        ("https://changelog.opencelst.cv", "更新日志", ""),
+        ("https://opencelst.cv/download", "下载", ""),
+        ("https://opencelst.cv/changelog", "更新日志", ""),
     ]
     resource_links = [
-        ("https://issue.opencelst.cv", "反馈", ""),
-        ("https://license.opencelst.cv", "许可证", ""),
+        ("https://app.opencelst.cv/issue", "反馈", ""),
+        ("https://opencelst.cv/license", "许可证", ""),
         ("https://github.com/Yuan0-o/OpenCELST", "GitHub", ' target="_blank" rel="noopener"'),
     ]
 
@@ -328,7 +328,7 @@ CHANGELOG_BODY = r"""<main>
       <span class="eyebrow">Changelog</span>
       <h1><span class="grad">更新日志</span></h1>
       <p class="lead">OpenCELST 的每一次改进都记录在这里。</p>
-      <div style="margin-top:22px"><a class="btn btn-primary" href="https://download.opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>下载最新版</a></div>
+      <div style="margin-top:22px"><a class="btn btn-primary" href="https://opencelst.cv/download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>下载最新版</a></div>
     </section>
     <div class="notice" id="stale" hidden>暂时连不上数据源，下面显示的可能不是最新内容。</div>
     <div class="cl-tools">
@@ -694,11 +694,15 @@ function safeNextUrl(raw){
   try {
     var u = new URL(raw || DEFAULT_NEXT, location.href);
     var host = u.hostname.toLowerCase();
+    var p = (u.pathname || '/').replace(/\/+$/, '') || '/';
+    var isAuthPath = (p === '/login' || p === '/login/index.html' || p === '/signup' || p === '/signup/index.html');
     if (u.protocol === 'https:' && (host === 'opencelst.cv' || host.endsWith('.opencelst.cv'))) {
-      if (host !== 'login.opencelst.cv' && host !== 'signup.opencelst.cv') return u.toString();
+      if (host !== 'login.opencelst.cv' && host !== 'signup.opencelst.cv' && !(host === 'app.opencelst.cv' && isAuthPath)) {
+        return u.toString();
+      }
     }
     if ((u.protocol === 'http:' || u.protocol === 'https:') && (host === 'localhost' || host === '127.0.0.1')) {
-      return u.toString();
+      if (!isAuthPath) return u.toString();
     }
   } catch (e) {}
   return DEFAULT_NEXT;
@@ -809,7 +813,7 @@ LOGIN_BODY = r"""<main>
           <button class="btn btn-primary auth-submit" type="submit" id="submitBtn">登录</button>
           <div class="auth-links">
             <button class="auth-link-btn" type="button" id="toReset">忘记密码？</button>
-            <a id="toSignup" href="https://signup.opencelst.cv/">注册新账号</a>
+            <a id="toSignup" href="https://app.opencelst.cv/signup">注册新账号</a>
           </div>
         </form>
 
@@ -843,7 +847,7 @@ LOGIN_BODY = r"""<main>
 </main>"""
 
 LOGIN_JS = AUTH_JS_HELPERS + r"""
-$('toSignup').href = withNext('https://signup.opencelst.cv/');
+$('toSignup').href = withNext('https://app.opencelst.cv/signup');
 $('continueBtn').href = NEXT_URL;
 
 function showActive(user){
@@ -1018,7 +1022,7 @@ SIGNUP_BODY = r"""<main>
           <button class="btn btn-primary auth-submit" type="submit" id="submitBtn">注册并登录</button>
           <div class="auth-links" style="justify-content:center;gap:6px">
             <span>已有账号？</span>
-            <a id="toLogin" href="https://login.opencelst.cv/">直接登录</a>
+            <a id="toLogin" href="https://app.opencelst.cv/login">直接登录</a>
           </div>
         </form>
       </section>
@@ -1040,7 +1044,7 @@ SIGNUP_BODY = r"""<main>
 </main>"""
 
 SIGNUP_JS = AUTH_JS_HELPERS + r"""
-$('toLogin').href = withNext('https://login.opencelst.cv/');
+$('toLogin').href = withNext('https://app.opencelst.cv/login');
 $('continueBtn').href = NEXT_URL;
 
 var tsToken = '';
@@ -1194,7 +1198,7 @@ ISSUE_GATE_BODY = r"""<main>
       <h2 style="font-size:19px;font-weight:700;margin-bottom:8px">正在验证登录状态</h2>
       <p style="font-size:13.5px;color:var(--muted);line-height:1.6">问题反馈已整合至 OpenCELST 应用内，登录后自动跳转。</p>
       <noscript>
-        <p style="margin-top:16px"><a class="btn btn-primary" href="https://login.opencelst.cv/?next=https%3A%2F%2Fissue.opencelst.cv%2F">前往登录</a></p>
+        <p style="margin-top:16px"><a class="btn btn-primary" href="https://app.opencelst.cv/login?next=https%3A%2F%2Fapp.opencelst.cv%2Fissue">前往登录</a></p>
       </noscript>
     </div>
   </div>
@@ -1219,7 +1223,7 @@ function targetAppIssueUrl(){
   return u.toString();
 }
 function goLogin(){
-  location.replace('https://login.opencelst.cv/?next=' + encodeURIComponent(location.href));
+  location.replace('https://app.opencelst.cv/login?next=' + encodeURIComponent(location.href));
 }
 fetch('https://api.opencelst.cv/api/auth/me', { credentials:'include', cache:'no-store' })
   .then(function(r){
@@ -2265,7 +2269,7 @@ def main() -> int:
             parts,
             title="更新日志 · OpenCELST",
             desc="OpenCELST 广东高考英语听说模拟练习软件的更新日志：新功能、问题修复与体验优化。",
-            url="https://changelog.opencelst.cv",
+            url="https://opencelst.cv/changelog",
             pg="更新日志",
             csp=cl_csp,
             css=CHANGELOG_CSS,
@@ -2277,7 +2281,7 @@ def main() -> int:
             parts,
             title="问题反馈 · OpenCELST",
             desc="问题反馈已整合至 OpenCELST 应用内，登录后即可提交与查看工单。",
-            url="https://issue.opencelst.cv",
+            url="https://app.opencelst.cv/issue",
             pg="问题反馈",
             csp=cl_csp,
             css=AUTH_CSS,
@@ -2289,7 +2293,7 @@ def main() -> int:
             parts,
             title="登录 · OpenCELST",
             desc="登录 OpenCELST 账号，进入在线测评、同步成绩与提交反馈。",
-            url="https://login.opencelst.cv",
+            url="https://app.opencelst.cv/login",
             pg="登录",
             csp=cl_csp,
             css=AUTH_CSS,
@@ -2301,7 +2305,7 @@ def main() -> int:
             parts,
             title="注册 · OpenCELST",
             desc="注册 OpenCELST 账号，自动生成唯一 8 位数字用户 ID。",
-            url="https://signup.opencelst.cv",
+            url="https://app.opencelst.cv/signup",
             pg="注册",
             csp=is_csp,
             css=AUTH_CSS,
@@ -2313,7 +2317,7 @@ def main() -> int:
             parts,
             title="MIT 许可证 · OpenCELST",
             desc="OpenCELST 采用 MIT 开源许可证，页面内容与 GitHub 仓库 LICENSE 文件逐字一致。",
-            url="https://license.opencelst.cv",
+            url="https://opencelst.cv/license",
             pg="许可证",
             csp=lic_csp,
             css=LICENSE_CSS,

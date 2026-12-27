@@ -187,6 +187,69 @@ jobs:
             Cache-Control: no-cache, must-revalidate
             Cloudflare-CDN-Cache-Control: no-cache
 
+          /login
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
           /fonts/fallback/*
             Cache-Control: public, max-age=31536000, immutable
 
@@ -310,6 +373,69 @@ jobs:
           /main.dart.js
             Cache-Control: no-cache, must-revalidate
             Cloudflare-CDN-Cache-Control: no-cache
+
+          /login
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
 
           /fonts/fallback/*
             Cache-Control: public, max-age=31536000, immutable
@@ -1128,6 +1254,8 @@ jobs:
             landing/issue/index.html \
             landing/changelog/index.html \
             landing/license/index.html \
+            landing/login/index.html \
+            landing/signup/index.html \
             landing/_headers \
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \
@@ -1279,20 +1407,24 @@ jobs:
               "https://app.opencelst.cv/version.json",
               "https://app.opencelst.cv/manifest.json",
               "https://app.opencelst.cv/papers/index.json",
+              "https://app.opencelst.cv/login",
+              "https://app.opencelst.cv/login/",
+              "https://app.opencelst.cv/signup",
+              "https://app.opencelst.cv/signup/",
+              "https://app.opencelst.cv/issue",
+              "https://app.opencelst.cv/issue/",
               "https://opencelst.cv/",
               "https://opencelst.cv/index.html",
+              "https://opencelst.cv/download",
+              "https://opencelst.cv/download/",
+              "https://opencelst.cv/changelog",
+              "https://opencelst.cv/changelog/",
+              "https://opencelst.cv/license",
+              "https://opencelst.cv/license/",
               "https://download.opencelst.cv/",
-              "https://download.opencelst.cv/index.html",
-              "https://issue.opencelst.cv/",
-              "https://issue.opencelst.cv/index.html",
               "https://changelog.opencelst.cv/",
-              "https://changelog.opencelst.cv/index.html",
               "https://license.opencelst.cv/",
-              "https://license.opencelst.cv/index.html",
-              "https://login.opencelst.cv/",
-              "https://login.opencelst.cv/index.html",
-              "https://signup.opencelst.cv/",
-              "https://signup.opencelst.cv/index.html"
+              "https://issue.opencelst.cv/"
             ]}')"
           echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
       - name: Post-deploy live verification
@@ -1305,14 +1437,28 @@ jobs:
           for attempt in $(seq 1 6); do
             echo "=== Live verification attempt ${attempt}/6 ==="
             if python3 - "$BUILD_NUMBER" <<'PY'
-          import json, re, socket, sys, time, urllib.error, urllib.request
+          import json, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 
           expected = str(sys.argv[1])
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          _no_redir_opener = urllib.request.build_opener(_NoRedirect)
 
           def fetch(url: str):
               req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
               with urllib.request.urlopen(req, timeout=10) as resp:
                   return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+
+          def fetch_no_redirect(url: str):
+              req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
+              try:
+                  with _no_redir_opener.open(req, timeout=10) as resp:
+                      return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+              except urllib.error.HTTPError as he:
+                  return he.code, {k.lower(): v for k, v in he.headers.items()}, he.read()
 
           def has_nocache(hdr: dict[str, str]) -> bool:
               cc = hdr.get("cache-control", "").lower()
@@ -1414,46 +1560,79 @@ jobs:
 
           for url in (
               "https://opencelst.cv/",
-              "https://download.opencelst.cv/",
-              "https://issue.opencelst.cv/",
-              "https://changelog.opencelst.cv/",
-              "https://login.opencelst.cv/",
-              "https://signup.opencelst.cv/",
+              "https://opencelst.cv/download",
+              "https://opencelst.cv/changelog",
+              "https://opencelst.cv/license",
+              "https://app.opencelst.cv/login",
+              "https://app.opencelst.cv/signup",
+              "https://app.opencelst.cv/issue",
           ):
               st, hdr, body = fetch(url)
               assert st == 200, f"{url} status={st}"
-              if url in ("https://issue.opencelst.cv/", "https://login.opencelst.cv/", "https://signup.opencelst.cv/"):
-                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
-              if url == "https://issue.opencelst.cv/":
-                  itxt = body.decode("utf-8", errors="replace")
-                  assert "login.opencelst.cv" in itxt, "issue.opencelst.cv missing redirect to login"
-                  assert 'id="lookup"' not in itxt, "issue.opencelst.cv must not expose legacy lookup form"
+              assert has_nocache(hdr), f"{url} missing no-cache/no-store Cache-Control: {hdr.get('cache-control', '')!r}"
+              text_u = body.decode("utf-8", errors="replace")
               if url == "https://opencelst.cv/":
-                  landing_text = body.decode("utf-8", errors="replace")
-                  m_res = re.search(r'<div class="m-res">(.*?)</div>', landing_text, re.S)
+                  m_res = re.search(r'<div class="m-res">(.*?)</div>', text_u, re.S)
                   assert m_res, "https://opencelst.cv/ missing .m-res menu block"
                   res_html = m_res.group(1)
-                  assert 'href="https://license.opencelst.cv">MIT 许可证</a>' in res_html, "missing license.opencelst.cv link in .m-res"
+                  assert 'href="https://opencelst.cv/license">MIT 许可证</a>' in res_html, "missing opencelst.cv/license link in .m-res"
+                  assert 'href="https://opencelst.cv/changelog">更新日志</a>' in res_html, "missing opencelst.cv/changelog link in .m-res"
+                  assert 'href="https://app.opencelst.cv/issue">问题反馈</a>' in res_html, "missing app.opencelst.cv/issue link in .m-res"
                   assert 'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>' in res_html, "missing GitHub repo link in .m-res"
                   assert "<svg" not in res_html.lower(), "unexpected arrow <svg> remaining in .m-res"
                   assert res_html.index("MIT 许可证") < res_html.index("GitHub 仓库"), "MIT 许可证 must appear before GitHub 仓库"
+                  assert 'href="https://opencelst.cv/download' in text_u, "missing opencelst.cv/download link"
+              elif url == "https://opencelst.cv/download":
+                  assert "OpenCELST" in text_u, "opencelst.cv/download missing OpenCELST"
+              elif url == "https://opencelst.cv/changelog":
+                  assert "更新日志" in text_u, "opencelst.cv/changelog missing 更新日志"
+              elif url == "https://opencelst.cv/license":
+                  assert "MIT License" in text_u, "opencelst.cv/license missing MIT License"
+              elif url == "https://app.opencelst.cv/login":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/signup" in text_u, "app.opencelst.cv/login missing signup link"
+              elif url == "https://app.opencelst.cv/signup":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/signup missing login link"
+              elif url == "https://app.opencelst.cv/issue":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/issue missing redirect to login"
+                  assert 'id="lookup"' not in text_u, "app.opencelst.cv/issue must not expose legacy lookup form"
 
-          license_url = "https://license.opencelst.cv/"
-          license_dns_ok = False
-          try:
-              socket.getaddrinfo("license.opencelst.cv", 443)
-              license_dns_ok = True
-          except socket.gaierror:
-              print("[warn] license.opencelst.cv DNS is not yet configured (NXDOMAIN); skipping public HTTPS probe")
-
-          if license_dns_ok:
-              st, hdr, body = fetch(license_url)
-              assert st == 200, f"{license_url} status={st}"
-              assert has_nocache(hdr), f"{license_url} missing no-cache/no-store Cache-Control: {hdr.get('cache-control', '')!r}"
-              assert "MIT License" in body.decode("utf-8", errors="replace"), f"{license_url} missing 'MIT License'"
-              print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 6 sites 200")
-          else:
-              print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, 5 live sites 200 (license DNS pending)")
+          legacy_checks = (
+              ("https://download.opencelst.cv/", "https://opencelst.cv/download", True),
+              ("https://changelog.opencelst.cv/", "https://opencelst.cv/changelog", True),
+              ("https://license.opencelst.cv/", "https://opencelst.cv/license", True),
+              ("https://issue.opencelst.cv/?ticket=OC-TEST1234", "https://app.opencelst.cv/issue?ticket=OC-TEST1234", True),
+              ("https://login.opencelst.cv/", "https://app.opencelst.cv/login", False),
+              ("https://signup.opencelst.cv/", "https://app.opencelst.cv/signup", False),
+          )
+          for src_url, expected_loc, required in legacy_checks:
+              host = urllib.parse.urlparse(src_url).hostname or ""
+              try:
+                  socket.getaddrinfo(host, 443)
+              except socket.gaierror:
+                  if required:
+                      raise AssertionError(f"DNS lookup failed for required legacy host {host}")
+                  print(f"[warn] {host} DNS not configured; skipping redirect probe")
+                  continue
+              try:
+                  st, hdr, _body = fetch_no_redirect(src_url)
+              except Exception as exc:
+                  if not required:
+                      print(f"[warn] {host} TLS/HTTP probe failed ({type(exc).__name__}); skipping optional legacy redirect probe")
+                      continue
+                  raise
+              if st == 200 and hdr.get("cf-cache-status", "").upper() == "HIT":
+                  sep = "&" if "?" in src_url else "?"
+                  bust = f"_verify={expected}-{int(time.time())}"
+                  probe_url = f"{src_url}{sep}{bust}"
+                  st, hdr, _body = fetch_no_redirect(probe_url)
+                  expected_loc = f"{expected_loc}{sep}{bust}"
+              assert st == 301, f"expected 301 from {src_url}, got {st} (loc={hdr.get('location')!r})"
+              loc = hdr.get("location", "")
+              assert loc == expected_loc, f"unexpected Location for {src_url}: got {loc!r}, expected {expected_loc!r}"
+          print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 7 canonical pages 200, legacy 301 redirects verified")
           PY
             then
               ok=1

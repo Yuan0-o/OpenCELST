@@ -8,7 +8,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
-/// 应用内「问题反馈」页（原 issue.opencelst.cv 移入 App）。
+/// 应用内「问题反馈」页（原 issue.opencelst.cv 已迁入 app.opencelst.cv/issue 与 App）。
 /// 登录后直接按账号隔离工单，无需查看密钥。
 class IssueScreen extends StatefulWidget {
   final AuthController authController;

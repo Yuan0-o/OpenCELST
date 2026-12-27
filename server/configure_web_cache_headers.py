@@ -60,6 +60,25 @@ STATIC_DOMAINS: tuple[str, ...] = (
     SIGNUP_DOMAIN,
 )
 
+CANONICAL_DOMAINS: tuple[str, ...] = (
+    APP_DOMAIN,
+    LANDING_DOMAIN,
+    API_DOMAIN,
+)
+
+LEGACY_REDIRECT_MAP: dict[str, str] = {
+    DOWNLOAD_DOMAIN: "https://opencelst.cv/download",
+    CHANGELOG_DOMAIN: "https://opencelst.cv/changelog",
+    LICENSE_DOMAIN: "https://opencelst.cv/license",
+    ISSUE_DOMAIN: "https://app.opencelst.cv/issue",
+    LOGIN_DOMAIN: "https://app.opencelst.cv/login",
+    SIGNUP_DOMAIN: "https://app.opencelst.cv/signup",
+}
+
+LEGACY_REDIRECT_SNIPPET_NAMES: dict[str, str] = {
+    dom: f"opencelst-redirect-{dom.split('.')[0]}.conf" for dom in LEGACY_REDIRECT_MAP
+}
+
 ALL_DOMAINS: tuple[str, ...] = (APP_DOMAIN, *STATIC_DOMAINS)
 
 APP_NOCACHE_SNIPPET_NAME = "opencelst-nocache-app.conf"
@@ -67,10 +86,56 @@ STATIC_NOCACHE_SNIPPET_NAME = "opencelst-nocache-static.conf"
 MEDIA_SNIPPET_NAME = "opencelst-media.conf"
 MEDIA_ROOT_DEFAULT = "/var/www/opencelst-media"
 
+
+def render_legacy_redirect_nginx_snippet(target_url: str) -> str:
+    """Render an Nginx server-level snippet issuing HTTP 301 while sparing ACME challenges."""
+    return (
+        "# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)\n"
+        "# Permanently redirect legacy subdomain to canonical path while preserving query string & ACME challenges.\n"
+        'if ($request_uri !~ "^/\\.well-known/") {\n'
+        f"    return 301 {target_url}$is_args$args;\n"
+        "}\n"
+    )
+
+
+def _nginx_nocache_headers_block(
+    *,
+    cache_control: str = "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+) -> str:
+    return (
+        f'    add_header Cache-Control "{cache_control}" always;\n'
+        '    add_header Cloudflare-CDN-Cache-Control "no-store" always;\n'
+        '    add_header CDN-Cache-Control "no-store" always;\n'
+        '    add_header Pragma "no-cache" always;\n'
+        '    add_header Expires "0" always;\n'
+    )
+
+
+def _nginx_subpath_locations(slugs: Sequence[str], *, cache_control: str) -> str:
+    hdr = _nginx_nocache_headers_block(cache_control=cache_control)
+    parts: list[str] = []
+    for slug in slugs:
+        parts.append(
+            f"location = /{slug} {{\n"
+            f"    try_files /{slug}/index.html =404;\n"
+            f"{hdr}"
+            "}\n"
+            f"location = /{slug}/ {{\n"
+            f"    try_files /{slug}/index.html =404;\n"
+            f"{hdr}"
+            "}\n"
+            f"location = /{slug}/index.html {{\n"
+            f"{hdr}"
+            "}\n"
+        )
+    return "".join(parts)
+
+
 # Do NOT add `location = /` to avoid duplicate-location errors with existing
 # vhost configs; Nginx `index index.html;` internally redirects `/` to
 # `/index.html`, so it automatically hits `location = /index.html`.
-APP_NOCACHE_NGINX_SNIPPET = """\
+APP_NOCACHE_NGINX_SNIPPET = (
+    """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
 # Prevent browsers and CDNs from serving stale app shell or service worker.
 location = /index.html {
@@ -127,8 +192,14 @@ location = /main.dart.js {
     add_header Cloudflare-CDN-Cache-Control "no-cache" always;
 }
 """
+    + _nginx_subpath_locations(
+        ("login", "signup", "issue"),
+        cache_control="no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+    )
+)
 
-STATIC_NOCACHE_NGINX_SNIPPET = """\
+STATIC_NOCACHE_NGINX_SNIPPET = (
+    """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
 # Prevent browsers, BFCache, and CDNs from serving stale static entry HTML pages.
 location = /index.html {
@@ -139,13 +210,32 @@ location = /index.html {
     add_header Expires "0" always;
 }
 location = /download.html {
-    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
-    add_header Cloudflare-CDN-Cache-Control "no-store" always;
-    add_header CDN-Cache-Control "no-store" always;
-    add_header Pragma "no-cache" always;
-    add_header Expires "0" always;
+    return 301 https://opencelst.cv/download$is_args$args;
+}
+location = /issue {
+    return 301 https://app.opencelst.cv/issue$is_args$args;
+}
+location = /issue/ {
+    return 301 https://app.opencelst.cv/issue$is_args$args;
+}
+location = /login {
+    return 301 https://app.opencelst.cv/login$is_args$args;
+}
+location = /login/ {
+    return 301 https://app.opencelst.cv/login$is_args$args;
+}
+location = /signup {
+    return 301 https://app.opencelst.cv/signup$is_args$args;
+}
+location = /signup/ {
+    return 301 https://app.opencelst.cv/signup$is_args$args;
 }
 """
+    + _nginx_subpath_locations(
+        ("download", "changelog", "license"),
+        cache_control="no-store, no-cache, must-revalidate, max-age=0",
+    )
+)
 
 MEDIA_NGINX_SNIPPET = """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
@@ -174,7 +264,7 @@ CADDY_NOCACHE_MARKER = "# opencelst-nocache"
 
 CADDY_APP_NOCACHE_BLOCK = f"""\
     {CADDY_NOCACHE_MARKER}
-    @oc_app_nocache path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /flutter.js /version.json /manifest.json /papers/index.json
+    @oc_app_nocache path / /index.html /flutter_service_worker.js /flutter_bootstrap.js /flutter.js /version.json /manifest.json /papers/index.json /login* /signup* /issue*
     header @oc_app_nocache {{
         Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
         Cloudflare-CDN-Cache-Control "no-store"
@@ -191,7 +281,7 @@ CADDY_APP_NOCACHE_BLOCK = f"""\
 
 CADDY_STATIC_NOCACHE_BLOCK = f"""\
     {CADDY_NOCACHE_MARKER}
-    @oc_static_nocache path / /index.html /download.html
+    @oc_static_nocache path / /index.html /download.html /download* /changelog* /license*
     header @oc_static_nocache {{
         Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         Cloudflare-CDN-Cache-Control "no-store"
@@ -530,15 +620,20 @@ def inject_nginx_snippet_into_text(
 
     edits: list[tuple[int, str]] = []
     injected_domains: list[str] = []
+    canonical_set = set(CANONICAL_DOMAINS)
 
     for block in blocks:
         has_root = bool(block.root)
         has_proxy = _is_proxy_block(block.body)
         if not has_root and not has_proxy:
             continue
+        block_has_canonical = any(n in canonical_set for n in block.server_names)
         snippets_to_add: list[str] = []
         matched_domains: list[str] = []
         for name in block.server_names:
+            # Never inject a legacy subdomain redirect snippet into a block sharing a canonical domain.
+            if name in LEGACY_REDIRECT_MAP and block_has_canonical:
+                continue
             snippet = domain_to_snippet.get(name) if has_root else None
             if snippet:
                 matched_domains.append(name)
@@ -579,16 +674,27 @@ def apply_nginx_cache_headers(
     reload_cmd: Sequence[str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Write no-cache & media snippets and inject includes into matching Nginx vhosts with rollback."""
+    """Write no-cache, media, and legacy-redirect snippets and inject includes into matching Nginx vhosts with rollback."""
     if snippet_dir is None:
         snippet_dir = nginx_root / "snippets"
     app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
 
-    domain_to_snippet: dict[str, str] = {APP_DOMAIN: str(app_snippet_path)}
-    for dom in STATIC_DOMAINS:
-        domain_to_snippet[dom] = str(static_snippet_path)
+    snippet_specs: list[tuple[Path, str]] = [
+        (app_snippet_path, APP_NOCACHE_NGINX_SNIPPET),
+        (static_snippet_path, STATIC_NOCACHE_NGINX_SNIPPET),
+        (media_snippet_path, MEDIA_NGINX_SNIPPET),
+    ]
+    domain_to_snippet: dict[str, str] = {
+        APP_DOMAIN: str(app_snippet_path),
+        LANDING_DOMAIN: str(static_snippet_path),
+    }
+    for dom, target_url in LEGACY_REDIRECT_MAP.items():
+        redir_path = snippet_dir / LEGACY_REDIRECT_SNIPPET_NAMES[dom]
+        snippet_specs.append((redir_path, render_legacy_redirect_nginx_snippet(target_url)))
+        domain_to_snippet[dom] = str(redir_path)
+
     domain_to_extra_snippets: dict[str, list[str]] = {
         APP_DOMAIN: [str(media_snippet_path)],
         API_DOMAIN: [str(media_snippet_path)],
@@ -608,13 +714,9 @@ def apply_nginx_cache_headers(
         if updated != orig:
             planned_edits.append((cfg, updated, injected))
 
-    snippets_changed = (
-        not app_snippet_path.is_file()
-        or app_snippet_path.read_text(encoding="utf-8") != APP_NOCACHE_NGINX_SNIPPET
-        or not static_snippet_path.is_file()
-        or static_snippet_path.read_text(encoding="utf-8") != STATIC_NOCACHE_NGINX_SNIPPET
-        or not media_snippet_path.is_file()
-        or media_snippet_path.read_text(encoding="utf-8") != MEDIA_NGINX_SNIPPET
+    snippets_changed = any(
+        (not sp.is_file()) or sp.read_text(encoding="utf-8") != content
+        for sp, content in snippet_specs
     )
 
     result: dict[str, object] = {
@@ -634,7 +736,7 @@ def apply_nginx_cache_headers(
         backups: list[tuple[Path, Path | None]] = []
 
         # Back up snippets & vhost files outside /etc/nginx/
-        for idx, sp in enumerate((app_snippet_path, static_snippet_path, media_snippet_path)):
+        for idx, (sp, _content) in enumerate(snippet_specs):
             if sp.is_file():
                 bp = bak_dir / f"snippet-{idx}.bak"
                 shutil.copy2(sp, bp)
@@ -648,9 +750,8 @@ def apply_nginx_cache_headers(
             backups.append((cfg, bp))
 
         try:
-            app_snippet_path.write_text(APP_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
-            static_snippet_path.write_text(STATIC_NOCACHE_NGINX_SNIPPET, encoding="utf-8")
-            media_snippet_path.write_text(MEDIA_NGINX_SNIPPET, encoding="utf-8")
+            for sp, content in snippet_specs:
+                sp.write_text(content, encoding="utf-8")
             for cfg, updated, _doms in planned_edits:
                 cfg.write_text(updated, encoding="utf-8")
 
@@ -689,22 +790,33 @@ def apply_nginx_cache_headers(
 
 
 def inject_caddy_nocache(caddyfile_text: str) -> tuple[str, bool]:
-    """Idempotently inject no-cache header directives into OpenCELST Caddyfile blocks."""
+    """Idempotently inject no-cache headers (canonical domains) and 301 redirects (legacy subdomains) into Caddyfile blocks."""
     blocks = _parse_caddy_site_blocks(caddyfile_text)
     if not blocks:
         return caddyfile_text, False
 
     edits: list[tuple[int, str]] = []
-    static_set = set(STATIC_DOMAINS)
+    canonical_set = set(CANONICAL_DOMAINS)
 
     for _start, end, addresses, body in blocks:
         if CADDY_NOCACHE_MARKER in body:
             continue
         is_app = APP_DOMAIN in addresses
-        is_static = any(a in static_set for a in addresses)
-        if not is_app and not is_static:
+        is_landing = LANDING_DOMAIN in addresses
+        has_canonical = any(a in canonical_set for a in addresses)
+        legacy_target = next((LEGACY_REDIRECT_MAP[a] for a in addresses if a in LEGACY_REDIRECT_MAP), None)
+        if is_app:
+            block_to_add = CADDY_APP_NOCACHE_BLOCK
+        elif is_landing:
+            block_to_add = CADDY_STATIC_NOCACHE_BLOCK
+        elif legacy_target and not has_canonical:
+            block_to_add = (
+                f"    {CADDY_NOCACHE_MARKER}\n"
+                "    @oc_legacy_redir not path /.well-known/*\n"
+                f"    redir @oc_legacy_redir {legacy_target}{{uri}} permanent\n"
+            )
+        else:
             continue
-        block_to_add = CADDY_APP_NOCACHE_BLOCK if is_app else CADDY_STATIC_NOCACHE_BLOCK
         close_pos = end - 1
         prefix_nl = "" if close_pos > 0 and caddyfile_text[close_pos - 1] == "\n" else "\n"
         edits.append((close_pos, f"{prefix_nl}{block_to_add}"))

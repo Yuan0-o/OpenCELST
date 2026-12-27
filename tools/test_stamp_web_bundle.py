@@ -207,6 +207,12 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertNotIn("document.cookie", script_match.group(0))
             self.assertNotIn('"oc-theme"', script_match.group(0))
             self.assertNotIn("replaceState", script_match.group(0))
+            gate_match = mod._AUTH_GATE_SCRIPT_RE.search(stamped)
+            self.assertIsNotNone(gate_match)
+            assert gate_match is not None
+            self.assertIn("https://app.opencelst.cv/login", gate_match.group(0))
+            self.assertNotIn("login.opencelst.cv", gate_match.group(0))
+            self.assertIn('p==="/login"||p==="/signup"', gate_match.group(0))
             mod.verify_stamped_web_bundle(web_dir, 90)
 
             # Re-stamp must be 100% idempotent (counts remain exactly 1)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""/api/community/* —— issue.opencelst.cv（私密反馈）与 changelog.opencelst.cv（更新日志）的后端。
+"""/api/community/* —— app.opencelst.cv/issue（私密反馈）与 opencelst.cv/changelog（更新日志）的后端。
 
 * 更新日志：只读镜像公开仓库 main 分支 commits（ETag + 内存/落盘缓存），按 Conventional Commits
   过滤后，用**讯飞星火**（llm_failover.resolve_spark_provider）改写成面向学生的中文，按 sha 永久缓存。

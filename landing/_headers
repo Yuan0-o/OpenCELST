@@ -16,6 +16,114 @@
   CDN-Cache-Control: no-store
   Pragma: no-cache
 
+/download
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/download/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/download/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/changelog
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/changelog/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/changelog/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/license
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/license/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/license/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/login
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/login/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/login/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/signup
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/signup/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/signup/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/issue
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/issue/
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/issue/index.html
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
 /*.html
   Cache-Control: no-cache, must-revalidate, max-age=0
   Cloudflare-CDN-Cache-Control: no-store

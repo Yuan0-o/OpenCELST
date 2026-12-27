@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenCELST 社区子站（issue.opencelst.cv / changelog.opencelst.cv）纯逻辑层。
+"""OpenCELST 社区站点（app.opencelst.cv/issue / opencelst.cv/changelog）纯逻辑层。
 
 只依赖标准库，便于在 CI 中直接 `python3 -m unittest` 测试；所有网络 I/O 在 server/community.py。
 
