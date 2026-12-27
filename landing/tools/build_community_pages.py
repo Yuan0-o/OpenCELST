@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""生成 issue.opencelst.cv / changelog.opencelst.cv / license.opencelst.cv 三个单文件静态页。
+"""生成 issue / changelog / license / login / signup 五个单文件静态页。
 
 共享部分（favicon / logo 的 base64、防闪烁主题脚本、主题 token、顶栏、页脚、主题切换与返回官网逻辑）
 全部**从 download.html 原样抽取**，保证与下载页像素级一致、不手打 base64。
 
 用法：python3 landing/tools/build_community_pages.py
-产物：landing/issue/index.html、landing/changelog/index.html、landing/license/index.html
+产物：landing/issue/index.html、landing/changelog/index.html、landing/license/index.html、
+      landing/login/index.html、landing/signup/index.html
 """
 from __future__ import annotations
 
@@ -106,7 +107,7 @@ async function api(path, opts){
   opts = opts || {};
   var ctl = new AbortController(), tm = setTimeout(function(){ ctl.abort(); }, opts.timeout || 15000);
   try {
-    var r = await fetch(API + path, { method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body, signal: ctl.signal, credentials: 'omit', cache: opts.cache || 'default' });
+    var r = await fetch(API + path, { method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body, signal: ctl.signal, credentials: opts.credentials || 'omit', cache: opts.cache || 'default' });
     var j = null; try { j = await r.json(); } catch (e) {}
     if (!r.ok || !j || j.ok === false) { var err = new Error((j && j.error) || ('服务暂时不可用（' + r.status + '）')); err.status = r.status; throw err; }
     return j;
@@ -627,6 +628,607 @@ rawT.addEventListener('change', applyRaw); applyRaw();
 addEventListener('hashchange', openHashTarget);
 load();
 """
+
+# ---------------------------------------------------------------------------
+# login / signup / issue auth-gate（统一账号入口 + 无绕过门禁）
+# ---------------------------------------------------------------------------
+
+AUTH_CSS = r"""
+.auth-wrap{max-width:460px;margin:12px auto 0}
+.auth-card{padding:28px 24px;border-radius:28px;border:1px solid var(--glass-border);background:var(--surface);backdrop-filter:saturate(180%) blur(30px);-webkit-backdrop-filter:saturate(180%) blur(30px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 20px 54px -22px rgba(0,0,0,.38)}
+.auth-card h2{font-size:21px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px;text-align:center}
+.auth-sub{font-size:13.5px;color:var(--muted);text-align:center;margin-bottom:20px;line-height:1.55}
+.auth-form{display:grid;gap:14px}
+.auth-field label{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text)}
+.auth-field label small{font-weight:400;color:var(--dim)}
+.auth-input{width:100%;height:46px;padding:0 14px;font:inherit;font-size:15px;color:var(--text);background:var(--bg2);border:1px solid var(--line2);border-radius:14px;transition:border-color .18s,background .18s;-webkit-tap-highlight-color:transparent;outline:none}
+.auth-input:focus,.auth-input:focus-visible{outline:none;border-color:var(--blue)}
+.auth-row{display:flex;gap:8px;align-items:center}
+.auth-row .auth-input{flex:1;min-width:0}
+.auth-code-btn{flex:none;height:46px;padding:0 14px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 13px inherit;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),opacity .18s}
+.auth-code-btn:disabled{opacity:.55;cursor:not-allowed;color:var(--dim)}
+.auth-code-btn:active:not(:disabled){transform:scale(.96)}
+.auth-submit{width:100%;height:48px;border-radius:999px;font-size:15.5px;font-weight:600;margin-top:4px;-webkit-tap-highlight-color:transparent;outline:none}
+.auth-err{min-height:18px;font-size:13px;color:var(--red);line-height:1.45;text-align:center}
+.auth-err:empty{display:none}
+.auth-links{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted)}
+.auth-links a,.auth-link-btn{color:var(--blue);font-weight:600;background:transparent;border:0;font-size:13.5px;padding:6px 4px;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none}
+.auth-opt{padding:14px;border-radius:18px;background:color-mix(in srgb,var(--surface-2) 65%,transparent);border:1px solid var(--line);display:grid;gap:10px}
+.auth-opt-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600}
+.auth-opt-head span{font-size:12px;font-weight:500;color:var(--orange)}
+.auth-opt-note{font-size:12px;color:var(--muted);line-height:1.5}
+.auth-active{display:grid;gap:14px;text-align:center}
+.auth-active[hidden]{display:none}
+.auth-avatar{width:64px;height:64px;margin:0 auto;border-radius:18px;display:grid;place-items:center;font-size:26px;font-weight:700;color:#fff;background:var(--grad);overflow:hidden;box-shadow:0 10px 26px -10px var(--pri-shadow)}
+.auth-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.auth-uid{font:500 13px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.auth-active-btns{display:grid;gap:10px;margin-top:4px}
+.auth-active-btns .btn{width:100%;height:46px;border-radius:999px;justify-content:center}
+.auth-reset{display:grid;gap:12px}
+.auth-reset[hidden]{display:none}
+.hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
+#ts{min-height:0;display:flex;justify-content:center}
+.oc-alert-bg{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.44);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
+.oc-alert-bg[hidden]{display:none}
+.oc-alert{width:min(330px,100%);border-radius:22px;overflow:hidden;background:var(--surface-2);border:1px solid var(--glass-border);backdrop-filter:saturate(180%) blur(34px);-webkit-backdrop-filter:saturate(180%) blur(34px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 24px 60px -18px rgba(0,0,0,.45);text-align:center}
+.oc-alert-body{padding:22px 18px 18px}
+.oc-alert-body h3{font-size:17px;font-weight:650;line-height:1.35;color:var(--text)}
+.oc-alert-body p{font-size:13.5px;line-height:1.6;color:var(--muted);margin-top:8px;word-break:break-word}
+.oc-alert-acts{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.oc-alert-btn{min-height:48px;padding:0 12px;border:0;background:transparent;font:inherit;font-size:15.5px;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none}
+.oc-alert-btn+.oc-alert-btn{border-left:1px solid var(--line)}
+.oc-alert-btn.cancel{color:var(--blue);font-weight:600}
+.oc-alert-btn.danger{color:var(--red);font-weight:600}
+.auth-gate-box{max-width:420px;margin:64px auto;text-align:center;padding:36px 24px}
+.auth-spin{width:34px;height:34px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--line2);border-top-color:var(--blue);animation:ocSpin .85s linear infinite}
+@keyframes ocSpin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-transparency:reduce){.auth-card,.oc-alert{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
+@media (prefers-reduced-motion:reduce){.auth-spin{animation:none}.auth-code-btn:active:not(:disabled){transform:none}}
+@media (max-width:720px){.auth-card{padding:22px 18px;border-radius:24px}}
+"""
+
+AUTH_JS_HELPERS = r"""
+var DEFAULT_NEXT = 'https://app.opencelst.cv/';
+function safeNextUrl(raw){
+  try {
+    var u = new URL(raw || DEFAULT_NEXT, location.href);
+    var host = u.hostname.toLowerCase();
+    if (u.protocol === 'https:' && (host === 'opencelst.cv' || host.endsWith('.opencelst.cv'))) {
+      if (host !== 'login.opencelst.cv' && host !== 'signup.opencelst.cv') return u.toString();
+    }
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && (host === 'localhost' || host === '127.0.0.1')) {
+      return u.toString();
+    }
+  } catch (e) {}
+  return DEFAULT_NEXT;
+}
+var NEXT_URL = safeNextUrl(new URLSearchParams(location.search).get('next'));
+function withNext(base){
+  return base + '?next=' + encodeURIComponent(NEXT_URL);
+}
+function broadcastAuth(type, userId){
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      var bc = new BroadcastChannel('oc-auth');
+      bc.postMessage({ type: type, userId: userId || '', at: Date.now() });
+      bc.close();
+    }
+  } catch (e) {}
+  try {
+    localStorage.setItem('oc_auth_event', JSON.stringify({ type: type, userId: userId || '', at: Date.now() }));
+  } catch (e) {}
+}
+function leadingZeroBits(bytes){
+  var n = 0;
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i];
+    if (b === 0) { n += 8; }
+    else {
+      for (var bit = 7; bit >= 0; bit--) {
+        if ((b >> bit) & 1) return n;
+        n++;
+      }
+    }
+  }
+  return n;
+}
+async function solvePow(challenge, difficulty){
+  var enc = new TextEncoder();
+  var nonce = 0;
+  while (true) {
+    var cand = String(nonce);
+    var buf = await crypto.subtle.digest('SHA-256', enc.encode(challenge + ':' + cand));
+    if (leadingZeroBits(new Uint8Array(buf)) >= difficulty) return cand;
+    nonce++;
+    if ((nonce & 1023) === 0) await new Promise(function(r){ setTimeout(r, 0); });
+  }
+}
+function renderAvatarNode(el, user){
+  el.innerHTML = '';
+  if (user && user.avatar_url) {
+    var img = document.createElement('img');
+    img.src = user.avatar_url;
+    img.alt = user.username || '头像';
+    img.onerror = function(){ el.textContent = (user.avatar_initial || 'O'); };
+    el.appendChild(img);
+  } else {
+    el.textContent = (user && user.avatar_initial) || 'O';
+  }
+}
+function startCountdown(btn, seconds, idleText){
+  var left = seconds;
+  btn.disabled = true;
+  btn.textContent = left + 's 后重发';
+  var tm = setInterval(function(){
+    left--;
+    if (left <= 0) { clearInterval(tm); btn.disabled = false; btn.textContent = idleText; }
+    else { btn.textContent = left + 's 后重发'; }
+  }, 1000);
+}
+window.addEventListener('pageshow', function(e){
+  if (e.persisted) location.reload();
+});
+"""
+
+LOGIN_BODY = r"""<main>
+  <div class="wrap">
+    <section class="hero">
+      <span class="eyebrow">Account</span>
+      <h1><span class="grad">登录 OpenCELST</span></h1>
+      <p class="lead">使用用户名、8 位用户 ID 或已绑定邮箱登录。</p>
+    </section>
+
+    <div class="auth-wrap">
+      <section class="auth-card">
+        <div class="auth-active" id="activeBox" hidden>
+          <div class="auth-avatar" id="activeAvatar"></div>
+          <div>
+            <h2 id="activeName"></h2>
+            <p class="auth-uid" id="activeUid"></p>
+          </div>
+          <p class="auth-sub" style="margin-bottom:0">当前浏览器仅支持单个账号同时在线。如需切换账号，请先退出登录。</p>
+          <div class="auth-active-btns">
+            <a class="btn btn-primary" id="continueBtn" href="https://app.opencelst.cv/">进入在线测评</a>
+            <button class="btn btn-ghost" type="button" id="logoutBtn">退出当前账号</button>
+          </div>
+        </div>
+
+        <form class="auth-form" id="loginForm" novalidate>
+          <h2>欢迎回来</h2>
+          <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
+          <div class="auth-field">
+            <label for="ident">用户名 / 8 位用户 ID / 邮箱</label>
+            <input class="auth-input" type="text" id="ident" autocomplete="username" maxlength="120" required>
+          </div>
+          <div class="auth-field">
+            <label for="pw">密码</label>
+            <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
+          </div>
+          <div class="auth-err" id="err" role="alert"></div>
+          <button class="btn btn-primary auth-submit" type="submit" id="submitBtn">登录</button>
+          <div class="auth-links">
+            <button class="auth-link-btn" type="button" id="toReset">忘记密码？</button>
+            <a id="toSignup" href="https://signup.opencelst.cv/">注册新账号</a>
+          </div>
+        </form>
+
+        <form class="auth-form auth-reset" id="resetForm" novalidate hidden>
+          <h2>重置密码</h2>
+          <p class="auth-sub">仅限已绑定邮箱的账号通过 6 位验证码重置密码。</p>
+          <div class="auth-field">
+            <label for="rsEmail">已绑定邮箱</label>
+            <input class="auth-input" type="email" id="rsEmail" autocomplete="email" maxlength="120" required>
+          </div>
+          <div class="auth-field">
+            <label for="rsCode">6 位验证码</label>
+            <div class="auth-row">
+              <input class="auth-input" type="text" id="rsCode" inputmode="numeric" maxlength="6" placeholder="000000" required>
+              <button class="auth-code-btn" type="button" id="rsSend">发送验证码</button>
+            </div>
+          </div>
+          <div class="auth-field">
+            <label for="rsPw">新密码<small>6–72 位</small></label>
+            <input class="auth-input" type="password" id="rsPw" autocomplete="new-password" maxlength="72" required>
+          </div>
+          <div class="auth-err" id="rsErr" role="alert"></div>
+          <button class="btn btn-primary auth-submit" type="submit" id="rsSubmit">确认重置密码</button>
+          <div class="auth-links">
+            <button class="auth-link-btn" type="button" id="backLogin">返回登录</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+</main>"""
+
+LOGIN_JS = AUTH_JS_HELPERS + r"""
+$('toSignup').href = withNext('https://signup.opencelst.cv/');
+$('continueBtn').href = NEXT_URL;
+
+function showActive(user){
+  $('loginForm').hidden = true;
+  $('resetForm').hidden = true;
+  $('activeBox').hidden = false;
+  $('activeName').textContent = user.username;
+  $('activeUid').textContent = 'ID: ' + user.user_id + (user.email ? (' · ' + user.email) : ' · 未绑定邮箱');
+  renderAvatarNode($('activeAvatar'), user);
+}
+function showLogin(){
+  $('activeBox').hidden = true;
+  $('resetForm').hidden = true;
+  $('loginForm').hidden = false;
+}
+
+$('toReset').addEventListener('click', function(){
+  $('loginForm').hidden = true;
+  $('resetForm').hidden = false;
+  $('rsErr').textContent = '';
+});
+$('backLogin').addEventListener('click', function(){
+  $('resetForm').hidden = true;
+  $('loginForm').hidden = false;
+  $('err').textContent = '';
+});
+
+$('logoutBtn').addEventListener('click', async function(){
+  var btn = $('logoutBtn'); btn.disabled = true; btn.textContent = '正在退出…';
+  try {
+    await api('/api/auth/logout', { method:'POST', credentials:'include', cache:'no-store' });
+  } catch (e) {}
+  broadcastAuth('logout', '');
+  btn.disabled = false; btn.textContent = '退出当前账号';
+  showLogin();
+  toast('<span class="ck">✓</span><span>已退出登录</span>');
+});
+
+$('loginForm').addEventListener('submit', async function(e){
+  e.preventDefault();
+  $('err').textContent = '';
+  var ident = $('ident').value.trim();
+  var pw = $('pw').value;
+  if (!ident || !pw) { $('err').textContent = '请输入用户名/ID/邮箱和密码'; return; }
+  var btn = $('submitBtn'); btn.disabled = true; btn.textContent = '登录中…';
+  try {
+    var j = await api('/api/auth/login', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ identifier: ident, password: pw }),
+      credentials:'include',
+      cache:'no-store'
+    });
+    broadcastAuth('login', j.user && j.user.user_id);
+    location.replace(NEXT_URL);
+  } catch (ex) {
+    $('err').textContent = ex.message || '登录失败，请重试';
+    btn.disabled = false; btn.textContent = '登录';
+  }
+});
+
+$('rsSend').addEventListener('click', async function(){
+  $('rsErr').textContent = '';
+  var email = $('rsEmail').value.trim();
+  if (!email) { $('rsErr').textContent = '请先输入已绑定邮箱'; return; }
+  var btn = $('rsSend'); btn.disabled = true; btn.textContent = '发送中…';
+  try {
+    await api('/api/auth/email/send-code', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ email: email, purpose:'reset_password' }),
+      credentials:'include',
+      cache:'no-store'
+    });
+    startCountdown(btn, 60, '发送验证码');
+    toast('<span class="ck">✓</span><span>验证码已发送，30 分钟内有效</span>');
+  } catch (ex) {
+    $('rsErr').textContent = ex.message || '发送失败';
+    btn.disabled = false; btn.textContent = '发送验证码';
+  }
+});
+
+$('resetForm').addEventListener('submit', async function(e){
+  e.preventDefault();
+  $('rsErr').textContent = '';
+  var email = $('rsEmail').value.trim();
+  var code = $('rsCode').value.trim();
+  var pw = $('rsPw').value;
+  if (!email || !/^\d{6}$/.test(code) || pw.length < 6) {
+    $('rsErr').textContent = '请填写邮箱、6 位验证码和至少 6 位新密码'; return;
+  }
+  var btn = $('rsSubmit'); btn.disabled = true; btn.textContent = '提交中…';
+  try {
+    await api('/api/auth/password-reset', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ email: email, code: code, new_password: pw }),
+      credentials:'include',
+      cache:'no-store'
+    });
+    toast('<span class="ck">✓</span><span>密码已重置，请用新密码登录</span>');
+    $('ident').value = email;
+    $('pw').value = '';
+    showLogin();
+  } catch (ex) {
+    $('rsErr').textContent = ex.message || '重置失败';
+  } finally {
+    btn.disabled = false; btn.textContent = '确认重置密码';
+  }
+});
+
+api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
+  if (j && j.user) showActive(j.user);
+}).catch(function(){});
+"""
+
+SIGNUP_BODY = r"""<main>
+  <div class="wrap">
+    <section class="hero">
+      <span class="eyebrow">Create Account</span>
+      <h1><span class="grad">注册 OpenCELST</span></h1>
+      <p class="lead">系统将为你自动生成唯一 8 位数字用户 ID，注册完成自动登录。</p>
+    </section>
+
+    <div class="auth-wrap">
+      <section class="auth-card">
+        <div class="auth-active" id="activeBox" hidden>
+          <div class="auth-avatar" id="activeAvatar"></div>
+          <div>
+            <h2 id="activeName"></h2>
+            <p class="auth-uid" id="activeUid"></p>
+          </div>
+          <p class="auth-sub" style="margin-bottom:0">当前已有登录账号，仅支持单账号在线。注册新账号前请先退出。</p>
+          <div class="auth-active-btns">
+            <a class="btn btn-primary" id="continueBtn" href="https://app.opencelst.cv/">进入在线测评</a>
+            <button class="btn btn-ghost" type="button" id="logoutBtn">退出当前账号</button>
+          </div>
+        </div>
+
+        <form class="auth-form" id="signupForm" novalidate>
+          <div class="auth-field">
+            <label for="username">用户名（昵称）<small>2–24 位</small></label>
+            <input class="auth-input" type="text" id="username" autocomplete="nickname" maxlength="24" required>
+          </div>
+          <div class="auth-field">
+            <label for="pw">密码<small>6–72 位</small></label>
+            <input class="auth-input" type="password" id="pw" autocomplete="new-password" maxlength="72" required>
+          </div>
+          <div class="auth-field">
+            <label for="pw2">确认密码</label>
+            <input class="auth-input" type="password" id="pw2" autocomplete="new-password" maxlength="72" required>
+          </div>
+
+          <div class="auth-opt">
+            <div class="auth-opt-head">
+              <strong>绑定邮箱（非强制，建议填写）</strong>
+              <span>支持找回密码</span>
+            </div>
+            <p class="auth-opt-note">若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。邮箱每 15 天可换绑一次。</p>
+            <div class="auth-field">
+              <input class="auth-input" type="email" id="email" placeholder="name@example.com（可选）" autocomplete="email" maxlength="120">
+            </div>
+            <div class="auth-row" id="codeRow" hidden>
+              <input class="auth-input" type="text" id="emailCode" inputmode="numeric" maxlength="6" placeholder="6 位验证码">
+              <button class="auth-code-btn" type="button" id="sendCodeBtn">发送验证码</button>
+            </div>
+          </div>
+
+          <div class="hp" aria-hidden="true"><label>Website<input type="text" id="website" tabindex="-1" autocomplete="off"></label></div>
+          <div id="ts"></div>
+          <div class="auth-err" id="err" role="alert"></div>
+          <button class="btn btn-primary auth-submit" type="submit" id="submitBtn">注册并登录</button>
+          <div class="auth-links" style="justify-content:center;gap:6px">
+            <span>已有账号？</span>
+            <a id="toLogin" href="https://login.opencelst.cv/">直接登录</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <div class="oc-alert-bg" id="noEmailAlert" role="alertdialog" aria-modal="true" aria-labelledby="neTitle" aria-describedby="neMsg" hidden>
+    <div class="oc-alert">
+      <div class="oc-alert-body">
+        <h3 id="neTitle">未绑定邮箱提醒</h3>
+        <p id="neMsg">注册时未绑定邮箱，如果将来忘记密码，你将<strong>永远失去该账号的访问权限，无法找回</strong>。确定暂不绑定并继续注册吗？</p>
+      </div>
+      <div class="oc-alert-acts">
+        <button class="oc-alert-btn cancel" type="button" id="neBind">去绑定邮箱</button>
+        <button class="oc-alert-btn danger" type="button" id="neProceed">仍要注册</button>
+      </div>
+    </div>
+  </div>
+</main>"""
+
+SIGNUP_JS = AUTH_JS_HELPERS + r"""
+$('toLogin').href = withNext('https://login.opencelst.cv/');
+$('continueBtn').href = NEXT_URL;
+
+var tsToken = '';
+var cachedChallenge = null;
+
+function refreshChallenge(){
+  return api('/api/auth/challenge', { cache:'no-store' }).then(function(c){
+    cachedChallenge = c; return c;
+  }).catch(function(){ return null; });
+}
+refreshChallenge();
+
+api('/api/auth/config').then(function(c){
+  if (c && c.turnstile_enabled && c.turnstile_site_key) {
+    var s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.onload = function(){
+      if (window.turnstile) {
+        window.turnstile.render('#ts', {
+          sitekey: c.turnstile_site_key,
+          callback: function(t){ tsToken = t; },
+          'expired-callback': function(){ tsToken = ''; }
+        });
+      }
+    };
+    document.head.appendChild(s);
+  }
+}).catch(function(){});
+
+$('email').addEventListener('input', function(){
+  $('codeRow').hidden = !$('email').value.trim();
+});
+
+function showActive(user){
+  $('signupForm').hidden = true;
+  $('activeBox').hidden = false;
+  $('activeName').textContent = user.username;
+  $('activeUid').textContent = 'ID: ' + user.user_id;
+  renderAvatarNode($('activeAvatar'), user);
+}
+
+$('logoutBtn').addEventListener('click', async function(){
+  try { await api('/api/auth/logout', { method:'POST', credentials:'include', cache:'no-store' }); } catch (e) {}
+  broadcastAuth('logout', '');
+  $('activeBox').hidden = true;
+  $('signupForm').hidden = false;
+  toast('<span class="ck">✓</span><span>已退出登录</span>');
+});
+
+$('sendCodeBtn').addEventListener('click', async function(){
+  $('err').textContent = '';
+  var email = $('email').value.trim();
+  if (!email) { $('err').textContent = '请先输入邮箱地址'; return; }
+  var btn = $('sendCodeBtn'); btn.disabled = true; btn.textContent = '发送中…';
+  try {
+    await api('/api/auth/email/send-code', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ email: email, purpose:'bind_signup', username: $('username').value.trim() }),
+      credentials:'include',
+      cache:'no-store'
+    });
+    startCountdown(btn, 60, '发送验证码');
+    toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
+  } catch (ex) {
+    $('err').textContent = ex.message || '发送失败';
+    btn.disabled = false; btn.textContent = '发送验证码';
+  }
+});
+
+async function doSignup(){
+  var btn = $('submitBtn');
+  var username = $('username').value.trim();
+  var pw = $('pw').value;
+  var email = $('email').value.trim();
+  var code = $('emailCode').value.trim();
+  btn.disabled = true; btn.textContent = '安全校验中…';
+  $('err').textContent = '';
+  try {
+    var ch = cachedChallenge || await refreshChallenge();
+    if (!ch || !ch.challenge) throw new Error('无法获取安全校验，请刷新重试');
+    var nonce = await solvePow(ch.challenge, ch.difficulty || 16);
+    cachedChallenge = null;
+    btn.textContent = '正在注册…';
+    var j = await api('/api/auth/register', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({
+        username: username,
+        password: pw,
+        email: email || null,
+        email_code: code || null,
+        website: $('website').value,
+        challenge: ch.challenge,
+        nonce: nonce,
+        turnstile: tsToken
+      }),
+      credentials:'include',
+      cache:'no-store'
+    });
+    broadcastAuth('login', j.user && j.user.user_id);
+    toast('<span class="ck">✓</span><span>注册成功，ID: ' + esc(j.user.user_id) + '</span>');
+    setTimeout(function(){ location.replace(NEXT_URL); }, 650);
+  } catch (ex) {
+    $('err').textContent = ex.message || '注册失败，请重试';
+    btn.disabled = false; btn.textContent = '注册并登录';
+    refreshChallenge();
+  }
+}
+
+$('neBind').addEventListener('click', function(){
+  $('noEmailAlert').hidden = true;
+  $('codeRow').hidden = false;
+  $('email').focus();
+});
+$('neProceed').addEventListener('click', function(){
+  $('noEmailAlert').hidden = true;
+  doSignup();
+});
+
+$('signupForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  $('err').textContent = '';
+  var username = $('username').value.trim();
+  var pw = $('pw').value;
+  var pw2 = $('pw2').value;
+  var email = $('email').value.trim();
+  var code = $('emailCode').value.trim();
+  if (username.length < 2 || username.length > 24) { $('err').textContent = '用户名需为 2–24 个字符'; return; }
+  if (/^\d{8}$/.test(username)) { $('err').textContent = '用户名不能为纯 8 位数字'; return; }
+  if (pw.length < 6 || pw.length > 72) { $('err').textContent = '密码长度需为 6–72 个字符'; return; }
+  if (pw !== pw2) { $('err').textContent = '两次输入的密码不一致'; return; }
+  if (email) {
+    if (!/^\d{6}$/.test(code)) { $('err').textContent = '请输入邮箱收到的 6 位验证码'; return; }
+    doSignup();
+  } else {
+    $('noEmailAlert').hidden = false;
+  }
+});
+
+api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
+  if (j && j.user) showActive(j.user);
+}).catch(function(){});
+"""
+
+ISSUE_GATE_BODY = r"""<main>
+  <div class="wrap">
+    <div class="card auth-gate-box">
+      <div class="auth-spin" aria-hidden="true"></div>
+      <h2 style="font-size:19px;font-weight:700;margin-bottom:8px">正在验证登录状态</h2>
+      <p style="font-size:13.5px;color:var(--muted);line-height:1.6">问题反馈已整合至 OpenCELST 应用内，登录后自动跳转。</p>
+      <noscript>
+        <p style="margin-top:16px"><a class="btn btn-primary" href="https://login.opencelst.cv/?next=https%3A%2F%2Fissue.opencelst.cv%2F">前往登录</a></p>
+      </noscript>
+    </div>
+  </div>
+</main>"""
+
+ISSUE_GATE_JS = r"""
+window.addEventListener('pageshow', function(e){
+  if (e.persisted) location.reload();
+});
+function targetAppIssueUrl(){
+  var u = new URL('https://app.opencelst.cv/');
+  u.searchParams.set('tab', 'issue');
+  try {
+    var q = new URLSearchParams(location.search);
+    var t = q.get('ticket') || '';
+    if (!t && location.hash) {
+      var m = location.hash.match(/OC-[A-HJ-NP-Z2-9]{8}/);
+      if (m) t = m[0];
+    }
+    if (/^OC-[A-HJ-NP-Z2-9]{8}$/.test(t)) u.searchParams.set('ticket', t);
+  } catch (e) {}
+  return u.toString();
+}
+function goLogin(){
+  location.replace('https://login.opencelst.cv/?next=' + encodeURIComponent(location.href));
+}
+fetch('https://api.opencelst.cv/api/auth/me', { credentials:'include', cache:'no-store' })
+  .then(function(r){
+    if (r.ok) { location.replace(targetAppIssueUrl()); }
+    else { goLogin(); }
+  })
+  .catch(goLogin);
+"""
+
 
 # ---------------------------------------------------------------------------
 # issue（私密反馈）
@@ -1674,15 +2276,38 @@ def main() -> int:
         LANDING / "issue" / "index.html": page(
             parts,
             title="问题反馈 · OpenCELST",
-            desc="向 OpenCELST 开发者私密反馈 bug、题目错误或功能建议，仅开发者可见。",
+            desc="问题反馈已整合至 OpenCELST 应用内，登录后即可提交与查看工单。",
             url="https://issue.opencelst.cv",
             pg="问题反馈",
-            csp=is_csp,
-            css=ISSUE_CSS,
-            body=ISSUE_BODY,
-            js=ISSUE_JS,
+            csp=cl_csp,
+            css=AUTH_CSS,
+            body=ISSUE_GATE_BODY,
+            js=ISSUE_GATE_JS,
             current="反馈",
-            issue_crumb=True,
+        ),
+        LANDING / "login" / "index.html": page(
+            parts,
+            title="登录 · OpenCELST",
+            desc="登录 OpenCELST 账号，进入在线测评、同步成绩与提交反馈。",
+            url="https://login.opencelst.cv",
+            pg="登录",
+            csp=cl_csp,
+            css=AUTH_CSS,
+            body=LOGIN_BODY,
+            js=LOGIN_JS,
+            current="",
+        ),
+        LANDING / "signup" / "index.html": page(
+            parts,
+            title="注册 · OpenCELST",
+            desc="注册 OpenCELST 账号，自动生成唯一 8 位数字用户 ID。",
+            url="https://signup.opencelst.cv",
+            pg="注册",
+            csp=is_csp,
+            css=AUTH_CSS,
+            body=SIGNUP_BODY,
+            js=SIGNUP_JS,
+            current="",
         ),
         LANDING / "license" / "index.html": page(
             parts,

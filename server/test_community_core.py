@@ -355,10 +355,10 @@ class CommunityContractTests(unittest.TestCase):
                         elif dec.func.attr == "post":
                             post_routes.add(dec.args[0].value)
 
-        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback/{ticket}"})
+        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/{ticket}"})
         self.assertNotIn("/issues", get_routes)
-        self.assertNotIn("/feedback", get_routes)
         self.assertEqual(post_routes, {"/feedback", "/feedback/{ticket}/reply", "/webhook"})
+        self.assertIn("require_current_user", src)
 
         self.assertIn("resolve_spark_provider", src)
         self.assertIn("call_openai_compat", src)

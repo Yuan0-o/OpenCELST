@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""/api/auth/* 与 /api/account/* —— OpenCELST 统一账号系统 FastAPI 路由。
+
+* Web：跨子域 HttpOnly; Secure; SameSite=Lax; Domain=.opencelst.cv Cookie `oc_session` + 存在标识 `oc_auth_hint=1`
+* 原生客户端（Android/iOS/Windows/macOS/Linux）：Authorization: Bearer <token>
+* 单账号唯一在线：登录/注册会吊销传入的旧 Cookie 会话与目标账号的全部历史会话
+* 邮件发送：优先 Resend HTTP API（support@opencelst.cv），备选 SMTP
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import smtplib
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+
+from server import auth_core as core
+
+log = logging.getLogger("opencelst.auth")
+
+router = APIRouter(tags=["auth"])
+
+SERVER_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("COMMUNITY_DATA_DIR", "") or (SERVER_DIR / "data"))
+
+SESSION_COOKIE_NAME = "oc_session"
+AUTH_HINT_COOKIE_NAME = "oc_auth_hint"
+
+# 防滥注册 / 防爆破 / 验证码限流
+LIMIT_REG_IP_10M = core.SlidingWindowLimiter(3, 600)
+LIMIT_REG_IP_24H = core.SlidingWindowLimiter(5, 86400)
+LIMIT_REG_GLOBAL_1H = core.SlidingWindowLimiter(30, 3600)
+LIMIT_LOGIN_FAIL_ACCT = core.SlidingWindowLimiter(5, 900)
+LIMIT_LOGIN_FAIL_IP = core.SlidingWindowLimiter(10, 900)
+LIMIT_OTP_EMAIL_60S = core.SlidingWindowLimiter(1, 60)
+LIMIT_OTP_EMAIL_1H = core.SlidingWindowLimiter(5, 3600)
+LIMIT_OTP_IP_1H = core.SlidingWindowLimiter(8, 3600)
+REPLAY_GUARD = core.ChallengeReplayGuard()
+
+_STORE: Optional[core.AccountStore] = None
+
+
+def _env(key: str, default: str = "") -> str:
+    return str(os.environ.get(key, default) or default).strip()
+
+
+def _auth_secret() -> str:
+    return _env("AUTH_SECRET") or _env("FEEDBACK_KEY_PEPPER") or "oc-auth-local-dev-secret"
+
+
+def _session_ttl() -> int:
+    try:
+        return max(3600, int(_env("AUTH_SESSION_TTL_SEC", str(core.SESSION_DEFAULT_TTL_SEC))))
+    except ValueError:
+        return core.SESSION_DEFAULT_TTL_SEC
+
+
+def get_store() -> core.AccountStore:
+    global _STORE
+    if _STORE is None:
+        db_raw = _env("AUTH_DB_PATH")
+        db_path = Path(db_raw) if db_raw else (DATA_DIR / "accounts.db")
+        av_raw = _env("AUTH_AVATAR_DIR")
+        av_dir = Path(av_raw) if av_raw else (db_path.parent / "avatars")
+        _STORE = core.AccountStore(db_path, avatar_dir=av_dir, secret=_auth_secret())
+    return _STORE
+
+
+def reset_store_for_tests(store: Optional[core.AccountStore]) -> None:
+    global _STORE
+    _STORE = store
+
+
+def mail_configured() -> bool:
+    if _env("RESEND_API_KEY"):
+        return True
+    return bool(_env("SMTP_HOST") and _env("SMTP_USER") and _env("SMTP_PASS"))
+
+
+def auth_health_status() -> dict[str, Any]:
+    try:
+        user_count = get_store().count_users()
+    except Exception:
+        user_count = -1
+    return {
+        "enabled": True,
+        "hash_backend": "argon2id" if core.HAS_ARGON2 else "scrypt",
+        "pillow_enabled": bool(core.HAS_PILLOW),
+        "mail_configured": mail_configured(),
+        "turnstile": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+        "user_count": user_count,
+    }
+
+
+def _client_ip(request: Request) -> str:
+    h = request.headers
+    ip = h.get("cf-connecting-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+    if not ip and request.client:
+        ip = request.client.host
+    return ip or "unknown"
+
+
+def _is_https(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "https"
+    return request.url.scheme.lower() == "https"
+
+
+def _cookie_domain(request: Request) -> Optional[str]:
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].strip().lower()
+    configured = _env("AUTH_COOKIE_DOMAIN", ".opencelst.cv")
+    if not host or host in ("localhost", "127.0.0.1"):
+        return None
+    if host.endswith(".opencelst.cv") or host == "opencelst.cv":
+        return configured or ".opencelst.cv"
+    return None
+
+
+def _extract_token(request: Request) -> Optional[str]:
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok:
+            return tok
+    cookie_tok = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    return cookie_tok or None
+
+
+def _set_auth_cookies(response: JSONResponse, token: str, request: Request) -> None:
+    domain = _cookie_domain(request)
+    secure = _is_https(request) or bool(domain)
+    ttl = _session_ttl()
+    kwargs: dict[str, Any] = {
+        "max_age": ttl,
+        "path": "/",
+        "secure": secure,
+        "samesite": "lax",
+    }
+    if domain:
+        kwargs["domain"] = domain
+    response.set_cookie(SESSION_COOKIE_NAME, token, httponly=True, **kwargs)
+    response.set_cookie(AUTH_HINT_COOKIE_NAME, "1", httponly=False, **kwargs)
+
+
+def _clear_auth_cookies(response: JSONResponse, request: Request) -> None:
+    domain = _cookie_domain(request)
+    secure = _is_https(request) or bool(domain)
+    kwargs: dict[str, Any] = {
+        "max_age": 0,
+        "expires": 0,
+        "path": "/",
+        "secure": secure,
+        "samesite": "lax",
+    }
+    if domain:
+        kwargs["domain"] = domain
+    response.delete_cookie(SESSION_COOKIE_NAME, **kwargs)
+    response.delete_cookie(AUTH_HINT_COOKIE_NAME, **kwargs)
+
+
+def _json(data: Any, status: int = 200, *, cache: str = "no-store") -> JSONResponse:
+    return JSONResponse(data, status_code=status, headers={"Cache-Control": cache, "Pragma": "no-cache"})
+
+
+def _err(message: str, status: int = 400, extra: Optional[dict[str, Any]] = None) -> JSONResponse:
+    body: dict[str, Any] = {"ok": False, "error": message}
+    if extra:
+        body.update(extra)
+    return _json(body, status)
+
+
+def _public_api_base(request: Request) -> str:
+    env_base = _env("PUBLIC_API_BASE_URL")
+    if env_base:
+        return env_base.rstrip("/")
+    proto = "https" if _is_https(request) else request.url.scheme
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    if host:
+        return f"{proto}://{host}"
+    return "https://api.opencelst.cv"
+
+
+async def _turnstile_ok(token: str, ip: str) -> bool:
+    secret = _env("TURNSTILE_SECRET")
+    if not secret:
+        return True
+    if not token:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.post(
+                "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                data={"secret": secret, "response": token, "remoteip": ip},
+            )
+        return bool(r.json().get("success"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# ---------------------------------------------------------------------------
+# 邮件发送（Resend HTTP API 优先，SMTP 备选）
+# ---------------------------------------------------------------------------
+
+
+def _send_smtp_sync(to_email: str, subject: str, html_body: str, text_body: str) -> None:
+    host = _env("SMTP_HOST")
+    port = int(_env("SMTP_PORT", "587"))
+    user = _env("SMTP_USER")
+    password = _env("SMTP_PASS")
+    mail_from = _env("MAIL_FROM", "OpenCELST Support <support@opencelst.cv>")
+    use_ssl = _env("SMTP_SSL", "0") == "1" or port == 465
+
+    msg = EmailMessage()
+    msg["From"] = mail_from
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg["Reply-To"] = "support@opencelst.cv"
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+
+    if use_ssl:
+        with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
+            smtp.login(user, password)
+            smtp.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as smtp:
+            smtp.starttls()
+            smtp.login(user, password)
+            smtp.send_message(msg)
+
+
+async def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
+    resend_key = _env("RESEND_API_KEY")
+    mail_from = _env("MAIL_FROM", "OpenCELST Support <support@opencelst.cv>")
+    if resend_key:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {resend_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "from": mail_from,
+                        "to": [to_email],
+                        "reply_to": "support@opencelst.cv",
+                        "subject": subject,
+                        "html": html_body,
+                        "text": text_body,
+                    },
+                )
+            if r.status_code < 300:
+                log.info("email sent via resend (status=%s)", r.status_code)
+                return True
+            log.warning("resend email failed (status=%s)", r.status_code)
+            return False
+        except Exception as exc:  # noqa: BLE001
+            log.warning("resend email error: %s", type(exc).__name__)
+            return False
+
+    if _env("SMTP_HOST") and _env("SMTP_USER") and _env("SMTP_PASS"):
+        try:
+            await asyncio.to_thread(_send_smtp_sync, to_email, subject, html_body, text_body)
+            log.info("email sent via smtp")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("smtp email error: %s", type(exc).__name__)
+            return False
+
+    log.warning("mail provider not configured (RESEND_API_KEY / SMTP_* missing)")
+    return False
+
+
+_bg_mail_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_welcome_email(to_email: str, nickname: str, user_id: str) -> None:
+    subject, html_body, text_body = core.render_welcome_email(nickname, user_id)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# FastAPI 鉴权依赖
+# ---------------------------------------------------------------------------
+
+
+def get_optional_user(request: Request) -> Optional[dict[str, Any]]:
+    token = _extract_token(request)
+    if not token:
+        return None
+    row = get_store().get_user_by_session(token)
+    if not row:
+        return None
+    return get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+
+
+def require_current_user(request: Request) -> dict[str, Any]:
+    user = get_optional_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="请先登录")
+    return user
+
+
+# ---------------------------------------------------------------------------
+# 公开认证接口（/api/auth/*）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/auth/config")
+async def auth_config():
+    return _json(
+        {
+            "ok": True,
+            "turnstile_site_key": _env("TURNSTILE_SITE_KEY"),
+            "turnstile_enabled": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+            "mail_enabled": mail_configured(),
+        },
+        cache="public, max-age=60, s-maxage=300",
+    )
+
+
+@router.get("/api/auth/challenge")
+async def auth_challenge():
+    ch = core.issue_challenge(_auth_secret(), difficulty=core.CHALLENGE_DEFAULT_DIFFICULTY)
+    return _json({"ok": True, **ch})
+
+
+@router.post("/api/auth/email/send-code")
+async def send_email_code(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    if not mail_configured():
+        return _err("邮件发送服务尚未配置，请联系管理员在服务器配置 RESEND_API_KEY", 503)
+
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    purpose = str(payload.get("purpose") or "bind_signup").strip()
+    if purpose not in ("bind_signup", "bind_account", "reset_password"):
+        return _err("无效的验证码用途", 400)
+
+    store = get_store()
+    current_user = get_optional_user(request)
+    target_uid: Optional[str] = None
+    nickname = ""
+
+    try:
+        email = core.validate_email(payload.get("email"))
+        if purpose == "bind_account":
+            if not current_user:
+                return _err("请先登录后再绑定邮箱", 401)
+            target_uid = str(current_user["user_id"])
+            nickname = str(current_user["username"])
+            store.check_email_bind_allowed(target_uid, email)
+        elif purpose == "bind_signup":
+            if store.find_user_by_email(email):
+                return _err("该邮箱已被其他账号绑定", 409)
+            nickname = str(payload.get("username") or "").strip()[:24]
+        elif purpose == "reset_password":
+            found = store.find_user_by_email(email)
+            if not found:
+                return _err("该邮箱未绑定任何账号", 404)
+            target_uid = str(found["user_id"])
+            nickname = str(found["username"])
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    if not LIMIT_OTP_EMAIL_60S.hit(email):
+        return _err("发送太频繁，请 60 秒后再试", 429)
+    if not LIMIT_OTP_EMAIL_1H.hit(email):
+        return _err("该邮箱本小时验证码发送次数已达上限", 429)
+    if not LIMIT_OTP_IP_1H.hit(iph):
+        return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
+
+    code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
+    subject, html_body, text_body = core.render_verification_email(code, nickname=nickname, purpose=purpose)
+    sent = await send_email(email, subject, html_body, text_body)
+    if not sent:
+        return _err("验证码邮件发送失败，请稍后重试", 502)
+    return _json({"ok": True, "expires_in": core.EMAIL_CODE_TTL_SEC})
+
+
+@router.post("/api/auth/register")
+async def register(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    # 蜜罐防机器人
+    if str(payload.get("website") or "").strip():
+        return _err("请求异常，请刷新后重试", 400)
+
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_REG_IP_10M.hit(iph):
+        return _err("注册过于频繁，请 10 分钟后再试", 429)
+    if not LIMIT_REG_IP_24H.hit(iph):
+        return _err("当前网络今日注册次数已达上限", 429)
+    if not LIMIT_REG_GLOBAL_1H.hit("global"):
+        return _err("当前注册人数较多，请稍后再试", 429)
+
+    if not await _turnstile_ok(str(payload.get("turnstile") or ""), ip):
+        return _err("人机验证失败，请刷新后重试", 403)
+
+    challenge = str(payload.get("challenge") or "").strip()
+    nonce = str(payload.get("nonce") or "").strip()
+    if not core.verify_challenge(_auth_secret(), challenge, nonce, replay_guard=REPLAY_GUARD):
+        return _err("安全校验未通过，请刷新页面后重试", 403)
+
+    store = get_store()
+    try:
+        row = store.register_user(
+            username=str(payload.get("username") or ""),
+            password=str(payload.get("password") or ""),
+            email=payload.get("email"),
+            email_code=payload.get("email_code"),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    old_tok = _extract_token(request)
+    token = store.create_session(
+        str(row["user_id"]),
+        revoke_token=old_tok,
+        ip_hash=iph,
+        ua=request.headers.get("user-agent", ""),
+        ttl_sec=_session_ttl(),
+    )
+    user_dict = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    if user_dict.get("email"):
+        _schedule_welcome_email(str(user_dict["email"]), str(user_dict["username"]), str(user_dict["user_id"]))
+
+    resp = _json({"ok": True, "user": user_dict, "token": token}, status=201)
+    _set_auth_cookies(resp, token, request)
+    return resp
+
+
+@router.post("/api/auth/login")
+async def login(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    identifier = str(payload.get("identifier") or payload.get("username") or "").strip()
+    password = str(payload.get("password") or "")
+    if not identifier or not password:
+        return _err("请输入用户名/ID/邮箱与密码", 400)
+
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    acct_key = identifier.lower()[:64]
+    store = get_store()
+    try:
+        row = store.verify_login(identifier, password)
+    except core.UnauthorizedError as exc:
+        if not LIMIT_LOGIN_FAIL_ACCT.hit(acct_key) or not LIMIT_LOGIN_FAIL_IP.hit(iph):
+            return _err("登录失败次数过多，请 15 分钟后再试", 429)
+        return _err(str(exc), 401)
+
+    old_tok = _extract_token(request)
+    token = store.create_session(
+        str(row["user_id"]),
+        revoke_token=old_tok,
+        ip_hash=iph,
+        ua=request.headers.get("user-agent", ""),
+        ttl_sec=_session_ttl(),
+    )
+    user_dict = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    resp = _json({"ok": True, "user": user_dict, "token": token})
+    _set_auth_cookies(resp, token, request)
+    return resp
+
+
+@router.post("/api/auth/logout")
+async def logout(request: Request):
+    tok = _extract_token(request)
+    get_store().revoke_session(tok)
+    resp = _json({"ok": True})
+    _clear_auth_cookies(resp, request)
+    return resp
+
+
+@router.get("/api/auth/me")
+async def auth_me(request: Request):
+    user = get_optional_user(request)
+    if not user:
+        return _err("请先登录", 401)
+    return _json({"ok": True, "user": user}, cache="private, no-store")
+
+
+@router.post("/api/auth/password-reset")
+async def password_reset(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        get_store().reset_password_with_email(
+            email=str(payload.get("email") or ""),
+            code=str(payload.get("code") or ""),
+            new_password=str(payload.get("new_password") or ""),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    resp = _json({"ok": True})
+    _clear_auth_cookies(resp, request)
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# 账号管理与用户隔离数据（/api/account/*）
+# ---------------------------------------------------------------------------
+
+
+@router.post("/api/account/email/bind")
+async def account_bind_email(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        row = get_store().bind_email(
+            user_id=str(user["user_id"]),
+            email=str(payload.get("email") or ""),
+            code=str(payload.get("code") or ""),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    if updated.get("email"):
+        _schedule_welcome_email(str(updated["email"]), str(updated["username"]), str(updated["user_id"]))
+    return _json({"ok": True, "user": updated})
+
+
+@router.post("/api/account/password")
+async def account_change_password(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    store = get_store()
+    try:
+        row = store.change_password(
+            user_id=str(user["user_id"]),
+            current_password=str(payload.get("current_password") or ""),
+            new_password=str(payload.get("new_password") or ""),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    ip = _client_ip(request)
+    token = store.create_session(
+        str(row["user_id"]),
+        revoke_token=_extract_token(request),
+        ip_hash=core.hash_ip(ip, _auth_secret()),
+        ua=request.headers.get("user-agent", ""),
+        ttl_sec=_session_ttl(),
+    )
+    updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    resp = _json({"ok": True, "user": updated, "token": token})
+    _set_auth_cookies(resp, token, request)
+    return resp
+
+
+@router.post("/api/account/avatar")
+async def account_upload_avatar(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        row = get_store().set_avatar(str(user["user_id"]), str(payload.get("data_b64") or ""))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    return _json({"ok": True, "user": updated})
+
+
+@router.delete("/api/account/avatar")
+async def account_delete_avatar(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        row = get_store().remove_avatar(str(user["user_id"]))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    return _json({"ok": True, "user": updated})
+
+
+@router.get("/api/account/avatar/{user_id}")
+async def account_get_avatar(user_id: str):
+    path = get_store().get_avatar_path(user_id)
+    if not path:
+        return _err("头像不存在", 404)
+    media = "image/png"
+    if path.suffix.lower() in (".jpg", ".jpeg"):
+        media = "image/jpeg"
+    elif path.suffix.lower() == ".webp":
+        media = "image/webp"
+    return FileResponse(
+        path,
+        media_type=media,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/api/account/history")
+async def account_list_history(
+    limit: int = Query(100, ge=1, le=200),
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    items = get_store().list_exam_records(str(user["user_id"]), limit=limit)
+    return _json({"ok": True, "records": items}, cache="private, no-store")
+
+
+@router.post("/api/account/history")
+async def account_save_history(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        saved = get_store().save_exam_record(str(user["user_id"]), payload)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "record": saved}, status=201)

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,8 @@ import 'package:media_kit/media_kit.dart';
 import 'core/ai/ai_paper_service.dart';
 import 'core/ai/openai_compat_client.dart';
 import 'core/audio/boosted_audio_player.dart';
+import 'core/auth/auth_controller.dart';
+import 'core/auth/web_auth_bridge.dart';
 import 'core/auth/xf_key_pool.dart';
 import 'core/fonts/glyph_guard.dart';
 import 'core/models/exam_result.dart';
@@ -14,6 +18,7 @@ import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'core/xfyun/xf_spark_grader.dart';
 import 'ui/ios/ios_ui.dart';
+import 'ui/screens/auth_gate_screen.dart';
 import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
@@ -58,6 +63,12 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   final PaperRepository _paperRepo = PaperRepository();
   final ThemeController _themeController = ThemeController();
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
+  late final AuthController _authController = AuthController(
+    apiBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
+  );
+  late final AppDeepLink _deepLink = readInitialAppDeepLink();
+  bool _deepLinkConsumed = false;
+  int _lastSeenSessionGen = -1;
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
     openAiClientProvider: () {
@@ -90,17 +101,31 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   void initState() {
     super.initState();
     GlyphGuard.scheduleIdlePreload();
+    _authController.addListener(_onAuthChanged);
     Future.wait([
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),
       _themeController.load(),
-    ]).then((_) {
+    ]).then((_) async {
+      await _authController.initialize();
       if (mounted) setState(() {});
     });
   }
 
+  void _onAuthChanged() {
+    if (_authController.sessionGeneration != _lastSeenSessionGen) {
+      _lastSeenSessionGen = _authController.sessionGeneration;
+      _activeConfig = null;
+      _lastRecord = null;
+      _route = _AppRoute.home;
+    }
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _authController.removeListener(_onAuthChanged);
+    _authController.dispose();
     _themeController.dispose();
     super.dispose();
   }
@@ -133,74 +158,121 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
             ),
           );
         },
-        home: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 280),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, anim) {
-            final scale = Tween<double>(begin: 0.985, end: 1.0).animate(anim);
-            return FadeTransition(
-              opacity: anim,
-              child: ScaleTransition(scale: scale, child: child),
-            );
+        home: _buildRootContent(),
+      ),
+    );
+  }
+
+  Widget _buildRootContent() {
+    final authStatus = _authController.status;
+    final user = _authController.user;
+    if (authStatus == AuthStatus.checking) {
+      return const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (authStatus != AuthStatus.authenticated || user == null) {
+      if (isHostedWebApp) {
+        return const Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(child: CircularProgressIndicator()),
+        );
+      }
+      return KeyedSubtree(
+        key: ValueKey('auth-gate-${_authController.sessionGeneration}'),
+        child: AuthGateScreen(authController: _authController),
+      );
+    }
+
+    final shouldOpenIssue = !_deepLinkConsumed && _deepLink.tab == 'issue';
+    if (shouldOpenIssue) {
+      _deepLinkConsumed = true;
+    }
+
+    return KeyedSubtree(
+      key: ValueKey('session-${user.userId}-${_authController.sessionGeneration}'),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 280),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, anim) {
+          final scale = Tween<double>(begin: 0.985, end: 1.0).animate(anim);
+          return FadeTransition(
+            opacity: anim,
+            child: ScaleTransition(scale: scale, child: child),
+          );
+        },
+        child: KeyedSubtree(
+          key: ValueKey(_route),
+          child: switch (_route) {
+            _AppRoute.home => HomeScreen(
+                keyPool: _keyPool,
+                paperRepository: _paperRepo,
+                aiPaperService: _aiPaperService,
+                authController: _authController,
+                initialTab: shouldOpenIssue ? HomeTab.account : HomeTab.home,
+                openIssueOnStart: shouldOpenIssue,
+                initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
+                onEnterSoundCheck: (cfg) {
+                  setState(() {
+                    _activeConfig = cfg;
+                    _route = _AppRoute.soundCheck;
+                  });
+                },
+              ),
+            _AppRoute.soundCheck => SoundCheckScreen(
+                initialVolume: _activeConfig!.volume,
+                initialRecordVolume: _activeConfig!.recordVolume,
+                onVolumeChanged: (v) {
+                  _activeConfig = _activeConfig!.copyWith(volume: v);
+                },
+                onRecordVolumeChanged: (rv) {
+                  _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
+                },
+                onBack: () => setState(() => _route = _AppRoute.home),
+                onConfirmed: (vol, recVol) {
+                  setState(() {
+                    _activeConfig = _activeConfig!.copyWith(
+                      volume: vol,
+                      recordVolume: recVol,
+                    );
+                    _route = _AppRoute.exam;
+                  });
+                },
+              ),
+            _AppRoute.exam => ExamFlowScreen(
+                config: _activeConfig!,
+                evaluator: _evaluator,
+                onFinished: (record) {
+                  final paper = _activeConfig?.paper;
+                  if (paper != null) {
+                    unawaited(
+                      _authController.saveExamHistory(
+                        record,
+                        paper.id,
+                        paper.title,
+                      ),
+                    );
+                  }
+                  setState(() {
+                    _lastRecord = record;
+                    _route = _AppRoute.report;
+                  });
+                },
+                onExit: () => setState(() => _route = _AppRoute.home),
+              ),
+            _AppRoute.report => ScoreReportScreen(
+                paper: _activeConfig!.paper,
+                record: _lastRecord!,
+                volume: _activeConfig!.volume,
+                evaluator: _evaluator,
+                onRecordUpdated: (updated) =>
+                    setState(() => _lastRecord = updated),
+                onRetry: () => setState(() => _route = _AppRoute.exam),
+                onHome: () => setState(() => _route = _AppRoute.home),
+              ),
           },
-          child: KeyedSubtree(
-            key: ValueKey(_route),
-            child: switch (_route) {
-              _AppRoute.home => HomeScreen(
-                  keyPool: _keyPool,
-                  paperRepository: _paperRepo,
-                  aiPaperService: _aiPaperService,
-                  onEnterSoundCheck: (cfg) {
-                    setState(() {
-                      _activeConfig = cfg;
-                      _route = _AppRoute.soundCheck;
-                    });
-                  },
-                ),
-              _AppRoute.soundCheck => SoundCheckScreen(
-                  initialVolume: _activeConfig!.volume,
-                  initialRecordVolume: _activeConfig!.recordVolume,
-                  onVolumeChanged: (v) {
-                    _activeConfig = _activeConfig!.copyWith(volume: v);
-                  },
-                  onRecordVolumeChanged: (rv) {
-                    _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
-                  },
-                  onBack: () => setState(() => _route = _AppRoute.home),
-                  onConfirmed: (vol, recVol) {
-                    setState(() {
-                      _activeConfig = _activeConfig!.copyWith(
-                        volume: vol,
-                        recordVolume: recVol,
-                      );
-                      _route = _AppRoute.exam;
-                    });
-                  },
-                ),
-              _AppRoute.exam => ExamFlowScreen(
-                  config: _activeConfig!,
-                  evaluator: _evaluator,
-                  onFinished: (record) {
-                    setState(() {
-                      _lastRecord = record;
-                      _route = _AppRoute.report;
-                    });
-                  },
-                  onExit: () => setState(() => _route = _AppRoute.home),
-                ),
-              _AppRoute.report => ScoreReportScreen(
-                  paper: _activeConfig!.paper,
-                  record: _lastRecord!,
-                  volume: _activeConfig!.volume,
-                  evaluator: _evaluator,
-                  onRecordUpdated: (updated) =>
-                      setState(() => _lastRecord = updated),
-                  onRetry: () => setState(() => _route = _AppRoute.exam),
-                  onHome: () => setState(() => _route = _AppRoute.home),
-                ),
-            },
-          ),
         ),
       ),
     );

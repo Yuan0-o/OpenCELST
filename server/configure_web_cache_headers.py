@@ -25,6 +25,8 @@ DOWNLOAD_DOMAIN = "download.opencelst.cv"
 ISSUE_DOMAIN = "issue.opencelst.cv"
 CHANGELOG_DOMAIN = "changelog.opencelst.cv"
 LICENSE_DOMAIN = "license.opencelst.cv"
+LOGIN_DOMAIN = "login.opencelst.cv"
+SIGNUP_DOMAIN = "signup.opencelst.cv"
 
 DOMAIN_ENV_MAP: dict[str, str] = {
     APP_DOMAIN: "VPS_APP_WEB_ROOT",
@@ -33,6 +35,8 @@ DOMAIN_ENV_MAP: dict[str, str] = {
     ISSUE_DOMAIN: "VPS_ISSUE_ROOT",
     CHANGELOG_DOMAIN: "VPS_CHANGELOG_ROOT",
     LICENSE_DOMAIN: "VPS_LICENSE_ROOT",
+    LOGIN_DOMAIN: "VPS_LOGIN_ROOT",
+    SIGNUP_DOMAIN: "VPS_SIGNUP_ROOT",
 }
 
 DOMAIN_OUTPUT_VAR: dict[str, str] = {
@@ -42,6 +46,8 @@ DOMAIN_OUTPUT_VAR: dict[str, str] = {
     ISSUE_DOMAIN: "ISSUE_ROOT",
     CHANGELOG_DOMAIN: "CHANGELOG_ROOT",
     LICENSE_DOMAIN: "LICENSE_ROOT",
+    LOGIN_DOMAIN: "LOGIN_ROOT",
+    SIGNUP_DOMAIN: "SIGNUP_ROOT",
 }
 
 STATIC_DOMAINS: tuple[str, ...] = (
@@ -50,6 +56,8 @@ STATIC_DOMAINS: tuple[str, ...] = (
     ISSUE_DOMAIN,
     CHANGELOG_DOMAIN,
     LICENSE_DOMAIN,
+    LOGIN_DOMAIN,
+    SIGNUP_DOMAIN,
 )
 
 ALL_DOMAINS: tuple[str, ...] = (APP_DOMAIN, *STATIC_DOMAINS)
@@ -122,18 +130,20 @@ location = /main.dart.js {
 
 STATIC_NOCACHE_NGINX_SNIPPET = """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
-# Prevent browsers and CDNs from serving stale static entry HTML pages.
+# Prevent browsers, BFCache, and CDNs from serving stale static entry HTML pages.
 location = /index.html {
-    add_header Cache-Control "no-cache, must-revalidate, max-age=0" always;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
     add_header Cloudflare-CDN-Cache-Control "no-store" always;
     add_header CDN-Cache-Control "no-store" always;
     add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
 }
 location = /download.html {
-    add_header Cache-Control "no-cache, must-revalidate, max-age=0" always;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
     add_header Cloudflare-CDN-Cache-Control "no-store" always;
     add_header CDN-Cache-Control "no-store" always;
     add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
 }
 """
 
@@ -183,10 +193,11 @@ CADDY_STATIC_NOCACHE_BLOCK = f"""\
     {CADDY_NOCACHE_MARKER}
     @oc_static_nocache path / /index.html /download.html
     header @oc_static_nocache {{
-        Cache-Control "no-cache, must-revalidate, max-age=0"
+        Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
         Cloudflare-CDN-Cache-Control "no-store"
         CDN-Cache-Control "no-store"
         Pragma "no-cache"
+        Expires "0"
     }}
 """
 

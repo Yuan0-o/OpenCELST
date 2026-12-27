@@ -927,6 +927,9 @@ input,textarea,[contenteditable="true"],.allow-copy,.allow-copy *,.codebox code,
   paint();
 
   // ---- subpage navigation (sync theme + mark home origin) ----
+  function hasAuthHint(){
+    try { return /(?:^|;\s*)oc_auth_hint=1(?:;|$)/.test(document.cookie || ''); } catch (e) { return false; }
+  }
   function isSubpageUrl(u){
     if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return false;
     var host = u.hostname.toLowerCase(), curHost = location.hostname.toLowerCase();
@@ -938,9 +941,21 @@ input,textarea,[contenteditable="true"],.allow-copy,.allow-copy *,.codebox code,
   document.addEventListener('click', function(e){
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+    if (!a || a.hasAttribute('download')) return;
     var u;
     try { u = new URL(a.href, location.href); } catch (err) { return; }
+    var host = u.hostname.toLowerCase();
+    if (host === 'app.opencelst.cv' && !hasAuthHint()) {
+      e.preventDefault();
+      var loginUrl = 'https://login.opencelst.cv/?next=' + encodeURIComponent(u.toString());
+      if (a.target === '_blank') {
+        window.open(loginUrl, '_blank', 'noopener');
+      } else {
+        location.assign(loginUrl);
+      }
+      return;
+    }
+    if (a.target === '_blank') return;
     if (!isSubpageUrl(u)) return;
     e.preventDefault();
     u.searchParams.set('theme', pref);

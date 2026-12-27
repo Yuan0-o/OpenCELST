@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/ai/ai_paper_service.dart';
 import '../../core/audio/boosted_audio_player.dart';
+import '../../core/auth/auth_controller.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/models/celst_paper.dart';
@@ -20,6 +21,8 @@ import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/tab_hero_card.dart';
+import 'account_tab_view.dart';
+import 'issue_screen.dart';
 import 'placeholder_tab_views.dart';
 
 enum HomeTab { home, sectionTraining, history, account }
@@ -63,6 +66,10 @@ class HomeScreen extends StatefulWidget {
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
+  final AuthController? authController;
+  final HomeTab initialTab;
+  final bool openIssueOnStart;
+  final String? initialIssueTicket;
   final ValueChanged<ExamStartConfig> onEnterSoundCheck;
   final Future<({String name, Uint8List bytes})?> Function()?
       pickZipFileOverride;
@@ -72,6 +79,10 @@ class HomeScreen extends StatefulWidget {
     required this.keyPool,
     required this.paperRepository,
     this.aiPaperService,
+    this.authController,
+    this.initialTab = HomeTab.home,
+    this.openIssueOnStart = false,
+    this.initialIssueTicket,
     required this.onEnterSoundCheck,
     this.pickZipFileOverride,
   });
@@ -180,11 +191,25 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _activeTab = widget.initialTab;
     unawaited(
       (widget.aiPaperService ?? AiPaperService(widget.keyPool))
           .cancelOrphanedJobIfAny(),
     );
     _loadOnlinePapers();
+    if (widget.openIssueOnStart && widget.authController != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.authController == null) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => IssueScreen(
+              authController: widget.authController!,
+              initialTicket: widget.initialIssueTicket,
+            ),
+          ),
+        );
+      });
+    }
   }
 
   @override
@@ -633,10 +658,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final paper = _selectedPaper;
     if (paper == null) return;
     unlockAudioOnUserGesture();
+    final user = widget.authController?.user;
     widget.onEnterSoundCheck(
       ExamStartConfig(
-        candidateNo: '202700010088',
-        candidateName: '考生',
+        candidateNo: user?.userId ?? '202700010088',
+        candidateName: user?.username ?? '考生',
         practiceMode: false,
         volume: _volume,
         recordVolume: 0.85,
@@ -668,9 +694,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     HistoryScoresPlaceholderView(
                       scrollController: _tabScrollCtrls[2],
                     ),
-                    AccountPlaceholderView(
-                      scrollController: _tabScrollCtrls[3],
-                    ),
+                    (widget.authController != null &&
+                            widget.authController!.user != null)
+                        ? AccountTabView(
+                            authController: widget.authController!,
+                            scrollController: _tabScrollCtrls[3],
+                          )
+                        : AccountPlaceholderView(
+                            scrollController: _tabScrollCtrls[3],
+                          ),
                   ],
                 ),
               ),

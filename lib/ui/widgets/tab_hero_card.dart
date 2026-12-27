@@ -38,6 +38,8 @@ class CelstTabHeroBadge extends StatelessWidget {
   final List<Color>? _gradientColors;
   final double _iconSize;
   final ImageProvider? _avatarImage;
+  final String? _avatarInitial;
+  final String? _avatarSeedKey;
   final VoidCallback? _onTap;
   final String _semanticLabel;
 
@@ -50,6 +52,8 @@ class CelstTabHeroBadge extends StatelessWidget {
         _gradientColors = null,
         _iconSize = 36,
         _avatarImage = null,
+        _avatarInitial = null,
+        _avatarSeedKey = null,
         _onTap = null,
         _semanticLabel = 'OpenCELST Logo';
 
@@ -65,12 +69,16 @@ class CelstTabHeroBadge extends StatelessWidget {
         _gradientColors = gradientColors,
         _iconSize = iconSize,
         _avatarImage = null,
+        _avatarInitial = null,
+        _avatarSeedKey = null,
         _onTap = null,
         _semanticLabel = semanticLabel;
 
   const CelstTabHeroBadge.avatar({
     super.key,
     ImageProvider? image,
+    String? initial,
+    String? seedKey,
     VoidCallback? onTap,
     List<Color>? gradientColors,
     double iconSize = 36,
@@ -81,8 +89,59 @@ class CelstTabHeroBadge extends StatelessWidget {
         _gradientColors = gradientColors,
         _iconSize = iconSize,
         _avatarImage = image,
+        _avatarInitial = initial,
+        _avatarSeedKey = seedKey,
         _onTap = onTap,
         _semanticLabel = semanticLabel;
+
+  Widget _buildInitialTile(CelstPalette p, String initial) {
+    final seed = (_avatarSeedKey ?? initial).codeUnits.fold<int>(0, (a, b) => a + b);
+    final palettePairs = <List<Color>>[
+      [p.accent, p.indigo],
+      [p.indigo, p.purple],
+      [p.teal, p.accent],
+      [p.green, p.teal],
+      [p.orange, p.pink],
+    ];
+    final colors = _gradientColors ?? palettePairs[seed % palettePairs.length];
+    final shape = CelstShape.squircle(CelstTabHeroCard.leadingRadius);
+    return Container(
+      width: CelstTabHeroCard.leadingSize,
+      height: CelstTabHeroCard.leadingSize,
+      decoration: CelstShape.squircleDecoration(
+        radius: CelstTabHeroCard.leadingRadius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: p.isDark ? 0.18 : 0.35),
+          width: 0.6,
+        ),
+        shadows: [
+          BoxShadow(
+            color: colors.last.withValues(alpha: p.isDark ? 0.34 : 0.22),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: ClipPath(
+        clipper: ShapeBorderClipper(shape: shape),
+        child: Center(
+          child: Text(
+            initial,
+            style: IosText.title1(color: Colors.white).copyWith(
+              fontWeight: FontWeight.w700,
+              fontSize: 30,
+              height: 1.0,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildIconTile(CelstPalette p, IconData iconData) {
     final provided = _gradientColors;
@@ -197,7 +256,11 @@ class CelstTabHeroBadge extends StatelessWidget {
 
       case _HeroBadgeMode.avatar:
         final image = _avatarImage;
+        final initial = _avatarInitial?.trim();
         final shape = CelstShape.squircle(CelstTabHeroCard.leadingRadius);
+        final Widget fallbackTile = (initial != null && initial.isNotEmpty)
+            ? _buildInitialTile(p, initial)
+            : _buildIconTile(p, Icons.person_rounded);
         final tile = image != null
             ? Container(
                 width: CelstTabHeroCard.leadingSize,
@@ -223,12 +286,11 @@ class CelstTabHeroBadge extends StatelessWidget {
                     width: CelstTabHeroCard.leadingSize,
                     height: CelstTabHeroCard.leadingSize,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) =>
-                        _buildIconTile(p, Icons.person_rounded),
+                    errorBuilder: (_, __, ___) => fallbackTile,
                   ),
                 ),
               )
-            : _buildIconTile(p, Icons.person_rounded);
+            : fallbackTile;
 
         final onTap = _onTap;
         if (onTap == null) {

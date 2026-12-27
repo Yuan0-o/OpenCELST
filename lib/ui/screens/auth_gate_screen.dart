@@ -1,0 +1,547 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../ios/ios_ui.dart';
+import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
+
+/// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
+/// Web 端已由 `login.opencelst.cv` / `signup.opencelst.cv` 承担门禁，
+/// 该页面同时作为退出登录后禁止返回上一个账户的隔离屏障。
+class AuthGateScreen extends StatefulWidget {
+  final AuthController authController;
+
+  const AuthGateScreen({super.key, required this.authController});
+
+  @override
+  State<AuthGateScreen> createState() => _AuthGateScreenState();
+}
+
+enum _AuthMode { login, signup }
+
+class _AuthGateScreenState extends State<AuthGateScreen> {
+  _AuthMode _mode = _AuthMode.login;
+
+  final TextEditingController _identCtrl = TextEditingController();
+  final TextEditingController _loginPwCtrl = TextEditingController();
+
+  final TextEditingController _regNameCtrl = TextEditingController();
+  final TextEditingController _regPwCtrl = TextEditingController();
+  final TextEditingController _regPw2Ctrl = TextEditingController();
+  final TextEditingController _regEmailCtrl = TextEditingController();
+  final TextEditingController _regCodeCtrl = TextEditingController();
+
+  bool _busy = false;
+  bool _sendingCode = false;
+  int _codeCooldown = 0;
+  Timer? _cooldownTimer;
+  String? _error;
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    _identCtrl.dispose();
+    _loginPwCtrl.dispose();
+    _regNameCtrl.dispose();
+    _regPwCtrl.dispose();
+    _regPw2Ctrl.dispose();
+    _regEmailCtrl.dispose();
+    _regCodeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _codeCooldown = 60);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_codeCooldown <= 1) {
+        t.cancel();
+        setState(() => _codeCooldown = 0);
+      } else {
+        setState(() => _codeCooldown--);
+      }
+    });
+  }
+
+  Future<void> _submitLogin() async {
+    final ident = _identCtrl.text.trim();
+    final pw = _loginPwCtrl.text;
+    if (ident.isEmpty || pw.isEmpty) {
+      setState(() => _error = '请输入用户名/ID/邮箱和密码');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.authController.login(ident, pw);
+    } on AuthApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '登录失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _sendSignupCode() async {
+    final email = _regEmailCtrl.text.trim();
+    if (email.isEmpty) {
+      setState(() => _error = '请先输入邮箱地址');
+      return;
+    }
+    setState(() {
+      _sendingCode = true;
+      _error = null;
+    });
+    try {
+      await widget.authController.sendEmailCode(
+        email: email,
+        purpose: 'bind_signup',
+        username: _regNameCtrl.text.trim(),
+      );
+      if (mounted) {
+        _startCooldown();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('验证码已发送，30 分钟内有效')),
+        );
+      }
+    } on AuthApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _sendingCode = false);
+    }
+  }
+
+  Future<void> _confirmUnboundEmailWarning() async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('未绑定邮箱提醒', style: IosText.headline(color: p.label)),
+          content: Text(
+            '注册时未绑定邮箱，如果将来忘记密码，你将永远失去该账号的访问权限，无法找回。确定暂不绑定并继续注册吗？',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel)
+                .copyWith(height: 1.55),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('去绑定邮箱'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('仍要注册'),
+              isDestructive: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (proceed == true) {
+      await _doRegister();
+    }
+  }
+
+  Future<void> _onTapRegister() async {
+    final name = _regNameCtrl.text.trim();
+    final pw = _regPwCtrl.text;
+    final pw2 = _regPw2Ctrl.text;
+    final email = _regEmailCtrl.text.trim();
+    final code = _regCodeCtrl.text.trim();
+    if (name.length < 2 || name.length > 24) {
+      setState(() => _error = '用户名需为 2–24 个字符');
+      return;
+    }
+    if (RegExp(r'^\d{8}$').hasMatch(name)) {
+      setState(() => _error = '用户名不能为纯 8 位数字');
+      return;
+    }
+    if (pw.length < 6 || pw.length > 72) {
+      setState(() => _error = '密码长度需为 6–72 个字符');
+      return;
+    }
+    if (pw != pw2) {
+      setState(() => _error = '两次输入的密码不一致');
+      return;
+    }
+    if (email.isNotEmpty) {
+      if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+        setState(() => _error = '请输入邮箱收到的 6 位验证码');
+        return;
+      }
+      await _doRegister();
+    } else {
+      await _confirmUnboundEmailWarning();
+    }
+  }
+
+  Future<void> _doRegister() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.authController.register(
+        username: _regNameCtrl.text.trim(),
+        password: _regPwCtrl.text,
+        email: _regEmailCtrl.text.trim(),
+        emailCode: _regCodeCtrl.text.trim(),
+      );
+    } on AuthApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '注册失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openResetPasswordDialog() async {
+    final emailCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    final pwCtrl = TextEditingController();
+    String? dialogErr;
+    bool sending = false;
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final p = CelstColors.of(ctx);
+          return CelstAlertDialog(
+            title: Text('重置密码', style: IosText.headline(color: p.label)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '仅限已绑定邮箱的账号通过 6 位验证码重置。',
+                  textAlign: TextAlign.center,
+                  style: IosText.caption1(color: p.secondaryLabel),
+                ),
+                const SizedBox(height: 12),
+                _iosField(p, emailCtrl, '已绑定邮箱', keyboardType: TextInputType.emailAddress),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _iosField(p, codeCtrl, '6 位验证码', keyboardType: TextInputType.number),
+                    ),
+                    const SizedBox(width: 8),
+                    GlassButton(
+                      variant: GlassButtonVariant.glass,
+                      onPressed: sending
+                          ? null
+                          : () async {
+                              setLocal(() {
+                                sending = true;
+                                dialogErr = null;
+                              });
+                              try {
+                                await widget.authController.sendEmailCode(
+                                  email: emailCtrl.text.trim(),
+                                  purpose: 'reset_password',
+                                );
+                                setLocal(() => dialogErr = '验证码已发送，30 分钟内有效');
+                              } on AuthApiException catch (e) {
+                                setLocal(() => dialogErr = e.message);
+                              } finally {
+                                setLocal(() => sending = false);
+                              }
+                            },
+                      child: Text(sending ? '发送中' : '发送'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _iosField(p, pwCtrl, '新密码（6–72 位）', obscureText: true),
+                if (dialogErr != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    dialogErr!,
+                    textAlign: TextAlign.center,
+                    style: IosText.caption1(color: p.red),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('取消'),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              CelstAlertAction(
+                label: Text(submitting ? '提交中...' : '确认重置'),
+                isDefault: true,
+                onPressed: submitting
+                    ? () {}
+                    : () async {
+                        setLocal(() {
+                          submitting = true;
+                          dialogErr = null;
+                        });
+                        try {
+                          await widget.authController.resetPassword(
+                            email: emailCtrl.text.trim(),
+                            code: codeCtrl.text.trim(),
+                            newPassword: pwCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('密码已重置，请用新密码登录')),
+                            );
+                          }
+                        } on AuthApiException catch (e) {
+                          setLocal(() {
+                            submitting = false;
+                            dialogErr = e.message;
+                          });
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    emailCtrl.dispose();
+    codeCtrl.dispose();
+    pwCtrl.dispose();
+  }
+
+  Widget _iosField(
+    CelstPalette p,
+    TextEditingController controller,
+    String hint, {
+    bool obscureText = false,
+    TextInputType? keyboardType,
+    int? maxLength,
+  }) {
+    return Container(
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.sm,
+        color: p.tertiaryFill,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      child: TextField(
+        controller: controller,
+        obscureText: obscureText,
+        keyboardType: keyboardType,
+        maxLength: maxLength,
+        style: IosText.subheadline(color: p.label),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: IosText.subheadline(color: p.tertiaryLabel),
+          border: InputBorder.none,
+          counterText: '',
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: GlassSurface(
+                  material: GlassMaterial.modal,
+                  shape: CelstShape.squircle(
+                    IosRadius.xl,
+                    side: BorderSide(color: p.borderSubtle, width: 0.7),
+                  ),
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 60,
+                          height: 60,
+                          padding: const EdgeInsets.all(8),
+                          decoration: CelstShape.squircleDecoration(
+                            radius: IosRadius.md,
+                            color: p.secondaryGroupedBg,
+                            side: BorderSide(color: p.borderSubtle, width: 0.6),
+                          ),
+                          child: Image.asset(
+                            'assets/brand/logo.png',
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) =>
+                                Icon(Icons.graphic_eq_rounded, color: p.accent, size: 30),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'OpenCELST',
+                        textAlign: TextAlign.center,
+                        style: IosText.title2(color: p.label),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _mode == _AuthMode.login
+                            ? '登录后使用在线评测与问题反馈'
+                            : '系统将自动生成唯一 8 位数字 ID',
+                        textAlign: TextAlign.center,
+                        style: IosText.footnote(color: p.secondaryLabel),
+                      ),
+                      const SizedBox(height: 18),
+                      CelstSegmentedControl<_AuthMode>(
+                        value: _mode,
+                        onChanged: (m) => setState(() {
+                          _mode = m;
+                          _error = null;
+                        }),
+                        segments: const [
+                          CelstSegment(value: _AuthMode.login, label: '登录'),
+                          CelstSegment(value: _AuthMode.signup, label: '注册'),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      if (_mode == _AuthMode.login) ...[
+                        _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
+                        const SizedBox(height: 10),
+                        _iosField(p, _loginPwCtrl, '密码', obscureText: true),
+                        if (_error != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: IosText.caption1(color: p.red),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 48,
+                          child: GlassButton(
+                            variant: GlassButtonVariant.filled,
+                            onPressed: _busy ? null : _submitLogin,
+                            child: Text(_busy ? '登录中...' : '登录'),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Center(
+                          child: TextButton(
+                            onPressed: _openResetPasswordDialog,
+                            child: Text(
+                              '忘记密码？',
+                              style: IosText.footnote(color: p.accent),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        _iosField(p, _regNameCtrl, '用户名（昵称，2–24 位）', maxLength: 24),
+                        const SizedBox(height: 10),
+                        _iosField(p, _regPwCtrl, '密码（6–72 位）', obscureText: true, maxLength: 72),
+                        const SizedBox(height: 10),
+                        _iosField(p, _regPw2Ctrl, '确认密码', obscureText: true, maxLength: 72),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: CelstShape.squircleDecoration(
+                            radius: IosRadius.md,
+                            color: p.secondaryFill,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '绑定邮箱（可选，强烈建议）',
+                                style: IosText.caption1(color: p.label)
+                                    .copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '未绑定邮箱忘记密码将无法找回。',
+                                style: IosText.caption2(color: p.orange),
+                              ),
+                              const SizedBox(height: 8),
+                              _iosField(
+                                p,
+                                _regEmailCtrl,
+                                '邮箱地址（可选）',
+                                keyboardType: TextInputType.emailAddress,
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _iosField(
+                                      p,
+                                      _regCodeCtrl,
+                                      '6 位验证码',
+                                      keyboardType: TextInputType.number,
+                                      maxLength: 6,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  GlassButton(
+                                    variant: GlassButtonVariant.glass,
+                                    onPressed: (_sendingCode || _codeCooldown > 0)
+                                        ? null
+                                        : _sendSignupCode,
+                                    child: Text(
+                                      _codeCooldown > 0
+                                          ? '${_codeCooldown}s'
+                                          : (_sendingCode ? '发送中' : '发送'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: IosText.caption1(color: p.red),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 48,
+                          child: GlassButton(
+                            variant: GlassButtonVariant.filled,
+                            onPressed: _busy ? null : _onTapRegister,
+                            child: Text(_busy ? '注册中...' : '注册并登录'),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

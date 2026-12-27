@@ -1,0 +1,528 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/exam_result.dart';
+import 'account_models.dart';
+import 'auth_http_client.dart';
+import 'web_auth_bridge.dart';
+
+enum AuthStatus { checking, authenticated, unauthenticated }
+
+class AuthApiException implements Exception {
+  final String message;
+  final int statusCode;
+  final int? availableAt;
+
+  const AuthApiException(
+    this.message, {
+    this.statusCode = 400,
+    this.availableAt,
+  });
+
+  @override
+  String toString() => message;
+}
+
+class AuthController extends ChangeNotifier {
+  static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
+  static const String _nativeTokenKey = 'oc_native_session_token_v1';
+
+  final String Function()? _apiBaseUrlProvider;
+  final http.Client _client;
+
+  AuthStatus _status = AuthStatus.checking;
+  UserAccount? _user;
+  String? _nativeToken;
+  int _sessionGeneration = 0;
+  void Function()? _cancelWebListener;
+  bool _disposed = false;
+
+  AuthController({
+    String Function()? apiBaseUrlProvider,
+    http.Client? client,
+  })  : _apiBaseUrlProvider = apiBaseUrlProvider,
+        _client = client ?? createAuthHttpClient();
+
+  AuthStatus get status => _status;
+  UserAccount? get user => _user;
+  int get sessionGeneration => _sessionGeneration;
+  bool get isAuthenticated =>
+      _status == AuthStatus.authenticated && _user != null;
+
+  String get apiBaseUrl {
+    final provided = _apiBaseUrlProvider?.call().trim() ?? '';
+    if (provided.isNotEmpty) {
+      return provided.endsWith('/')
+          ? provided.substring(0, provided.length - 1)
+          : provided;
+    }
+    return defaultApiBaseUrl;
+  }
+
+  String? get activeToken => _nativeToken;
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final base = Uri.parse('$apiBaseUrl$path');
+    if (query == null || query.isEmpty) return base;
+    return base.replace(queryParameters: query);
+  }
+
+  Map<String, String> _headers({bool jsonBody = false}) {
+    final h = <String, String>{};
+    if (jsonBody) h['Content-Type'] = 'application/json';
+    if (!kIsWeb && _nativeToken != null && _nativeToken!.isNotEmpty) {
+      h['Authorization'] = 'Bearer $_nativeToken';
+    }
+    return h;
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> initialize() async {
+    _cancelWebListener ??= listenAuthEvents((type, userId) {
+      if (_disposed) return;
+      if (type == 'logout') {
+        unawaited(_handleForcedUnauth(loggedOut: true));
+      } else if (type == 'login' &&
+          _user != null &&
+          userId.isNotEmpty &&
+          userId != _user!.userId) {
+        unawaited(_handleForcedUnauth(loggedOut: false));
+      }
+    });
+
+    if (!kIsWeb) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        _nativeToken = prefs.getString(_nativeTokenKey);
+      } catch (_) {}
+      if (_nativeToken == null || _nativeToken!.isEmpty) {
+        _status = AuthStatus.unauthenticated;
+        _user = null;
+        _safeNotify();
+        return;
+      }
+    }
+
+    await refreshMe(redirectOnUnauth: isHostedWebApp);
+  }
+
+  Future<void> _persistNativeToken(String? token) async {
+    _nativeToken = (token != null && token.isNotEmpty) ? token : null;
+    if (kIsWeb) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_nativeToken == null) {
+        await prefs.remove(_nativeTokenKey);
+      } else {
+        await prefs.setString(_nativeTokenKey, _nativeToken!);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleForcedUnauth({bool loggedOut = false}) async {
+    await _persistNativeToken(null);
+    clearWebUserSessionArtifacts();
+    _user = null;
+    _status = AuthStatus.unauthenticated;
+    _sessionGeneration++;
+    _safeNotify();
+    if (isHostedWebApp) {
+      redirectToLogin(loggedOut: loggedOut);
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Map<String, String>? query,
+    bool authFailureLogsOut = true,
+  }) async {
+    final uri = _uri(path, query);
+    final headers = _headers(jsonBody: body != null);
+    late http.Response resp;
+    try {
+      final encoded = body != null ? jsonEncode(body) : null;
+      resp = await switch (method) {
+        'GET' => _client.get(uri, headers: headers),
+        'POST' => _client.post(uri, headers: headers, body: encoded),
+        'DELETE' => _client.delete(uri, headers: headers),
+        _ => throw AuthApiException('不支持的请求方法: $method'),
+      }
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      throw const AuthApiException('网络连接失败，请检查网络后重试', statusCode: 0);
+    }
+
+    Map<String, dynamic> data = {};
+    try {
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        data = decoded;
+      } else if (decoded is Map) {
+        data = Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+
+    if (resp.statusCode == 401 && authFailureLogsOut) {
+      await _handleForcedUnauth(loggedOut: false);
+      throw AuthApiException(
+        (data['error'] ?? data['detail'] ?? '登录已过期，请重新登录').toString(),
+        statusCode: 401,
+      );
+    }
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300 || data['ok'] == false) {
+      throw AuthApiException(
+        (data['error'] ?? data['detail'] ?? '请求失败（${resp.statusCode}）')
+            .toString(),
+        statusCode: resp.statusCode,
+        availableAt: (data['available_at'] as num?)?.toInt(),
+      );
+    }
+    return data;
+  }
+
+  Future<bool> refreshMe({bool redirectOnUnauth = false}) async {
+    try {
+      final data = await _request(
+        'GET',
+        '/api/auth/me',
+        authFailureLogsOut: false,
+      );
+      final rawUser = data['user'];
+      if (rawUser is Map) {
+        _user = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+        _status = AuthStatus.authenticated;
+        _safeNotify();
+        return true;
+      }
+    } on AuthApiException catch (e) {
+      if (e.statusCode == 401) {
+        await _persistNativeToken(null);
+        _user = null;
+        _status = AuthStatus.unauthenticated;
+        _sessionGeneration++;
+        _safeNotify();
+        if (redirectOnUnauth) redirectToLogin();
+        return false;
+      }
+    }
+    _user = null;
+    _status = AuthStatus.unauthenticated;
+    _safeNotify();
+    if (redirectOnUnauth) redirectToLogin();
+    return false;
+  }
+
+  static int _leadingZeroBits(List<int> bytes) {
+    var count = 0;
+    for (final b in bytes) {
+      if (b == 0) {
+        count += 8;
+      } else {
+        for (var bit = 7; bit >= 0; bit--) {
+          if (((b >> bit) & 1) == 1) return count;
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  static Future<String> solveChallenge(String challenge, int difficulty) async {
+    var nonce = 0;
+    while (true) {
+      final cand = nonce.toString();
+      final digest = sha256.convert(utf8.encode('$challenge:$cand'));
+      if (_leadingZeroBits(digest.bytes) >= difficulty) {
+        return cand;
+      }
+      nonce++;
+      if ((nonce & 1023) == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+  }
+
+  Future<UserAccount> login(String identifier, String password) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/login',
+      body: {
+        'identifier': identifier.trim(),
+        'password': password,
+      },
+      authFailureLogsOut: false,
+    );
+    final token = data['token']?.toString();
+    await _persistNativeToken(token);
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _status = AuthStatus.authenticated;
+    _sessionGeneration++;
+    broadcastAuthEvent('login', userId: user.userId);
+    _safeNotify();
+    return user;
+  }
+
+  Future<void> sendEmailCode({
+    required String email,
+    required String purpose,
+    String? username,
+  }) async {
+    await _request(
+      'POST',
+      '/api/auth/email/send-code',
+      body: {
+        'email': email.trim(),
+        'purpose': purpose,
+        if (username != null && username.trim().isNotEmpty)
+          'username': username.trim(),
+      },
+      authFailureLogsOut: purpose == 'bind_account',
+    );
+  }
+
+  Future<UserAccount> register({
+    required String username,
+    required String password,
+    String? email,
+    String? emailCode,
+  }) async {
+    final chData = await _request(
+      'GET',
+      '/api/auth/challenge',
+      authFailureLogsOut: false,
+    );
+    final challenge = chData['challenge']?.toString() ?? '';
+    final difficulty = (chData['difficulty'] as num?)?.toInt() ?? 16;
+    if (challenge.isEmpty) {
+      throw const AuthApiException('安全校验获取失败，请稍后重试');
+    }
+    final nonce = await solveChallenge(challenge, difficulty);
+    final data = await _request(
+      'POST',
+      '/api/auth/register',
+      body: {
+        'username': username.trim(),
+        'password': password,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        if (emailCode != null && emailCode.trim().isNotEmpty)
+          'email_code': emailCode.trim(),
+        'challenge': challenge,
+        'nonce': nonce,
+      },
+      authFailureLogsOut: false,
+    );
+    final token = data['token']?.toString();
+    await _persistNativeToken(token);
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _status = AuthStatus.authenticated;
+    _sessionGeneration++;
+    broadcastAuthEvent('login', userId: user.userId);
+    _safeNotify();
+    return user;
+  }
+
+  Future<void> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    await _request(
+      'POST',
+      '/api/auth/password-reset',
+      body: {
+        'email': email.trim(),
+        'code': code.trim(),
+        'new_password': newPassword,
+      },
+      authFailureLogsOut: false,
+    );
+  }
+
+  Future<UserAccount> bindEmail({
+    required String email,
+    required String code,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/account/email/bind',
+      body: {'email': email.trim(), 'code': code.trim()},
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
+  Future<UserAccount> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/account/password',
+      body: {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+    );
+    final token = data['token']?.toString();
+    if (token != null && token.isNotEmpty) {
+      await _persistNativeToken(token);
+    }
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
+  Future<UserAccount> uploadAvatar(Uint8List bytes) async {
+    final data = await _request(
+      'POST',
+      '/api/account/avatar',
+      body: {'data_b64': base64Encode(bytes)},
+    );
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
+  Future<UserAccount> removeAvatar() async {
+    final data = await _request('DELETE', '/api/account/avatar');
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    _user = user;
+    _safeNotify();
+    return user;
+  }
+
+  Future<void> logout() async {
+    try {
+      await _request(
+        'POST',
+        '/api/auth/logout',
+        authFailureLogsOut: false,
+      );
+    } catch (_) {}
+    await _persistNativeToken(null);
+    clearWebUserSessionArtifacts();
+    _user = null;
+    _status = AuthStatus.unauthenticated;
+    _sessionGeneration++;
+    broadcastAuthEvent('logout');
+    _safeNotify();
+    if (isHostedWebApp) {
+      redirectToLogin(loggedOut: true);
+    }
+  }
+
+  // ---- 应用内 Issue 工单（登录鉴权，无需查看密钥）----
+
+  Future<List<FeedbackTicketSummary>> listIssues() async {
+    final data = await _request('GET', '/api/community/feedback');
+    final raw = data['items'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => FeedbackTicketSummary.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<String> createIssue({
+    required String category,
+    required String title,
+    required String body,
+    String paper = '',
+    String device = '',
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/community/feedback',
+      body: {
+        'category': category,
+        'title': title.trim(),
+        'body': body.trim(),
+        'paper': paper.trim(),
+        'device': device.trim(),
+      },
+    );
+    return (data['ticket'] ?? '').toString();
+  }
+
+  Future<FeedbackThread> getIssueThread(
+    String ticket, {
+    bool refresh = false,
+  }) async {
+    final data = await _request(
+      'GET',
+      '/api/community/feedback/$ticket',
+      query: refresh ? const {'refresh': 'true'} : null,
+    );
+    return FeedbackThread.fromJson(data);
+  }
+
+  Future<FeedbackThread> replyIssue(String ticket, String text) async {
+    final data = await _request(
+      'POST',
+      '/api/community/feedback/$ticket/reply',
+      body: {'text': text.trim()},
+    );
+    return FeedbackThread.fromJson(data);
+  }
+
+  // ---- 用户隔离历史成绩 ----
+
+  Future<void> saveExamHistory(ExamRecord record, String paperId, String paperTitle) async {
+    if (!isAuthenticated) return;
+    try {
+      await _request(
+        'POST',
+        '/api/account/history',
+        body: {
+          'id': '${_user!.userId}-${record.finishedAt.millisecondsSinceEpoch}',
+          'paper_id': paperId,
+          'paper_title': paperTitle,
+          'score_20': record.gaokaoScore20,
+          'score_60': record.rawTotal60,
+          'part_a': record.partA.score20,
+          'part_b': record.partBScore16,
+          'part_c': record.partC.score,
+          'created_at': record.finishedAt.toUtc().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _cancelWebListener?.call();
+    _cancelWebListener = null;
+    _client.close();
+    super.dispose();
+  }
+}

@@ -870,6 +870,25 @@ function handleHash(){
 }
 addEventListener('hashchange', handleHash);
 
+// ---------- app auth gate for Web link ----------
+document.addEventListener('click', function(e){
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+  if (!a || a.hasAttribute('download')) return;
+  var u;
+  try { u = new URL(a.href, location.href); } catch (err) { return; }
+  if (u.hostname.toLowerCase() === 'app.opencelst.cv') {
+    var authed = false;
+    try { authed = /(?:^|;\s*)oc_auth_hint=1(?:;|$)/.test(document.cookie || ''); } catch (err) {}
+    if (!authed) {
+      e.preventDefault();
+      var loginUrl = 'https://login.opencelst.cv/?next=' + encodeURIComponent(u.toString());
+      if (a.target === '_blank') window.open(loginUrl, '_blank', 'noopener');
+      else location.assign(loginUrl);
+    }
+  }
+});
+
 // ---------- init ----------
 renderStatus(); renderGrid();
 loadRelease().then(function(r){

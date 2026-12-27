@@ -151,6 +151,15 @@ elif not existing.get("FEEDBACK_REPO"):
     updates["FEEDBACK_REPO"] = "Yuan0-o/OpenCELST-feedback"
 if not existing.get("FEEDBACK_KEY_PEPPER"):
     updates["FEEDBACK_KEY_PEPPER"] = secrets.token_urlsafe(32)
+if not existing.get("AUTH_SECRET"):
+    updates["AUTH_SECRET"] = secrets.token_urlsafe(32)
+if not existing.get("AUTH_COOKIE_DOMAIN"):
+    updates["AUTH_COOKIE_DOMAIN"] = ".opencelst.cv"
+if not existing.get("MAIL_FROM"):
+    updates["MAIL_FROM"] = "OpenCELST Support <support@opencelst.cv>"
+for opt_key in ("RESEND_API_KEY", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
+    if incoming.get(opt_key):
+        updates[opt_key] = incoming[opt_key]
 
 out_lines = []
 seen = set()
@@ -253,10 +262,24 @@ if [ -z "${VPS_LICENSE_ROOT:-}" ]; then
   run_priv python3 "$CACHE_TOOL" --ensure-static-vhost license.opencelst.cv \
     || echo "WARN: Could not auto-provision license.opencelst.cv vhost"
 fi
+if [ -z "${VPS_LOGIN_ROOT:-}" ]; then
+  run_priv python3 "$CACHE_TOOL" --ensure-static-vhost login.opencelst.cv \
+    || echo "WARN: Could not auto-provision login.opencelst.cv vhost"
+fi
+if [ -z "${VPS_SIGNUP_ROOT:-}" ]; then
+  run_priv python3 "$CACHE_TOOL" --ensure-static-vhost signup.opencelst.cv \
+    || echo "WARN: Could not auto-provision signup.opencelst.cv vhost"
+fi
 eval "$(python3 "$CACHE_TOOL" --discover-roots)"
 
 if [ -z "${LICENSE_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
   LICENSE_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-license"
+fi
+if [ -z "${LOGIN_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
+  LOGIN_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-login"
+fi
+if [ -z "${SIGNUP_ROOT:-}" ] && [ -n "${CHANGELOG_ROOT:-}" ]; then
+  SIGNUP_ROOT="$(dirname "$CHANGELOG_ROOT")/opencelst-signup"
 fi
 
 echo "Resolved webroots:"
@@ -266,6 +289,8 @@ echo "  download.opencelst.cv  -> ${DOWNLOAD_ROOT:-<not found>}"
 echo "  issue.opencelst.cv     -> ${ISSUE_ROOT:-<not found>}"
 echo "  changelog.opencelst.cv -> ${CHANGELOG_ROOT:-<not found>}"
 echo "  license.opencelst.cv   -> ${LICENSE_ROOT:-<not found>}"
+echo "  login.opencelst.cv     -> ${LOGIN_ROOT:-<not found>}"
+echo "  signup.opencelst.cv    -> ${SIGNUP_ROOT:-<not found>}"
 
 if [ -z "${APP_WEB_ROOT:-}" ]; then
   echo "ERROR: Could not discover webroot for app.opencelst.cv (set VPS_APP_WEB_ROOT)." >&2
@@ -332,6 +357,8 @@ sync_static_page "$BUNDLE_DIR/landing/download.html" "${DOWNLOAD_ROOT:-}" "downl
 sync_static_page "$BUNDLE_DIR/landing/issue/index.html" "${ISSUE_ROOT:-}" "issue.opencelst.cv"
 sync_static_page "$BUNDLE_DIR/landing/changelog/index.html" "${CHANGELOG_ROOT:-}" "changelog.opencelst.cv"
 sync_static_page "$BUNDLE_DIR/landing/license/index.html" "${LICENSE_ROOT:-}" "license.opencelst.cv"
+sync_static_page "$BUNDLE_DIR/landing/login/index.html" "${LOGIN_ROOT:-}" "login.opencelst.cv"
+sync_static_page "$BUNDLE_DIR/landing/signup/index.html" "${SIGNUP_ROOT:-}" "signup.opencelst.cv"
 if [ -n "${LICENSE_ROOT:-}" ]; then
   grep -q "MIT License" "${LICENSE_ROOT}/index.html" || {
     echo "ERROR: ${LICENSE_ROOT}/index.html missing 'MIT License'" >&2

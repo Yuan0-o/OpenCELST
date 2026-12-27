@@ -1,0 +1,22 @@
+typedef AuthEventCallback = void Function(String type, String userId);
+
+class AppDeepLink {
+  final String? tab;
+  final String? ticket;
+
+  const AppDeepLink({this.tab, this.ticket});
+}
+
+bool get isHostedWebApp => false;
+
+String? currentWebUrl() => null;
+
+AppDeepLink readInitialAppDeepLink() => const AppDeepLink();
+
+void redirectToLogin({String? nextUrl, bool loggedOut = false}) {}
+
+void broadcastAuthEvent(String type, {String userId = ''}) {}
+
+void Function() listenAuthEvents(AuthEventCallback onEvent) => () {};
+
+void clearWebUserSessionArtifacts() {}

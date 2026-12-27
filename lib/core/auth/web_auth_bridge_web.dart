@@ -1,0 +1,169 @@
+import 'dart:convert';
+import 'dart:js_interop';
+
+import 'package:web/web.dart' as web;
+
+typedef AuthEventCallback = void Function(String type, String userId);
+
+class AppDeepLink {
+  final String? tab;
+  final String? ticket;
+
+  const AppDeepLink({this.tab, this.ticket});
+}
+
+bool get isHostedWebApp {
+  try {
+    final host = web.window.location.hostname.toLowerCase();
+    return host == 'app.opencelst.cv' || host.endsWith('.opencelst.cv');
+  } catch (_) {
+    return false;
+  }
+}
+
+String? currentWebUrl() {
+  try {
+    return web.window.location.href;
+  } catch (_) {
+    return null;
+  }
+}
+
+AppDeepLink readInitialAppDeepLink() {
+  try {
+    final uri = Uri.parse(web.window.location.href);
+    final tab = uri.queryParameters['tab']?.trim();
+    final ticket = uri.queryParameters['ticket']?.trim();
+    return AppDeepLink(
+      tab: (tab != null && tab.isNotEmpty) ? tab : null,
+      ticket: (ticket != null && ticket.isNotEmpty) ? ticket : null,
+    );
+  } catch (_) {
+    return const AppDeepLink();
+  }
+}
+
+void redirectToLogin({String? nextUrl, bool loggedOut = false}) {
+  try {
+    final base = Uri.parse('https://login.opencelst.cv/');
+    final params = <String, String>{};
+    if (loggedOut) {
+      params['logged_out'] = '1';
+    }
+    if (nextUrl != null && nextUrl.isNotEmpty) {
+      params['next'] = nextUrl;
+    } else if (!loggedOut) {
+      params['next'] = web.window.location.href;
+    }
+    final target = params.isEmpty
+        ? base.toString()
+        : base.replace(queryParameters: params).toString();
+    web.window.location.replace(target);
+  } catch (_) {}
+}
+
+void broadcastAuthEvent(String type, {String userId = ''}) {
+  try {
+    final payload = jsonEncode({
+      'type': type,
+      'userId': userId,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    });
+    web.window.localStorage.setItem('oc_auth_event', payload);
+  } catch (_) {}
+  try {
+    final bc = web.BroadcastChannel('oc-auth');
+    bc.postMessage(
+      <String, Object?>{
+        'type': type,
+        'userId': userId,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      }.jsify(),
+    );
+    bc.close();
+  } catch (_) {}
+}
+
+void Function() listenAuthEvents(AuthEventCallback onEvent) {
+  JSFunction? storageListener;
+  JSFunction? pageShowListener;
+  web.BroadcastChannel? channel;
+
+  try {
+    storageListener = ((web.Event event) {
+      try {
+        if (!event.isA<web.StorageEvent>()) return;
+        final se = event as web.StorageEvent;
+        if (se.key != 'oc_auth_event') return;
+        final raw = se.newValue;
+        if (raw == null || raw.isEmpty) return;
+        final obj = jsonDecode(raw);
+        if (obj is Map) {
+          onEvent(
+            obj['type']?.toString() ?? '',
+            obj['userId']?.toString() ?? '',
+          );
+        }
+      } catch (_) {}
+    }).toJS;
+    web.window.addEventListener('storage', storageListener);
+  } catch (_) {}
+
+  try {
+    pageShowListener = ((web.Event event) {
+      try {
+        if (event.isA<web.PageTransitionEvent>()) {
+          final pte = event as web.PageTransitionEvent;
+          if (pte.persisted) {
+            web.window.location.reload();
+          }
+        }
+      } catch (_) {}
+    }).toJS;
+    web.window.addEventListener('pageshow', pageShowListener);
+  } catch (_) {}
+
+  try {
+    channel = web.BroadcastChannel('oc-auth');
+    channel.onmessage = ((web.MessageEvent event) {
+      try {
+        final dartVal = event.data.dartify();
+        if (dartVal is Map) {
+          onEvent(
+            dartVal['type']?.toString() ?? '',
+            dartVal['userId']?.toString() ?? '',
+          );
+        }
+      } catch (_) {}
+    }).toJS;
+  } catch (_) {
+    channel = null;
+  }
+
+  return () {
+    final sl = storageListener;
+    if (sl != null) {
+      try {
+        web.window.removeEventListener('storage', sl);
+      } catch (_) {}
+    }
+    final pl = pageShowListener;
+    if (pl != null) {
+      try {
+        web.window.removeEventListener('pageshow', pl);
+      } catch (_) {}
+    }
+    final ch = channel;
+    if (ch != null) {
+      try {
+        ch.close();
+      } catch (_) {}
+    }
+  };
+}
+
+void clearWebUserSessionArtifacts() {
+  try {
+    web.window.localStorage.removeItem('oc-feedback-tickets');
+  } catch (_) {}
+}

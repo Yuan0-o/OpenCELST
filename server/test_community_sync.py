@@ -62,6 +62,9 @@ class _StubRouter:
     def post(self, _path: str):
         return lambda fn: fn
 
+    def delete(self, _path: str):
+        return lambda fn: fn
+
 
 class _StubRequest:
     def __init__(self, *, json_data=None, body: bytes = b"", headers: dict | None = None, client_host: str = "1.2.3.4"):
@@ -93,6 +96,8 @@ def _load_community_module():
     if "fastapi" not in sys.modules:
         fa_mod = types.ModuleType("fastapi")
         fa_mod.APIRouter = _StubRouter
+        fa_mod.Depends = lambda dep=None: dep
+        fa_mod.HTTPException = Exception
         fa_mod.Header = lambda default="": default
         fa_mod.Query = lambda default=None, **_kw: default
         fa_mod.Request = _StubRequest
@@ -100,6 +105,7 @@ def _load_community_module():
 
         fa_resp = types.ModuleType("fastapi.responses")
         fa_resp.JSONResponse = _StubJSONResponse
+        fa_resp.FileResponse = _StubJSONResponse
         stubs["fastapi.responses"] = fa_resp
 
     patcher = mock.patch.dict(sys.modules, stubs)
@@ -250,6 +256,8 @@ class CommunitySyncTests(unittest.TestCase):
     def test_submit_creates_private_issue_and_marks_synced(self) -> None:
         c = self.community
         fake = _FakeGitHub(private=True)
+        user_a = {"user_id": "10000001", "username": "ZZY"}
+        user_b = {"user_id": "10000002", "username": "LZD"}
 
         async def run():
             with mock.patch.object(c, "gh", side_effect=fake.request):
@@ -260,22 +268,38 @@ class CommunitySyncTests(unittest.TestCase):
                             "title": "播放没有声音",
                             "body": "在 Part B 点击播放时没有声音输出。",
                             "contact": "private@example.com",
-                            "elapsed_ms": 5000,
                         }
-                    )
+                    ),
+                    user=user_a,
                 )
                 self.assertEqual(r.status_code, 200)
                 data = r.json()
-                ticket, key = data["ticket"], data["key"]
+                ticket = data["ticket"]
+                self.assertNotIn("key", data)
                 rec = json.loads((self.feedback_dir / f"{ticket}.json").read_text(encoding="utf-8"))
+                self.assertEqual(rec["owner_user_id"], "10000001")
                 self.assertEqual(rec["sync"], "synced")
                 self.assertEqual(rec["issue_number"], 1)
                 self.assertEqual(fake.posts_to_issues, 1)
                 self.assertNotIn("private@example.com", fake.issues[1]["body"])
+                self.assertIn("ZZY", fake.issues[1]["body"])
+                self.assertIn("10000001", fake.issues[1]["body"])
 
-                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                # Owner can view list and thread without access key
+                lst_a = await c.list_my_feedback(user=user_a)
+                self.assertEqual(lst_a.status_code, 200)
+                self.assertEqual(len(lst_a.json()["items"]), 1)
+                self.assertEqual(lst_a.json()["items"][0]["ticket"], ticket)
+
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, user=user_a)
                 self.assertEqual(view.status_code, 200)
                 self.assertEqual(view.json()["status"], "open")
+
+                # Another user is strictly isolated (cannot list or read)
+                lst_b = await c.list_my_feedback(user=user_b)
+                self.assertEqual(lst_b.json()["items"], [])
+                denied = await c.get_feedback(_StubRequest(), ticket, refresh=False, user=user_b)
+                self.assertEqual(denied.status_code, 404)
 
         asyncio.run(run())
 
@@ -286,19 +310,19 @@ class CommunitySyncTests(unittest.TestCase):
         fake.seed_comment(1, "收到，反馈功能正常。", author_association="OWNER", user_type="User")
 
         ticket = "OC-R8BAQV9R"
-        key = "manual-access-key-for-test"
+        user_a = {"user_id": "10000001", "username": "ZZY"}
         rec = {
             "category": "other",
             "title": "测试功能",
             "body": "Muse，是我，我在测试反馈功能",
             "paper": "",
-            "nickname": "",
+            "nickname": "ZZY",
             "contact": "",
             "device": "",
             "source": "",
             "url_count": 0,
             "ticket": ticket,
-            "key_hash": core.hash_access_key(key, "test-pepper-123"),
+            "owner_user_id": "10000001",
             "created_at": "2026-12-27T08:40:00Z",
             "ip_hash": "h",
             "issue_number": None,
@@ -319,7 +343,7 @@ class CommunitySyncTests(unittest.TestCase):
                 self.assertEqual(saved["issue_number"], 1)
                 self.assertEqual(saved["sync"], "synced")
 
-                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, user=user_a)
                 self.assertEqual(view.status_code, 200)
                 vj = view.json()
                 self.assertEqual(vj["status"], "replied")
@@ -332,6 +356,7 @@ class CommunitySyncTests(unittest.TestCase):
     def test_webhook_updates_snapshot_and_fallback_serves_reply(self) -> None:
         c = self.community
         fake = _FakeGitHub(private=True)
+        user_a = {"user_id": "10000001", "username": "ZZY"}
 
         async def run():
             with mock.patch.object(c, "gh", side_effect=fake.request):
@@ -341,14 +366,14 @@ class CommunitySyncTests(unittest.TestCase):
                             "category": "feature",
                             "title": "增加自动同步功能",
                             "body": "希望能自动同步开发者在私有仓库的回复。",
-                            "elapsed_ms": 5000,
                         }
-                    )
+                    ),
+                    user=user_a,
                 )
-                ticket, key = r.json()["ticket"], r.json()["key"]
+                ticket = r.json()["ticket"]
 
                 # Warm thread cache before developer replies
-                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=False, user=user_a)
                 self.assertEqual(v1.json()["status"], "open")
 
                 # Developer replies on GitHub issue #1
@@ -377,7 +402,7 @@ class CommunitySyncTests(unittest.TestCase):
 
                 # Even if GitHub temporarily fails with 503, snapshot must serve the reply!
                 fake.fail_get_thread = True
-                v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, user=user_a)
                 self.assertEqual(v2.status_code, 200)
                 vj2 = v2.json()
                 self.assertEqual(vj2["status"], "replied")
@@ -390,7 +415,7 @@ class CommunitySyncTests(unittest.TestCase):
                 rep = await c.reply_feedback(
                     _StubRequest(json_data={"text": "好的，谢谢开发者！"}),
                     ticket,
-                    x_feedback_key=key,
+                    user=user_a,
                 )
                 self.assertEqual(rep.status_code, 200)
                 self.assertEqual(fake.posts_to_comments, 1)
@@ -402,6 +427,7 @@ class CommunitySyncTests(unittest.TestCase):
     def test_non_private_repo_refuses_sync_and_leaves_pending(self) -> None:
         c = self.community
         fake = _FakeGitHub(private=False)
+        user_a = {"user_id": "10000001", "username": "ZZY"}
 
         async def run():
             with mock.patch.object(c, "gh", side_effect=fake.request):
@@ -411,9 +437,9 @@ class CommunitySyncTests(unittest.TestCase):
                             "category": "bug",
                             "title": "隐私闸门测试标题",
                             "body": "如果目标仓库不是私有的，绝对不能同步。",
-                            "elapsed_ms": 5000,
                         }
-                    )
+                    ),
+                    user=user_a,
                 )
                 self.assertEqual(r.status_code, 200)
                 ticket = r.json()["ticket"]
@@ -460,19 +486,19 @@ class CommunitySyncTests(unittest.TestCase):
         fake.seed_comment(1, "收到，反馈功能正常。", author_association="OWNER", user_type="User")
 
         ticket = "OC-R8BAQV9R"
-        key = "manual-access-key-local"
+        user_a = {"user_id": "10000001", "username": "ZZY"}
         rec = {
             "category": "other",
             "title": "测试功能",
             "body": "Muse，是我，我在测试反馈功能",
             "paper": "",
-            "nickname": "",
+            "nickname": "ZZY",
             "contact": "",
             "device": "",
             "source": "",
             "url_count": 0,
             "ticket": ticket,
-            "key_hash": core.hash_access_key(key, "test-pepper-123"),
+            "owner_user_id": "10000001",
             "created_at": "2026-12-27T08:40:00Z",
             "ip_hash": "h",
             "issue_number": None,
@@ -483,7 +509,7 @@ class CommunitySyncTests(unittest.TestCase):
 
         async def run():
             with mock.patch.object(c, "gh", side_effect=fake.request):
-                view = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=True, user=user_a)
                 self.assertEqual(view.status_code, 200)
                 vj = view.json()
                 self.assertEqual(vj["status"], "replied")
@@ -500,6 +526,7 @@ class CommunitySyncTests(unittest.TestCase):
     def test_load_thread_preserves_snapshot_comments_and_skips_cache_on_partial_failure(self) -> None:
         c = self.community
         fake = _FakeGitHub(private=True)
+        user_a = {"user_id": "10000001", "username": "ZZY"}
 
         async def run():
             with mock.patch.object(c, "gh", side_effect=fake.request):
@@ -509,15 +536,15 @@ class CommunitySyncTests(unittest.TestCase):
                             "category": "bug",
                             "title": "评论接口抖动测试",
                             "body": "模拟评论接口短暂返回失败时的快照保护逻辑。",
-                            "elapsed_ms": 5000,
                         }
-                    )
+                    ),
+                    user=user_a,
                 )
-                ticket, key = r.json()["ticket"], r.json()["key"]
+                ticket = r.json()["ticket"]
                 fake.seed_comment(1, "第一条开发者回复", author_association="OWNER", user_type="User")
 
                 # Populate snapshot with developer reply
-                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=True, user=user_a)
                 self.assertEqual(v1.json()["status"], "replied")
                 c._thread_cache.clear()
 
@@ -530,7 +557,7 @@ class CommunitySyncTests(unittest.TestCase):
                     return await orig_req(method, path, **kw)
 
                 with mock.patch.object(c, "gh", side_effect=partial_fail):
-                    v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                    v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, user=user_a)
                     self.assertEqual(v2.status_code, 200)
                     self.assertEqual(v2.json()["status"], "replied")
                     self.assertTrue(
@@ -546,7 +573,7 @@ class CommunitySyncTests(unittest.TestCase):
                     user_type="User",
                     at="2026-12-27T09:10:00Z",
                 )
-                v3 = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                v3 = await c.get_feedback(_StubRequest(), ticket, refresh=False, user=user_a)
                 self.assertEqual(v3.status_code, 200)
                 self.assertTrue(
                     any(m["role"] == "maintainer" and "第二条开发者回复" in m["text"] for m in v3.json()["messages"])

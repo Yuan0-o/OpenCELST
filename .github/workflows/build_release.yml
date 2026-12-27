@@ -1152,7 +1152,7 @@ jobs:
           mkdir -p dist/stage/web dist/stage/landing dist/stage/server/assets
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
-          cp -a landing/issue landing/changelog landing/license dist/stage/landing/
+          cp -a landing/issue landing/changelog landing/license landing/login landing/signup dist/stage/landing/
           cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
           cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
           chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
@@ -1202,6 +1202,9 @@ jobs:
           FEEDBACK_GH_TOKEN: ${{ secrets.FEEDBACK_GH_TOKEN }}
           GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
           FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1225,7 +1228,7 @@ jobs:
           scp "${SCP_OPTS[@]}" dist/deploy-bundle.tar.gz "${SSH_USER}@${VPS_HOST}:${REMOTE_ARCHIVE}"
 
           REMOTE_ENV=""
-          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT VPS_LICENSE_ROOT; do
+          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT VPS_LICENSE_ROOT VPS_LOGIN_ROOT VPS_SIGNUP_ROOT; do
             val="${!var:-}"
             if [ -n "$val" ]; then
               REMOTE_ENV="${REMOTE_ENV} ${var}=$(printf '%q' "$val")"
@@ -1236,6 +1239,9 @@ jobs:
             [ -n "${FEEDBACK_GH_TOKEN:-}" ] && printf 'FEEDBACK_GH_TOKEN=%s\n' "$FEEDBACK_GH_TOKEN"
             [ -n "${GH_WEBHOOK_SECRET:-}" ] && printf 'GH_WEBHOOK_SECRET=%s\n' "$GH_WEBHOOK_SECRET"
             [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
+            [ -n "${RESEND_API_KEY:-}" ] && printf 'RESEND_API_KEY=%s\n' "$RESEND_API_KEY"
+            [ -n "${TURNSTILE_SITE_KEY:-}" ] && printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY"
+            [ -n "${TURNSTILE_SECRET:-}" ] && printf 'TURNSTILE_SECRET=%s\n' "$TURNSTILE_SECRET"
             true
           } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
             "set -euo pipefail; \
@@ -1282,7 +1288,11 @@ jobs:
               "https://changelog.opencelst.cv/",
               "https://changelog.opencelst.cv/index.html",
               "https://license.opencelst.cv/",
-              "https://license.opencelst.cv/index.html"
+              "https://license.opencelst.cv/index.html",
+              "https://login.opencelst.cv/",
+              "https://login.opencelst.cv/index.html",
+              "https://signup.opencelst.cv/",
+              "https://signup.opencelst.cv/index.html"
             ]}')"
           echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
       - name: Post-deploy live verification
@@ -1295,7 +1305,7 @@ jobs:
           for attempt in $(seq 1 6); do
             echo "=== Live verification attempt ${attempt}/6 ==="
             if python3 - "$BUILD_NUMBER" <<'PY'
-          import json, re, socket, sys, time, urllib.request
+          import json, re, socket, sys, time, urllib.error, urllib.request
 
           expected = str(sys.argv[1])
 
@@ -1314,6 +1324,19 @@ jobs:
           assert health_data.get("status") == "ok", f"api health body={body!r}"
           gen_strategy = str(health_data.get("generation_strategy", ""))
           assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
+          auth_status = health_data.get("auth") or {}
+          print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
+          assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"
+          for protected_url in (
+              "https://api.opencelst.cv/api/auth/me",
+              "https://api.opencelst.cv/api/community/feedback",
+          ):
+              try:
+                  fetch(protected_url)
+                  raise AssertionError(f"Expected 401 from {protected_url}, got 200")
+              except urllib.error.HTTPError as he:
+                  assert he.code == 401, f"Expected 401 from {protected_url}, got {he.code}"
+          print("[auth gate API OK] /api/auth/me and /api/community/feedback both return 401 unauthenticated")
           comm = health_data.get("community") or {}
           print(f"[community status] {json.dumps(comm, ensure_ascii=False)}")
           if comm.get("feedback_auth_configured"):
@@ -1394,9 +1417,17 @@ jobs:
               "https://download.opencelst.cv/",
               "https://issue.opencelst.cv/",
               "https://changelog.opencelst.cv/",
+              "https://login.opencelst.cv/",
+              "https://signup.opencelst.cv/",
           ):
-              st, _hdr, body = fetch(url)
+              st, hdr, body = fetch(url)
               assert st == 200, f"{url} status={st}"
+              if url in ("https://issue.opencelst.cv/", "https://login.opencelst.cv/", "https://signup.opencelst.cv/"):
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+              if url == "https://issue.opencelst.cv/":
+                  itxt = body.decode("utf-8", errors="replace")
+                  assert "login.opencelst.cv" in itxt, "issue.opencelst.cv missing redirect to login"
+                  assert 'id="lookup"' not in itxt, "issue.opencelst.cv must not expose legacy lookup form"
               if url == "https://opencelst.cv/":
                   landing_text = body.decode("utf-8", errors="replace")
                   m_res = re.search(r'<div class="m-res">(.*?)</div>', landing_text, re.S)

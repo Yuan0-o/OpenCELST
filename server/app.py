@@ -48,6 +48,7 @@ load_dotenv(ROOT_DIR / ".env")
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
+from server import auth  # noqa: E402
 from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import paper_job_store  # noqa: E402
@@ -66,11 +67,15 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1", lifespan=_lifespan)
 
+_ALLOWED_ORIGIN_REGEX = re.compile(
+    r"^https://([a-z0-9-]+\.)?opencelst\.cv$|^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_origin_regex=_ALLOWED_ORIGIN_REGEX.pattern,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=[
         "X-Paper-Id",
@@ -92,18 +97,21 @@ _NO_CACHE_HEADERS = {
 
 
 @app.exception_handler(Exception)
-async def _unhandled_exception_handler(request, exc: Exception):
-    del request
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    origin = (request.headers.get("origin") or "").strip()
+    headers = dict(_NO_CACHE_HEADERS)
+    if origin and _ALLOWED_ORIGIN_REGEX.match(origin):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
     return JSONResponse(
         {"detail": paper_job_store.sanitize_error_text(exc)},
         status_code=500,
-        headers={
-            **_NO_CACHE_HEADERS,
-            "Access-Control-Allow-Origin": "*",
-        },
+        headers=headers,
     )
 
 
+app.include_router(auth.router)
 app.include_router(community.router)
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
@@ -644,6 +652,7 @@ async def health():
         "generation_strategy": llm_failover.describe_generation_strategy(),
         "grading_strategy": llm_failover.describe_grading_strategy(),
         "assistant_strategy": llm_failover.describe_assistant_strategy(),
+        "auth": auth.auth_health_status(),
         "community": await community.feedback_health_status(),
     }
 

@@ -60,6 +60,47 @@ _SHELL_SCRIPT_RE = re.compile(
     r'<script\b[^>]*\bid\s*=\s*["\']oc-theme-init["\'][^>]*>.*?</script>',
     re.IGNORECASE | re.DOTALL,
 )
+_AUTH_GATE_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bid\s*=\s*["\']oc-auth-gate["\'][^>]*>.*?</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+_AUTH_GATE_SCRIPT_TAG = (
+    '<script id="oc-auth-gate">'
+    '(function(){'
+    'var h=(location.hostname||"").toLowerCase();'
+    'if(h!=="app.opencelst.cv"&&!h.endsWith(".opencelst.cv"))return;'
+    'window.addEventListener("pageshow",function(e){if(e.persisted)location.reload();});'
+    'var goLogin=function(out){'
+    'var u="https://login.opencelst.cv/";'
+    'u+=out?"?logged_out=1":("?next="+encodeURIComponent(location.href));'
+    'location.replace(u);'
+    '};'
+    'var activeUid=null;'
+    'try{'
+    'if(typeof BroadcastChannel!=="undefined"){'
+    'var bc=new BroadcastChannel("oc-auth");'
+    'bc.onmessage=function(ev){'
+    'var d=ev&&ev.data||{};'
+    'if(d.type==="logout"){goLogin(true);}'
+    'else if(d.type==="login"&&activeUid&&d.userId&&d.userId!==activeUid){location.reload();}'
+    '};'
+    '}'
+    '}catch(e){}'
+    'window.addEventListener("storage",function(ev){'
+    'if(ev.key!=="oc_auth_event"||!ev.newValue)return;'
+    'try{'
+    'var d=JSON.parse(ev.newValue);'
+    'if(d.type==="logout"){goLogin(true);}'
+    'else if(d.type==="login"&&activeUid&&d.userId&&d.userId!==activeUid){location.reload();}'
+    '}catch(e){}'
+    '});'
+    'fetch("https://api.opencelst.cv/api/auth/me",{credentials:"include",cache:"no-store"})'
+    '.then(function(r){if(!r.ok){goLogin(false);return null;}return r.json();})'
+    '.then(function(j){if(j&&j.user&&j.user.user_id)activeUid=j.user.user_id;else if(j!==null)goLogin(false);})'
+    '.catch(function(){goLogin(false);});'
+    '})();'
+    '</script>'
+)
 _SHELL_STYLE_TAG = """<style id="oc-shell-theme">
   html, body {
     margin: 0;
@@ -193,8 +234,9 @@ def ensure_web_shell_chrome(index_html: str) -> str:
     # Remove any prior injected shell style/script blocks (outside comments) so re-stamping is idempotent
     html = _SHELL_STYLE_RE.sub("", html)
     html = _SHELL_SCRIPT_RE.sub("", html)
+    html = _AUTH_GATE_SCRIPT_RE.sub("", html)
 
-    block = f"  {_SHELL_STYLE_TAG}\n  {_SHELL_SCRIPT_TAG}\n"
+    block = f"  {_SHELL_STYLE_TAG}\n  {_SHELL_SCRIPT_TAG}\n  {_AUTH_GATE_SCRIPT_TAG}\n"
     new_html, close_count = _HEAD_CLOSE_RE.subn(lambda m: f"{block}{m.group(1)}", html, count=1)
     if close_count == 0:
         raise ValueError("Could not find </head> tag in index.html")
@@ -225,6 +267,8 @@ def has_web_shell_chrome(index_html: str) -> bool:
     if "#000000" not in style_text or "#F2F2F7" not in style_text or "min-height: 100dvh" not in style_text:
         return False
     if _SHELL_SCRIPT_RE.search(uncommented) is None:
+        return False
+    if _AUTH_GATE_SCRIPT_RE.search(uncommented) is None:
         return False
     return True
 

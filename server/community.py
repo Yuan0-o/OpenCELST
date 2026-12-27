@@ -22,9 +22,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
+from server import auth
 from server import community_core as core
 from server import llm_failover
 
@@ -720,10 +721,43 @@ async def community_config():
     )
 
 
+@router.get("/feedback")
+async def list_my_feedback(user: dict[str, Any] = Depends(auth.require_current_user)):
+    """只返回当前登录账号自己的工单列表（按创建时间倒序，严禁跨账号泄露）。"""
+    uid = str(user["user_id"])
+    items: list[dict[str, Any]] = []
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("owner_user_id") or "") != uid:
+            continue
+        snap = rec.get("github_snapshot") if isinstance(rec.get("github_snapshot"), dict) else None
+        issue = snap.get("issue") if snap else None
+        comments = snap.get("comments") if snap else None
+        view = core.thread_view(rec, issue, comments)
+        last_at = view["messages"][-1].get("at") if view["messages"] else rec.get("created_at", "")
+        items.append(
+            {
+                "ticket": view["ticket"],
+                "category": view["category"],
+                "category_label": view["category_label"],
+                "title": view["title"],
+                "status": view["status"],
+                "created_at": view["created_at"],
+                "updated_at": last_at or view["created_at"],
+                "message_count": len(view["messages"]),
+            }
+        )
+    items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return _json({"ok": True, "items": items}, cache="private, no-store")
+
+
 @router.post("/feedback")
-async def create_feedback(request: Request):
+async def create_feedback(request: Request, user: dict[str, Any] = Depends(auth.require_current_user)):
     if _env("FEEDBACK_ENABLED", "1") == "0":
         return _err("反馈功能暂时关闭", 503)
+    uid = str(user["user_id"])
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _pepper())
     try:
@@ -732,14 +766,17 @@ async def create_feedback(request: Request):
         return _err("请求格式错误", 400)
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
-    if core.is_probably_bot(payload):
-        # 静默丢弃：返回看似成功的假工单，不落盘
-        return _json({"ok": True, "ticket": core.new_ticket_id(), "key": core.new_access_key()})
+    if str(payload.get("website") or "").strip():
+        return _err("请求异常", 400)
+    # 若前端未显式传入 nickname，默认使用当前登录账号昵称
+    merged = dict(payload)
+    if not str(merged.get("nickname") or "").strip():
+        merged["nickname"] = str(user.get("username") or "")[:24]
     try:
-        clean = core.validate_feedback(payload)
+        clean = core.validate_feedback(merged)
     except core.FeedbackError as e:
         return _err(str(e), 400)
-    if not LIMIT_CREATE_IP.hit(iph):
+    if not LIMIT_CREATE_IP.hit(f"u:{uid}"):
         return _err("提交太频繁，请 10 分钟后再试", 429)
     if not LIMIT_CREATE_GLOBAL.hit("global"):
         return _err("当前反馈较多，请稍后再试", 429)
@@ -752,11 +789,10 @@ async def create_feedback(request: Request):
     ticket = core.new_ticket_id()
     while _record_path(ticket).exists():
         ticket = core.new_ticket_id()
-    key = core.new_access_key()
     rec = {
         **clean,
         "ticket": ticket,
-        "key_hash": core.hash_access_key(key, _pepper()),
+        "owner_user_id": uid,
         "created_at": _now_iso(),
         "ip_hash": iph,
         "issue_number": None,
@@ -766,18 +802,23 @@ async def create_feedback(request: Request):
     _save_record(rec)  # 先落盘，保证不丢
     rec = await _sync_record(rec)
     _save_record(rec)
-    return _json({"ok": True, "ticket": ticket, "key": key, "created_at": rec["created_at"]})
+    return _json(
+        {
+            "ok": True,
+            "ticket": ticket,
+            "created_at": rec["created_at"],
+            "status": "received",
+        }
+    )
 
 
-def _auth_record(request: Request, ticket: str, key: str) -> tuple[Optional[dict], Optional[JSONResponse]]:
-    iph = core.hash_ip(_client_ip(request), _pepper())
-    if not LIMIT_LOOKUP_IP.hit(iph):
+def _auth_record(request: Request, ticket: str, user: dict[str, Any]) -> tuple[Optional[dict], Optional[JSONResponse]]:
+    uid = str(user["user_id"])
+    if not LIMIT_LOOKUP_IP.hit(f"u:{uid}"):
         return None, _err("请求太频繁，请稍后再试", 429)
     rec = _load_record(ticket)
-    if rec is None or not core.verify_access_key(key, rec.get("key_hash", ""), _pepper()):
-        if not LIMIT_BADKEY_IP.hit(iph):
-            return None, _err("尝试次数过多，请稍后再试", 429)
-        return None, _err("工单不存在或查看密钥错误", 404)
+    if rec is None or str(rec.get("owner_user_id") or "") != uid:
+        return None, _err("工单不存在或无权访问", 404)
     return rec, None
 
 
@@ -827,20 +868,24 @@ async def get_feedback(
     request: Request,
     ticket: str,
     refresh: bool = Query(False),
-    x_feedback_key: str = Header(""),
+    user: dict[str, Any] = Depends(auth.require_current_user),
 ):
-    rec, err = _auth_record(request, ticket, x_feedback_key)
+    rec, err = _auth_record(request, ticket, user)
     if err:
         return err
     return _json({"ok": True, **(await _load_thread(rec, force_refresh=refresh))}, cache="private, no-store")
 
 
 @router.post("/feedback/{ticket}/reply")
-async def reply_feedback(request: Request, ticket: str, x_feedback_key: str = Header("")):
-    rec, err = _auth_record(request, ticket, x_feedback_key)
+async def reply_feedback(
+    request: Request,
+    ticket: str,
+    user: dict[str, Any] = Depends(auth.require_current_user),
+):
+    rec, err = _auth_record(request, ticket, user)
     if err:
         return err
-    iph = core.hash_ip(_client_ip(request), _pepper())
+    uid = str(user["user_id"])
     try:
         payload = await request.json()
         text = core._clean_text(payload.get("text"), field="补充内容", lo=2, hi=3000, required=True)
@@ -848,7 +893,7 @@ async def reply_feedback(request: Request, ticket: str, x_feedback_key: str = He
         return _err(str(e), 400)
     except (ValueError, AttributeError):
         return _err("请求格式错误", 400)
-    if not LIMIT_REPLY_IP.hit(iph):
+    if not LIMIT_REPLY_IP.hit(f"u:{uid}"):
         return _err("补充太频繁，请稍后再试", 429)
     rec.setdefault("local_replies", []).append({"text": text, "at": _now_iso()})
     rec["sync"] = "pending"

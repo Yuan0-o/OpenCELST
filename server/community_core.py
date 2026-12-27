@@ -420,9 +420,11 @@ def validate_feedback(payload: dict) -> dict:
 
 
 def is_probably_bot(payload: dict, *, min_elapsed_ms: int = 3000) -> bool:
-    """蜜罐字段有值，或从打开表单到提交不足 3 秒。"""
+    """蜜罐字段有值，或从打开表单到提交不足 3 秒（若传入 elapsed_ms）。"""
     if str(payload.get("website") or "").strip():
         return True
+    if "elapsed_ms" not in payload or payload.get("elapsed_ms") is None:
+        return False
     try:
         elapsed = int(payload.get("elapsed_ms") or 0)
     except (TypeError, ValueError):
@@ -446,9 +448,11 @@ def format_issue_title(rec: dict) -> str:
 
 def format_issue_body(rec: dict) -> str:
     """私有仓库 issue 正文。联系方式绝不写入，只标记「留了联系方式」。"""
-    nick = neutralize_markdown(rec.get("nickname") or "匿名用户")
+    nick = neutralize_markdown(rec.get("nickname") or "用户")
+    owner_uid = str(rec.get("owner_user_id") or "").strip()
+    uid_note = f" (ID: {neutralize_markdown(owner_uid)})" if owner_uid else ""
     lines = [
-        f"> 来自 issue.opencelst.cv 的私密反馈 · 工单 `{rec['ticket']}` · 提交者：{nick}",
+        f"> 来自 OpenCELST 应用内反馈 · 工单 `{rec['ticket']}` · 提交者：{nick}{uid_note}",
         "",
         neutralize_markdown(rec["body"]),
         "",

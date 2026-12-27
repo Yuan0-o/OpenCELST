@@ -620,16 +620,11 @@ server {{
         self.assertIn(mailto, m_fn.group(1))
         self.assertIn('href="https://issue.opencelst.cv"', m_fn.group(1))
 
-        # issue/index.html: mail-card + copy button + centered toast + fallbacks
+        # issue/index.html is now a pure auth-gate redirecting into app/login
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("邮件备选通道", issue_html)
-        self.assertIn(f'data-cp="{email}"', issue_html)
-        self.assertIn("发送邮件", issue_html)
-        self.assertIn("复制邮箱", issue_html)
-        self.assertIn("justify-content:center;text-align:center", issue_html)
-        self.assertNotIn("max-width:none;justify-content:space-between", issue_html)
-        self.assertIn(f'id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <!--email_off--><a class="mail-link" {mailto}>{email}</a><!--/email_off-->。</div>', issue_html)
-        self.assertIn(f'如有紧急情况可凭工单号邮件联系 <a class="mail-link" {mailto}>{email}</a>', issue_html)
+        self.assertIn("login.opencelst.cv", issue_html)
+        self.assertNotIn('id="lookup"', issue_html)
+        self.assertNotIn("X-Feedback-Key", issue_html)
 
         # license/index.html: .lic-note includes support email
         lic_html = (landing_dir / "license" / "index.html").read_text(encoding="utf-8")
@@ -645,6 +640,8 @@ server {{
             "changelog/index.html",
             "issue/index.html",
             "license/index.html",
+            "login/index.html",
+            "signup/index.html",
         ):
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             self.assertIn("-webkit-tap-highlight-color:transparent !important", page_html, rel)
@@ -655,10 +652,8 @@ server {{
         for rel in ("index.html", "download.html"):
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             self.assertIn("Math.max(2027, new Date().getFullYear())", page_html, rel)
-
-        issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("可选 · 邮箱或微信", issue_html)
-        self.assertNotIn("邮箱或 QQ", issue_html)
+            self.assertIn("oc_auth_hint=1", page_html, rel)
+            self.assertIn("login.opencelst.cv", page_html, rel)
 
     def test_landing_online_load_copy_and_copy_protection_allowlist(self) -> None:
         index_html = (ROOT_DIR / "landing" / "index.html").read_text(encoding="utf-8")
@@ -757,261 +752,103 @@ server {{
             # Never print secret values
             self.assertNotIn("ghp_dummy_secret_value", proc.stdout + proc.stderr)
             self.assertNotIn("wh_dummy_secret_value", proc.stdout + proc.stderr)
-            self.assertIn("KEYS=FEEDBACK_REPO,GH_TOKEN,GH_WEBHOOK_SECRET", proc.stdout)
+            self.assertIn(
+                "KEYS=AUTH_COOKIE_DOMAIN,AUTH_SECRET,FEEDBACK_REPO,GH_TOKEN,GH_WEBHOOK_SECRET,MAIL_FROM",
+                proc.stdout,
+            )
             updated = env_path.read_text(encoding="utf-8")
             self.assertIn("SPARK_API_KEY=keep-me", updated)
             self.assertIn("FEEDBACK_KEY_PEPPER=keep-pepper-xyz", updated)
+            self.assertIn("AUTH_COOKIE_DOMAIN=.opencelst.cv", updated)
+            self.assertIn("MAIL_FROM=OpenCELST Support <support@opencelst.cv>", updated)
             self.assertIn("GH_TOKEN=ghp_dummy_secret_value", updated)
             self.assertIn("GH_WEBHOOK_SECRET=wh_dummy_secret_value", updated)
             self.assertIn("FEEDBACK_REPO=Yuan0-o/OpenCELST-feedback", updated)
             self.assertEqual(oct(env_path.stat().st_mode & 0o777), "0o600")
+            m_secret = re.search(r"^AUTH_SECRET=(.+)$", updated, re.M)
+            self.assertIsNotNone(m_secret)
+            first_secret = m_secret.group(1)
+            # Re-running upsert must preserve existing AUTH_SECRET
+            proc2 = subprocess.run(
+                [sys.executable, "-", str(env_path), str(example_path), str(secrets_path)],
+                input=script,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertNotIn("AUTH_SECRET", proc2.stdout)
+            self.assertIn(f"AUTH_SECRET={first_secret}", env_path.read_text(encoding="utf-8"))
 
-    def test_issue_page_has_refresh_button_and_visibility_sync(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="refreshBtn"', issue_html)
-        self.assertIn("?refresh=1", issue_html)
-        self.assertIn("visibilitychange", issue_html)
-        self.assertIn("th-refresh", issue_html)
-        self.assertIn("-webkit-tap-highlight-color:transparent", issue_html)
+    def test_issue_gate_login_signup_and_in_app_issue_contracts(self) -> None:
+        landing_dir = ROOT_DIR / "landing"
+        issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
+        login_html = (landing_dir / "login" / "index.html").read_text(encoding="utf-8")
+        signup_html = (landing_dir / "signup" / "index.html").read_text(encoding="utf-8")
 
-    def test_issue_page_split_sections_and_chat_ui(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        # Requirement 1: two distinct sections (my submissions vs ticket lookup) + auto-scroll list
-        self.assertIn("mine-stack", issue_html)
-        self.assertIn("mine-panel", issue_html)
-        self.assertIn("lookup-panel", issue_html)
-        self.assertIn("本设备提交过的反馈", issue_html)
-        self.assertIn("工单查询", issue_html)
-        self.assertIn('id="mineCount"', issue_html)
-        self.assertIn("mine-scroll", issue_html)
-        self.assertIn("max-height:360px", issue_html)
-        self.assertIn("overflow-y:auto", issue_html)
-        # Requirement 2: chat conversation view + compact composer with send button on the right
-        self.assertIn("chat-card", issue_html)
-        self.assertIn("chat-body", issue_html)
-        self.assertIn("chat-row in", issue_html)
-        self.assertIn("chat-row out", issue_html)
-        self.assertIn(".chat-row{display:flex;align-items:flex-start;", issue_html)
-        self.assertIn("margin-top:2px}", issue_html)
-        self.assertNotIn("margin-bottom:2px}", issue_html)
-        self.assertIn("bubble in", issue_html)
-        self.assertIn(".bubble.in{border-radius:6px 18px 18px 18px;", issue_html)
-        self.assertIn("bubble out", issue_html)
-        self.assertIn("chat-composer", issue_html)
-        self.assertIn("chat-input", issue_html)
-        self.assertIn("chat-send", issue_html)
-        self.assertIn('id="replyTx"', issue_html)
-        self.assertIn('id="rBtn"', issue_html)
-        self.assertIn("html.thread-mode .chat-body{flex:1 1 auto;", issue_html)
-        self.assertIn("opts.refresh !== false", issue_html)
-        self.assertIn("preserveState", issue_html)
-
-    def test_issue_page_replied_green_status_badge(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("replied: ['ok', '已回复']", issue_html)
-        self.assertNotIn("开发者已回复", issue_html)
-        self.assertIn(".status-pill.ok{color:var(--green);", issue_html)
-        self.assertIn("html[data-theme=light] .status-pill.ok{color:color-mix(in srgb,var(--green)", issue_html)
-        self.assertIn(".status-pill.ok i{background:var(--green);", issue_html)
-        for token in (
-            "function resolveStatus(",
-            "function statusPillHtml(",
-            "function syncMineStatuses(",
-            "mine-end",
-            "data-ticket-status",
-            "data-status",
+        # issue.opencelst.cv must be a strict auth gate with zero legacy form/key bypass
+        for tok in (
+            "https://api.opencelst.cv/api/auth/me",
+            "credentials:'include'",
+            "cache:'no-store'",
+            "https://login.opencelst.cv/?next=",
+            "https://app.opencelst.cv/",
+            "e.persisted",
+            "location.reload()",
         ):
-            self.assertIn(token, issue_html, token)
+            self.assertIn(tok, issue_html, tok)
+        for removed in ('id="lookup"', 'id="form"', "X-Feedback-Key", "oc-feedback-tickets"):
+            self.assertNotIn(removed, issue_html, removed)
 
+        # login & signup pages enforce single session, safe next URL, PoW, unbound-email warning
+        for tok in (
+            "/api/auth/login",
+            "/api/auth/me",
+            "/api/auth/logout",
+            "/api/auth/password-reset",
+            "safeNextUrl",
+            "BroadcastChannel('oc-auth')",
+            "signup.opencelst.cv",
+            "e.persisted",
+        ):
+            self.assertIn(tok, login_html, tok)
+
+        for tok in (
+            "/api/auth/register",
+            "/api/auth/challenge",
+            "/api/auth/email/send-code",
+            "solvePow",
+            "noEmailAlert",
+            "永远失去该账号的访问权限，无法找回",
+            "login.opencelst.cv",
+            "e.persisted",
+        ):
+            self.assertIn(tok, signup_html, tok)
+
+        # In-app issue screen preserves modern iOS issue UI without access keys
+        issue_dart = (ROOT_DIR / "lib" / "ui" / "screens" / "issue_screen.dart").read_text(encoding="utf-8")
+        for tok in ("我的工单", "提交反馈", "官方", "listIssues", "createIssue", "getIssueThread", "replyIssue"):
+            self.assertIn(tok, issue_dart, tok)
+        self.assertNotIn("X-Feedback-Key", issue_dart)
+
+        # Cache header tool manages login & signup with no-store
+        self.assertIn("login.opencelst.cv", cwch.ALL_DOMAINS)
+        self.assertIn("signup.opencelst.cv", cwch.ALL_DOMAINS)
+        self.assertIn("no-store", cwch.STATIC_NOCACHE_NGINX_SNIPPET)
+        self.assertIn("no-store", cwch.CADDY_STATIC_NOCACHE_BLOCK)
+
+        # Node syntax verification on all three auth/gate inline scripts
         node = shutil.which("node")
         if node:
-            m = re.search(
-                r"var STATUS = \{.*?\};\nfunction resolveStatus\(.*?\n\}\nfunction statusPillHtml\(.*?\n\}",
-                issue_html,
-                re.S,
-            )
-            self.assertIsNotNone(m, "Could not extract STATUS/resolveStatus/statusPillHtml from issue/index.html")
-            js = (
-                "function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\n"
-                + m.group(0)
-                + "\nconst assert = require('assert');\n"
-                + "assert.strictEqual(resolveStatus('received', []), 'received');\n"
-                + "assert.strictEqual(resolveStatus('open', [{role:'user'}]), 'open');\n"
-                + "assert.strictEqual(resolveStatus('open', [{role:'maintainer'}]), 'replied');\n"
-                + "assert.strictEqual(resolveStatus('received', [{role:'maintainer'}]), 'replied');\n"
-                + "assert.strictEqual(resolveStatus('resolved', [{role:'maintainer'}]), 'resolved');\n"
-                + "assert.strictEqual(resolveStatus('not_planned', [{role:'maintainer'}]), 'not_planned');\n"
-                + "const pill = statusPillHtml(resolveStatus('open', [{role:'maintainer'}]), 'OC-TEST1234');\n"
-                + "assert.ok(pill.includes('status-pill ok'));\n"
-                + "assert.ok(pill.includes('data-status=\"replied\"'));\n"
-                + "assert.ok(pill.includes('data-ticket-status=\"OC-TEST1234\"'));\n"
-                + "assert.ok(pill.includes('><i></i>已回复</span>'));\n"
-                + "assert.ok(statusPillHtml('received').includes('status-pill info'));\n"
-                + "assert.ok(statusPillHtml('open').includes('status-pill wait'));\n"
-                + "assert.ok(statusPillHtml('not_planned').includes('status-pill mute'));\n"
-                + "console.log('node issue status pill OK');\n"
-            )
-            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
-            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
-
-    def test_issue_page_local_feedback_delete_and_confirm_dialog(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        for token in (
-            'id="mineClear"',
-            "清空记录",
-            "mine-del",
-            "data-del=",
-            "mine-item",
-            'id="ocAlert"',
-            'role="alertdialog"',
-            'id="ocAlertCancel"',
-            'id="ocAlertOk"',
-            "oc-alert-acts",
-            "function removeTicket(",
-            "function clearTickets(",
-            "function openConfirm(",
-            "删除这条本地记录？",
-            "清空全部本地记录？",
-            "if (seq !== mineSyncSeq || !findKey(t.ticket)) return;",
-        ):
-            self.assertIn(token, issue_html, token)
-
-        node = shutil.which("node")
-        if node:
-            m_store = re.search(r"var STORE = 'oc-feedback-tickets';", issue_html)
-            m_fns = re.search(
-                r"function loadTickets\(\)\{.*?function clearTickets\(\)\{.*?\n\}",
-                issue_html,
-                re.S,
-            )
-            self.assertIsNotNone(m_store, "Could not locate STORE in issue/index.html")
-            self.assertIsNotNone(m_fns, "Could not extract ticket storage helpers from issue/index.html")
-            js = (
-                "const map = new Map();\n"
-                "const localStorage = {\n"
-                "  getItem: k => (map.has(k) ? map.get(k) : null),\n"
-                "  setItem: (k, v) => map.set(k, String(v)),\n"
-                "  removeItem: k => map.delete(k),\n"
-                "};\n"
-                + m_store.group(0)
-                + "\n"
-                + m_fns.group(0)
-                + "\nconst assert = require('assert');\n"
-                + "saveTicket({ ticket:'OC-AAAAAAAA', key:'k1', title:'First', at:'2026-12-26T01:00:00Z', status:'received', statusAt:10 });\n"
-                + "saveTicket({ ticket:'OC-BBBBBBBB', key:'k2', title:'Second', at:'2026-12-26T02:00:00Z', status:'open', statusAt:20 });\n"
-                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB', 'OC-AAAAAAAA']);\n"
-                + "saveTicket({ ticket:'OC-AAAAAAAA', status:'replied', statusAt:30 }, { keepOrder:true });\n"
-                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB', 'OC-AAAAAAAA']);\n"
-                + "assert.strictEqual(loadTickets()[1].key, 'k1');\n"
-                + "assert.strictEqual(loadTickets()[1].title, 'First');\n"
-                + "assert.strictEqual(loadTickets()[1].status, 'replied');\n"
-                + "const r1 = removeTicket('OC-AAAAAAAA');\n"
-                + "assert.strictEqual(r1.removed, true);\n"
-                + "assert.deepStrictEqual(r1.remaining.map(x => x.ticket), ['OC-BBBBBBBB']);\n"
-                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB']);\n"
-                + "const r2 = removeTicket('OC-ZZZZZZZZ');\n"
-                + "assert.strictEqual(r2.removed, false);\n"
-                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB']);\n"
-                + "saveTicket({ ticket:'OC-CCCCCCCC', key:'k3', title:'Third', at:'2026-12-26T03:00:00Z' });\n"
-                + "const cleared = clearTickets();\n"
-                + "assert.strictEqual(cleared, 2);\n"
-                + "assert.deepStrictEqual(loadTickets(), []);\n"
-                + "console.log('node issue local feedback delete OK');\n"
-            )
-            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
-            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
-
-    def test_issue_page_thread_breadcrumb_and_fullscreen_chat(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        cl_html = (ROOT_DIR / "landing" / "changelog" / "index.html").read_text(encoding="utf-8")
-        lic_html = (ROOT_DIR / "landing" / "license" / "index.html").read_text(encoding="utf-8")
-
-        # Breadcrumb markup only on issue page; changelog and license remain unchanged
-        for token in (
-            'class="brand nav-crumb"',
-            'id="navPg"',
-            'href="#/mine">问题反馈</a>',
-            'id="navIssueSl"',
-            'id="navIssueTitle"',
-            "html.thread-mode",
-            "100dvh",
-            "html.thread-mode .hero,html.thread-mode .tabs,html.thread-mode .priv,html.thread-mode #off,html.thread-mode .mail-card,html.thread-mode footer{display:none !important}",
-            "html.thread-mode .toast{bottom:calc(96px + env(safe-area-inset-bottom))}",
-            "function setThreadChrome(",
-            "setThreadChrome(true, j.title || t);",
-            "setThreadChrome(true, j.title || j.ticket);",
-            "setThreadChrome(false);",
-        ):
-            self.assertIn(token, issue_html, token)
-        self.assertIn('<span class="pg">更新日志</span>', cl_html)
-        self.assertIn('<span class="pg">许可证</span>', lic_html)
-        self.assertNotIn("navIssueTitle", cl_html)
-        self.assertNotIn("navIssueTitle", lic_html)
-
-        node = shutil.which("node")
-        if node:
-            m_script = re.search(r"<script>\n(\(function\(\)\{.*?\}\)\(\);)\n</script>", issue_html, re.S)
-            self.assertIsNotNone(m_script, "Could not extract main inline script from issue/index.html")
-            syntax_js = f"new Function({m_script.group(1)!r}); console.log('inline script syntax OK');"
-            proc = subprocess.run([node, "-e", syntax_js], capture_output=True, text=True, check=False)
-            self.assertEqual(proc.returncode, 0, f"inline script syntax check failed: {proc.stderr}")
-
-            m_fn = re.search(
-                r"var BASE_TITLE = .*?;\nfunction setThreadChrome\(.*?\n\}",
-                issue_html,
-                re.S,
-            )
-            self.assertIsNotNone(m_fn, "Could not extract setThreadChrome from issue/index.html")
-            behavior_js = (
-                "const cls = new Set();\n"
-                "const makeEl = () => ({ hidden: false, textContent: '', attrs: {}, setAttribute(k, v){ this.attrs[k] = v; }, removeAttribute(k){ delete this.attrs[k]; } });\n"
-                "const els = { navIssueSl: makeEl(), navIssueTitle: makeEl(), navPg: makeEl() };\n"
-                "const $ = id => els[id] || null;\n"
-                "const document = { title: '', documentElement: { classList: { toggle(c, on){ if (on) cls.add(c); else cls.delete(c); } } } };\n"
-                + m_fn.group(0)
-                + "\nconst assert = require('assert');\n"
-                + "setThreadChrome(true, 'Part B 播放无声');\n"
-                + "assert.strictEqual(cls.has('thread-mode'), true);\n"
-                + "assert.strictEqual(els.navIssueSl.hidden, false);\n"
-                + "assert.strictEqual(els.navIssueTitle.hidden, false);\n"
-                + "assert.strictEqual(els.navIssueTitle.textContent, 'Part B 播放无声');\n"
-                + "assert.strictEqual(els.navIssueTitle.attrs.title, 'Part B 播放无声');\n"
-                + "assert.strictEqual(els.navPg.attrs['aria-label'], '返回问题反馈');\n"
-                + "assert.strictEqual(document.title, 'Part B 播放无声 · 问题反馈 · OpenCELST');\n"
-                + "setThreadChrome(false);\n"
-                + "assert.strictEqual(cls.has('thread-mode'), false);\n"
-                + "assert.strictEqual(els.navIssueSl.hidden, true);\n"
-                + "assert.strictEqual(els.navIssueTitle.hidden, true);\n"
-                + "assert.strictEqual(els.navIssueTitle.textContent, '');\n"
-                + "assert.strictEqual('title' in els.navIssueTitle.attrs, false);\n"
-                + "assert.strictEqual('aria-label' in els.navPg.attrs, false);\n"
-                + "assert.strictEqual(document.title, '问题反馈 · OpenCELST');\n"
-                + "console.log('node setThreadChrome OK');\n"
-            )
-            proc2 = subprocess.run([node, "-e", behavior_js], capture_output=True, text=True, check=False)
-            self.assertEqual(proc2.returncode, 0, f"setThreadChrome behavior check failed: {proc2.stderr}")
-
-    def test_issue_page_official_badge_centering_and_logo_avatar(self) -> None:
-        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
-        m_tag = re.search(r"\.chat-meta \.tag\{([^}]*)\}", issue_html)
-        self.assertIsNotNone(m_tag, "Could not locate .chat-meta .tag CSS rule")
-        tag_css = m_tag.group(1)
-        for token in (
-            "display:inline-flex",
-            "align-items:center",
-            "justify-content:center",
-            "height:18px",
-            "line-height:1",
-            "text-align:center",
-        ):
-            self.assertIn(token, tag_css, token)
-        self.assertNotIn("var(--mono)", tag_css)
-
-        self.assertIn('<div class="chat-av" aria-hidden="true"><span class="logo"></span></div>', issue_html)
-        self.assertNotIn('<div class="chat-av" aria-hidden="true">官</div>', issue_html)
-        self.assertIn("margin-top:2px}", issue_html)
-        self.assertIn("html[data-theme=light] .chat-av", issue_html)
-        self.assertIn(".chat-av .logo{width:100%;height:100%", issue_html)
+            for name, content in (("issue", issue_html), ("login", login_html), ("signup", signup_html)):
+                m_script = re.search(r"<script>\n(\(function\(\)\{.*?\}\)\(\);)\n</script>", content, re.S)
+                self.assertIsNotNone(m_script, f"Missing inline script in {name}/index.html")
+                proc = subprocess.run(
+                    [node, "-e", f"new Function({m_script.group(1)!r});"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"{name} JS syntax error: {proc.stderr}")
 
 
 if __name__ == "__main__":
