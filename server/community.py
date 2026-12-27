@@ -787,7 +787,7 @@ async def _load_thread(rec: dict, *, force_refresh: bool = False) -> dict:
         hit = _thread_cache.get(ticket)
         if hit and time.time() - hit[0] < THREAD_TTL:
             return hit[1]
-    if rec.get("sync") == "pending":
+    if rec.get("sync") == "pending" or (feedback_repo() and not rec.get("issue_number")):
         rec = await _sync_record(rec)
         _save_record(rec)
     else:
@@ -795,23 +795,30 @@ async def _load_thread(rec: dict, *, force_refresh: bool = False) -> dict:
         if isinstance(latest, dict):
             rec = latest
     issue = comments = None
-    if rec.get("issue_number") and feedback_repo():
+    live_issue = live_comments = None
+    has_remote = bool(rec.get("issue_number") and feedback_repo())
+    if has_remote:
         token = await _write_token()
         if token and await feedback_repo_is_private(token):
             repo, n = feedback_repo(), rec["issue_number"]
             live_issue, live_comments = await _fetch_github_thread(repo, token, n)
             if live_issue is not None:
-                issue, comments = live_issue, live_comments
-                snap = core.compact_github_snapshot(live_issue, live_comments, _now_iso())
-                if _snapshot_changed(rec.get("github_snapshot"), snap):
-                    rec["github_snapshot"] = snap
-                    _save_record(rec)
+                issue = live_issue
+                if live_comments is not None:
+                    comments = live_comments
+                    snap = core.compact_github_snapshot(live_issue, live_comments, _now_iso())
+                    if _snapshot_changed(rec.get("github_snapshot"), snap):
+                        rec["github_snapshot"] = snap
+                        _save_record(rec)
+                elif isinstance(rec.get("github_snapshot"), dict):
+                    comments = rec["github_snapshot"].get("comments")
     if issue is None and isinstance(rec.get("github_snapshot"), dict):
         snap = rec["github_snapshot"]
         issue = snap.get("issue")
         comments = snap.get("comments")
     view = core.thread_view(rec, issue, comments)
-    _thread_cache[ticket] = (time.time(), view)
+    if (live_issue is not None and live_comments is not None) or not has_remote:
+        _thread_cache[ticket] = (time.time(), view)
     return view
 
 

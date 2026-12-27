@@ -453,6 +453,108 @@ class CommunitySyncTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_load_thread_reconciles_local_only_missing_issue_number(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=True)
+        fake.seed_issue(1, "测试功能 (OC-R8BAQV9R)", "Muse，是我，我在测试反馈功能")
+        fake.seed_comment(1, "收到，反馈功能正常。", author_association="OWNER", user_type="User")
+
+        ticket = "OC-R8BAQV9R"
+        key = "manual-access-key-local"
+        rec = {
+            "category": "other",
+            "title": "测试功能",
+            "body": "Muse，是我，我在测试反馈功能",
+            "paper": "",
+            "nickname": "",
+            "contact": "",
+            "device": "",
+            "source": "",
+            "url_count": 0,
+            "ticket": ticket,
+            "key_hash": core.hash_access_key(key, "test-pepper-123"),
+            "created_at": "2026-12-27T08:40:00Z",
+            "ip_hash": "h",
+            "issue_number": None,
+            "sync": "local_only",
+            "local_replies": [],
+        }
+        (self.feedback_dir / f"{ticket}.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                self.assertEqual(view.status_code, 200)
+                vj = view.json()
+                self.assertEqual(vj["status"], "replied")
+                self.assertTrue(
+                    any(m["role"] == "maintainer" and "收到，反馈功能正常。" in m["text"] for m in vj["messages"])
+                )
+                saved = json.loads((self.feedback_dir / f"{ticket}.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["issue_number"], 1)
+                self.assertEqual(saved["sync"], "synced")
+                self.assertEqual(fake.posts_to_issues, 0)
+
+        asyncio.run(run())
+
+    def test_load_thread_preserves_snapshot_comments_and_skips_cache_on_partial_failure(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=True)
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                r = await c.create_feedback(
+                    _StubRequest(
+                        json_data={
+                            "category": "bug",
+                            "title": "评论接口抖动测试",
+                            "body": "模拟评论接口短暂返回失败时的快照保护逻辑。",
+                            "elapsed_ms": 5000,
+                        }
+                    )
+                )
+                ticket, key = r.json()["ticket"], r.json()["key"]
+                fake.seed_comment(1, "第一条开发者回复", author_association="OWNER", user_type="User")
+
+                # Populate snapshot with developer reply
+                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                self.assertEqual(v1.json()["status"], "replied")
+                c._thread_cache.clear()
+
+                # Simulate issue fetch succeeding while comments fetch fails (503)
+                orig_req = fake.request
+
+                async def partial_fail(method, path, **kw):
+                    if method == "GET" and path.endswith("/comments"):
+                        return _StubResponse(503, {"message": "comments down"})
+                    return await orig_req(method, path, **kw)
+
+                with mock.patch.object(c, "gh", side_effect=partial_fail):
+                    v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                    self.assertEqual(v2.status_code, 200)
+                    self.assertEqual(v2.json()["status"], "replied")
+                    self.assertTrue(
+                        any(m["role"] == "maintainer" and "第一条开发者回复" in m["text"] for m in v2.json()["messages"])
+                    )
+                    self.assertNotIn(ticket, c._thread_cache)
+
+                # Once comments recover, next non-forced load fetches live and updates cache
+                fake.seed_comment(
+                    1,
+                    "第二条开发者回复",
+                    author_association="OWNER",
+                    user_type="User",
+                    at="2026-12-27T09:10:00Z",
+                )
+                v3 = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                self.assertEqual(v3.status_code, 200)
+                self.assertTrue(
+                    any(m["role"] == "maintainer" and "第二条开发者回复" in m["text"] for m in v3.json()["messages"])
+                )
+                self.assertIn(ticket, c._thread_cache)
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

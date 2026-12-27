@@ -774,6 +774,34 @@ server {{
         self.assertIn("th-refresh", issue_html)
         self.assertIn("-webkit-tap-highlight-color:transparent", issue_html)
 
+    def test_issue_page_split_sections_and_chat_ui(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        # Requirement 1: two distinct sections (my submissions vs ticket lookup) + auto-scroll list
+        self.assertIn("mine-stack", issue_html)
+        self.assertIn("mine-panel", issue_html)
+        self.assertIn("lookup-panel", issue_html)
+        self.assertIn("本设备提交过的反馈", issue_html)
+        self.assertIn("工单查询", issue_html)
+        self.assertIn('id="mineCount"', issue_html)
+        self.assertIn("mine-scroll", issue_html)
+        self.assertIn("max-height:360px", issue_html)
+        self.assertIn("overflow-y:auto", issue_html)
+        # Requirement 2: chat conversation view + compact composer with send button on the right
+        self.assertIn("chat-card", issue_html)
+        self.assertIn("chat-body", issue_html)
+        self.assertIn("chat-row in", issue_html)
+        self.assertIn("chat-row out", issue_html)
+        self.assertIn("bubble in", issue_html)
+        self.assertIn("bubble out", issue_html)
+        self.assertIn("chat-composer", issue_html)
+        self.assertIn("chat-input", issue_html)
+        self.assertIn("chat-send", issue_html)
+        self.assertIn('id="replyTx"', issue_html)
+        self.assertIn('id="rBtn"', issue_html)
+        self.assertIn("chat-body{height:clamp(420px,56vh,640px)", issue_html)
+        self.assertIn("opts.refresh !== false", issue_html)
+        self.assertIn("preserveState", issue_html)
+
 
 if __name__ == "__main__":
     unittest.main()
