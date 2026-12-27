@@ -17,8 +17,9 @@ enum SoundCheckPhase { preparing, listening, readyToRecord, recording, recorded 
 
 /// Authentic Guangdong CELST Sound-Check screen (zero subtitles):
 /// 1) 1.5s calm pause, then auto-plays sound-check audio
-/// 2) Adjusts BOTH 放音音量 (playback) and 录音音量 (recording gain) from 0 to max
-/// 3) Record is 10s countdown auto-stop only (or skip) -> Playback / Re-record -> Confirm
+/// 2) "开始录音" stays disabled until the first sample playback completes
+/// 3) Adjusts BOTH 放音音量 (playback) and 录音音量 (recording gain) from 0 to max
+/// 4) Record is 10s countdown auto-stop only (or skip) -> Playback / Re-record -> Confirm
 class SoundCheckScreen extends StatefulWidget {
   final double initialVolume;
   final double initialRecordVolume;
@@ -26,6 +27,8 @@ class SoundCheckScreen extends StatefulWidget {
   final ValueChanged<double>? onRecordVolumeChanged;
   final void Function(double playbackVolume, double recordVolume) onConfirmed;
   final VoidCallback onBack;
+  final BoostedAudioPlayer? audioPlayer;
+  final Uint8List? initialSampleBytes;
 
   const SoundCheckScreen({
     super.key,
@@ -35,6 +38,8 @@ class SoundCheckScreen extends StatefulWidget {
     this.onRecordVolumeChanged,
     required this.onConfirmed,
     required this.onBack,
+    this.audioPlayer,
+    this.initialSampleBytes,
   });
 
   @override
@@ -45,7 +50,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   static const int kRecordDurationSec = 10;
   static const Duration kInitialPlaybackDelay = Duration(milliseconds: 1500);
 
-  final BoostedAudioPlayer _player = BoostedAudioPlayer();
+  late final BoostedAudioPlayer _player;
+  late final bool _ownsPlayer;
   final DualTrackRecorder _recorder = DualTrackRecorder();
 
   StreamSubscription<double>? _levelSub;
@@ -62,6 +68,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   double _recordVolume = 0.85;
   double _currentLevel = 0.0;
   int _recordRemainSec = kRecordDurationSec;
+  bool _firstSampleCompleted = false;
   bool _isPlayingBack = false;
   Uint8List? _sampleBytes;
   Uint8List? _recordedWav;
@@ -73,6 +80,9 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   @override
   void initState() {
     super.initState();
+    _ownsPlayer = widget.audioPlayer == null;
+    _player = widget.audioPlayer ?? BoostedAudioPlayer();
+    _sampleBytes = widget.initialSampleBytes;
     _volume = widget.initialVolume;
     _recordVolume = widget.initialRecordVolume;
     _recorder.recordVolume = _recordVolume;
@@ -88,7 +98,10 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       if (!mounted) return;
       if (_phase == SoundCheckPhase.listening) {
         _fallbackTimer?.cancel();
-        setState(() => _phase = SoundCheckPhase.readyToRecord);
+        setState(() {
+          _firstSampleCompleted = true;
+          _phase = SoundCheckPhase.readyToRecord;
+        });
       } else if (_isPlayingBack) {
         setState(() => _isPlayingBack = false);
       }
@@ -108,7 +121,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     _completeSub?.cancel();
     _levelSub?.cancel();
     _recorder.dispose();
-    _player.dispose();
+    if (_ownsPlayer) {
+      _player.dispose();
+    } else {
+      _player.stop();
+    }
     super.dispose();
   }
 
@@ -136,18 +153,25 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       await _player.setVolume(_volume);
       if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
-      if (!mounted || opGen != _audioOpGen) return;
+      if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
       _fallbackTimer = Timer(const Duration(seconds: 14), () {
         if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
-        setState(() => _phase = SoundCheckPhase.readyToRecord);
+        setState(() {
+          _firstSampleCompleted = true;
+          _phase = SoundCheckPhase.readyToRecord;
+        });
       });
     } catch (_) {
       if (!mounted || opGen != _audioOpGen) return;
-      setState(() => _phase = SoundCheckPhase.readyToRecord);
+      setState(() {
+        _firstSampleCompleted = true;
+        _phase = SoundCheckPhase.readyToRecord;
+      });
     }
   }
 
   Future<void> _startRecording() async {
+    if (!_firstSampleCompleted) return;
     unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
@@ -647,12 +671,14 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       case SoundCheckPhase.preparing:
       case SoundCheckPhase.listening:
       case SoundCheckPhase.readyToRecord:
+        final canStartRecording = _firstSampleCompleted;
         return [
           SizedBox(
             height: 48,
             child: PressableScale(
+              enabled: canStartRecording,
               child: ElevatedButton.icon(
-                onPressed: _startRecording,
+                onPressed: canStartRecording ? _startRecording : null,
                 icon: const Icon(Icons.mic_rounded, size: 19),
                 label: const Text('开始录音', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
               ),

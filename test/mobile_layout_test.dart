@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
+import 'package:opencelst/core/audio/boosted_audio_player.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
@@ -18,6 +20,7 @@ import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
+import 'package:opencelst/ui/ios/glass_button.dart';
 import 'package:opencelst/ui/screens/exam_flow_screen.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
@@ -32,6 +35,38 @@ import 'package:opencelst/ui/widgets/floating_glass_nav_bar.dart';
 import 'package:opencelst/ui/widgets/tab_hero_card.dart';
 
 import 'test_fixtures.dart';
+
+class _FakeSoundCheckPlayer extends BoostedAudioPlayer {
+  final StreamController<void> _ctrl = StreamController<void>.broadcast();
+  int playBytesCalls = 0;
+
+  @override
+  Stream<void> get onPlayerComplete => _ctrl.stream;
+
+  @override
+  Future<void> setVolume(double v) async {}
+
+  @override
+  Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
+    playBytesCalls += 1;
+    return const Duration(seconds: 9);
+  }
+
+  @override
+  Future<void> stop() async {}
+
+  void emitComplete() {
+    if (!_ctrl.isClosed) {
+      _ctrl.add(null);
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _ctrl.close();
+    await super.dispose();
+  }
+}
 
 class _FakeCatalogPaperRepository extends PaperRepository {
   final List<OnlinePaperEntry> entries;
@@ -2736,5 +2771,107 @@ void main() {
     await tester.pump();
     expect(scState.position.pixels, 0.0);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'SoundCheckScreen disables 开始录音 until first sample playback completes, then keeps it enabled',
+      (tester) async {
+    final fakePlayer = _FakeSoundCheckPlayer();
+    addTearDown(fakePlayer.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: SoundCheckScreen(
+          audioPlayer: fakePlayer,
+          initialSampleBytes: Uint8List.fromList([1, 2, 3, 4]),
+          onConfirmed: (_, __) {},
+          onBack: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Finder startButtonFinder() => find.widgetWithText(ElevatedButton, '开始录音');
+    Finder startPressableFinder() => find.ancestor(
+          of: startButtonFinder(),
+          matching: find.byType(PressableScale),
+        );
+
+    // 1. Initial preparing state: disabled
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
+    expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isFalse);
+    await tester.tap(startButtonFinder(), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('正在录音'), findsNothing);
+
+    // 2. First playback started after 1.5s: still disabled
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump();
+    expect(fakePlayer.playBytesCalls, 1);
+    expect(find.text('正在播放试音音频'), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
+    expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isFalse);
+
+    // 3. Replaying BEFORE first playback finishes keeps 开始录音 disabled
+    await tester.tap(find.widgetWithText(OutlinedButton, '再听一次'));
+    await tester.pump();
+    await tester.pump();
+    expect(fakePlayer.playBytesCalls, 2);
+    expect(find.text('正在播放试音音频'), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
+    expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isFalse);
+
+    // 4. First playback completes: 开始录音 is enabled
+    fakePlayer.emitComplete();
+    await tester.pump();
+    expect(find.text('播放完毕'), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNotNull);
+    expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isTrue);
+
+    // 5. Replaying AFTER first playback completed keeps 开始录音 enabled
+    await tester.tap(find.widgetWithText(OutlinedButton, '再听一次'));
+    await tester.pump();
+    await tester.pump();
+    expect(fakePlayer.playBytesCalls, 3);
+    expect(find.text('正在播放试音音频'), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNotNull);
+    expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isTrue);
+  });
+
+  testWidgets(
+      'SoundCheckScreen enables 开始录音 via fallback timer if completion event never fires',
+      (tester) async {
+    final fakePlayer = _FakeSoundCheckPlayer();
+    addTearDown(fakePlayer.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: SoundCheckScreen(
+          audioPlayer: fakePlayer,
+          initialSampleBytes: Uint8List.fromList([1, 2, 3, 4]),
+          onConfirmed: (_, __) {},
+          onBack: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+
+    Finder startButtonFinder() => find.widgetWithText(ElevatedButton, '开始录音');
+
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump();
+    expect(fakePlayer.playBytesCalls, 1);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
+
+    await tester.pump(const Duration(seconds: 13));
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('播放完毕'), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNotNull);
   });
 }
