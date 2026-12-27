@@ -562,7 +562,7 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                                   color: isOfficial ? p.secondaryGroupedBg : p.accent,
                                   side: isOfficial
                                       ? BorderSide(color: p.borderSubtle, width: 0.6)
-                                      : null,
+                                      : BorderSide.none,
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
