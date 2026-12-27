@@ -5,7 +5,7 @@
 <h1 align="center">OpenCELST</h1>
 
 <p align="center">
-  <strong>开源版广东高考英语听说（CELST）全真模拟与训练系统</strong>
+  <strong>开源版广东高考英语听说（CELST）考生的全真模拟与训练系统</strong>
 </p>
 
 <p align="center">
