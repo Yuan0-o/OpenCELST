@@ -290,19 +290,56 @@ footer a.cur{color:var(--text)}
 .panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .panel-head h2{font-size:17px;font-weight:650;letter-spacing:-.01em;color:var(--text)}
 .panel-count{font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.panel-head-act{display:inline-flex;align-items:center;gap:6px;flex:none}
+.mine-clear{min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--red);font:500 13px inherit;cursor:pointer;white-space:nowrap;transition:background .2s,transform .18s cubic-bezier(.34,1.56,.64,1);-webkit-tap-highlight-color:transparent;outline:none}
+.mine-clear[hidden]{display:none}
+.mine-clear:focus,.mine-clear:focus-visible{outline:none}
+.mine-clear:active{transform:scale(.95);background:color-mix(in srgb,var(--red) 14%,transparent)}
 .panel-desc{font-size:13px;color:var(--muted);line-height:1.5;margin:-8px 0 14px}
 .mine-scroll{max-height:360px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .mine-scroll::-webkit-scrollbar{width:5px}
 .mine-scroll::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px}
 .mine-scroll::-webkit-scrollbar-track{background:transparent}
 .mine{list-style:none;display:grid;gap:10px}
-.mine a{display:flex;align-items:center;gap:12px;min-height:56px;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:var(--surface);transition:border-color .2s,background .2s,transform .18s cubic-bezier(.34,1.56,.64,1);-webkit-tap-highlight-color:transparent;outline:none}
-.mine a:focus,.mine a:focus-visible{outline:none}
-.mine a:active{transform:scale(.985)}
+.mine-item{display:flex;align-items:center;gap:4px;min-height:58px;padding:4px 6px 4px 0;border:1px solid var(--line);border-radius:16px;background:var(--surface);transition:border-color .2s,background .2s}
+.mine-item a{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:50px;padding:8px 8px 8px 14px;border-radius:12px;transition:transform .18s cubic-bezier(.34,1.56,.64,1);-webkit-tap-highlight-color:transparent;outline:none}
+.mine-item a:focus,.mine-item a:focus-visible{outline:none}
+.mine-item a:active{transform:scale(.985)}
 .mine .t{flex:1;min-width:0}
 .mine .t b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
-.mine .t small{font:12px var(--mono);color:var(--dim);font-variant-numeric:tabular-nums}
-.mine a .chev{width:16px;height:16px;flex:none;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mine .t small{display:block;font:12px var(--mono);color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mine-end{display:inline-flex;align-items:center;gap:8px;flex:none}
+.mine-item a .chev{width:16px;height:16px;flex:none;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mine-del{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;border-radius:999px;background:transparent;color:var(--dim);cursor:pointer;transition:color .2s,background .2s,transform .18s cubic-bezier(.34,1.56,.64,1);-webkit-tap-highlight-color:transparent;outline:none}
+.mine-del:focus,.mine-del:focus-visible{outline:none}
+.mine-del:active{transform:scale(.92);color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent)}
+.mine-del svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.oc-alert-bg{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.44);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
+.oc-alert-bg[hidden]{display:none}
+.oc-alert{width:min(320px,100%);border-radius:22px;overflow:hidden;background:var(--surface-2);border:1px solid var(--glass-border);backdrop-filter:saturate(180%) blur(34px);-webkit-backdrop-filter:saturate(180%) blur(34px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 24px 60px -18px rgba(0,0,0,.45);text-align:center}
+.oc-alert-body{padding:20px 18px 18px}
+.oc-alert-body h3{font-size:17px;font-weight:650;line-height:1.35;color:var(--text)}
+.oc-alert-body p{font-size:13.5px;line-height:1.55;color:var(--muted);margin-top:8px;word-break:break-word}
+.oc-alert-acts{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.oc-alert-btn{min-height:48px;padding:0 12px;border:0;background:transparent;font:inherit;font-size:16px;cursor:pointer;transition:background .15s;-webkit-tap-highlight-color:transparent;outline:none}
+.oc-alert-btn:focus,.oc-alert-btn:focus-visible{outline:none}
+.oc-alert-btn+.oc-alert-btn{border-left:1px solid var(--line)}
+.oc-alert-btn.cancel{color:var(--blue);font-weight:500}
+.oc-alert-btn.danger{color:var(--red);font-weight:600}
+.oc-alert-btn:active{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.status-pill{font-family:var(--font);font-weight:600;font-size:12px;padding:3px 10px;line-height:1.4;letter-spacing:.01em;flex:none;transition:background-color .2s,border-color .2s,color .2s}
+.status-pill.ok{color:var(--green);background:color-mix(in srgb,var(--green) 16%,transparent);border-color:color-mix(in srgb,var(--green) 38%,transparent)}
+.status-pill.ok i{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+html[data-theme=light] .status-pill.ok{color:color-mix(in srgb,var(--green) 72%,var(--text));background:color-mix(in srgb,var(--green) 14%,transparent);border-color:color-mix(in srgb,var(--green) 36%,transparent)}
+.status-pill.wait{color:var(--orange);background:color-mix(in srgb,var(--orange) 15%,transparent);border-color:color-mix(in srgb,var(--orange) 34%,transparent)}
+.status-pill.wait i{background:var(--orange)}
+html[data-theme=light] .status-pill.wait{color:color-mix(in srgb,var(--orange) 76%,var(--text));background:color-mix(in srgb,var(--orange) 13%,transparent);border-color:color-mix(in srgb,var(--orange) 34%,transparent)}
+.status-pill.info{color:var(--blue);background:color-mix(in srgb,var(--blue) 15%,transparent);border-color:color-mix(in srgb,var(--blue) 34%,transparent)}
+.status-pill.info i{background:var(--blue)}
+html[data-theme=light] .status-pill.info{color:var(--blue);background:color-mix(in srgb,var(--blue) 11%,transparent);border-color:color-mix(in srgb,var(--blue) 30%,transparent)}
+.status-pill.mute{color:var(--muted);background:var(--surface-2);border-color:var(--line2)}
+.status-pill.mute i{background:var(--dim)}
 .lookup{display:grid;grid-template-columns:1fr 1.4fr auto;gap:10px;align-items:end}
 .lookup .btn{min-height:44px;min-width:76px}
 .sub{font-size:13px;font-weight:600;color:var(--muted);margin:26px 0 10px;letter-spacing:.04em}
@@ -357,9 +394,9 @@ html[data-theme=light] .bubble.in{background:var(--bg2);border-color:var(--line)
 .mail-card p{font-size:13.5px;color:var(--muted);line-height:1.6}
 .mail-card .mc-act{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mail-card .mc-act .btn{min-width:44px;min-height:44px}
-@media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}.chat-head,.chat-foot{background:var(--bg2)}}
-@media (prefers-reduced-motion:reduce){.mine a,.chat-back{transition:none}.mine a:active,.chat-back:active{transform:none}}
-@media (hover:hover) and (pointer:fine){.mine a:hover{border-color:var(--line2);background:var(--surface-2)}.chat-back:hover{background:var(--surface)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}}
+@media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}.chat-head,.chat-foot{background:var(--bg2)}.oc-alert-bg{backdrop-filter:none;-webkit-backdrop-filter:none}.oc-alert{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
+@media (prefers-reduced-motion:reduce){.mine-item,.mine-item a,.mine-del,.mine-clear,.oc-alert-btn,.chat-back,.status-pill{transition:none}.mine-item a:active,.mine-del:active,.mine-clear:active,.chat-back:active{transform:none}}
+@media (hover:hover) and (pointer:fine){.mine-item:hover{border-color:var(--line2);background:var(--surface-2)}.mine-del:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}.mine-clear:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}.oc-alert-btn:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}.chat-back:hover{background:var(--surface)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}}
 @media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.mine-scroll{max-height:320px}.chat-head{padding:12px 14px}.chat-back{width:44px;height:44px}.th-refresh{min-height:44px;min-width:64px}.chat-body{height:clamp(380px,54vh,560px);min-height:360px;padding:14px 12px;gap:12px}.chat-row{max-width:92%}.chat-foot{padding:10px 12px 12px}.chat-input{font-size:15px;padding:10px 14px}.chat-send{min-width:68px;padding:0 16px}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}}
 
 </style>
@@ -449,7 +486,10 @@ html[data-theme=light] .bubble.in{background:var(--bg2);border-color:var(--line)
         <section class="card mine-panel" aria-label="本设备提交过的反馈">
           <div class="panel-head">
             <h2>本设备提交过的反馈</h2>
-            <span class="panel-count" id="mineCount" hidden></span>
+            <div class="panel-head-act">
+              <span class="panel-count" id="mineCount" hidden></span>
+              <button class="mine-clear" type="button" id="mineClear" hidden>清空记录</button>
+            </div>
           </div>
           <div class="mine-scroll">
             <ul class="mine" id="mineList"></ul>
@@ -486,6 +526,18 @@ html[data-theme=light] .bubble.in{background:var(--bg2);border-color:var(--line)
         <button class="btn btn-ghost" type="button" data-cp="support@opencelst.cv" data-cp-label="复制邮箱" data-cp-toast="已复制 support@opencelst.cv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>复制邮箱</span></button>
       </div>
     </section>
+  </div>
+  <div class="oc-alert-bg" id="ocAlert" role="alertdialog" aria-modal="true" aria-labelledby="ocAlertTitle" aria-describedby="ocAlertMsg" hidden>
+    <div class="oc-alert">
+      <div class="oc-alert-body">
+        <h3 id="ocAlertTitle"></h3>
+        <p id="ocAlertMsg"></p>
+      </div>
+      <div class="oc-alert-acts">
+        <button class="oc-alert-btn cancel" type="button" id="ocAlertCancel">取消</button>
+        <button class="oc-alert-btn danger" type="button" id="ocAlertOk">删除</button>
+      </div>
+    </div>
   </div>
 </main>
 
@@ -727,16 +779,67 @@ var CAT_PH = {
   other: '想说什么都可以。'
 };
 var STATUS = {
-  received: ['info', '已收到'], open: ['wait', '处理中'], replied: ['ok', '开发者已回复'],
+  received: ['info', '已收到'], open: ['wait', '处理中'], replied: ['ok', '已回复'],
   resolved: ['ok', '已解决'], not_planned: ['mute', '暂不处理']
 };
+function resolveStatus(status, messages){
+  var raw = status || 'received';
+  if (raw === 'resolved' || raw === 'not_planned') return raw;
+  var hasDev = Array.isArray(messages) && messages.some(function(m){ return m && m.role === 'maintainer'; });
+  if (hasDev) return 'replied';
+  return STATUS[raw] ? raw : 'received';
+}
+function statusPillHtml(status, ticket){
+  var key = STATUS[status] ? status : 'received';
+  var st = STATUS[key];
+  var attr = ticket ? (' data-ticket-status="' + esc(ticket) + '"') : '';
+  return '<span class="pill status-pill ' + st[0] + '"' + attr + ' data-status="' + esc(key) + '"><i></i>' + st[1] + '</span>';
+}
 var cfg = { turnstile_enabled:false, turnstile_site_key:'', feedback_enabled:true };
 var openedAt = Date.now(), tsWidget = null, tsToken = '';
 
 function loadTickets(){ try { var a = JSON.parse(localStorage.getItem(STORE) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-function saveTicket(t){
-  var a = loadTickets().filter(function(x){ return x.ticket !== t.ticket; });
-  a.unshift(t); try { localStorage.setItem(STORE, JSON.stringify(a.slice(0, 50))); } catch (e) {}
+function saveTickets(a){ try { localStorage.setItem(STORE, JSON.stringify((Array.isArray(a) ? a : []).slice(0, 50))); } catch (e) {} }
+function saveTicket(t, opts){
+  opts = opts || {};
+  var a = loadTickets(), idx = -1, prev = null;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] && a[i].ticket === t.ticket) { idx = i; prev = a[i]; break; }
+  }
+  var merged = prev ? {
+    ticket: t.ticket,
+    key: t.key || prev.key || '',
+    title: t.title || prev.title || '',
+    at: t.at || prev.at || '',
+    status: t.status || prev.status || '',
+    statusAt: t.statusAt != null ? t.statusAt : (prev.statusAt || 0)
+  } : {
+    ticket: t.ticket,
+    key: t.key || '',
+    title: t.title || '',
+    at: t.at || '',
+    status: t.status || '',
+    statusAt: t.statusAt || 0
+  };
+  if (opts.keepOrder && idx >= 0) {
+    a[idx] = merged;
+  } else {
+    if (idx >= 0) a.splice(idx, 1);
+    a.unshift(merged);
+  }
+  saveTickets(a);
+}
+function removeTicket(ticket){
+  var before = loadTickets();
+  var next = before.filter(function(x){ return x && x.ticket !== ticket; });
+  if (next.length === before.length) return { removed:false, remaining:next };
+  saveTickets(next);
+  return { removed:true, remaining:next };
+}
+function clearTickets(){
+  var n = loadTickets().length;
+  try { localStorage.removeItem(STORE); } catch (e) { saveTickets([]); }
+  return n;
 }
 function findKey(ticket){ var x = loadTickets().filter(function(t){ return t.ticket === ticket; })[0]; return x ? x.key : ''; }
 function shareLink(t, k){ return location.origin + location.pathname + '#/t/' + t + '/' + encodeURIComponent(k); }
@@ -864,7 +967,7 @@ form.addEventListener('submit', async function(e){
       website: $('website').value, elapsed_ms: Date.now() - openedAt, turnstile: tsToken
     };
     var j = await api('/api/community/feedback', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload), cache:'no-store', timeout:30000 });
-    saveTicket({ ticket:j.ticket, key:j.key, title:title, at:j.created_at || new Date().toISOString() });
+    saveTicket({ ticket:j.ticket, key:j.key, title:title, at:j.created_at || new Date().toISOString(), status:'received', statusAt:Date.now() });
     showDone(j.ticket, j.key);
   } catch (ex) {
     err.textContent = ex.message;
@@ -896,18 +999,128 @@ document.addEventListener('click', function(e){
   }, function(){ toast('复制失败，请手动选择复制'); });
 });
 
+// ---------- confirm alert ----------
+var alertEl = $('ocAlert'), alertTitle = $('ocAlertTitle'), alertMsg = $('ocAlertMsg');
+var alertCancel = $('ocAlertCancel'), alertOk = $('ocAlertOk');
+var alertState = null;
+function closeConfirm(restoreFocus){
+  if (!alertEl || alertEl.hidden) return;
+  alertEl.hidden = true;
+  var opener = alertState && alertState.opener;
+  alertState = null;
+  if (restoreFocus && opener && document.body.contains(opener)) {
+    try { opener.focus({ preventScroll:true }); } catch (e) { opener.focus(); }
+  }
+}
+function openConfirm(opts){
+  opts = opts || {};
+  if (!alertEl) return;
+  alertTitle.textContent = opts.title || '';
+  alertMsg.textContent = opts.msg || '';
+  alertOk.textContent = opts.okLabel || '删除';
+  alertState = { onOk: opts.onOk, opener: opts.opener || document.activeElement };
+  alertEl.hidden = false;
+  try { alertCancel.focus({ preventScroll:true }); } catch (e) { alertCancel.focus(); }
+}
+if (alertCancel) alertCancel.addEventListener('click', function(){ closeConfirm(true); });
+if (alertOk) alertOk.addEventListener('click', function(){
+  var fn = alertState && alertState.onOk;
+  closeConfirm(false);
+  if (typeof fn === 'function') fn();
+});
+if (alertEl) alertEl.addEventListener('click', function(e){
+  if (e.target === alertEl) closeConfirm(true);
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape' && alertEl && !alertEl.hidden) closeConfirm(true);
+});
+
 // ---------- mine ----------
+var mineSyncSeq = 0, lastMineSync = 0;
+function updateMineStatusPill(ticket, status){
+  var nodes = document.querySelectorAll('#mineList [data-ticket-status]');
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i].getAttribute('data-ticket-status') === ticket) {
+      var key = STATUS[status] ? status : 'received';
+      var st = STATUS[key];
+      nodes[i].className = 'pill status-pill ' + st[0];
+      nodes[i].setAttribute('data-status', key);
+      nodes[i].innerHTML = '<i></i>' + st[1];
+    }
+  }
+}
+function syncMineStatuses(force){
+  var now = Date.now();
+  var targets = loadTickets().filter(function(t){
+    if (!t || !t.ticket || !t.key) return false;
+    if (t.status === 'resolved' || t.status === 'not_planned') return false;
+    if (!force && t.statusAt && now - t.statusAt < 30000) return false;
+    return true;
+  }).slice(0, 8);
+  if (!targets.length) return;
+  lastMineSync = now;
+  var seq = ++mineSyncSeq;
+  targets.forEach(function(t){
+    api('/api/community/feedback/' + t.ticket, { headers:{ 'X-Feedback-Key': t.key }, cache:'no-store' }).then(function(j){
+      if (seq !== mineSyncSeq || !findKey(t.ticket)) return;
+      var st = resolveStatus(j.status, j.messages);
+      saveTicket({ ticket:t.ticket, key:t.key, title:j.title, at:j.created_at, status:st, statusAt:Date.now() }, { keepOrder:true });
+      if (!$('v-mine').hidden) updateMineStatusPill(t.ticket, st);
+    }).catch(function(){});
+  });
+}
 function renderMine(){
-  var a = loadTickets(), ul = $('mineList'), cnt = $('mineCount');
+  var a = loadTickets(), ul = $('mineList'), cnt = $('mineCount'), clr = $('mineClear');
   if (cnt) {
     cnt.textContent = a.length ? ('共 ' + a.length + ' 条') : '';
     cnt.hidden = !a.length;
   }
+  if (clr) clr.hidden = !a.length;
   if (!a.length) { ul.innerHTML = '<li class="empty" style="padding:16px 0">这台设备上还没有提交过反馈。</li>'; return; }
   ul.innerHTML = a.map(function(t){
-    return '<li><a href="#/t/' + esc(t.ticket) + '"><div class="t"><b>' + esc(t.title || t.ticket) + '</b><small>' + esc(t.ticket) + (t.at ? ' · ' + esc(fmtDate(t.at)) : '') + '</small></div><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a></li>';
+    return '<li class="mine-item"><a href="#/t/' + esc(t.ticket) + '"><div class="t"><b>' + esc(t.title || t.ticket) + '</b><small>' + esc(t.ticket) + (t.at ? ' · ' + esc(fmtDate(t.at)) : '') + '</small></div><span class="mine-end">' + statusPillHtml(t.status || 'received', t.ticket) + '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span></a><button class="mine-del" type="button" data-del="' + esc(t.ticket) + '" aria-label="删除本地记录 ' + esc(t.ticket) + '" title="从本设备删除"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg></button></li>';
   }).join('');
+  syncMineStatuses(false);
 }
+$('mineList').addEventListener('click', function(e){
+  var btn = e.target && e.target.closest ? e.target.closest('[data-del]') : null;
+  if (!btn) return;
+  var ticket = btn.getAttribute('data-del') || '';
+  var rec = loadTickets().filter(function(x){ return x && x.ticket === ticket; })[0];
+  if (!rec) return;
+  openConfirm({
+    title: '删除这条本地记录？',
+    msg: '仅从本设备列表移除「' + (rec.title || ticket) + '」（' + ticket + '），不会撤回已提交给开发者的反馈。若未另行保存查看密钥，删除后将无法再从此列表打开。',
+    okLabel: '删除',
+    opener: btn,
+    onOk: function(){
+      mineSyncSeq++;
+      var res = removeTicket(ticket);
+      if (curThread === ticket) { curThread = ''; curThreadKey = ''; }
+      renderMine();
+      if (res.removed) toast('<span class="ck">✓</span><span>已删除本地记录 ' + esc(ticket) + '</span>');
+    }
+  });
+});
+var mineClearBtn = $('mineClear');
+if (mineClearBtn) mineClearBtn.addEventListener('click', function(){
+  var n = loadTickets().length;
+  if (!n) return;
+  openConfirm({
+    title: '清空全部本地记录？',
+    msg: '将从本设备移除全部 ' + n + ' 条反馈记录，不会撤回已提交给开发者的反馈。若未另行保存工单号和查看密钥，清空后将无法找回。',
+    okLabel: '全部清空',
+    opener: mineClearBtn,
+    onOk: function(){
+      mineSyncSeq++;
+      clearTickets();
+      curThread = '';
+      curThreadKey = '';
+      renderMine();
+      toast('<span class="ck">✓</span><span>已清空本设备反馈记录</span>');
+    }
+  });
+});
 $('lookup').addEventListener('submit', function(e){
   e.preventDefault();
   var t = $('lkT').value.trim().toUpperCase(), k = $('lkK').value.trim();
@@ -949,8 +1162,8 @@ async function showThread(t, k, opts){
     var j = await api('/api/community/feedback/' + t + qs, { headers:{ 'X-Feedback-Key': k }, cache:'no-store' });
     if (curThread !== t) return;
     lastAutoRefresh = Date.now();
-    var x = loadTickets().filter(function(z){ return z.ticket === t; })[0];
-    if (x && (!x.title || !x.at)) saveTicket({ ticket:t, key:k, title:j.title, at:j.created_at });
+    var effectiveStatus = resolveStatus(j.status, j.messages);
+    saveTicket({ ticket:t, key:k, title:j.title, at:j.created_at, status:effectiveStatus, statusAt:Date.now() }, { keepOrder:true });
     renderThread(j, k, { preserveState: !!opts.keep && sameTicket, forceScrollBottom: !opts.keep || !sameTicket });
     if (opts.toast) toast('<span class="ck">✓</span><span>已刷新</span>');
   } catch (e) {
@@ -973,17 +1186,17 @@ function renderThread(j, k, opts){
   if (opts.preserveState && prevInput) prevDraft = prevInput.value;
   var prevFocused = opts.preserveState && prevInput && document.activeElement === prevInput;
 
-  var st = STATUS[j.status] || STATUS.received;
   var msgs = Array.isArray(j.messages) ? j.messages : [];
-  var hasDevReply = msgs.some(function(m){ return m.role === 'maintainer'; });
-  var isClosed = j.status === 'resolved' || j.status === 'not_planned';
+  var effectiveStatus = resolveStatus(j.status, msgs);
+  var hasDevReply = msgs.some(function(m){ return m && m.role === 'maintainer'; });
+  var isClosed = effectiveStatus === 'resolved' || effectiveStatus === 'not_planned';
 
   var html = '<div class="chat-head">' +
     '<div class="chat-head-left">' +
       '<a class="chat-back" href="#/mine" aria-label="返回我的反馈"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></a>' +
       '<div class="chat-title-wrap"><h2>' + esc(j.title) + '</h2><small>' + esc(j.ticket) + ' · ' + esc(j.category_label) + ' · ' + esc(fmtDate(j.created_at)) + '</small></div>' +
     '</div>' +
-    '<div class="th-meta"><span class="pill ' + st[0] + '"><i></i>' + st[1] + '</span><button class="btn btn-ghost btn-sm th-refresh" type="button" id="refreshBtn" aria-label="刷新状态">刷新</button></div>' +
+    '<div class="th-meta">' + statusPillHtml(effectiveStatus) + '<button class="btn btn-ghost btn-sm th-refresh" type="button" id="refreshBtn" aria-label="刷新状态">刷新</button></div>' +
   '</div>' +
   '<div class="chat-body" id="chatBody" role="log" aria-live="polite" aria-label="对话记录">';
 
@@ -1057,14 +1270,18 @@ function renderThread(j, k, opts){
     var b = $('rBtn'); b.disabled = true; b.textContent = '发送中…';
     try {
       var r = await api('/api/community/feedback/' + j.ticket + '/reply', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Feedback-Key': k }, body: JSON.stringify({ text: tx }), cache:'no-store', timeout:30000 });
+      saveTicket({ ticket:j.ticket, key:k, title:r.title || j.title, at:r.created_at || j.created_at, status:resolveStatus(r.status, r.messages), statusAt:Date.now() }, { keepOrder:true });
       renderThread(r, k, { preserveState:false, forceScrollBottom:true });
       toast('<span class="ck">✓</span><span>已发送</span>');
     } catch (ex) { $('rErr').textContent = ex.message; b.disabled = false; b.textContent = '发送'; }
   });
 }
 document.addEventListener('visibilitychange', function(){
-  if (!document.hidden && !$('v-thread').hidden && curThread && curThreadKey && Date.now() - lastAutoRefresh > 5000) {
+  if (document.hidden) return;
+  if (!$('v-thread').hidden && curThread && curThreadKey && Date.now() - lastAutoRefresh > 5000) {
     showThread(curThread, curThreadKey, { keep:true, refresh:true, silent:true });
+  } else if (!$('v-mine').hidden && Date.now() - lastMineSync > 15000) {
+    syncMineStatuses(false);
   }
 });
 

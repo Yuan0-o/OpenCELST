@@ -265,6 +265,34 @@ class FeedbackTests(unittest.TestCase):
         view_pending = core.thread_view(rec, None, None)
         self.assertTrue(view_pending["messages"][1]["pending"])
 
+    def test_thread_view_replied_without_issue_metadata(self):
+        rec = core.validate_feedback(self._payload())
+        rec.update(ticket="OC-ABCDEFGH", created_at="2026-12-26T01:00:00Z", local_replies=[])
+        user_comment = {
+            "body": core.format_user_reply(rec, "补充一点"),
+            "user": {"type": "Bot"},
+            "author_association": "NONE",
+            "created_at": "2026-12-26T02:00:00Z",
+        }
+        dev_comment = {
+            "body": "已收到并回复",
+            "body_text": "已收到并回复",
+            "user": {"type": "User"},
+            "author_association": "OWNER",
+            "created_at": "2026-12-26T03:00:00Z",
+        }
+        self.assertEqual(core.thread_view(rec, None, [user_comment])["status"], "received")
+        self.assertEqual(core.thread_view(rec, {"state": "open"}, [user_comment])["status"], "open")
+        self.assertEqual(core.thread_view(rec, None, [dev_comment])["status"], "replied")
+        self.assertEqual(
+            core.thread_view(rec, {"state": "closed", "state_reason": "completed"}, [dev_comment])["status"],
+            "resolved",
+        )
+        self.assertEqual(
+            core.thread_view(rec, {"state": "closed", "state_reason": "not_planned"}, [dev_comment])["status"],
+            "not_planned",
+        )
+
     def test_extract_ticket_ids_and_find_matching_issue(self):
         self.assertEqual(
             core.extract_ticket_ids("测试功能 (OC-R8BAQV9R) 与 OC-R8BAQV9R 和 XOC-R8BAQV9R / OC-R8BAQV9RX"),

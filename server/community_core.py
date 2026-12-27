@@ -512,7 +512,7 @@ def thread_view(rec: dict, issue: Optional[dict], comments: Optional[list]) -> d
             {"role": "user", "text": r.get("text", ""), "at": r.get("at", ""), "pending": rec.get("sync") != "local_only"}
         )
     messages.sort(key=lambda m: m.get("at") or "")
-    if status == "open" and any(m["role"] == "maintainer" for m in messages):
+    if status in ("received", "open") and any(m["role"] == "maintainer" for m in messages):
         status = "replied"
     return {
         "ticket": rec["ticket"],

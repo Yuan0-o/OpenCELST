@@ -802,6 +802,121 @@ server {{
         self.assertIn("opts.refresh !== false", issue_html)
         self.assertIn("preserveState", issue_html)
 
+    def test_issue_page_replied_green_status_badge(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("replied: ['ok', '已回复']", issue_html)
+        self.assertNotIn("开发者已回复", issue_html)
+        self.assertIn(".status-pill.ok{color:var(--green);", issue_html)
+        self.assertIn("html[data-theme=light] .status-pill.ok{color:color-mix(in srgb,var(--green)", issue_html)
+        self.assertIn(".status-pill.ok i{background:var(--green);", issue_html)
+        for token in (
+            "function resolveStatus(",
+            "function statusPillHtml(",
+            "function syncMineStatuses(",
+            "mine-end",
+            "data-ticket-status",
+            "data-status",
+        ):
+            self.assertIn(token, issue_html, token)
+
+        node = shutil.which("node")
+        if node:
+            m = re.search(
+                r"var STATUS = \{.*?\};\nfunction resolveStatus\(.*?\n\}\nfunction statusPillHtml\(.*?\n\}",
+                issue_html,
+                re.S,
+            )
+            self.assertIsNotNone(m, "Could not extract STATUS/resolveStatus/statusPillHtml from issue/index.html")
+            js = (
+                "function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\n"
+                + m.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(resolveStatus('received', []), 'received');\n"
+                + "assert.strictEqual(resolveStatus('open', [{role:'user'}]), 'open');\n"
+                + "assert.strictEqual(resolveStatus('open', [{role:'maintainer'}]), 'replied');\n"
+                + "assert.strictEqual(resolveStatus('received', [{role:'maintainer'}]), 'replied');\n"
+                + "assert.strictEqual(resolveStatus('resolved', [{role:'maintainer'}]), 'resolved');\n"
+                + "assert.strictEqual(resolveStatus('not_planned', [{role:'maintainer'}]), 'not_planned');\n"
+                + "const pill = statusPillHtml(resolveStatus('open', [{role:'maintainer'}]), 'OC-TEST1234');\n"
+                + "assert.ok(pill.includes('status-pill ok'));\n"
+                + "assert.ok(pill.includes('data-status=\"replied\"'));\n"
+                + "assert.ok(pill.includes('data-ticket-status=\"OC-TEST1234\"'));\n"
+                + "assert.ok(pill.includes('><i></i>已回复</span>'));\n"
+                + "assert.ok(statusPillHtml('received').includes('status-pill info'));\n"
+                + "assert.ok(statusPillHtml('open').includes('status-pill wait'));\n"
+                + "assert.ok(statusPillHtml('not_planned').includes('status-pill mute'));\n"
+                + "console.log('node issue status pill OK');\n"
+            )
+            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
+
+    def test_issue_page_local_feedback_delete_and_confirm_dialog(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        for token in (
+            'id="mineClear"',
+            "清空记录",
+            "mine-del",
+            "data-del=",
+            "mine-item",
+            'id="ocAlert"',
+            'role="alertdialog"',
+            'id="ocAlertCancel"',
+            'id="ocAlertOk"',
+            "oc-alert-acts",
+            "function removeTicket(",
+            "function clearTickets(",
+            "function openConfirm(",
+            "删除这条本地记录？",
+            "清空全部本地记录？",
+            "if (seq !== mineSyncSeq || !findKey(t.ticket)) return;",
+        ):
+            self.assertIn(token, issue_html, token)
+
+        node = shutil.which("node")
+        if node:
+            m_store = re.search(r"var STORE = 'oc-feedback-tickets';", issue_html)
+            m_fns = re.search(
+                r"function loadTickets\(\)\{.*?function clearTickets\(\)\{.*?\n\}",
+                issue_html,
+                re.S,
+            )
+            self.assertIsNotNone(m_store, "Could not locate STORE in issue/index.html")
+            self.assertIsNotNone(m_fns, "Could not extract ticket storage helpers from issue/index.html")
+            js = (
+                "const map = new Map();\n"
+                "const localStorage = {\n"
+                "  getItem: k => (map.has(k) ? map.get(k) : null),\n"
+                "  setItem: (k, v) => map.set(k, String(v)),\n"
+                "  removeItem: k => map.delete(k),\n"
+                "};\n"
+                + m_store.group(0)
+                + "\n"
+                + m_fns.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "saveTicket({ ticket:'OC-AAAAAAAA', key:'k1', title:'First', at:'2026-12-26T01:00:00Z', status:'received', statusAt:10 });\n"
+                + "saveTicket({ ticket:'OC-BBBBBBBB', key:'k2', title:'Second', at:'2026-12-26T02:00:00Z', status:'open', statusAt:20 });\n"
+                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB', 'OC-AAAAAAAA']);\n"
+                + "saveTicket({ ticket:'OC-AAAAAAAA', status:'replied', statusAt:30 }, { keepOrder:true });\n"
+                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB', 'OC-AAAAAAAA']);\n"
+                + "assert.strictEqual(loadTickets()[1].key, 'k1');\n"
+                + "assert.strictEqual(loadTickets()[1].title, 'First');\n"
+                + "assert.strictEqual(loadTickets()[1].status, 'replied');\n"
+                + "const r1 = removeTicket('OC-AAAAAAAA');\n"
+                + "assert.strictEqual(r1.removed, true);\n"
+                + "assert.deepStrictEqual(r1.remaining.map(x => x.ticket), ['OC-BBBBBBBB']);\n"
+                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB']);\n"
+                + "const r2 = removeTicket('OC-ZZZZZZZZ');\n"
+                + "assert.strictEqual(r2.removed, false);\n"
+                + "assert.deepStrictEqual(loadTickets().map(x => x.ticket), ['OC-BBBBBBBB']);\n"
+                + "saveTicket({ ticket:'OC-CCCCCCCC', key:'k3', title:'Third', at:'2026-12-26T03:00:00Z' });\n"
+                + "const cleared = clearTickets();\n"
+                + "assert.strictEqual(cleared, 2);\n"
+                + "assert.deepStrictEqual(loadTickets(), []);\n"
+                + "console.log('node issue local feedback delete OK');\n"
+            )
+            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()
