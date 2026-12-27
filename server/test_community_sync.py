@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Pure-stdlib async integration tests for bidirectional feedback sync in server.community."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import importlib
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from server import community_core as core  # noqa: E402
+
+
+class _StubResponse:
+    def __init__(self, status_code: int, json_data=None, headers: dict | None = None) -> None:
+        self.status_code = status_code
+        self._json = json_data
+        self.headers = headers or {}
+
+    def json(self):
+        return self._json
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise _StubHTTPStatusError(self)
+
+
+class _StubHTTPStatusError(Exception):
+    def __init__(self, response: _StubResponse) -> None:
+        super().__init__(f"HTTP {response.status_code}")
+        self.response = response
+
+
+class _StubJSONResponse:
+    def __init__(self, content, status_code: int = 200, headers: dict | None = None) -> None:
+        self.content = content
+        self.status_code = status_code
+        self.headers = headers or {}
+
+    def json(self):
+        return self.content
+
+
+class _StubRouter:
+    def __init__(self, prefix: str = "", tags=None) -> None:
+        self.prefix = prefix
+        self.tags = tags
+
+    def get(self, _path: str):
+        return lambda fn: fn
+
+    def post(self, _path: str):
+        return lambda fn: fn
+
+
+class _StubRequest:
+    def __init__(self, *, json_data=None, body: bytes = b"", headers: dict | None = None, client_host: str = "1.2.3.4"):
+        self._json = json_data
+        self._body = body if body else (json.dumps(json_data).encode("utf-8") if json_data is not None else b"")
+        self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+        self.client = types.SimpleNamespace(host=client_host)
+
+    async def json(self):
+        if self._json is None:
+            return json.loads(self._body.decode("utf-8"))
+        return self._json
+
+    async def body(self) -> bytes:
+        return self._body
+
+
+def _load_community_module():
+    """Import server.community using lightweight stdlib stubs when httpx/fastapi aren't installed."""
+    stubs: dict[str, types.ModuleType] = {}
+
+    if "httpx" not in sys.modules:
+        httpx_mod = types.ModuleType("httpx")
+        httpx_mod.Response = _StubResponse
+        httpx_mod.HTTPStatusError = _StubHTTPStatusError
+        httpx_mod.AsyncClient = object
+        stubs["httpx"] = httpx_mod
+
+    if "fastapi" not in sys.modules:
+        fa_mod = types.ModuleType("fastapi")
+        fa_mod.APIRouter = _StubRouter
+        fa_mod.Header = lambda default="": default
+        fa_mod.Query = lambda default=None, **_kw: default
+        fa_mod.Request = _StubRequest
+        stubs["fastapi"] = fa_mod
+
+        fa_resp = types.ModuleType("fastapi.responses")
+        fa_resp.JSONResponse = _StubJSONResponse
+        stubs["fastapi.responses"] = fa_resp
+
+    patcher = mock.patch.dict(sys.modules, stubs)
+    patcher.start()
+    prev_comm = sys.modules.pop("server.community", None)
+    try:
+        mod = importlib.import_module("server.community")
+    except Exception:
+        if prev_comm is not None:
+            sys.modules["server.community"] = prev_comm
+        patcher.stop()
+        raise
+    return mod, patcher, prev_comm
+
+
+class _FakeGitHub:
+    def __init__(self, *, private: bool = True, fail_get_thread: bool = False) -> None:
+        self.private = private
+        self.fail_get_thread = fail_get_thread
+        self.issues: dict[int, dict] = {}
+        self.comments: dict[int, list[dict]] = {}
+        self.next_issue_number = 1
+        self.next_comment_id = 1
+        self.posts_to_issues = 0
+        self.posts_to_comments = 0
+
+    def seed_issue(self, number: int, title: str, body: str, *, state: str = "open", state_reason=None):
+        self.issues[number] = {
+            "number": number,
+            "title": title,
+            "body": body,
+            "state": state,
+            "state_reason": state_reason,
+        }
+        self.comments.setdefault(number, [])
+        self.next_issue_number = max(self.next_issue_number, number + 1)
+
+    def seed_comment(
+        self,
+        number: int,
+        body: str,
+        *,
+        author_association: str = "OWNER",
+        user_type: str = "User",
+        at: str = "2026-12-27T08:40:53Z",
+    ):
+        cid = self.next_comment_id
+        self.next_comment_id += 1
+        self.comments.setdefault(number, []).append(
+            {
+                "id": cid,
+                "body": body,
+                "body_text": body,
+                "user": {"type": user_type, "login": "Yuan0-o"},
+                "author_association": author_association,
+                "created_at": at,
+            }
+        )
+
+    async def request(self, method: str, path: str, *, token=None, json_body=None, etag=None, accept=None, params=None):
+        del token, etag, accept, params
+        if method == "GET" and path == "/repos/Yuan0-o/OpenCELST-feedback":
+            return _StubResponse(200, {"private": self.private})
+        if method == "GET" and path == "/repos/Yuan0-o/OpenCELST-feedback/issues":
+            return _StubResponse(200, list(self.issues.values()))
+        if method == "POST" and path == "/repos/Yuan0-o/OpenCELST-feedback/issues":
+            self.posts_to_issues += 1
+            num = self.next_issue_number
+            self.next_issue_number += 1
+            self.issues[num] = {
+                "number": num,
+                "title": json_body["title"],
+                "body": json_body["body"],
+                "state": "open",
+                "state_reason": None,
+            }
+            self.comments[num] = []
+            return _StubResponse(201, self.issues[num])
+        if path.startswith("/repos/Yuan0-o/OpenCELST-feedback/issues/"):
+            rest = path[len("/repos/Yuan0-o/OpenCELST-feedback/issues/") :]
+            parts = rest.split("/")
+            num = int(parts[0])
+            if len(parts) == 1 and method == "GET":
+                if self.fail_get_thread:
+                    return _StubResponse(503, {"message": "down"})
+                return _StubResponse(200, self.issues[num]) if num in self.issues else _StubResponse(404, {})
+            if len(parts) == 2 and parts[1] == "comments":
+                if method == "GET":
+                    if self.fail_get_thread:
+                        return _StubResponse(503, {"message": "down"})
+                    return _StubResponse(200, self.comments.get(num, []))
+                if method == "POST":
+                    self.posts_to_comments += 1
+                    self.seed_comment(
+                        num,
+                        json_body["body"],
+                        author_association="NONE",
+                        user_type="Bot",
+                        at="2026-12-27T09:05:00Z",
+                    )
+                    return _StubResponse(201, self.comments[num][-1])
+        return _StubResponse(404, {"message": f"unmocked {method} {path}"})
+
+
+def _sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+
+class CommunitySyncTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.community, self._sys_patch, self._prev_comm = _load_community_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.feedback_dir = Path(self.tmp.name) / "feedback"
+        self.feedback_dir.mkdir(parents=True, exist_ok=True)
+        self.env = {
+            "FEEDBACK_REPO": "Yuan0-o/OpenCELST-feedback",
+            "FEEDBACK_GH_TOKEN": "tok-test-dummy",
+            "FEEDBACK_KEY_PEPPER": "test-pepper-123",
+            "GH_WEBHOOK_SECRET": "wh-secret-xyz",
+            "FEEDBACK_ENABLED": "1",
+            "TURNSTILE_SECRET": "",
+            "GH_APP_ID": "",
+            "GH_APP_PRIVATE_KEY_B64": "",
+        }
+        self.env_patch = mock.patch.dict(os.environ, self.env, clear=False)
+        self.env_patch.start()
+        self.dir_patch = mock.patch.object(self.community, "FEEDBACK_DIR", self.feedback_dir)
+        self.dir_patch.start()
+        self.community._privacy_cache.update(repo=None, tok_fp="", private=False, at=0.0)
+        self.community._thread_cache.clear()
+        self.community._ticket_locks.clear()
+        self.community.LIMIT_CREATE_IP._hits.clear()
+        self.community.LIMIT_CREATE_GLOBAL._hits.clear()
+        self.community.LIMIT_REPLY_IP._hits.clear()
+        self.community.LIMIT_LOOKUP_IP._hits.clear()
+        self.community.LIMIT_BADKEY_IP._hits.clear()
+
+    def tearDown(self) -> None:
+        self.dir_patch.stop()
+        self.env_patch.stop()
+        self.tmp.cleanup()
+        if self._prev_comm is not None:
+            sys.modules["server.community"] = self._prev_comm
+        else:
+            sys.modules.pop("server.community", None)
+        self._sys_patch.stop()
+
+    def test_submit_creates_private_issue_and_marks_synced(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=True)
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                r = await c.create_feedback(
+                    _StubRequest(
+                        json_data={
+                            "category": "bug",
+                            "title": "播放没有声音",
+                            "body": "在 Part B 点击播放时没有声音输出。",
+                            "contact": "private@example.com",
+                            "elapsed_ms": 5000,
+                        }
+                    )
+                )
+                self.assertEqual(r.status_code, 200)
+                data = r.json()
+                ticket, key = data["ticket"], data["key"]
+                rec = json.loads((self.feedback_dir / f"{ticket}.json").read_text(encoding="utf-8"))
+                self.assertEqual(rec["sync"], "synced")
+                self.assertEqual(rec["issue_number"], 1)
+                self.assertEqual(fake.posts_to_issues, 1)
+                self.assertNotIn("private@example.com", fake.issues[1]["body"])
+
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                self.assertEqual(view.status_code, 200)
+                self.assertEqual(view.json()["status"], "open")
+
+        asyncio.run(run())
+
+    def test_reconcile_existing_issue_without_duplicate_and_sweep_pending(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=True)
+        fake.seed_issue(1, "测试功能 (OC-R8BAQV9R)", "Muse，是我，我在测试反馈功能")
+        fake.seed_comment(1, "收到，反馈功能正常。", author_association="OWNER", user_type="User")
+
+        ticket = "OC-R8BAQV9R"
+        key = "manual-access-key-for-test"
+        rec = {
+            "category": "other",
+            "title": "测试功能",
+            "body": "Muse，是我，我在测试反馈功能",
+            "paper": "",
+            "nickname": "",
+            "contact": "",
+            "device": "",
+            "source": "",
+            "url_count": 0,
+            "ticket": ticket,
+            "key_hash": core.hash_access_key(key, "test-pepper-123"),
+            "created_at": "2026-12-27T08:40:00Z",
+            "ip_hash": "h",
+            "issue_number": None,
+            "sync": "pending",
+            "local_replies": [],
+        }
+        (self.feedback_dir / f"{ticket}.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                self.assertEqual(c.count_pending_feedback(), 1)
+                res = await c.sync_all_pending_feedback()
+                self.assertEqual(res, {"checked": 1, "synced": 1, "pending": 0})
+                self.assertEqual(c.count_pending_feedback(), 0)
+                self.assertEqual(fake.posts_to_issues, 0)
+
+                saved = json.loads((self.feedback_dir / f"{ticket}.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["issue_number"], 1)
+                self.assertEqual(saved["sync"], "synced")
+
+                view = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                self.assertEqual(view.status_code, 200)
+                vj = view.json()
+                self.assertEqual(vj["status"], "replied")
+                self.assertTrue(
+                    any(m["role"] == "maintainer" and "收到，反馈功能正常。" in m["text"] for m in vj["messages"])
+                )
+
+        asyncio.run(run())
+
+    def test_webhook_updates_snapshot_and_fallback_serves_reply(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=True)
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                r = await c.create_feedback(
+                    _StubRequest(
+                        json_data={
+                            "category": "feature",
+                            "title": "增加自动同步功能",
+                            "body": "希望能自动同步开发者在私有仓库的回复。",
+                            "elapsed_ms": 5000,
+                        }
+                    )
+                )
+                ticket, key = r.json()["ticket"], r.json()["key"]
+
+                # Warm thread cache before developer replies
+                v1 = await c.get_feedback(_StubRequest(), ticket, refresh=False, x_feedback_key=key)
+                self.assertEqual(v1.json()["status"], "open")
+
+                # Developer replies on GitHub issue #1
+                fake.seed_comment(
+                    1,
+                    "已收到，正在处理中。",
+                    author_association="OWNER",
+                    user_type="User",
+                    at="2026-12-27T09:02:00Z",
+                )
+
+                # Deliver signed webhook and await scheduled task
+                wh_body = json.dumps({"action": "created", "issue": fake.issues[1]}).encode("utf-8")
+                wh_resp = await c.github_webhook(
+                    _StubRequest(
+                        body=wh_body,
+                        headers={
+                            "X-GitHub-Event": "issue_comment",
+                            "X-Hub-Signature-256": _sign("wh-secret-xyz", wh_body),
+                        },
+                    )
+                )
+                self.assertEqual(wh_resp.status_code, 200)
+                if c._webhook_tasks:
+                    await asyncio.gather(*list(c._webhook_tasks))
+
+                # Even if GitHub temporarily fails with 503, snapshot must serve the reply!
+                fake.fail_get_thread = True
+                v2 = await c.get_feedback(_StubRequest(), ticket, refresh=True, x_feedback_key=key)
+                self.assertEqual(v2.status_code, 200)
+                vj2 = v2.json()
+                self.assertEqual(vj2["status"], "replied")
+                self.assertTrue(
+                    any(m["role"] == "maintainer" and "已收到，正在处理中。" in m["text"] for m in vj2["messages"])
+                )
+
+                # User follow-up reply posts to GitHub and shows without pending flag
+                fake.fail_get_thread = False
+                rep = await c.reply_feedback(
+                    _StubRequest(json_data={"text": "好的，谢谢开发者！"}),
+                    ticket,
+                    x_feedback_key=key,
+                )
+                self.assertEqual(rep.status_code, 200)
+                self.assertEqual(fake.posts_to_comments, 1)
+                user_msgs = [m for m in rep.json()["messages"] if m["role"] == "user"]
+                self.assertTrue(any("好的，谢谢开发者！" in m["text"] and not m.get("pending") for m in user_msgs))
+
+        asyncio.run(run())
+
+    def test_non_private_repo_refuses_sync_and_leaves_pending(self) -> None:
+        c = self.community
+        fake = _FakeGitHub(private=False)
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake.request):
+                r = await c.create_feedback(
+                    _StubRequest(
+                        json_data={
+                            "category": "bug",
+                            "title": "隐私闸门测试标题",
+                            "body": "如果目标仓库不是私有的，绝对不能同步。",
+                            "elapsed_ms": 5000,
+                        }
+                    )
+                )
+                self.assertEqual(r.status_code, 200)
+                ticket = r.json()["ticket"]
+                rec = json.loads((self.feedback_dir / f"{ticket}.json").read_text(encoding="utf-8"))
+                self.assertEqual(rec["sync"], "pending")
+                self.assertIsNone(rec["issue_number"])
+                self.assertEqual(fake.posts_to_issues, 0)
+                status = await c.feedback_health_status()
+                self.assertTrue(status["feedback_private_repo"])
+                self.assertTrue(status["feedback_auth_configured"])
+                self.assertFalse(status["feedback_sync_ready"])
+                self.assertTrue(status["feedback_webhook_configured"])
+                self.assertEqual(status["feedback_pending_count"], 1)
+
+        asyncio.run(run())
+
+    def test_webhook_ping_and_bad_signature(self) -> None:
+        c = self.community
+        body = b'{"zen":"ok"}'
+
+        async def run():
+            bad = await c.github_webhook(
+                _StubRequest(
+                    body=body,
+                    headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=deadbeef"},
+                )
+            )
+            self.assertEqual(bad.status_code, 401)
+            ok = await c.github_webhook(
+                _StubRequest(
+                    body=body,
+                    headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": _sign("wh-secret-xyz", body)},
+                )
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json(), {"ok": True, "event": "ping"})
+
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()

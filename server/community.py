@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import hashlib
 import json
 import logging
 import os
@@ -44,6 +45,8 @@ CHANGELOG_TTL = 600.0
 RELEASE_TTL = 1800.0
 THREAD_TTL = 30.0
 PRIVACY_TTL = 600.0
+PRIVACY_FAIL_TTL = 30.0
+PENDING_SYNC_INTERVAL = 60.0
 SPARK_BATCH = 12
 SPARK_MAX_ATTEMPTS = 3
 
@@ -58,6 +61,18 @@ def public_repo() -> str:
 
 def feedback_repo() -> str:
     return _env("FEEDBACK_REPO")
+
+
+def _pat_token() -> Optional[str]:
+    return _env("FEEDBACK_GH_TOKEN") or _env("GH_TOKEN") or _env("GITHUB_TOKEN") or None
+
+
+def feedback_auth_configured() -> bool:
+    return AUTH.app_configured() or bool(_pat_token())
+
+
+def webhook_configured() -> bool:
+    return bool(_env("GH_WEBHOOK_SECRET"))
 
 
 def _pepper() -> str:
@@ -138,7 +153,7 @@ class GitHubAuth:
 
     async def token(self) -> Optional[str]:
         if not self.app_configured():
-            return _env("GH_TOKEN") or None
+            return _pat_token()
         async with self._lock:
             if self._token and time.time() < self._exp - 120:
                 return self._token
@@ -193,7 +208,11 @@ async def _write_token() -> Optional[str]:
         return None
 
 
-_privacy_cache: dict[str, Any] = {"repo": None, "private": False, "at": 0.0}
+_privacy_cache: dict[str, Any] = {"repo": None, "tok_fp": "", "private": False, "at": 0.0}
+
+
+def _token_fingerprint(token: str) -> str:
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:12]
 
 
 async def feedback_repo_is_private(token: str) -> bool:
@@ -201,17 +220,26 @@ async def feedback_repo_is_private(token: str) -> bool:
     repo = feedback_repo()
     if not repo or not token:
         return False
+    tok_fp = _token_fingerprint(token)
     c = _privacy_cache
-    if c["repo"] == repo and time.time() - c["at"] < PRIVACY_TTL:
+    ttl = PRIVACY_TTL if c["private"] else PRIVACY_FAIL_TTL
+    if c["repo"] == repo and c["tok_fp"] == tok_fp and time.time() - c["at"] < ttl:
         return bool(c["private"])
+    private = False
+    reason = ""
     try:
         r = await gh("GET", f"/repos/{repo}", token=token)
-        private = r.status_code == 200 and r.json().get("private") is True
-    except Exception:  # noqa: BLE001
-        private = False
+        if r.status_code == 200:
+            private = r.json().get("private") is True
+            if not private:
+                reason = "private=False"
+        else:
+            reason = f"status={r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        reason = type(e).__name__
     if not private:
-        log.error("FEEDBACK_REPO %s is not confirmed private; refusing to sync feedback", repo)
-    c.update(repo=repo, private=private, at=time.time())
+        log.error("FEEDBACK_REPO %s is not confirmed private (%s); refusing to sync feedback", repo, reason or "unknown")
+    c.update(repo=repo, tok_fp=tok_fp, private=private, at=time.time())
     return private
 
 
@@ -246,7 +274,7 @@ def _slim_commit(c: dict) -> dict:
 
 async def _read_token() -> Optional[str]:
     # 公开仓库只读：有 PAT 就用（5000/h），否则匿名（ETag 304 不计额度，10 分钟一次足够）
-    return _env("GH_TOKEN") or None
+    return _pat_token()
 
 
 async def _refresh_commits() -> None:
@@ -397,6 +425,9 @@ async def get_changelog(
 # ---------------------------------------------------------------------------
 
 _thread_cache: dict[str, tuple[float, Any]] = {}
+_ticket_locks: dict[str, asyncio.Lock] = {}
+_bg_sync_task: Optional[asyncio.Task] = None
+_webhook_tasks: set[asyncio.Task] = set()
 
 
 def _record_path(ticket: str) -> Path:
@@ -431,8 +462,101 @@ async def _turnstile_ok(token: str, ip: str) -> bool:
         return False
 
 
-async def _sync_record(rec: dict) -> dict:
-    """把本地记录同步到私有仓库 issue（幂等）。失败不影响用户，下次查看时重试。"""
+def _ticket_lock(ticket: str) -> asyncio.Lock:
+    lock = _ticket_locks.get(ticket)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ticket_locks[ticket] = lock
+    return lock
+
+
+def _iter_feedback_files() -> list[Path]:
+    if not FEEDBACK_DIR.is_dir():
+        return []
+    return sorted(p for p in FEEDBACK_DIR.iterdir() if p.is_file() and p.suffix == ".json" and core.TICKET_RE.match(p.stem))
+
+
+def count_pending_feedback() -> int:
+    count = 0
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if isinstance(rec, dict) and rec.get("sync") == "pending":
+            count += 1
+    return count
+
+
+async def _find_existing_issue_number(repo: str, token: str, ticket: str) -> Optional[int]:
+    """在创建新 issue 前先按工单号查找已有 issue，避免重复建单。"""
+    try:
+        r = await gh(
+            "GET",
+            f"/repos/{repo}/issues",
+            token=token,
+            params={"state": "all", "per_page": 100, "sort": "updated", "direction": "desc"},
+        )
+        if r.status_code == 200:
+            items = r.json()
+            if isinstance(items, list):
+                found = core.find_matching_issue_number(items, ticket)
+                if found is not None:
+                    return found
+                if len(items) == 100:
+                    rs = await gh(
+                        "GET",
+                        "/search/issues",
+                        token=token,
+                        params={"q": f'repo:{repo} "{ticket}" is:issue', "per_page": 5},
+                    )
+                    if rs.status_code == 200:
+                        s_items = (rs.json() or {}).get("items") or []
+                        return core.find_matching_issue_number(s_items, ticket)
+    except Exception as e:  # noqa: BLE001
+        log.warning("feedback existing-issue lookup failed for %s: %s", ticket, type(e).__name__)
+    return None
+
+
+async def _fetch_github_thread(repo: str, token: str, issue_number: int) -> tuple[Optional[dict], Optional[list]]:
+    try:
+        ri, rc = await asyncio.gather(
+            gh("GET", f"/repos/{repo}/issues/{issue_number}", token=token),
+            gh(
+                "GET",
+                f"/repos/{repo}/issues/{issue_number}/comments",
+                token=token,
+                accept="application/vnd.github.full+json",
+                params={"per_page": 100},
+            ),
+        )
+        issue = ri.json() if ri.status_code == 200 else None
+        comments = rc.json() if rc.status_code == 200 else None
+        return (issue if isinstance(issue, dict) else None, comments if isinstance(comments, list) else None)
+    except Exception as e:  # noqa: BLE001
+        log.warning("feedback thread fetch failed for issue #%s: %s", issue_number, type(e).__name__)
+        return None, None
+
+
+def _snapshot_changed(old_snap: Any, new_snap: Optional[dict]) -> bool:
+    if not new_snap:
+        return False
+    if not isinstance(old_snap, dict):
+        return True
+    return (old_snap.get("issue") != new_snap.get("issue")) or (old_snap.get("comments") != new_snap.get("comments"))
+
+
+def _merge_record_state(base: dict, latest: Optional[dict]) -> dict:
+    if not isinstance(latest, dict):
+        return base
+    if not base.get("issue_number") and latest.get("issue_number"):
+        base["issue_number"] = latest["issue_number"]
+    if not base.get("github_snapshot") and latest.get("github_snapshot"):
+        base["github_snapshot"] = latest["github_snapshot"]
+    return base
+
+
+async def _sync_record_unlocked(rec: dict) -> dict:
+    """把本地记录同步到私有仓库 issue（幂等，调用方需持有 _ticket_lock）。"""
+    latest = _load_record(rec.get("ticket", ""))
+    rec = _merge_record_state(rec, latest)
     if not feedback_repo():
         rec["sync"] = "local_only"
         return rec
@@ -441,17 +565,23 @@ async def _sync_record(rec: dict) -> dict:
         rec["sync"] = "pending"
         return rec
     repo = feedback_repo()
+    ticket = rec.get("ticket", "")
     try:
         if not rec.get("issue_number"):
-            label = core.FEEDBACK_CATEGORIES[rec["category"]][1]
-            labels = [label, "from-web"] + (["needs-review"] if rec.get("url_count", 0) > 3 else [])
-            body = {"title": core.format_issue_title(rec), "body": core.format_issue_body(rec), "labels": labels}
-            r = await gh("POST", f"/repos/{repo}/issues", token=token, json_body=body)
-            if r.status_code == 422:
-                body.pop("labels")
+            existing_num = await _find_existing_issue_number(repo, token, ticket)
+            if existing_num is not None:
+                rec["issue_number"] = existing_num
+                log.info("reconciled feedback %s -> issue #%s", ticket, existing_num)
+            else:
+                label = core.FEEDBACK_CATEGORIES[rec["category"]][1]
+                labels = [label, "from-web"] + (["needs-review"] if rec.get("url_count", 0) > 3 else [])
+                body = {"title": core.format_issue_title(rec), "body": core.format_issue_body(rec), "labels": labels}
                 r = await gh("POST", f"/repos/{repo}/issues", token=token, json_body=body)
-            r.raise_for_status()
-            rec["issue_number"] = r.json()["number"]
+                if r.status_code == 422:
+                    body.pop("labels")
+                    r = await gh("POST", f"/repos/{repo}/issues", token=token, json_body=body)
+                r.raise_for_status()
+                rec["issue_number"] = r.json()["number"]
         left = []
         for rep in rec.get("local_replies") or []:
             r = await gh(
@@ -461,13 +591,119 @@ async def _sync_record(rec: dict) -> dict:
                 json_body={"body": core.format_user_reply(rec, rep["text"])},
             )
             if r.status_code >= 300:
+                log.warning("feedback reply sync failed for %s: status=%s", ticket, r.status_code)
                 left.append(rep)
         rec["local_replies"] = left
         rec["sync"] = "synced" if not left else "pending"
+        if rec["sync"] == "synced" and rec.get("issue_number"):
+            issue, comments = await _fetch_github_thread(repo, token, rec["issue_number"])
+            if issue is not None:
+                snap = core.compact_github_snapshot(issue, comments, _now_iso())
+                if snap is not None:
+                    rec["github_snapshot"] = snap
+            _thread_cache.pop(ticket, None)
+    except httpx.HTTPStatusError as e:
+        log.warning("feedback sync failed for %s: status=%s", ticket, e.response.status_code)
+        rec["sync"] = "pending"
     except Exception as e:  # noqa: BLE001
-        log.warning("feedback sync failed for %s: %s", rec.get("ticket"), type(e).__name__)
+        log.warning("feedback sync failed for %s: %s", ticket, type(e).__name__)
         rec["sync"] = "pending"
     return rec
+
+
+async def _sync_record(rec: dict) -> dict:
+    """把本地记录同步到私有仓库 issue（按工单串行化，防并发重复建单）。"""
+    ticket = rec.get("ticket", "")
+    if not ticket:
+        return await _sync_record_unlocked(rec)
+    async with _ticket_lock(ticket):
+        return await _sync_record_unlocked(rec)
+
+
+async def sync_all_pending_feedback() -> dict[str, int]:
+    """扫描本地待同步工单并尝试补同步到 GitHub 私有仓库。"""
+    checked = synced = pending = 0
+    if not feedback_repo():
+        return {"checked": 0, "synced": 0, "pending": count_pending_feedback()}
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict) or not rec.get("ticket"):
+            continue
+        if rec.get("sync") != "pending" and rec.get("issue_number"):
+            continue
+        checked += 1
+        ticket = rec["ticket"]
+        async with _ticket_lock(ticket):
+            latest = _load_record(ticket) or rec
+            if latest.get("sync") != "pending" and latest.get("issue_number"):
+                continue
+            updated = await _sync_record_unlocked(latest)
+            _save_record(updated)
+            if updated.get("sync") == "synced":
+                synced += 1
+            else:
+                pending += 1
+    return {"checked": checked, "synced": synced, "pending": pending}
+
+
+async def _pending_sync_loop() -> None:
+    try:
+        while True:
+            try:
+                res = await sync_all_pending_feedback()
+                if res["checked"] > 0:
+                    log.info("feedback pending sweep: %s", res)
+            except Exception as e:  # noqa: BLE001
+                log.warning("feedback pending sweep error: %s", type(e).__name__)
+            await asyncio.sleep(PENDING_SYNC_INTERVAL)
+    except asyncio.CancelledError:
+        return
+
+
+def start_background_sync() -> asyncio.Task:
+    global _bg_sync_task
+    if _bg_sync_task is not None and not _bg_sync_task.done():
+        return _bg_sync_task
+    _bg_sync_task = asyncio.get_running_loop().create_task(_pending_sync_loop())
+    return _bg_sync_task
+
+
+async def stop_background_sync() -> None:
+    global _bg_sync_task
+    task = _bg_sync_task
+    _bg_sync_task = None
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    for wt in list(_webhook_tasks):
+        if not wt.done():
+            wt.cancel()
+    _webhook_tasks.clear()
+
+
+async def feedback_health_status() -> dict[str, Any]:
+    repo_set = bool(feedback_repo())
+    auth_ok = feedback_auth_configured()
+    sync_ready = False
+    if repo_set and auth_ok:
+        try:
+            token = await asyncio.wait_for(_write_token(), timeout=5.0)
+            if token:
+                sync_ready = bool(await asyncio.wait_for(feedback_repo_is_private(token), timeout=5.0))
+        except Exception:  # noqa: BLE001
+            sync_ready = False
+    return {
+        "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
+        "feedback_private_repo": repo_set,
+        "feedback_auth_configured": auth_ok,
+        "feedback_sync_ready": sync_ready,
+        "feedback_webhook_configured": webhook_configured(),
+        "feedback_pending_count": count_pending_feedback(),
+        "turnstile": bool(_env("TURNSTILE_SECRET")),
+    }
 
 
 @router.get("/config")
@@ -545,47 +781,51 @@ def _auth_record(request: Request, ticket: str, key: str) -> tuple[Optional[dict
     return rec, None
 
 
-async def _load_thread(rec: dict) -> dict:
+async def _load_thread(rec: dict, *, force_refresh: bool = False) -> dict:
     ticket = rec["ticket"]
-    hit = _thread_cache.get(ticket)
-    if hit and time.time() - hit[0] < THREAD_TTL:
-        return hit[1]
+    if not force_refresh:
+        hit = _thread_cache.get(ticket)
+        if hit and time.time() - hit[0] < THREAD_TTL:
+            return hit[1]
     if rec.get("sync") == "pending":
         rec = await _sync_record(rec)
         _save_record(rec)
+    else:
+        latest = _load_record(ticket)
+        if isinstance(latest, dict):
+            rec = latest
     issue = comments = None
     if rec.get("issue_number") and feedback_repo():
         token = await _write_token()
         if token and await feedback_repo_is_private(token):
             repo, n = feedback_repo(), rec["issue_number"]
-            try:
-                ri, rc = await asyncio.gather(
-                    gh("GET", f"/repos/{repo}/issues/{n}", token=token),
-                    gh(
-                        "GET",
-                        f"/repos/{repo}/issues/{n}/comments",
-                        token=token,
-                        accept="application/vnd.github.full+json",
-                        params={"per_page": 100},
-                    ),
-                )
-                if ri.status_code == 200:
-                    issue = ri.json()
-                if rc.status_code == 200:
-                    comments = rc.json()
-            except Exception:  # noqa: BLE001
-                pass
+            live_issue, live_comments = await _fetch_github_thread(repo, token, n)
+            if live_issue is not None:
+                issue, comments = live_issue, live_comments
+                snap = core.compact_github_snapshot(live_issue, live_comments, _now_iso())
+                if _snapshot_changed(rec.get("github_snapshot"), snap):
+                    rec["github_snapshot"] = snap
+                    _save_record(rec)
+    if issue is None and isinstance(rec.get("github_snapshot"), dict):
+        snap = rec["github_snapshot"]
+        issue = snap.get("issue")
+        comments = snap.get("comments")
     view = core.thread_view(rec, issue, comments)
     _thread_cache[ticket] = (time.time(), view)
     return view
 
 
 @router.get("/feedback/{ticket}")
-async def get_feedback(request: Request, ticket: str, x_feedback_key: str = Header("")):
+async def get_feedback(
+    request: Request,
+    ticket: str,
+    refresh: bool = Query(False),
+    x_feedback_key: str = Header(""),
+):
     rec, err = _auth_record(request, ticket, x_feedback_key)
     if err:
         return err
-    return _json({"ok": True, **(await _load_thread(rec))}, cache="private, no-store")
+    return _json({"ok": True, **(await _load_thread(rec, force_refresh=refresh))}, cache="private, no-store")
 
 
 @router.post("/feedback/{ticket}/reply")
@@ -609,12 +849,69 @@ async def reply_feedback(request: Request, ticket: str, x_feedback_key: str = He
     rec = await _sync_record(rec)
     _save_record(rec)
     _thread_cache.pop(ticket, None)
-    return _json({"ok": True, **(await _load_thread(rec))}, cache="private, no-store")
+    return _json({"ok": True, **(await _load_thread(rec, force_refresh=True))}, cache="private, no-store")
 
 
 # ---------------------------------------------------------------------------
 # GitHub webhook（可选，加速同步）
 # ---------------------------------------------------------------------------
+
+
+async def _sync_from_issue_webhook(issue_payload: dict) -> None:
+    if not isinstance(issue_payload, dict):
+        return
+    issue_num = issue_payload.get("number")
+    if not isinstance(issue_num, int):
+        issue_num = None
+    mentioned = set(core.extract_ticket_ids(f"{issue_payload.get('title') or ''}\n{issue_payload.get('body') or ''}"))
+    matched_tickets: list[str] = []
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict) or not rec.get("ticket"):
+            continue
+        ticket = rec["ticket"]
+        if (issue_num is not None and rec.get("issue_number") == issue_num) or (ticket in mentioned):
+            matched_tickets.append(ticket)
+    if not matched_tickets:
+        return
+    repo = feedback_repo()
+    token = await _write_token() if repo else None
+    private_ok = bool(token and await feedback_repo_is_private(token)) if token else False
+    live_issue = live_comments = None
+    if private_ok and issue_num is not None and token:
+        live_issue, live_comments = await _fetch_github_thread(repo, token, issue_num)
+    for ticket in matched_tickets:
+        async with _ticket_lock(ticket):
+            rec = _load_record(ticket)
+            if not isinstance(rec, dict):
+                continue
+            changed = False
+            if not rec.get("issue_number") and issue_num is not None:
+                rec["issue_number"] = issue_num
+                changed = True
+                if not rec.get("local_replies") and rec.get("sync") == "pending":
+                    rec["sync"] = "synced"
+                    changed = True
+            target_issue = live_issue if live_issue is not None else issue_payload
+            target_comments = live_comments if live_issue is not None else (
+                (rec.get("github_snapshot") or {}).get("comments") if isinstance(rec.get("github_snapshot"), dict) else None
+            )
+            snap = core.compact_github_snapshot(target_issue, target_comments, _now_iso())
+            if _snapshot_changed(rec.get("github_snapshot"), snap):
+                rec["github_snapshot"] = snap
+                changed = True
+            if changed:
+                _save_record(rec)
+            _thread_cache.pop(ticket, None)
+
+
+def _schedule_webhook_sync(issue_payload: dict) -> None:
+    try:
+        task = asyncio.get_running_loop().create_task(_sync_from_issue_webhook(issue_payload))
+    except RuntimeError:
+        return
+    _webhook_tasks.add(task)
+    task.add_done_callback(_webhook_tasks.discard)
 
 
 @router.post("/webhook")
@@ -624,11 +921,20 @@ async def github_webhook(request: Request):
     if not core.verify_github_signature(secret, body, request.headers.get("x-hub-signature-256", "")):
         return _err("bad signature", 401)
     event = request.headers.get("x-github-event", "")
+    if event == "ping":
+        return _json({"ok": True, "event": "ping"})
     if event == "push":
         _cl["fetched"] = 0.0
     elif event == "release":
         _cl["release_fetched"] = 0.0
     elif event in ("issues", "issue_comment"):
         _thread_cache.clear()
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            payload = {}
+        issue = payload.get("issue") if isinstance(payload, dict) else None
+        if isinstance(issue, dict):
+            _schedule_webhook_sync(issue)
     return _json({"ok": True, "event": event})
 

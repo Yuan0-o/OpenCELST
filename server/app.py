@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -54,7 +55,16 @@ from server import part_a_video  # noqa: E402
 from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
 
-app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    community.start_background_sync()
+    try:
+        yield
+    finally:
+        await community.stop_background_sync()
+
+
+app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1", lifespan=_lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -613,7 +623,7 @@ def _read_generated_index() -> list:
 
 
 @app.get("/health")
-def health():
+async def health():
     count = len(_read_generated_index())
     return {
         "status": "ok",
@@ -634,11 +644,7 @@ def health():
         "generation_strategy": llm_failover.describe_generation_strategy(),
         "grading_strategy": llm_failover.describe_grading_strategy(),
         "assistant_strategy": llm_failover.describe_assistant_strategy(),
-        "community": {
-            "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
-            "feedback_private_repo": bool(os.environ.get("FEEDBACK_REPO", "").strip()),
-            "turnstile": bool(os.environ.get("TURNSTILE_SECRET", "").strip()),
-        },
+        "community": await community.feedback_health_status(),
     }
 
 

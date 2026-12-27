@@ -719,6 +719,61 @@ server {{
             proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
 
+    def test_deploy_remote_secrets_file_contract_and_env_preservation(self) -> None:
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        self.assertIn("--secrets-file", deploy_sh)
+        self.assertIn("FEEDBACK_KEY_PEPPER", deploy_sh)
+        self.assertIn("feedback_sync_ready", deploy_sh)
+        self.assertIn("FEEDBACK_GH_TOKEN", wf)
+        self.assertIn("GH_WEBHOOK_SECRET", wf)
+        self.assertIn("--secrets-file", wf)
+        self.assertIn("feedback_sync_ready", wf)
+        self.assertIn("feedback_pending_count", wf)
+
+        # Extract the exact python upsert snippet from deploy_remote.sh and test it safely
+        m = re.search(r"run_priv python3 - \"\$REPO_DIR/server/\.env\" \"\$REPO_DIR/server/\.env\.example\" \"\$SECRETS_FILE\" <<'PY'\n(.*?)\nPY", deploy_sh, re.S)
+        self.assertIsNotNone(m, "Could not locate secrets upsert python block in deploy_remote.sh")
+        script = m.group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            example_path = SERVER_DIR / ".env.example"
+            secrets_path = Path(tmp) / ".deploy_secrets.env"
+            env_path.write_text(
+                "SPARK_API_KEY=keep-me\nGH_TOKEN=\nFEEDBACK_REPO=\nFEEDBACK_KEY_PEPPER=keep-pepper-xyz\n",
+                encoding="utf-8",
+            )
+            secrets_path.write_text(
+                "FEEDBACK_GH_TOKEN=ghp_dummy_secret_value\nGH_WEBHOOK_SECRET=wh_dummy_secret_value\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, "-", str(env_path), str(example_path), str(secrets_path)],
+                input=script,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            # Never print secret values
+            self.assertNotIn("ghp_dummy_secret_value", proc.stdout + proc.stderr)
+            self.assertNotIn("wh_dummy_secret_value", proc.stdout + proc.stderr)
+            self.assertIn("KEYS=FEEDBACK_REPO,GH_TOKEN,GH_WEBHOOK_SECRET", proc.stdout)
+            updated = env_path.read_text(encoding="utf-8")
+            self.assertIn("SPARK_API_KEY=keep-me", updated)
+            self.assertIn("FEEDBACK_KEY_PEPPER=keep-pepper-xyz", updated)
+            self.assertIn("GH_TOKEN=ghp_dummy_secret_value", updated)
+            self.assertIn("GH_WEBHOOK_SECRET=wh_dummy_secret_value", updated)
+            self.assertIn("FEEDBACK_REPO=Yuan0-o/OpenCELST-feedback", updated)
+            self.assertEqual(oct(env_path.stat().st_mode & 0o777), "0o600")
+
+    def test_issue_page_has_refresh_button_and_visibility_sync(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="refreshBtn"', issue_html)
+        self.assertIn("?refresh=1", issue_html)
+        self.assertIn("visibilitychange", issue_html)
+        self.assertIn("th-refresh", issue_html)
+        self.assertIn("-webkit-tap-highlight-color:transparent", issue_html)
+
 
 if __name__ == "__main__":
     unittest.main()

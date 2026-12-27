@@ -140,3 +140,4 @@ sudo systemctl restart opencelst-api
 | `VPS_API_SERVICE` | 可选 | systemd 服务名（默认 `opencelst-api`） |
 | `VPS_APP_WEB_ROOT` / `VPS_LANDING_ROOT` / `VPS_DOWNLOAD_ROOT` / `VPS_ISSUE_ROOT` / `VPS_CHANGELOG_ROOT` / `VPS_LICENSE_ROOT` | 可选 | 各站点根目录（默认自动从 Nginx/Caddy 配置探测） |
 | `CF_API_TOKEN` / `CF_ZONE_ID` | 可选 | 自动清理 Cloudflare 边缘缓存（需 `Zone.Cache Purge` 权限） |
+| `FEEDBACK_GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO` | 可选 | 自动安全同步到 VPS `server/.env`（分别写入 `GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO`，不会覆盖已有 `FEEDBACK_KEY_PEPPER`） |

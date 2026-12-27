@@ -9,6 +9,7 @@ set -euo pipefail
 
 BUNDLE_DIR=""
 BUILD_NUMBER=""
+SECRETS_FILE=""
 API_SERVICE="${VPS_API_SERVICE:-opencelst-api}"
 
 while [ $# -gt 0 ]; do
@@ -19,6 +20,10 @@ while [ $# -gt 0 ]; do
       ;;
     --build-number)
       BUILD_NUMBER="$2"
+      shift 2
+      ;;
+    --secrets-file)
+      SECRETS_FILE="$2"
       shift 2
       ;;
     *)
@@ -101,6 +106,86 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
     fi
   fi
 
+  HAS_FEEDBACK_GH_TOKEN=0
+  if [ -n "$SECRETS_FILE" ] && [ -s "$SECRETS_FILE" ]; then
+    echo "Syncing deploy-managed feedback env keys into server/.env (values redacted) ..."
+    SYNC_OUT="$(run_priv python3 - "$REPO_DIR/server/.env" "$REPO_DIR/server/.env.example" "$SECRETS_FILE" <<'PY'
+import os, re, secrets, sys
+from pathlib import Path
+
+env_path = Path(sys.argv[1])
+example_path = Path(sys.argv[2])
+secrets_path = Path(sys.argv[3])
+
+incoming = {}
+for raw in secrets_path.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    k, v = line.split("=", 1)
+    incoming[k.strip()] = v.strip()
+
+if env_path.exists():
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+elif example_path.exists():
+    lines = example_path.read_text(encoding="utf-8").splitlines()
+else:
+    lines = []
+
+existing = {}
+for line in lines:
+    m = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", line)
+    if m:
+        existing[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+
+updates = {}
+has_fb_tok = False
+if incoming.get("FEEDBACK_GH_TOKEN"):
+    updates["GH_TOKEN"] = incoming["FEEDBACK_GH_TOKEN"]
+    has_fb_tok = True
+if incoming.get("GH_WEBHOOK_SECRET"):
+    updates["GH_WEBHOOK_SECRET"] = incoming["GH_WEBHOOK_SECRET"]
+if incoming.get("FEEDBACK_REPO"):
+    updates["FEEDBACK_REPO"] = incoming["FEEDBACK_REPO"]
+elif not existing.get("FEEDBACK_REPO"):
+    updates["FEEDBACK_REPO"] = "Yuan0-o/OpenCELST-feedback"
+if not existing.get("FEEDBACK_KEY_PEPPER"):
+    updates["FEEDBACK_KEY_PEPPER"] = secrets.token_urlsafe(32)
+
+out_lines = []
+seen = set()
+for line in lines:
+    m = re.match(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=.*)$", line)
+    if m and m.group(2) in updates:
+        key = m.group(2)
+        if key not in seen:
+            out_lines.append(f"{key}={updates[key]}")
+            seen.add(key)
+    else:
+        out_lines.append(line)
+
+for key, val in updates.items():
+    if key not in seen:
+        out_lines.append(f"{key}={val}")
+
+env_path.parent.mkdir(parents=True, exist_ok=True)
+tmp = env_path.with_suffix(".env.tmp")
+fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(out_lines).rstrip("\n") + "\n")
+os.chmod(tmp, 0o600)
+os.replace(tmp, env_path)
+
+print("KEYS=" + ",".join(sorted(updates.keys())))
+print("HAS_FEEDBACK_GH_TOKEN=" + ("1" if has_fb_tok else "0"))
+PY
+)"
+    echo "$(echo "$SYNC_OUT" | grep '^KEYS=' || true)"
+    if echo "$SYNC_OUT" | grep -q '^HAS_FEEDBACK_GH_TOKEN=1$'; then
+      HAS_FEEDBACK_GH_TOKEN=1
+    fi
+  fi
+
   if command -v systemctl >/dev/null 2>&1; then
     run_priv systemctl restart "$API_SERVICE"
   else
@@ -121,6 +206,41 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
   if [ "$HEALTH_OK" -ne 1 ]; then
     echo "ERROR: Backend /health did not return status=ok within 20s" >&2
     exit 1
+  fi
+
+  if [ "$HAS_FEEDBACK_GH_TOKEN" -eq 1 ]; then
+    echo "Waiting for community feedback sync readiness & pending sweep ..."
+    FB_READY=0
+    FB_STATUS=""
+    for i in $(seq 1 20); do
+      FB_STATUS="$(python3 - <<'PY'
+import json, urllib.request
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=6) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    comm = data.get("community") or {}
+    ready = bool(comm.get("feedback_sync_ready"))
+    pending = int(comm.get("feedback_pending_count", -1))
+    print(json.dumps({"ready": ready, "pending": pending, "webhook": bool(comm.get("feedback_webhook_configured")), "auth": bool(comm.get("feedback_auth_configured"))}))
+except Exception as e:
+    print(json.dumps({"ready": False, "pending": -1, "err": type(e).__name__}))
+PY
+)"
+      if echo "$FB_STATUS" | grep -q '"ready": true' && echo "$FB_STATUS" | grep -q '"pending": 0'; then
+        FB_READY=1
+        echo "Feedback sync ready & pending drained (attempt $i): $FB_STATUS"
+        break
+      fi
+      sleep 1
+    done
+    if [ "$FB_READY" -ne 1 ]; then
+      echo "Last community feedback status: $FB_STATUS"
+      if ! echo "$FB_STATUS" | grep -q '"ready": true'; then
+        echo "ERROR: community.feedback_sync_ready did not become true within 20s" >&2
+        exit 1
+      fi
+      echo "WARN: feedback_sync_ready=true but pending count not yet 0; continuing to live verification."
+    fi
   fi
 else
   echo "ERROR: Could not locate OpenCELST backend git repo (set VPS_APP_REPO_DIR)." >&2

@@ -297,8 +297,63 @@ FEEDBACK_CATEGORIES = {
 
 _TICKET_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 TICKET_RE = re.compile(r"^OC-[A-HJ-NP-Z2-9]{8}$")
+_TICKET_FIND_RE = re.compile(r"(?<![A-Z0-9-])OC-[A-HJ-NP-Z2-9]{8}(?![A-Z0-9-])")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _URL_COUNT_RE = re.compile(r"https?://", re.I)
+
+
+def extract_ticket_ids(text: str) -> list[str]:
+    """从文本中提取去重保序的工单号列表。"""
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in _TICKET_FIND_RE.findall(str(text or "")):
+        if m not in seen:
+            seen.add(m)
+            out.append(m)
+    return out
+
+
+def find_matching_issue_number(issues: Iterable[dict], ticket: str) -> Optional[int]:
+    """在 GitHub issues 列表中查找标题或正文包含精确工单号的非 PR issue。"""
+    if not TICKET_RE.match(ticket or ""):
+        return None
+    for item in issues or []:
+        if not isinstance(item, dict) or "pull_request" in item:
+            continue
+        num = item.get("number")
+        if not isinstance(num, int):
+            continue
+        hay = f"{item.get('title') or ''}\n{item.get('body') or ''}"
+        if ticket in extract_ticket_ids(hay):
+            return num
+    return None
+
+
+def compact_github_snapshot(issue: Optional[dict], comments: Optional[list], synced_at: str) -> Optional[dict]:
+    """保留 thread_view 所需的最小安全字段，作为 GitHub 瞬时失败时的本地快照。"""
+    if not isinstance(issue, dict):
+        return None
+    snap_issue = {
+        "number": issue.get("number"),
+        "state": issue.get("state"),
+        "state_reason": issue.get("state_reason"),
+    }
+    snap_comments: list[dict] = []
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        user = c.get("user") or {}
+        snap_comments.append(
+            {
+                "id": c.get("id"),
+                "body": c.get("body") or "",
+                "body_text": c.get("body_text") or "",
+                "user": {"type": user.get("type") or ""},
+                "author_association": c.get("author_association") or "",
+                "created_at": c.get("created_at") or "",
+            }
+        )
+    return {"issue": snap_issue, "comments": snap_comments, "synced_at": synced_at}
 
 
 class FeedbackError(ValueError):

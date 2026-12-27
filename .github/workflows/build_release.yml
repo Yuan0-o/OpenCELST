@@ -1199,6 +1199,9 @@ jobs:
           VPS_ISSUE_ROOT: ${{ secrets.VPS_ISSUE_ROOT }}
           VPS_CHANGELOG_ROOT: ${{ secrets.VPS_CHANGELOG_ROOT }}
           VPS_LICENSE_ROOT: ${{ secrets.VPS_LICENSE_ROOT }}
+          FEEDBACK_GH_TOKEN: ${{ secrets.FEEDBACK_GH_TOKEN }}
+          GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
+          FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1229,13 +1232,20 @@ jobs:
             fi
           done
 
-          ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
+          {
+            [ -n "${FEEDBACK_GH_TOKEN:-}" ] && printf 'FEEDBACK_GH_TOKEN=%s\n' "$FEEDBACK_GH_TOKEN"
+            [ -n "${GH_WEBHOOK_SECRET:-}" ] && printf 'GH_WEBHOOK_SECRET=%s\n' "$GH_WEBHOOK_SECRET"
+            [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
+            true
+          } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
             "set -euo pipefail; \
              trap 'rm -rf ${REMOTE_ARCHIVE} ${REMOTE_DIR}' EXIT; \
              rm -rf ${REMOTE_DIR}; \
              mkdir -p ${REMOTE_DIR}; \
+             umask 077; \
+             cat > ${REMOTE_DIR}/.deploy_secrets.env; \
              tar -xzf ${REMOTE_ARCHIVE} -C ${REMOTE_DIR}; \
-             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER}"
+             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER} --secrets-file ${REMOTE_DIR}/.deploy_secrets.env"
       - name: Cleanup local SSH key
         if: always()
         run: rm -rf ~/.ssh/id_deploy ~/.ssh/known_hosts
@@ -1304,6 +1314,12 @@ jobs:
           assert health_data.get("status") == "ok", f"api health body={body!r}"
           gen_strategy = str(health_data.get("generation_strategy", ""))
           assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
+          comm = health_data.get("community") or {}
+          print(f"[community status] {json.dumps(comm, ensure_ascii=False)}")
+          if comm.get("feedback_auth_configured"):
+              assert comm.get("feedback_sync_ready") is True, f"feedback_sync_ready not True: {comm!r}"
+              assert comm.get("feedback_pending_count") == 0, f"feedback_pending_count != 0: {comm!r}"
+              assert comm.get("feedback_webhook_configured") is True, f"feedback_webhook_configured not True: {comm!r}"
 
           st, _hdr, body = fetch("https://app.opencelst.cv/version.json")
           assert st == 200, f"app version.json status={st}"

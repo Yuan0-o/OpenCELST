@@ -647,6 +647,9 @@ ISSUE_CSS = r"""
 .th-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .th-head h2{font-size:20px;line-height:1.35}
 .th-head small{display:block;font:12.5px var(--mono);color:var(--dim);margin-top:4px}
+.th-meta{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.th-refresh{border-radius:99px;-webkit-tap-highlight-color:transparent;outline:none;min-height:36px;padding:0 14px}
+.th-refresh:focus,.th-refresh:focus-visible{outline:none}
 .msgs{display:grid;gap:12px;margin-top:20px}
 .msg{padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--surface);max-width:92%}
 .msg.me{justify-self:end;background:var(--surface-2)}
@@ -664,7 +667,7 @@ ISSUE_CSS = r"""
 .mail-card .mc-act .btn{min-width:44px;min-height:44px}
 @media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
 @media (hover:hover) and (pointer:fine){.mine a:hover{border-color:var(--line2)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}}
-@media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.msg{max-width:100%}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}}
+@media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.th-refresh{min-height:44px;min-width:64px}.msg{max-width:100%}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}}
 """
 
 ISSUE_BODY = r"""<main>
@@ -960,30 +963,45 @@ $('lookup').addEventListener('submit', function(e){
 });
 
 // ---------- thread ----------
-var curThread = '';
-async function showThread(t, k){
+var curThread = '', curThreadKey = '', lastAutoRefresh = 0;
+async function showThread(t, k, opts){
+  opts = opts || {};
   curThread = t;
+  curThreadKey = k || '';
   var box = $('thread');
   if (!k) {
     box.innerHTML = '<div class="empty">这台设备上没有 ' + esc(t) + ' 的查看密钥。<br><a class="btn btn-ghost btn-sm" style="margin-top:12px" href="#/mine">输入密钥查看</a></div>';
     return;
   }
-  box.innerHTML = '<span class="skel" style="width:50%"></span><span class="skel"></span><span class="skel" style="width:70%"></span>';
+  var rb = $('refreshBtn');
+  if (opts.keep) {
+    if (rb) { rb.disabled = true; rb.textContent = '刷新中…'; }
+  } else {
+    box.innerHTML = '<span class="skel" style="width:50%"></span><span class="skel"></span><span class="skel" style="width:70%"></span>';
+  }
   try {
-    var j = await api('/api/community/feedback/' + t, { headers:{ 'X-Feedback-Key': k }, cache:'no-store' });
+    var qs = opts.refresh ? '?refresh=1' : '';
+    var j = await api('/api/community/feedback/' + t + qs, { headers:{ 'X-Feedback-Key': k }, cache:'no-store' });
     if (curThread !== t) return;
+    lastAutoRefresh = Date.now();
     var x = loadTickets().filter(function(z){ return z.ticket === t; })[0];
     if (x && (!x.title || !x.at)) saveTicket({ ticket:t, key:k, title:j.title, at:j.created_at });
     renderThread(j, k);
+    if (opts.toast) toast('<span class="ck">✓</span><span>已刷新</span>');
   } catch (e) {
     if (curThread !== t) return;
-    box.innerHTML = '<div class="empty">' + esc(e.message) + '<br><a class="btn btn-ghost btn-sm" style="margin-top:12px" href="#/mine">返回</a></div>';
+    if (opts.keep) {
+      if (rb) { rb.disabled = false; rb.textContent = '刷新'; }
+      if (!opts.silent) toast(esc(e.message));
+    } else {
+      box.innerHTML = '<div class="empty">' + esc(e.message) + '<br><a class="btn btn-ghost btn-sm" style="margin-top:12px" href="#/mine">返回</a></div>';
+    }
   }
 }
 function renderThread(j, k){
   var st = STATUS[j.status] || STATUS.received;
   var html = '<div class="th-head"><div><h2>' + esc(j.title) + '</h2><small>' + esc(j.ticket) + ' · ' + esc(j.category_label) + ' · ' + esc(fmtDate(j.created_at)) + '</small></div>' +
-    '<span class="pill ' + st[0] + '"><i></i>' + st[1] + '</span></div><div class="msgs">';
+    '<div class="th-meta"><span class="pill ' + st[0] + '"><i></i>' + st[1] + '</span><button class="btn btn-ghost btn-sm th-refresh" type="button" id="refreshBtn" aria-label="刷新状态">刷新</button></div></div><div class="msgs">';
   j.messages.forEach(function(m){
     var dev = m.role === 'maintainer';
     html += '<div class="msg ' + (dev ? 'dev' : 'me') + '"><div class="who"><b>' + (dev ? '开发者' : '我') + '</b>' + (dev ? '<span class="tag">官方</span>' : '') +
@@ -997,6 +1015,8 @@ function renderThread(j, k){
     html += '<p class="hint" style="margin-top:18px;font-size:13px;color:var(--dim)">这条反馈已关闭。如果问题还在，欢迎<a href="#/new" style="color:var(--cyan)">提交新的反馈</a>。</p>';
   }
   $('thread').innerHTML = html;
+  var rb = $('refreshBtn');
+  if (rb) rb.addEventListener('click', function(){ showThread(j.ticket, k, { keep:true, refresh:true, toast:true }); });
   var rf = $('replyForm');
   if (rf) rf.addEventListener('submit', async function(e){
     e.preventDefault();
@@ -1009,6 +1029,11 @@ function renderThread(j, k){
     } catch (ex) { $('rErr').textContent = ex.message; b.disabled = false; b.textContent = '发送'; }
   });
 }
+document.addEventListener('visibilitychange', function(){
+  if (!document.hidden && !$('v-thread').hidden && curThread && curThreadKey && Date.now() - lastAutoRefresh > 5000) {
+    showThread(curThread, curThreadKey, { keep:true, refresh:true, silent:true });
+  }
+});
 
 // ---------- init ----------
 syncCat();

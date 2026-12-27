@@ -265,6 +265,42 @@ class FeedbackTests(unittest.TestCase):
         view_pending = core.thread_view(rec, None, None)
         self.assertTrue(view_pending["messages"][1]["pending"])
 
+    def test_extract_ticket_ids_and_find_matching_issue(self):
+        self.assertEqual(
+            core.extract_ticket_ids("测试功能 (OC-R8BAQV9R) 与 OC-R8BAQV9R 和 XOC-R8BAQV9R / OC-R8BAQV9RX"),
+            ["OC-R8BAQV9R"],
+        )
+        issues = [
+            {"number": 9, "title": "PR mentioning OC-R8BAQV9R", "body": "", "pull_request": {}},
+            {"number": 2, "title": "Other OC-ABCDEFGH", "body": "unrelated"},
+            {"number": 1, "title": "测试功能 (OC-R8BAQV9R)", "body": "Muse，是我，我在测试反馈功能"},
+        ]
+        self.assertEqual(core.find_matching_issue_number(issues, "OC-R8BAQV9R"), 1)
+        self.assertIsNone(core.find_matching_issue_number(issues, "OC-ZZZZZZZZ"))
+        self.assertIsNone(core.find_matching_issue_number(issues, "bad-id"))
+
+    def test_compact_github_snapshot_keeps_only_safe_fields(self):
+        snap = core.compact_github_snapshot(
+            {"number": 1, "state": "open", "state_reason": None, "user": {"email": "nope@example.com"}},
+            [
+                {
+                    "id": 10,
+                    "body": "收到，已修复",
+                    "body_text": "收到，已修复",
+                    "user": {"type": "User", "login": "owner", "avatar_url": "https://example.com"},
+                    "author_association": "OWNER",
+                    "created_at": "2026-12-27T08:40:53Z",
+                }
+            ],
+            "2026-12-27T09:00:00Z",
+        )
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap["issue"], {"number": 1, "state": "open", "state_reason": None})
+        self.assertEqual(snap["comments"][0]["user"], {"type": "User"})
+        self.assertNotIn("email", json.dumps(snap))
+        self.assertNotIn("avatar_url", json.dumps(snap))
+        self.assertIsNone(core.compact_github_snapshot(None, [], "2026-12-27T09:00:00Z"))
+
 
 class CommunityContractTests(unittest.TestCase):
     def test_community_router_privacy_and_spark_only_contracts(self):
