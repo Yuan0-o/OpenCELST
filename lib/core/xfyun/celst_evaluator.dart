@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
-import '../ai/gemini_client.dart';
+import '../ai/ai_provider_channel.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
 import '../audio/pcm_wav_utils.dart';
@@ -17,7 +17,7 @@ import 'xf_spark_grader.dart';
 
 /// Unified evaluator that:
 /// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
-/// 2) Uses iFlytek ISE/IAT + Gemini/OpenAI-compat/Spark-X2.6-4B grading with XfKeyPool automatic failover
+/// 2) Uses iFlytek ISE/IAT + Spark-X2.6-4B (with extensible multi-AI grading channel) and XfKeyPool automatic failover
 /// 3) Falls back cleanly to local demo scoring when no keys are configured
 class CelstEvaluator {
   static const String noSpeechOpenFeedback =
@@ -27,10 +27,9 @@ class CelstEvaluator {
       RegExp(r'[A-Za-z0-9]').hasMatch(transcript);
 
   final XfKeyPool keyPool;
-  final String Function()? geminiKeyProvider;
-  final GeminiClient Function(String apiKey)? geminiClientFactory;
   final OpenAiCompatClient? Function()? openAiClientProvider;
   final XfSparkGrader? Function()? sparkGraderProvider;
+  final List<AiLlmProvider> Function()? extraGradingProviders;
   final String Function()? backendBaseUrlProvider;
   final String Function()? backendTokenProvider;
   final http.Client? httpClient;
@@ -40,10 +39,9 @@ class CelstEvaluator {
 
   CelstEvaluator(
     this.keyPool, {
-    this.geminiKeyProvider,
-    this.geminiClientFactory,
     this.openAiClientProvider,
     this.sparkGraderProvider,
+    this.extraGradingProviders,
     this.backendBaseUrlProvider,
     this.backendTokenProvider,
     this.httpClient,
@@ -362,10 +360,9 @@ class CelstEvaluator {
   }
 
   /// Grades an open-ended transcript with strict production proxy-first priority:
-  /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (spark-x2.6-4b -> CoArena -> Gemini)
+  /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (Spark single pipeline today; multi-AI weighted ensemble ready)
   /// 2) Local iFlytek Xingchen MaaS `spark-x2.6-4b` HTTP (`XfSparkGrader`) — dev/test only when no backend URL is set
-  /// 3) Local Gemini (`GeminiClient`) fallback
-  /// 4) Optional local OpenAI-compatible model (`OpenAiCompatClient`) last resort
+  /// 3) Optional local OpenAI-compatible / extensible [AiLlmProvider] channel
   Future<SparkGradeResult> gradeOpenTranscript({
     required String taskType,
     required String prompt,
@@ -453,28 +450,7 @@ class CelstEvaluator {
       }
     }
 
-    // 3) Local Gemini fallback (strictly after Spark)
-    if (grade == null) {
-      final gemKey = geminiKeyProvider?.call().trim() ?? GeminiClient.envApiKey;
-      if (gemKey.isNotEmpty) {
-        try {
-          final gemClient =
-              geminiClientFactory?.call(gemKey) ?? GeminiClient(apiKey: gemKey);
-          grade = await gemClient.gradeOpenAnswer(
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: studentTranscript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          );
-        } catch (e) {
-          gradeErrors.add('Gemini: ${_sanitizeGradeError(e, gemKey)}');
-        }
-      }
-    }
-
-    // 4) Optional OpenAI-compatible model (strictly after Spark & Gemini)
+    // 3) Optional OpenAI-compatible model / extensible grading channel (strictly after Spark)
     if (grade == null) {
       final OpenAiCompatClient? llmClient = openAiClientProvider?.call() ??
           ((OpenAiCompatClient.envBaseUrl.isNotEmpty &&
@@ -498,6 +474,30 @@ class CelstEvaluator {
         } catch (e) {
           gradeErrors.add(
             '${llmClient.effectiveModel}: ${_sanitizeGradeError(e, llmClient.apiKey)}',
+          );
+        }
+      }
+    }
+
+    // 4) Future extensible multi-AI grading providers (openGrading capability)
+    if (grade == null) {
+      final extraRegistry = AiProviderRegistry(
+        extraGradingProviders?.call() ?? const [],
+      );
+      for (final provider in extraRegistry.allFor(AiCapability.openGrading)) {
+        try {
+          grade = await provider.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+          break;
+        } catch (e) {
+          gradeErrors.add(
+            '${provider.displayName}: ${_sanitizeGradeError(e, '')}',
           );
         }
       }

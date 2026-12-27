@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""OpenCELST 后端多供应商大模型容灾调度、动态模型探测与加权评分器（纯标准库 + 延迟导入 httpx）。
+"""OpenCELST 后端大模型调度器（纯标准库 + 延迟导入 httpx）。
 
-默认优先级规则（出题与评分统一顺序，可通过 LLM_GENERATION_ORDER / LLM_GRADING_ORDER 调整）：
-  1. 讯飞星火 spark-x2.6-4b（主引擎，lowercase_retry 兼容大写覆写）
-  2. CoArena（OpenAI 兼容，https://coarena.ai/api/v1，默认 auto 动态探测可用模型，备用）
-  3. Google Gemini（单模型多 Key 自动轮换 + 429 冷却，第三兜底）
-  4. 通过 LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON 动态接入的扩展供应商
-  5. 可选通用 OpenAI 兼容兜底（LLM_BASE_URL + LLM_API_KEY）
+当前默认运行模式：
+  - 讯飞星火 spark-x2.6-4b 单链路（出卷、评分、预留 AI 助手均默认走星火）。
+  - 已彻底移除不稳定的 Gemini 与 CoArena 通道；旧环境变量 GEMINI_* / COARENA_* 会被忽略。
+
+为未来多 AI 接入预留的扩展通道（零改代码通过环境变量/JSON 扩展）：
+  - 出卷通道（generation）：单 AI 执行（默认 spark；可通过 LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON /
+    LLM_BASE_URL+LLM_API_KEY 新增供应商，并用 LLM_GENERATION_ORDER 指定优先级或主引擎）。
+  - 评分通道（grading）：默认单 AI（spark）；未来接入多个 AI 后可开启
+    LLM_GRADING_ENSEMBLE=true 并可选配置 LLM_GRADING_WEIGHTS（如 spark:0.5,deepseek:0.5），
+    自动并行调用多个评分 AI 并按 0.5 分刻度加权合成。
+  - AI 助手通道（assistant）：预留能力标签与 LLM_ASSISTANT_ORDER / chat_assistant() 接口。
 
 安全性：
   - 所有凭证仅从环境变量读取，绝不硬编码
-  - Gemini Key 通过 `x-goog-api-key` 请求头传递，不拼接在 URL 查询参数中
-  - 所有异常信息与日志输出均自动脱敏（替换所有已知密钥、Bearer Token、coa_/ak_/sk_/AIza 前缀及查询参数密钥）
+  - 所有异常信息与日志输出均自动脱敏（替换所有已知密钥、Bearer Token、ak_/sk_ 前缀及查询参数密钥）
 """
 from __future__ import annotations
 
@@ -25,30 +29,22 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 DEFAULT_SPARK_MAX_TOKENS = 8192
-DEFAULT_COARENA_BASE_URL = "https://coarena.ai/api/v1"
-DEFAULT_COARENA_MODEL = "auto"
-DEFAULT_COARENA_MAX_TOKENS = 8192
 
 DEFAULT_MODEL_DISCOVERY_TTL_SEC = 300.0
 DEFAULT_EMPTY_DISCOVERY_TTL_SEC = 30.0
 DEFAULT_MODEL_COOLDOWN_SEC = 300.0
+DEFAULT_QUOTA_COOLDOWN_SEC = 60.0
 
-GEMINI_GRADE_WEIGHT = 0.55
-SPARK_GRADE_WEIGHT = 0.45
-DEFAULT_GEMINI_QUOTA_COOLDOWN_SEC = 60.0
-
-_DEFAULT_PROVIDER_ORDER = ("spark", "coarena", "gemini", "openai")
+VALID_CAPABILITIES: tuple[str, ...] = ("generation", "grading", "assistant")
+_DEFAULT_PROVIDER_ORDER: tuple[str, ...] = ("spark", "openai")
 
 _EXTRA_SECRET_PATTERNS = (
-    re.compile(r"\bcoa_[0-9A-Za-z\-_]{8,}"),
     re.compile(r"\bak-[0-9A-Za-z\-_]{8,}"),
     re.compile(r"\bsk-[0-9A-Za-z\-_]{8,}"),
-    re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}"),
 )
 
 _QUOTA_PATTERNS = (
@@ -81,12 +77,8 @@ _MODEL_UNAVAILABLE_PATTERNS = (
 )
 
 _MODEL_RANK_KEYWORDS = (
-    "claude-fable",
-    "claude-sonnet",
-    "gemini-2.5-flash",
-    "gemini-3",
-    "gemini-4",
-    "gemini-",
+    "spark",
+    "claude-",
     "gpt-",
     "deepseek",
     "qwen",
@@ -100,7 +92,7 @@ _MODEL_RANK_KEYWORDS = (
 class ProviderSpec:
     name: str
     display: str
-    kind: str  # "gemini" | "openai_compat"
+    kind: str  # "openai_compat" (future custom protocol adapters can plug in here)
     api_key: str
     model: str
     base_url: str = ""
@@ -110,8 +102,9 @@ class ProviderSpec:
     auto_discover_models: bool = False
     lowercase_retry: bool = False
     disable_thinking: bool = False
-    thinking_level: str = ""
     extra_headers: tuple[tuple[str, str], ...] = ()
+    capabilities: tuple[str, ...] = VALID_CAPABILITIES
+    weight: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -141,16 +134,6 @@ BUILTIN_OPENAI_PRESETS: dict[str, OpenAICompatPreset] = {
         auto_discover_models=False,
         lowercase_retry=True,
         disable_thinking=True,
-    ),
-    "coarena": OpenAICompatPreset(
-        provider_id="coarena",
-        env_prefix="COARENA",
-        default_base_url=DEFAULT_COARENA_BASE_URL,
-        default_model=DEFAULT_COARENA_MODEL,
-        default_max_tokens=DEFAULT_COARENA_MAX_TOKENS,
-        display_prefix="coarena",
-        auto_discover_models=True,
-        lowercase_retry=False,
     ),
     "openai": OpenAICompatPreset(
         provider_id="openai",
@@ -183,7 +166,7 @@ class WeightedGradeResult:
     missed: list[str]
     feedback: str
     provider: str
-    strategy: str  # "weighted_ensemble" | "spark_only_fallback" | "gemini_only_degraded" | "openai_last_resort" | "<provider_id>_fallback"
+    strategy: str  # "weighted_ensemble" | "<provider_id>_primary" | "<provider_id>_fallback" | "openai_last_resort"
     weights: dict[str, float]
     components: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -224,10 +207,10 @@ class ProviderCallError(RuntimeError):
         self.model_unavailable = model_unavailable
 
 
-class GeminiKeyRotator:
-    """多 Key 轮询与配额冷却器（Gemini 及其他多 Key 供应商共用）。"""
+class KeyRotator:
+    """多 Key 轮询与配额冷却器（任意多 Key 供应商共用）。"""
 
-    def __init__(self, cooldown_sec: float = DEFAULT_GEMINI_QUOTA_COOLDOWN_SEC) -> None:
+    def __init__(self, cooldown_sec: float = DEFAULT_QUOTA_COOLDOWN_SEC) -> None:
         self.cooldown_sec = cooldown_sec
         self._cursor = 0
         self._cooldown_until: dict[str, float] = {}
@@ -266,22 +249,13 @@ class GeminiKeyRotator:
         return rotated
 
 
-KeyRotator = GeminiKeyRotator
-
-_DEFAULT_GEMINI_ROTATOR = GeminiKeyRotator()
-_PROVIDER_ROTATORS: dict[str, GeminiKeyRotator] = {}
+_PROVIDER_ROTATORS: dict[str, KeyRotator] = {}
 _MODEL_DISCOVERY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
 
-def reset_gemini_rotator() -> None:
-    """重置全局 Gemini 轮询与冷却状态（主要供单元测试使用）。"""
-    _DEFAULT_GEMINI_ROTATOR.reset()
-
-
 def reset_provider_caches() -> None:
     """重置全部供应商轮询器、模型发现缓存与坏模型冷却状态（供单元测试使用）。"""
-    _DEFAULT_GEMINI_ROTATOR.reset()
     for rot in _PROVIDER_ROTATORS.values():
         rot.reset()
     _PROVIDER_ROTATORS.clear()
@@ -289,29 +263,13 @@ def reset_provider_caches() -> None:
     _MODEL_COOLDOWN_UNTIL.clear()
 
 
-def _get_provider_rotator(provider_id: str) -> GeminiKeyRotator:
+def _get_provider_rotator(provider_id: str) -> KeyRotator:
     pid = (provider_id or "").strip().lower() or "default"
-    if pid == "gemini":
-        return _DEFAULT_GEMINI_ROTATOR
     rot = _PROVIDER_ROTATORS.get(pid)
     if rot is None:
-        rot = GeminiKeyRotator()
+        rot = KeyRotator()
         _PROVIDER_ROTATORS[pid] = rot
     return rot
-
-
-def _mark_model_cooldown(provider_id: str, model: str, *, cooldown_sec: float = DEFAULT_MODEL_COOLDOWN_SEC) -> None:
-    pid = (provider_id or "").strip().lower()
-    mod = (model or "").strip()
-    if pid and mod:
-        _MODEL_COOLDOWN_UNTIL[(pid, mod)] = time.monotonic() + cooldown_sec
-
-
-def _is_model_cooling_down(provider_id: str, model: str) -> bool:
-    until = _MODEL_COOLDOWN_UNTIL.get(((provider_id or "").strip().lower(), (model or "").strip()))
-    if until is None:
-        return False
-    return time.monotonic() < until
 
 
 def _extract_error_code(body_text: str) -> str:
@@ -331,6 +289,20 @@ def _extract_error_code(body_text: str) -> str:
     return str(obj.get("code") or "").strip()
 
 
+def _mark_model_cooldown(provider_id: str, model: str, *, cooldown_sec: float = DEFAULT_MODEL_COOLDOWN_SEC) -> None:
+    pid = (provider_id or "").strip().lower()
+    mod = (model or "").strip()
+    if pid and mod:
+        _MODEL_COOLDOWN_UNTIL[(pid, mod)] = time.monotonic() + cooldown_sec
+
+
+def _is_model_cooling_down(provider_id: str, model: str) -> bool:
+    until = _MODEL_COOLDOWN_UNTIL.get(((provider_id or "").strip().lower(), (model or "").strip()))
+    if until is None:
+        return False
+    return time.monotonic() < until
+
+
 def is_quota_error(status_code: Optional[int], body_text: str) -> bool:
     """判断错误是否属于额度耗尽 / 频率限制（429 / RESOURCE_EXHAUSTED / quota 等）。"""
     if status_code == 429:
@@ -344,11 +316,11 @@ def is_model_api_off_error(
     body_text: str,
     headers: Optional[Mapping[str, Any]] = None,
 ) -> bool:
-    """判断错误是否属于供应商全局关停（如 CoArena model_api_off / x-coarena-model-api: switched-off）。"""
+    """判断错误是否属于供应商全局关停（model_api_off / switched-off）。"""
     del status_code
     if headers:
         for k, v in headers.items():
-            if str(k).lower() == "x-coarena-model-api" and "switched-off" in str(v or "").lower():
+            if str(k).lower().endswith("-model-api") and "switched-off" in str(v or "").lower():
                 return True
     lower = (body_text or "").lower()
     return any(pat in lower for pat in _MODEL_API_OFF_PATTERNS)
@@ -388,7 +360,7 @@ def _compact_provider_error(
     body_text: str,
     secrets: Sequence[str] = (),
 ) -> str:
-    """Condense verbose JSON API errors (e.g. Google/OpenAI/CoArena) into a concise string."""
+    """Condense verbose JSON API errors into a concise string."""
     prefix = f"HTTP {status_code}" if status_code is not None else "Error"
     raw = (body_text or "").strip()
     detail = raw
@@ -431,19 +403,6 @@ def strip_thinking_tags(text: str) -> str:
     return cleaned
 
 
-def default_gemini_thinking_level(model: str, env: Optional[Mapping[str, str]] = None) -> str:
-    """解析 Gemini 思考强度（Gemini 3/4 默认 LOW，避免默认 HIGH 引发超时；可通过 GEMINI_THINKING_LEVEL 覆盖）。"""
-    source = os.environ if env is None else env
-    raw = str(source.get("GEMINI_THINKING_LEVEL", "") or "").strip()
-    if raw:
-        if raw.lower() in ("none", "off", "default"):
-            return ""
-        return raw.upper()
-    if str(model or "").strip().lower().startswith(("gemini-4", "gemini-3")):
-        return "LOW"
-    return ""
-
-
 def _parse_max_tokens(raw_value: Any, default: Optional[int] = None) -> Optional[int]:
     cleaned = str(raw_value or "").strip()
     if not cleaned:
@@ -466,6 +425,49 @@ def _parse_bool(raw_value: Any, default: bool = False) -> bool:
     if cleaned in ("0", "false", "no", "off"):
         return False
     return default
+
+
+def _parse_weight(raw_value: Any, default: float = 1.0) -> float:
+    if raw_value is None:
+        return default
+    cleaned = str(raw_value).strip()
+    if not cleaned:
+        return default
+    try:
+        val = float(cleaned)
+    except (TypeError, ValueError):
+        return default
+    return val if math.isfinite(val) and val > 0.0 else default
+
+
+def _parse_capabilities(raw_value: Any) -> tuple[str, ...]:
+    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+        return VALID_CAPABILITIES
+    items = _parse_csv_list(raw_value)
+    normalized: list[str] = []
+    for item in items:
+        cap = item.strip().lower()
+        if cap == "paper_generation":
+            cap = "generation"
+        elif cap == "open_grading":
+            cap = "grading"
+        if cap in VALID_CAPABILITIES and cap not in normalized:
+            normalized.append(cap)
+    return tuple(normalized) if normalized else VALID_CAPABILITIES
+
+
+def _parse_grading_weights(raw_value: str) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for item in _parse_csv_list(raw_value):
+        if ":" not in item and "=" not in item:
+            continue
+        sep = ":" if ":" in item else "="
+        raw_pid, raw_w = item.split(sep, 1)
+        pid = _normalize_provider_id(raw_pid)
+        w = _parse_weight(raw_w, default=-1.0)
+        if pid and w > 0.0:
+            out[pid] = w
+    return out
 
 
 def _parse_csv_list(raw_value: Any) -> list[str]:
@@ -549,36 +551,6 @@ def resolve_indexed_keys(
     return deduped
 
 
-def resolve_gemini_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
-    """按顺序收集并去重所有 Gemini API Key。"""
-    return resolve_indexed_keys("GEMINI", env)
-
-
-def resolve_gemini_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
-    """解析全部已配置的 Gemini 提供方条目（单模型多 Key）。"""
-    source = os.environ if env is None else env
-    keys = resolve_gemini_keys(source)
-    if not keys:
-        return []
-    gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
-    thinking_level = default_gemini_thinking_level(gemini_model, source)
-    single = len(keys) == 1
-    out: list[ProviderSpec] = []
-    for idx, key in enumerate(keys, 1):
-        out.append(
-            ProviderSpec(
-                name="gemini" if single else f"gemini#{idx}",
-                display=f"gemini ({gemini_model})",
-                kind="gemini",
-                api_key=key,
-                model=gemini_model,
-                provider_id="gemini",
-                thinking_level=thinking_level,
-            )
-        )
-    return out
-
-
 def _build_openai_specs_from_preset(
     preset: OpenAICompatPreset,
     env: Optional[Mapping[str, str]] = None,
@@ -615,6 +587,8 @@ def _build_openai_specs_from_preset(
             source.get(f"{prefix}_DISABLE_THINKING", ""),
             default=preset.disable_thinking,
         )
+    capabilities = _parse_capabilities(source.get(f"{prefix}_CAPABILITIES", ""))
+    weight = _parse_weight(source.get(f"{prefix}_WEIGHT", ""), default=1.0)
     display_prefix = preset.display_prefix or preset.provider_id
     single = len(keys) == 1
     out: list[ProviderSpec] = []
@@ -635,6 +609,8 @@ def _build_openai_specs_from_preset(
                 auto_discover_models=auto_discover,
                 lowercase_retry=preset.lowercase_retry,
                 disable_thinking=disable_thinking,
+                capabilities=capabilities,
+                weight=weight,
             )
         )
     return out
@@ -651,25 +627,14 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
     return _build_openai_specs_from_preset(BUILTIN_OPENAI_PRESETS["spark"], env)
 
 
-def resolve_coarena_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
-    """解析全部 CoArena 提供方条目（支持多 Key 与 auto 模型探测）。"""
-    return _build_openai_specs_from_preset(BUILTIN_OPENAI_PRESETS["coarena"], env)
-
-
-def resolve_coarena_provider(env: Optional[Mapping[str, str]] = None) -> Optional[ProviderSpec]:
-    """解析 CoArena 提供方（返回首把 Key）。"""
-    specs = resolve_coarena_providers(env)
-    return specs[0] if specs else None
-
-
 def resolve_openai_compat_provider(env: Optional[Mapping[str, str]] = None) -> Optional[ProviderSpec]:
-    """解析可选的通用 OpenAI 兼容兜底接口（返回首把 Key）。"""
+    """解析可选的通用 OpenAI 兼容扩展接口（返回首把 Key）。"""
     specs = _build_openai_specs_from_preset(BUILTIN_OPENAI_PRESETS["openai"], env)
     return specs[0] if specs else None
 
 
 def resolve_openai_compat_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
-    """解析全部通用 OpenAI 兼容兜底接口条目。"""
+    """解析全部通用 OpenAI 兼容扩展接口条目。"""
     return _build_openai_specs_from_preset(BUILTIN_OPENAI_PRESETS["openai"], env)
 
 
@@ -680,7 +645,7 @@ def _resolve_extra_env_providers(env: Optional[Mapping[str, str]] = None) -> dic
     extra_ids = _parse_csv_list(source.get("LLM_EXTRA_PROVIDERS", ""))
     for raw_pid in extra_ids:
         pid = _normalize_provider_id(raw_pid)
-        if not pid or pid in BUILTIN_OPENAI_PRESETS or pid == "gemini" or pid in out:
+        if not pid or pid in BUILTIN_OPENAI_PRESETS or pid in out:
             continue
         prefix = _env_prefix_for_provider_id(pid)
         if not prefix:
@@ -722,11 +687,8 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
         pid = _normalize_provider_id(str(entry.get("id") or ""))
         if not pid:
             continue
-        kind = str(entry.get("kind") or "openai_compat").strip().lower()
-        if kind not in ("openai_compat", "gemini"):
-            kind = "openai_compat"
         base_url = str(entry.get("base_url") or "").strip()
-        if kind == "openai_compat" and not base_url:
+        if not base_url:
             continue
 
         keys: list[str] = []
@@ -755,12 +717,12 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
 
         candidate_models = _parse_csv_list(entry.get("models") or ())
         model = str(entry.get("model") or "").strip() or (
-            candidate_models[0] if candidate_models else (DEFAULT_GEMINI_MODEL if kind == "gemini" else "auto")
+            candidate_models[0] if candidate_models else "auto"
         )
         max_tokens = _parse_max_tokens(entry.get("max_tokens"), default=None)
         auto_discover = _parse_bool(
             entry.get("auto_discover_models"),
-            default=(kind == "openai_compat" and model.lower() == "auto"),
+            default=(model.lower() == "auto"),
         )
         headers_raw = entry.get("headers")
         extra_headers: list[tuple[str, str]] = []
@@ -770,27 +732,19 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
                 hv_s = str(hv or "").strip()
                 if hk_s and hv_s:
                     extra_headers.append((hk_s, hv_s))
-
-        raw_thinking_level = entry.get("thinking_level")
-        if kind == "gemini":
-            if raw_thinking_level is not None and str(raw_thinking_level).strip():
-                tl_val = str(raw_thinking_level).strip()
-                entry_thinking_level = "" if tl_val.lower() in ("none", "off", "default") else tl_val.upper()
-            else:
-                entry_thinking_level = default_gemini_thinking_level(model, source)
-        else:
-            entry_thinking_level = ""
+        capabilities = _parse_capabilities(entry.get("capabilities"))
+        weight = _parse_weight(entry.get("weight"), default=1.0)
 
         single = len(deduped_keys) == 1
         specs: list[ProviderSpec] = []
         for idx, key in enumerate(deduped_keys, 1):
-            base_name = f"{pid}:{model}" if kind == "openai_compat" else pid
-            name = base_name if single else (f"{pid}#{idx}:{model}" if kind == "openai_compat" else f"{pid}#{idx}")
+            base_name = f"{pid}:{model}"
+            name = base_name if single else f"{pid}#{idx}:{model}"
             specs.append(
                 ProviderSpec(
                     name=name,
                     display=f"{pid} ({model})",
-                    kind=kind,
+                    kind="openai_compat",
                     api_key=key,
                     model=model,
                     base_url=base_url,
@@ -800,8 +754,9 @@ def _resolve_json_providers(env: Optional[Mapping[str, str]] = None) -> dict[str
                     auto_discover_models=auto_discover,
                     lowercase_retry=_parse_bool(entry.get("lowercase_retry"), default=False),
                     disable_thinking=_parse_bool(entry.get("disable_thinking"), default=False),
-                    thinking_level=entry_thinking_level,
                     extra_headers=tuple(extra_headers),
+                    capabilities=capabilities,
+                    weight=weight,
                 )
             )
         out[pid] = specs
@@ -816,14 +771,6 @@ def _collect_all_provider_groups(env: Optional[Mapping[str, str]] = None) -> tup
     spark_specs = resolve_spark_providers(source)
     if spark_specs:
         groups["spark"] = spark_specs
-
-    coarena_specs = resolve_coarena_providers(source)
-    if coarena_specs:
-        groups["coarena"] = coarena_specs
-
-    gemini_specs = resolve_gemini_providers(source)
-    if gemini_specs:
-        groups["gemini"] = gemini_specs
 
     extra_env_groups = _resolve_extra_env_providers(source)
     extra_order: list[str] = []
@@ -842,7 +789,7 @@ def _collect_all_provider_groups(env: Optional[Mapping[str, str]] = None) -> tup
     if openai_specs and "openai" not in json_groups:
         groups["openai"] = openai_specs
 
-    default_order = ["spark", "coarena", "gemini", *extra_order, "openai"]
+    default_order = ["spark", *extra_order, "openai"]
     return groups, default_order
 
 
@@ -850,12 +797,13 @@ def resolve_provider_chain(
     env: Optional[Mapping[str, str]] = None,
     *,
     order_env_key: str = "LLM_GENERATION_ORDER",
+    capability: Optional[str] = None,
 ) -> list[list[ProviderSpec]]:
     """按优先级分组解析全部已配置供应商（每组内为同一供应商的多 Key 列表）。
 
-    默认顺序：spark -> coarena -> gemini -> <extra providers> -> openai。
-    若设置 env[order_env_key]（如 "coarena,spark,gemini"），则优先按该顺序排列，
-    其余已配置供应商仍按默认顺序追加在末尾。
+    默认顺序：spark -> <extra providers> -> openai。
+    若设置 env[order_env_key]，则优先按该顺序排列，其余已配置供应商按默认顺序追加在末尾。
+    若指定 capability（"generation" | "grading" | "assistant"），仅返回声明支持该能力的供应商。
     """
     source = os.environ if env is None else env
     groups, default_order = _collect_all_provider_groups(source)
@@ -875,7 +823,32 @@ def resolve_provider_chain(
             seen.add(pid)
             ordered_ids.append(pid)
 
-    return [groups[pid] for pid in ordered_ids]
+    chain: list[list[ProviderSpec]] = []
+    for pid in ordered_ids:
+        specs = groups[pid]
+        if capability:
+            filtered = [s for s in specs if capability in s.capabilities]
+            if not filtered:
+                continue
+            chain.append(filtered)
+        else:
+            chain.append(specs)
+    return chain
+
+
+def resolve_generation_chain(env: Optional[Mapping[str, str]] = None) -> list[list[ProviderSpec]]:
+    """解析出卷通道供应商（单 AI 执行，优先取首个可用）。"""
+    return resolve_provider_chain(env, order_env_key="LLM_GENERATION_ORDER", capability="generation")
+
+
+def resolve_grading_chain(env: Optional[Mapping[str, str]] = None) -> list[list[ProviderSpec]]:
+    """解析评分通道供应商（默认单 AI，开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分）。"""
+    return resolve_provider_chain(env, order_env_key="LLM_GRADING_ORDER", capability="grading")
+
+
+def resolve_assistant_chain(env: Optional[Mapping[str, str]] = None) -> list[list[ProviderSpec]]:
+    """解析预留 AI 助手通道供应商。"""
+    return resolve_provider_chain(env, order_env_key="LLM_ASSISTANT_ORDER", capability="assistant")
 
 
 def resolve_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
@@ -905,16 +878,28 @@ def _compact_group_label(group: Sequence[ProviderSpec]) -> str:
 
 
 def describe_generation_strategy(env: Optional[Mapping[str, str]] = None) -> str:
-    """生成供 /health 展示的出题策略字符串。"""
-    chain = resolve_provider_chain(env, order_env_key="LLM_GENERATION_ORDER")
+    """生成供 /health 展示的出卷策略字符串（当前默认：spark(spark-x2.6-4b)）。"""
+    chain = resolve_generation_chain(env)
     if not chain:
         return "none"
     return " -> ".join(_compact_group_label(group) for group in chain)
 
 
 def describe_grading_strategy(env: Optional[Mapping[str, str]] = None) -> str:
-    """生成供 /health 展示的评分策略字符串（默认顺序：spark -> coarena -> gemini -> 扩展 -> openai）。"""
-    chain = resolve_provider_chain(env, order_env_key="LLM_GRADING_ORDER")
+    """生成供 /health 展示的评分策略字符串（默认单链路 spark；多 AI 且开启集成时显示 ensemble[...]）。"""
+    source = os.environ if env is None else env
+    chain = resolve_grading_chain(source)
+    if not chain:
+        return "none"
+    ensemble = _parse_bool(source.get("LLM_GRADING_ENSEMBLE", ""), default=False)
+    if ensemble and len(chain) >= 2:
+        return "ensemble[" + "+".join(_compact_group_label(group) for group in chain) + "]"
+    return " -> ".join(_compact_group_label(group) for group in chain)
+
+
+def describe_assistant_strategy(env: Optional[Mapping[str, str]] = None) -> str:
+    """生成供 /health 展示的预留 AI 助手策略字符串。"""
+    chain = resolve_assistant_chain(env)
     if not chain:
         return "none"
     return " -> ".join(_compact_group_label(group) for group in chain)
@@ -947,9 +932,7 @@ def _is_model_free(item: Mapping[str, Any]) -> bool:
     if mid.endswith(":free") or ":free" in mid:
         return True
     pricing = item.get("pricing")
-    if pricing is None:
-        return False
-    if not isinstance(pricing, Mapping):
+    if pricing is None or not isinstance(pricing, Mapping):
         return False
     prompt_p = pricing.get("prompt")
     comp_p = pricing.get("completion")
@@ -964,7 +947,6 @@ def _is_model_free(item: Mapping[str, Any]) -> bool:
 def _model_rank_score(item: Mapping[str, Any]) -> tuple[int, int, str]:
     mid = str(item.get("id") or "").strip()
     lower = mid.lower()
-    # Prefer free models first when pricing metadata marks them free
     free_tier = 0 if _is_model_free(item) else 1
     rank_idx = len(_MODEL_RANK_KEYWORDS)
     for idx, kw in enumerate(_MODEL_RANK_KEYWORDS):
@@ -1005,7 +987,7 @@ async def discover_openai_models(
     timeout: float = 15.0,
     force_refresh: bool = False,
 ) -> dict[str, Any]:
-    """探测 OpenAI 兼容供应商的 /models 列表，支持缓存与 CoArena switched-off 检测。"""
+    """探测 OpenAI 兼容供应商的 /models 列表，支持缓存与 switched-off 检测。"""
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
     cache_key = f"{spec.provider_id or spec.name}:{_models_endpoint_url(spec.base_url)}"
@@ -1042,12 +1024,7 @@ async def discover_openai_models(
     resp_headers = _lower_headers(getattr(r, "headers", None))
     body_text = r.text or ""
     if is_model_api_off_error(r.status_code, body_text, resp_headers):
-        api_hdr = resp_headers.get("x-coarena-model-api", "")
-        reason = (
-            f"Model API is switched-off (x-coarena-model-api: {api_hdr})"
-            if api_hdr
-            else _compact_provider_error(r.status_code, body_text, (spec.api_key,))
-        )
+        reason = _compact_provider_error(r.status_code, body_text, (spec.api_key,))
         result = {
             "ok": False,
             "switched_off": True,
@@ -1098,37 +1075,6 @@ async def discover_openai_models(
     return dict(result)
 
 
-_FAST_ABORT_EXC_NAMES = {
-    "ConnectTimeout",
-    "ReadTimeout",
-    "WriteTimeout",
-    "PoolTimeout",
-    "ConnectError",
-    "NetworkError",
-    "RemoteProtocolError",
-}
-
-
-def _is_gemini_fast_abort_error(exc: Exception) -> bool:
-    """超时、网络不可达或 404（模型不存在）时换 Key 无意义，应立即切到备用引擎。"""
-    if isinstance(exc, ProviderCallError) and exc.status_code == 404:
-        return True
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
-        return True
-    if type(exc).__name__ in _FAST_ABORT_EXC_NAMES:
-        return True
-    lower = str(exc or "").lower()
-    return any(
-        token in lower
-        for token in (
-            "timed out",
-            "timeout",
-            "connection refused",
-            "name or service not known",
-        )
-    )
-
-
 def _emit_llm_stream_progress(
     buf_text: str,
     on_progress: Optional[Callable[[float, str], None]],
@@ -1166,149 +1112,6 @@ def _emit_llm_stream_progress(
             pass
         return cur_len, stage
     return last_emit_len, last_stage
-
-
-async def call_gemini(
-    spec: ProviderSpec,
-    *,
-    prompt_text: str,
-    system_text: str,
-    keyframes_b64: Optional[Sequence[str]] = None,
-    temperature: float = 0.7,
-    timeout: float = 40.0,
-    max_output_tokens: Optional[int] = None,
-    on_progress: Optional[Callable[[float, str], None]] = None,
-) -> str:
-    import httpx  # lazy import so pure-stdlib unit tests can mock httpx
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{spec.model}:generateContent"
-    stream_url = f"https://generativelanguage.googleapis.com/v1beta/models/{spec.model}:streamGenerateContent?alt=sse"
-    parts: list[dict[str, Any]] = [{"text": prompt_text}]
-    if keyframes_b64:
-        for kf in list(keyframes_b64)[:4]:
-            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": kf}})
-    generation_config: dict[str, Any] = {
-        "temperature": temperature,
-        "responseMimeType": "application/json",
-    }
-    if max_output_tokens is not None:
-        generation_config["maxOutputTokens"] = max_output_tokens
-    if spec.thinking_level:
-        generation_config["thinkingConfig"] = {"thinkingLevel": spec.thinking_level.upper()}
-    elif str(spec.model or "").strip().lower().startswith("gemini-2.5"):
-        raw_budget = os.environ.get("GEMINI_THINKING_BUDGET", "0").strip()
-        try:
-            budget = max(0, int(raw_budget))
-        except ValueError:
-            budget = 0
-        generation_config["thinkingConfig"] = {"thinkingBudget": budget}
-    payload = {
-        "system_instruction": {"parts": [{"text": system_text}]},
-        "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": generation_config,
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": spec.api_key,
-    }
-    client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
-    async with httpx.AsyncClient(timeout=client_timeout) as client:
-        if on_progress is not None and callable(getattr(client, "stream", None)):
-            try:
-                async with client.stream("POST", stream_url, json=payload, headers=headers) as sr:
-                    ct = str(getattr(sr, "headers", {}).get("content-type", "")).lower()
-                    if sr.status_code < 400 and "event-stream" in ct:
-                        chunks: list[str] = []
-                        last_len = 0
-                        last_stage = ""
-                        async for line in sr.aiter_lines():
-                            sline = str(line or "").strip()
-                            if not sline.startswith("data:"):
-                                continue
-                            raw_ev = sline[5:].strip()
-                            if not raw_ev or raw_ev == "[DONE]":
-                                continue
-                            try:
-                                ev = json.loads(raw_ev)
-                            except Exception:
-                                continue
-                            cands = ev.get("candidates") or []
-                            if not cands:
-                                continue
-                            ev_parts = ((cands[0] or {}).get("content") or {}).get("parts") or []
-                            for p in ev_parts:
-                                if isinstance(p, Mapping) and not p.get("thought"):
-                                    txt = str(p.get("text") or "")
-                                    if txt:
-                                        chunks.append(txt)
-                            last_len, last_stage = _emit_llm_stream_progress(
-                                "".join(chunks),
-                                on_progress,
-                                last_emit_len=last_len,
-                                last_stage=last_stage,
-                                provider_label=spec.name,
-                            )
-                        joined = "".join(chunks)
-                        if joined.strip():
-                            return joined
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # Fall back to standard non-streaming generateContent below.
-                pass
-
-        r = await client.post(url, json=payload, headers=headers)
-        if r.status_code == 400 and "thinkingConfig" in generation_config:
-            lower_body = (r.text or "").lower()
-            if any(tok in lower_body for tok in ("thinking", "invalid_argument", "unknown name")):
-                retry_gen_cfg = {k: v for k, v in generation_config.items() if k != "thinkingConfig"}
-                retry_payload = {**payload, "generationConfig": retry_gen_cfg}
-                r = await client.post(url, json=retry_payload, headers=headers)
-    if r.status_code >= 400:
-        body_text = r.text or ""
-        quota = is_quota_error(r.status_code, body_text)
-        msg = _compact_provider_error(r.status_code, body_text, (spec.api_key,))
-        raise ProviderCallError(
-            msg,
-            provider=spec.name,
-            status_code=r.status_code,
-            is_quota=quota,
-            error_code=_extract_error_code(body_text),
-        )
-    data = r.json()
-    candidates = data.get("candidates") or []
-    if not candidates:
-        feedback = data.get("promptFeedback")
-        raise ProviderCallError(
-            sanitize_error_text(f"empty candidates ({feedback})", (spec.api_key,)),
-            provider=spec.name,
-        )
-    first = candidates[0] or {}
-    content_parts = (first.get("content") or {}).get("parts") or []
-    non_thought_texts = [
-        str(p.get("text") or "")
-        for p in content_parts
-        if isinstance(p, Mapping) and not p.get("thought") and str(p.get("text") or "").strip()
-    ]
-    if non_thought_texts:
-        text = "\n".join(non_thought_texts)
-    else:
-        all_texts = [
-            str(p.get("text") or "")
-            for p in content_parts
-            if isinstance(p, Mapping) and str(p.get("text") or "").strip()
-        ]
-        text = "\n".join(all_texts)
-    if not text or not str(text).strip():
-        finish = first.get("finishReason")
-        raise ProviderCallError(
-            sanitize_error_text(
-                f"empty response text (finishReason={finish}, parts_count={len(content_parts)})",
-                (spec.api_key,),
-            ),
-            provider=spec.name,
-        )
-    return str(text)
 
 
 async def call_openai_compat(
@@ -1502,112 +1305,6 @@ async def call_openai_compat(
     return cleaned
 
 
-async def _try_gemini_rotated(
-    *,
-    gemini_keys: Sequence[str],
-    gemini_model: str,
-    prompt_text: str,
-    system_text: str,
-    keyframes_b64: Optional[Sequence[str]],
-    parse_fn: Optional[Callable[[str], Any]],
-    temperature: float,
-    all_secrets: Sequence[str],
-    rotator: GeminiKeyRotator,
-    logger: Callable[[str], None],
-    per_key_timeout: float = 40.0,
-    max_total_sec: float = 50.0,
-    thinking_level: str = "",
-    on_progress: Optional[Callable[[float, str], None]] = None,
-) -> tuple[Optional[FailoverResult], list[str], bool]:
-    """按轮询顺序尝试全部未冷却的 Gemini Key；超时/网络不可达/404 立即快速中断切备用引擎。"""
-    errors: list[str] = []
-    if not gemini_keys:
-        return None, errors, False
-
-    attempt_keys = rotator.ordered_keys(gemini_keys)
-    if not attempt_keys:
-        msg = "all keys in quota cooldown"
-        errors.append(f"gemini: {msg}")
-        logger(f"[OpenCELST] Provider 'gemini' skipped (quota_exceeded): {msg}")
-        return None, errors, True
-
-    single = len(gemini_keys) == 1
-    key_index_map = {k: i for i, k in enumerate(gemini_keys, 1)}
-    first_quota = False
-    consecutive_503 = 0
-    started = time.monotonic()
-    for key in attempt_keys:
-        idx = key_index_map[key]
-        label = "gemini" if single else f"gemini#{idx}"
-        spec = ProviderSpec(
-            name=label,
-            display=f"gemini ({gemini_model})",
-            kind="gemini",
-            api_key=key,
-            model=gemini_model,
-            provider_id="gemini",
-            thinking_level=thinking_level,
-        )
-        try:
-            raw = await asyncio.wait_for(
-                call_gemini(
-                    spec,
-                    prompt_text=prompt_text,
-                    system_text=system_text,
-                    keyframes_b64=keyframes_b64,
-                    temperature=temperature,
-                    timeout=per_key_timeout,
-                    on_progress=on_progress,
-                ),
-                timeout=per_key_timeout + 2.0,
-            )
-            parsed = parse_fn(raw) if parse_fn is not None else None
-            return (
-                FailoverResult(
-                    raw_text=raw,
-                    parsed=parsed,
-                    provider=label,
-                    errors=errors,
-                ),
-                errors,
-                first_quota,
-            )
-        except Exception as exc:
-            is_quota = exc.is_quota if isinstance(exc, ProviderCallError) else is_quota_error(None, str(exc))
-            if is_quota:
-                rotator.mark_quota_cooldown(key)
-            if isinstance(exc, ProviderCallError) and exc.status_code == 503:
-                consecutive_503 += 1
-            else:
-                consecutive_503 = 0
-            if not errors:
-                first_quota = is_quota
-            sanitized = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
-            errors.append(f"{label}: {sanitized}")
-            reason_tag = "quota_exceeded" if is_quota else "error"
-            logger(f"[OpenCELST] Provider '{label}' failed ({reason_tag}): {sanitized}")
-            if _is_gemini_fast_abort_error(exc):
-                logger(
-                    f"[OpenCELST] Fast-aborting remaining Gemini keys after '{label}' "
-                    f"({type(exc).__name__})"
-                )
-                break
-            if consecutive_503 >= 2:
-                logger(
-                    f"[OpenCELST] Fast-aborting remaining Gemini keys after {consecutive_503} "
-                    f"consecutive HTTP 503s"
-                )
-                break
-            if (time.monotonic() - started) >= max_total_sec:
-                logger(
-                    f"[OpenCELST] Gemini total budget ({max_total_sec:.0f}s) exhausted "
-                    f"after '{label}'; falling back"
-                )
-                break
-
-    return None, errors, first_quota
-
-
 def _spec_with_model(spec: ProviderSpec, model: str) -> ProviderSpec:
     pid = spec.provider_id or spec.kind
     return ProviderSpec(
@@ -1623,8 +1320,9 @@ def _spec_with_model(spec: ProviderSpec, model: str) -> ProviderSpec:
         auto_discover_models=spec.auto_discover_models,
         lowercase_retry=spec.lowercase_retry,
         disable_thinking=spec.disable_thinking,
-        thinking_level=spec.thinking_level,
         extra_headers=spec.extra_headers,
+        capabilities=spec.capabilities,
+        weight=spec.weight,
     )
 
 
@@ -1639,6 +1337,7 @@ async def _try_openai_compat_group(
     logger: Callable[[str], None],
     timeout: float = 90.0,
     max_models: int = 4,
+    json_mode: bool = True,
     on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> tuple[Optional[FailoverResult], list[str], bool]:
     """执行一个 OpenAI 兼容供应商组（支持多 Key 轮询 + 动态模型发现 + 模型级降级）。"""
@@ -1712,7 +1411,7 @@ async def _try_openai_compat_group(
                 attempt_prompt = (
                     prompt_text
                     + "\n注意：必须输出包含 manifest.partA、manifest.partB、manifest.partC 和 dialogueLines 的完整合法 JSON 对象。"
-                    if parse_retried
+                    if (parse_retried and json_mode)
                     else prompt_text
                 )
                 try:
@@ -1722,12 +1421,13 @@ async def _try_openai_compat_group(
                         system_text=system_text,
                         temperature=attempt_temp,
                         timeout=timeout,
+                        json_mode=json_mode,
                         on_progress=on_progress,
                     )
                     try:
                         parsed = parse_fn(raw) if parse_fn is not None else None
                     except ValueError as parse_exc:
-                        if not parse_retried:
+                        if not parse_retried and json_mode:
                             parse_retried = True
                             sanitized_parse = sanitize_error_text(
                                 str(parse_exc).strip() or type(parse_exc).__name__,
@@ -1780,16 +1480,13 @@ async def _try_openai_compat_group(
                             },
                         )
                     if is_switched_off or is_auth_fail:
-                        # Provider-wide switch-off or bad credentials: fast-abort this provider.
                         return None, errors, first_quota
                     if is_model_unavail:
                         _mark_model_cooldown(pid, model_id)
                         model_unavailable_hit = True
                         break
                     if is_quota:
-                        # Rotate to next key for the same model.
                         break
-                    # For parse/5xx/timeout errors on this model, move to next candidate model.
                     break
             if model_unavailable_hit:
                 break
@@ -1822,18 +1519,18 @@ async def generate_with_failover(
     temperature: float = 0.7,
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
-    rotator: Optional[GeminiKeyRotator] = None,
+    rotator: Optional[KeyRotator] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> FailoverResult:
-    """出题与通用调用容灾：按优先级链遍历全部已配置供应商（默认 Spark -> CoArena -> Gemini -> 扩展 -> OpenAI）。"""
+    """出卷通道（单 AI 执行）：默认仅使用讯飞星火 spark-x2.6-4b；如未来配置更多出卷供应商则按优先级回退。"""
+    del keyframes_b64, rotator
     source = os.environ if env is None else env
-    chain = resolve_provider_chain(source, order_env_key="LLM_GENERATION_ORDER")
+    chain = resolve_generation_chain(source)
     if not chain:
         raise NoProvidersConfiguredError(
-            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY / COARENA_API_KEY / GEMINI_API_KEY / LLM_API_KEY"
+            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY（或扩展供应商配置）"
         )
 
-    active_gemini_rotator = _DEFAULT_GEMINI_ROTATOR if rotator is None else rotator
     logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
 
@@ -1843,38 +1540,18 @@ async def generate_with_failover(
 
     for group in chain:
         first = group[0]
-        if first.kind == "gemini":
-            gem_keys = [s.api_key for s in group]
-            res, grp_errors, grp_first_quota = await _try_gemini_rotated(
-                gemini_keys=gem_keys,
-                gemini_model=first.model,
-                prompt_text=prompt_text,
-                system_text=system_text,
-                keyframes_b64=keyframes_b64,
-                parse_fn=parse_fn,
-                temperature=temperature,
-                all_secrets=all_secrets,
-                rotator=active_gemini_rotator,
-                logger=logger,
-                per_key_timeout=75.0,
-                max_total_sec=85.0,
-                thinking_level=first.thinking_level,
-                on_progress=on_progress,
-            )
-            failed_label = first.provider_id or "gemini"
-        else:
-            res, grp_errors, grp_first_quota = await _try_openai_compat_group(
-                specs=group,
-                prompt_text=prompt_text,
-                system_text=system_text,
-                parse_fn=parse_fn,
-                temperature=temperature,
-                all_secrets=all_secrets,
-                logger=logger,
-                timeout=110.0,
-                on_progress=on_progress,
-            )
-            failed_label = first.name
+        res, grp_errors, grp_first_quota = await _try_openai_compat_group(
+            specs=group,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            parse_fn=parse_fn,
+            temperature=temperature,
+            all_secrets=all_secrets,
+            logger=logger,
+            timeout=110.0,
+            on_progress=on_progress,
+        )
+        failed_label = first.name
 
         if res is not None:
             if errors:
@@ -1906,6 +1583,65 @@ async def generate_with_failover(
     )
 
 
+async def chat_assistant(
+    *,
+    prompt_text: str,
+    system_text: str = "你是 OpenCELST 广东高考英语听说学习助手，回答简洁、准确、友好。",
+    temperature: float = 0.7,
+    env: Optional[Mapping[str, str]] = None,
+    log_fn: Optional[Callable[[str], None]] = None,
+    timeout: float = 45.0,
+) -> FailoverResult:
+    """预留 AI 助手通道：默认使用支持 assistant 能力的星火单链路，未来可由 LLM_ASSISTANT_ORDER 切换。"""
+    source = os.environ if env is None else env
+    chain = resolve_assistant_chain(source)
+    if not chain:
+        raise NoProvidersConfiguredError(
+            "服务器尚未配置 AI 助手大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY"
+        )
+
+    logger = log_fn or (lambda msg: print(msg, flush=True))
+    all_secrets = _collect_all_secrets(chain)
+    errors: list[str] = []
+    first_failed_provider: Optional[str] = None
+    first_failed_is_quota = False
+
+    for group in chain:
+        first = group[0]
+        res, grp_errors, grp_first_quota = await _try_openai_compat_group(
+            specs=group,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            parse_fn=None,
+            temperature=temperature,
+            all_secrets=all_secrets,
+            logger=logger,
+            timeout=timeout,
+            json_mode=False,
+        )
+        if res is not None:
+            if errors:
+                return FailoverResult(
+                    raw_text=res.raw_text,
+                    parsed=res.parsed,
+                    provider=res.provider,
+                    fallback_from=first_failed_provider,
+                    fallback_reason="quota_exceeded" if first_failed_is_quota else "provider_error",
+                    errors=errors + res.errors,
+                )
+            return res
+        if grp_errors:
+            errors.extend(grp_errors)
+            if first_failed_provider is None:
+                first_failed_provider = first.name
+                first_failed_is_quota = grp_first_quota
+
+    raise AllProvidersFailedError(
+        "AI 助手调用失败：" + " | ".join(errors),
+        errors=errors,
+    )
+
+
 def _dedupe_str_list(items: Sequence[Any]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -1917,46 +1653,52 @@ def _dedupe_str_list(items: Sequence[Any]) -> list[str]:
     return out
 
 
-def combine_weighted_grade(
-    gemini_parsed: Mapping[str, Any],
-    spark_parsed: Mapping[str, Any],
+def combine_weighted_grades(
+    entries: Sequence[tuple[str, Mapping[str, Any], float]],
     *,
     full_score: float,
     key_points: Sequence[str],
-    gemini_weight: float = GEMINI_GRADE_WEIGHT,
-    spark_weight: float = SPARK_GRADE_WEIGHT,
-) -> dict[str, Any]:
-    """合并 Gemini 与星火评分（默认 55% + 45%，按 0.5 刻度四舍五入）。"""
-    g_score = float(gemini_parsed.get("score", 0.0) or 0.0)
-    s_score = float(spark_parsed.get("score", 0.0) or 0.0)
-    raw = g_score * gemini_weight + s_score * spark_weight
+) -> tuple[dict[str, Any], dict[str, float]]:
+    """通用多 AI 评分加权合并器（按 0.5 分刻度四舍五入，权重自动归一化）。"""
+    valid = [(pid, parsed, float(w)) for pid, parsed, w in entries if float(w) > 0.0]
+    if not valid:
+        raise ValueError("combine_weighted_grades requires at least one entry with positive weight")
+    total_weight = sum(w for _, _, w in valid)
+    norm_weights: dict[str, float] = {}
+    weighted_sum = 0.0
+    all_hit: list[Any] = []
+    all_missed: list[Any] = []
+    feedback = ""
+    for pid, parsed, w in valid:
+        nw = w / total_weight
+        norm_weights[pid] = round(nw, 4)
+        weighted_sum += float(parsed.get("score", 0.0) or 0.0) * nw
+        all_hit.extend(list(parsed.get("hit") or []))
+        all_missed.extend(list(parsed.get("missed") or []))
+        if not feedback:
+            fb = str(parsed.get("feedback") or "").strip()
+            if fb:
+                feedback = fb
+
     max_score = max(0.0, float(full_score))
-    clamped = min(max(raw, 0.0), max_score)
+    clamped = min(max(weighted_sum, 0.0), max_score)
     final_score = math.floor(clamped * 2.0 + 0.5) / 2.0
 
-    hit = _dedupe_str_list(
-        list(gemini_parsed.get("hit") or []) + list(spark_parsed.get("hit") or [])
-    )
+    hit = _dedupe_str_list(all_hit)
     hit_set = set(hit)
-    missed = [
-        item
-        for item in _dedupe_str_list(
-            list(gemini_parsed.get("missed") or []) + list(spark_parsed.get("missed") or [])
-        )
-        if item not in hit_set
-    ]
+    missed = [item for item in _dedupe_str_list(all_missed) if item not in hit_set]
     if not missed and not hit and final_score == 0.0:
         missed = [str(k) for k in key_points]
 
-    g_fb = str(gemini_parsed.get("feedback") or "").strip()
-    s_fb = str(spark_parsed.get("feedback") or "").strip()
-    feedback = g_fb or s_fb or "已按要点完成评估"
-    return {
-        "score": final_score,
-        "hit": hit,
-        "missed": missed,
-        "feedback": feedback,
-    }
+    return (
+        {
+            "score": final_score,
+            "hit": hit,
+            "missed": missed,
+            "feedback": feedback or "已按要点完成评估",
+        },
+        norm_weights,
+    )
 
 
 async def grade_open_weighted(
@@ -1969,43 +1711,25 @@ async def grade_open_weighted(
     temperature: float = 0.1,
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
-    rotator: Optional[GeminiKeyRotator] = None,
+    rotator: Optional[KeyRotator] = None,
 ) -> WeightedGradeResult:
-    """开放题评分统一顺序容灾（默认：spark-x2.6-4b 主 -> CoArena 备 -> Gemini 后 -> 扩展 -> OpenAI）。"""
-    del full_score, key_points
+    """开放题评分通道：默认单 AI（星火 spark-x2.6-4b）；开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
+    del rotator
     source = os.environ if env is None else env
-    chain = resolve_provider_chain(source, order_env_key="LLM_GRADING_ORDER")
+    chain = resolve_grading_chain(source)
     if not chain:
         raise NoProvidersConfiguredError(
-            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY / COARENA_API_KEY / GEMINI_API_KEY / LLM_API_KEY"
+            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY（或扩展供应商配置）"
         )
 
-    active_rotator = _DEFAULT_GEMINI_ROTATOR if rotator is None else rotator
     logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
+    ensemble_enabled = _parse_bool(source.get("LLM_GRADING_ENSEMBLE", ""), default=False)
+    weight_overrides = _parse_grading_weights(str(source.get("LLM_GRADING_WEIGHTS", "") or ""))
 
-    errors: list[str] = []
-    for group in chain:
-        first = group[0]
-        pid = first.provider_id or first.kind
-        if first.kind == "gemini":
-            res, grp_errors, _ = await _try_gemini_rotated(
-                gemini_keys=[s.api_key for s in group],
-                gemini_model=first.model,
-                prompt_text=prompt_text,
-                system_text=system_text,
-                keyframes_b64=None,
-                parse_fn=parse_fn,
-                temperature=temperature,
-                all_secrets=all_secrets,
-                rotator=active_rotator,
-                logger=logger,
-                per_key_timeout=25.0,
-                max_total_sec=30.0,
-                thinking_level=first.thinking_level,
-            )
-        else:
-            res, grp_errors, _ = await _try_openai_compat_group(
+    if ensemble_enabled and len(chain) >= 2:
+        tasks = [
+            _try_openai_compat_group(
                 specs=group,
                 prompt_text=prompt_text,
                 system_text=system_text,
@@ -2015,6 +1739,75 @@ async def grade_open_weighted(
                 logger=logger,
                 timeout=35.0,
             )
+            for group in chain
+        ]
+        results = await asyncio.gather(*tasks)
+        errors: list[str] = []
+        succeeded: list[tuple[str, FailoverResult, float]] = []
+        for group, (res, grp_errors, _) in zip(chain, results):
+            if grp_errors:
+                errors.extend(grp_errors)
+            if res is not None:
+                first = group[0]
+                pid = first.provider_id or first.kind
+                w = weight_overrides.get(pid, first.weight)
+                succeeded.append((pid, res, w))
+
+        if len(succeeded) >= 2:
+            combined, norm_weights = combine_weighted_grades(
+                [(pid, res.parsed, w) for pid, res, w in succeeded],
+                full_score=full_score,
+                key_points=key_points,
+            )
+            components = {
+                pid: {"provider": res.provider, "score": float(res.parsed.get("score", 0.0) or 0.0)}
+                for pid, res, _ in succeeded
+            }
+            label_parts = [f"{pid}({int(round(norm_weights[pid] * 100))}%)" for pid, _, _ in succeeded]
+            return WeightedGradeResult(
+                score=float(combined["score"]),
+                hit=list(combined["hit"]),
+                missed=list(combined["missed"]),
+                feedback=str(combined["feedback"]),
+                provider="ensemble:" + "+".join(label_parts),
+                strategy="weighted_ensemble",
+                weights=norm_weights,
+                components=components,
+                errors=errors,
+            )
+        if len(succeeded) == 1:
+            pid, res, _ = succeeded[0]
+            parsed = res.parsed
+            return WeightedGradeResult(
+                score=float(parsed["score"]),
+                hit=list(parsed.get("hit") or []),
+                missed=list(parsed.get("missed") or []),
+                feedback=str(parsed.get("feedback") or "已按要点完成评估"),
+                provider=res.provider,
+                strategy=f"{pid}_fallback",
+                weights={pid: 1.0},
+                components={pid: {"provider": res.provider, "score": float(parsed.get("score", 0.0) or 0.0)}},
+                errors=errors,
+            )
+        raise AllProvidersFailedError(
+            "所有大模型判分失败：" + " | ".join(errors),
+            errors=errors,
+        )
+
+    errors = []
+    for group in chain:
+        first = group[0]
+        pid = first.provider_id or first.kind
+        res, grp_errors, _ = await _try_openai_compat_group(
+            specs=group,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            parse_fn=parse_fn,
+            temperature=temperature,
+            all_secrets=all_secrets,
+            logger=logger,
+            timeout=35.0,
+        )
 
         if grp_errors:
             errors.extend(grp_errors)
@@ -2054,7 +1847,7 @@ async def probe_all_providers(
     live_ping: bool = False,
     timeout: float = 15.0,
 ) -> list[dict[str, Any]]:
-    """探测全部已配置供应商的连通性、可用模型列表与开关状态（绝不泄露任何密钥）。"""
+    """探测全部已配置供应商的连通性、可用模型列表、能力与开关状态（绝不泄露任何密钥）。"""
     source = os.environ if env is None else env
     chain = resolve_provider_chain(source, order_env_key="LLM_GENERATION_ORDER")
     all_secrets = _collect_all_secrets(chain)
@@ -2069,77 +1862,58 @@ async def probe_all_providers(
             "kind": first.kind,
             "configured_model": first.model,
             "key_count": len(group),
-            "base_url": first.base_url if first.kind == "openai_compat" else "https://generativelanguage.googleapis.com/v1beta",
+            "base_url": first.base_url,
+            "capabilities": list(first.capabilities),
+            "weight": first.weight,
             "ok": False,
             "switched_off": False,
             "models": [],
             "error": "",
         }
-        if first.kind == "gemini":
-            entry["ok"] = True
-            entry["models"] = [first.model]
-            if live_ping:
+        disc = await discover_openai_models(first, timeout=timeout, force_refresh=True)
+        entry["ok"] = bool(disc.get("ok"))
+        entry["switched_off"] = bool(disc.get("switched_off"))
+        entry["status_code"] = disc.get("status_code")
+        models = list(disc.get("models") or [])
+        entry["models"] = models[:25]
+        entry["model_count"] = len(models)
+        entry["error"] = sanitize_error_text(disc.get("error") or "", all_secrets)
+        if live_ping and not entry["switched_off"]:
+            ping_model = (
+                first.model
+                if first.model and first.model.lower() != "auto"
+                else (models[0] if models else "")
+            )
+            if ping_model:
+                ping_spec = _spec_with_model(first, ping_model)
                 try:
                     t0 = time.monotonic()
-                    txt = await call_gemini(
-                        first,
+                    txt = await call_openai_compat(
+                        ping_spec,
                         prompt_text='Reply strictly with JSON: {"ok":true}',
                         system_text="Reply only with valid JSON.",
                         temperature=0.0,
-                        timeout=max(timeout, 35.0),
-                        max_output_tokens=128,
+                        timeout=timeout,
                     )
+                    entry["ping_model"] = ping_model
                     entry["ping_ok"] = bool(txt.strip())
                     entry["ping_ms"] = int(round((time.monotonic() - t0) * 1000))
+                    if entry["ping_ok"]:
+                        entry["ok"] = True
+                        entry["error"] = ""
+                        if not entry["models"]:
+                            entry["models"] = [ping_model]
+                            entry["model_count"] = 1
                 except Exception as exc:
+                    entry["ping_model"] = ping_model
                     entry["ping_ok"] = False
-                    entry["ok"] = False
+                    if isinstance(exc, ProviderCallError) and exc.switched_off:
+                        entry["switched_off"] = True
                     entry["error"] = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
-        else:
-            disc = await discover_openai_models(first, timeout=timeout, force_refresh=True)
-            entry["ok"] = bool(disc.get("ok"))
-            entry["switched_off"] = bool(disc.get("switched_off"))
-            entry["status_code"] = disc.get("status_code")
-            models = list(disc.get("models") or [])
-            entry["models"] = models[:25]
-            entry["model_count"] = len(models)
-            entry["error"] = sanitize_error_text(disc.get("error") or "", all_secrets)
-            if live_ping and not entry["switched_off"]:
-                ping_model = (
-                    first.model
-                    if first.model and first.model.lower() != "auto"
-                    else (models[0] if models else "")
-                )
-                if ping_model:
-                    ping_spec = _spec_with_model(first, ping_model)
-                    try:
-                        t0 = time.monotonic()
-                        txt = await call_openai_compat(
-                            ping_spec,
-                            prompt_text='Reply strictly with JSON: {"ok":true}',
-                            system_text="Reply only with valid JSON.",
-                            temperature=0.0,
-                            timeout=timeout,
-                        )
-                        entry["ping_model"] = ping_model
-                        entry["ping_ok"] = bool(txt.strip())
-                        entry["ping_ms"] = int(round((time.monotonic() - t0) * 1000))
-                        if entry["ping_ok"]:
-                            entry["ok"] = True
-                            entry["error"] = ""
-                            if not entry["models"]:
-                                entry["models"] = [ping_model]
-                                entry["model_count"] = 1
-                    except Exception as exc:
-                        entry["ping_model"] = ping_model
-                        entry["ping_ok"] = False
-                        if isinstance(exc, ProviderCallError) and exc.switched_off:
-                            entry["switched_off"] = True
-                        entry["error"] = sanitize_error_text(str(exc).strip() or type(exc).__name__, all_secrets)
-                else:
-                    entry["ping_ok"] = False
-                    if not entry["error"]:
-                        entry["error"] = "no candidate model to ping"
+            else:
+                entry["ping_ok"] = False
+                if not entry["error"]:
+                    entry["error"] = "no candidate model to ping"
 
         reports.append(entry)
 
@@ -2158,6 +1932,7 @@ def _cli_main() -> int:
                 {
                     "generation_strategy": describe_generation_strategy(),
                     "grading_strategy": describe_grading_strategy(),
+                    "assistant_strategy": describe_assistant_strategy(),
                     "providers": res,
                 },
                 ensure_ascii=False,

@@ -69,6 +69,7 @@ class SparkConfigTests(unittest.TestCase):
             )
             self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B-Custom)"])
 
+        # Legacy GEMINI_API_KEY and COARENA_API_KEY must be ignored — Spark single pipeline only.
         with mock.patch.dict(
             os.environ,
             {
@@ -80,21 +81,18 @@ class SparkConfigTests(unittest.TestCase):
         ):
             self.assertEqual(
                 active_providers(),
-                ["spark (spark-x2.6-4b)", "coarena (auto)", "gemini (gemini-2.5-flash)"],
+                ["spark (spark-x2.6-4b)"],
             )
 
         with mock.patch.dict(
             os.environ,
             {
                 "GEMINI_API_KEY": "gem-test",
-                "SPARK_API_KEY": "ak-test",
+                "COARENA_API_KEY": "coa_" + "test_secret_12345",
             },
             clear=True,
         ):
-            self.assertEqual(
-                active_providers(),
-                ["spark (spark-x2.6-4b)", "gemini (gemini-2.5-flash)"],
-            )
+            self.assertEqual(active_providers(), [])
 
     def test_backend_has_no_spark_lite_remnants(self) -> None:
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
@@ -149,8 +147,10 @@ class SparkConfigTests(unittest.TestCase):
         gen_wf = (ROOT_DIR / ".github" / "workflows" / "generate_paper.yml").read_text(
             encoding="utf-8"
         )
-        for name in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "SPARK_API_KEY"):
+        for name in ("SPARK_API_KEY", "LLM_EXTRA_PROVIDERS", "LLM_GENERATION_ORDER"):
             self.assertIn(f"secrets.{name}", gen_wf)
+        for removed in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "COARENA_API_KEY"):
+            self.assertNotIn(removed, gen_wf)
 
     def test_dart_sources_migrated_to_spark_x26_4b(self) -> None:
         grader_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "xf_spark_grader.dart").read_text(
@@ -205,6 +205,15 @@ class SparkConfigTests(unittest.TestCase):
         self.assertEqual(under["missed"], ["a"])
 
     def test_evaluator_prioritizes_backend_proxy_and_no_plaintext_secrets(self) -> None:
+        self.assertFalse(
+            (ROOT_DIR / "lib" / "core" / "ai" / "gemini_client.dart").exists(),
+            "gemini_client.dart must be removed",
+        )
+        self.assertTrue(
+            (ROOT_DIR / "lib" / "core" / "ai" / "ai_provider_channel.dart").exists(),
+            "ai_provider_channel.dart must exist for future multi-AI extensibility",
+        )
+
         eval_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "celst_evaluator.dart").read_text(
             encoding="utf-8"
         )
@@ -213,11 +222,13 @@ class SparkConfigTests(unittest.TestCase):
         fn_body = eval_src[fn_start:fn_end]
         proxy_idx = fn_body.index("/api/grade-open")
         spark_idx = fn_body.index("sparkGrader.gradeOpenAnswer(")
-        gem_idx = fn_body.index("gemClient.gradeOpenAnswer(")
         openai_idx = fn_body.index("llmClient.gradeOpenAnswer(")
+        extra_idx = fn_body.index("extraRegistry.allFor(AiCapability.openGrading)")
         self.assertLess(proxy_idx, spark_idx)
-        self.assertLess(spark_idx, gem_idx)
-        self.assertLess(gem_idx, openai_idx)
+        self.assertLess(spark_idx, openai_idx)
+        self.assertLess(openai_idx, extra_idx)
+        self.assertNotIn("Gemini", eval_src)
+        self.assertNotIn("gemini", eval_src)
 
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         grade_start = app_src.index("async def grade_open(")
@@ -226,6 +237,7 @@ class SparkConfigTests(unittest.TestCase):
         gen_body = app_src[grade_end:]
         self.assertIn("llm_failover.grade_open_weighted(", grade_body)
         self.assertIn('"generation_strategy"', app_src)
+        self.assertIn('"assistant_strategy"', app_src)
         self.assertIn('@app.post("/api/xf/ise")', app_src)
         self.assertIn('@app.post("/api/xf/iat")', app_src)
         self.assertNotIn("prefer_spark=True", grade_body)
@@ -239,11 +251,13 @@ class SparkConfigTests(unittest.TestCase):
         ps_body = paper_svc_src[ps_start:ps_end]
         ps_backend_idx = ps_body.index("_generateViaBackend(")
         ps_spark_idx = ps_body.index("spark.generateJsonText(")
-        ps_gem_idx = ps_body.index("gemini.generateJsonText(")
         ps_openai_idx = ps_body.index("client.generateJsonText(")
+        ps_extra_idx = ps_body.index("extraProvider.generateJsonText(")
         self.assertLess(ps_backend_idx, ps_spark_idx)
-        self.assertLess(ps_spark_idx, ps_gem_idx)
-        self.assertLess(ps_gem_idx, ps_openai_idx)
+        self.assertLess(ps_spark_idx, ps_openai_idx)
+        self.assertLess(ps_openai_idx, ps_extra_idx)
+        self.assertNotIn("Gemini", paper_svc_src)
+        self.assertNotIn("gemini", paper_svc_src)
         spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
         self.assertIn("maxTokens: 8192", spark_call_slice)
 

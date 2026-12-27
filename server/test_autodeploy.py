@@ -660,6 +660,65 @@ server {{
         self.assertIn("可选 · 邮箱或微信", issue_html)
         self.assertNotIn("邮箱或 QQ", issue_html)
 
+    def test_landing_online_load_copy_and_copy_protection_allowlist(self) -> None:
+        index_html = (ROOT_DIR / "landing" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("启动即可在线加载", index_html)
+        self.assertNotIn("离线加载", index_html)
+        self.assertIn('id="copyTermBtn"', index_html)
+
+        for rel in (
+            "landing/index.html",
+            "landing/download.html",
+            "landing/changelog/index.html",
+            "landing/issue/index.html",
+            "landing/license/index.html",
+            "docs/intro/index.html",
+        ):
+            page_html = (ROOT_DIR / rel).read_text(encoding="utf-8")
+            self.assertIn("user-select: none" if "docs/intro" in rel else "user-select:none", page_html, rel)
+            self.assertIn("addEventListener('copy'", page_html, rel)
+            self.assertIn("addEventListener('selectstart'", page_html, rel)
+            self.assertIn("addEventListener('dragstart'", page_html, rel)
+            self.assertIn(".codebox code", page_html, rel)
+            self.assertIn(".lic-pre", page_html, rel)
+            self.assertIn(".term pre", page_html, rel)
+
+    def test_changelog_archive_accordion_and_time_span_grouping(self) -> None:
+        cl_html = (ROOT_DIR / "landing" / "changelog" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="earlierWrap"', cl_html)
+        self.assertIn('aria-controls="earlierWrap"', cl_html)
+        self.assertIn("收起更早的记录", cl_html)
+        self.assertIn("function computeArchiveMode(", cl_html)
+        self.assertIn('data-level="year"', cl_html)
+        self.assertIn('data-level="month"', cl_html)
+        self.assertIn('data-level="day"', cl_html)
+        self.assertIn("collapseCard(sib)", cl_html)
+
+        node = shutil.which("node")
+        if node:
+            m = re.search(
+                r"function parseYmd\(s\)\{.*?function computeArchiveMode\(earliestYmd, refYmd\)\{.*?\n\}",
+                cl_html,
+                re.S,
+            )
+            self.assertIsNotNone(m, "Could not extract archive calendar helpers from changelog/index.html")
+            js = (
+                m.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "assert.strictEqual(addCalendarMonths('2024-01-31', 1), '2024-02-29');\n"
+                + "assert.strictEqual(addCalendarMonths('2026-11-30', 3), '2027-02-28');\n"
+                + "assert.strictEqual(addCalendarMonths('2026-12-25', 3), '2027-03-25');\n"
+                + "assert.strictEqual(addCalendarMonths('2026-12-25', 24), '2028-12-25');\n"
+                + "assert.strictEqual(computeArchiveMode('2026-12-25', '2026-12-27'), 'day');\n"
+                + "assert.strictEqual(computeArchiveMode('2026-12-25', '2027-03-24'), 'day');\n"
+                + "assert.strictEqual(computeArchiveMode('2026-12-25', '2027-03-25'), 'month');\n"
+                + "assert.strictEqual(computeArchiveMode('2026-12-25', '2028-12-24'), 'month');\n"
+                + "assert.strictEqual(computeArchiveMode('2026-12-25', '2028-12-25'), 'year');\n"
+                + "console.log('node changelog archive mode OK');\n"
+            )
+            proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

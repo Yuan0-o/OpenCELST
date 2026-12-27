@@ -60,7 +60,6 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
-    geminiKeyProvider: () => _aiPaperService.config.geminiApiKey,
     openAiClientProvider: () {
       final cfg = _aiPaperService.config;
       if (!cfg.hasOpenAiCompat) return null;

@@ -11,8 +11,8 @@ import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_spark_grader.dart';
+import 'ai_provider_channel.dart';
 import 'azure_tts_client.dart';
-import 'gemini_client.dart';
 import 'openai_compat_client.dart';
 import 'web_job_exit_guard.dart';
 
@@ -59,7 +59,6 @@ enum ExamDifficulty {
 class AiPaperConfig {
   final String apiBaseUrl;
   final String apiToken;
-  final String geminiApiKey;
   final String llmBaseUrl;
   final String llmApiKey;
   final String llmModel;
@@ -72,7 +71,6 @@ class AiPaperConfig {
   const AiPaperConfig({
     this.apiBaseUrl = '',
     this.apiToken = '',
-    this.geminiApiKey = '',
     this.llmBaseUrl = '',
     this.llmApiKey = '',
     this.llmModel = '',
@@ -84,7 +82,6 @@ class AiPaperConfig {
   });
 
   bool get hasBackendServer => apiBaseUrl.trim().isNotEmpty;
-  bool get hasGemini => geminiApiKey.trim().isNotEmpty;
   bool get hasOpenAiCompat =>
       llmBaseUrl.trim().isNotEmpty && llmApiKey.trim().isNotEmpty;
   bool get hasSpark => sparkApiKey.trim().isNotEmpty;
@@ -345,15 +342,13 @@ class AiGenerationCancelToken {
   }
 }
 
-/// Unified one-click AI paper generator supporting:
+/// Unified one-click AI paper generator (single-AI execution) supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
 /// 2) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
-/// 3) Embedded Google Gemini REST API (JSON paper)
-/// 4) Embedded OpenAI-compatible LLM API (DeepSeek / GLM / SiliconFlow / proxy)
+/// 3) Optional extensible OpenAI-compatible / custom [AiLlmProvider] channel
 class AiPaperService {
   static const String _envBaseUrl = String.fromEnvironment('AI_API_BASE_URL');
   static const String _envToken = String.fromEnvironment('AI_API_TOKEN');
-  static const String _envGemini = String.fromEnvironment('GEMINI_API_KEY');
 
   static const String _prefsKey = 'opencelst_ai_paper_cfg_v1';
   static const String _clientIdPrefsKey = 'opencelst_ai_client_id_v1';
@@ -362,8 +357,8 @@ class AiPaperService {
   static const Duration defaultBackendJobTimeout = Duration(seconds: 360);
 
   final XfKeyPool keyPool;
-  final GeminiClient Function(String apiKey)? geminiClientFactory;
   final XfSparkGrader Function(AiPaperConfig cfg)? sparkGraderFactory;
+  final List<AiLlmProvider> Function()? extraProvidersFactory;
   final http.Client? httpClient;
   final Duration pollInterval;
   final Duration backendJobTimeout;
@@ -371,7 +366,6 @@ class AiPaperService {
   AiPaperConfig _config = AiPaperConfig(
     apiBaseUrl: _envBaseUrl.trim(),
     apiToken: _envToken.trim(),
-    geminiApiKey: _envGemini.trim(),
     llmBaseUrl: OpenAiCompatClient.envBaseUrl,
     llmApiKey: OpenAiCompatClient.envApiKey,
     llmModel: OpenAiCompatClient.envModel,
@@ -384,8 +378,8 @@ class AiPaperService {
 
   AiPaperService(
     this.keyPool, {
-    this.geminiClientFactory,
     this.sparkGraderFactory,
+    this.extraProvidersFactory,
     this.httpClient,
     this.pollInterval = const Duration(milliseconds: 900),
     this.backendJobTimeout = defaultBackendJobTimeout,
@@ -462,17 +456,26 @@ class AiPaperService {
   AiPaperConfig get config => _config;
   bool get hasAnyEngine =>
       _config.hasBackendServer ||
-      _config.hasGemini ||
+      _config.hasSpark ||
       _config.hasOpenAiCompat ||
-      _config.hasSpark;
+      (extraProvidersFactory?.call().any((p) =>
+              p.isConfigured &&
+              p.capabilities.contains(AiCapability.paperGeneration)) ??
+          false);
 
   String get activeEngineSummary {
     final parts = <String>[];
     if (_config.hasBackendServer) parts.add('配音出卷后端');
     if (_config.hasSpark) parts.add('星火 (${_config.effectiveSparkModel})');
-    if (_config.hasGemini) parts.add('Gemini');
     if (_config.hasOpenAiCompat) {
       parts.add('通用大模型 (${_config.effectiveLlmModel})');
+    }
+    final extras = extraProvidersFactory?.call() ?? const [];
+    for (final p in extras) {
+      if (p.isConfigured &&
+          p.capabilities.contains(AiCapability.paperGeneration)) {
+        parts.add(p.displayName);
+      }
     }
     return parts.isEmpty ? '未配置出卷引擎' : parts.join(' / ');
   }
@@ -488,7 +491,6 @@ class AiPaperService {
       _config = AiPaperConfig(
         apiBaseUrl: pick('apiBaseUrl', _envBaseUrl),
         apiToken: pick('apiToken', _envToken),
-        geminiApiKey: pick('geminiApiKey', _envGemini),
         llmBaseUrl: pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl),
         llmApiKey: pick('llmApiKey', OpenAiCompatClient.envApiKey),
         llmModel: pick('llmModel', OpenAiCompatClient.envModel),
@@ -505,7 +507,6 @@ class AiPaperService {
     _config = AiPaperConfig(
       apiBaseUrl: next.apiBaseUrl.trim(),
       apiToken: next.apiToken.trim(),
-      geminiApiKey: next.geminiApiKey.trim(),
       llmBaseUrl: next.llmBaseUrl.trim(),
       llmApiKey: next.llmApiKey.trim(),
       llmModel: next.llmModel.trim(),
@@ -522,7 +523,6 @@ class AiPaperService {
         jsonEncode({
           'apiBaseUrl': _config.apiBaseUrl,
           'apiToken': _config.apiToken,
-          'geminiApiKey': _config.geminiApiKey,
           'llmBaseUrl': _config.llmBaseUrl,
           'llmApiKey': _config.llmApiKey,
           'llmModel': _config.llmModel,
@@ -640,7 +640,7 @@ class AiPaperService {
 ''';
 
   /// One-click generation with random topic & automatic fallback:
-  /// Backend (random video-first Part A + real MP3s) -> Spark-X2.6-4B -> Gemini -> OpenAI-compatible LLM.
+  /// Backend (random video-first Part A + real MP3s) -> Spark-X2.6-4B single pipeline -> optional extensible OpenAI-compatible provider.
   Future<CelstPaper> generatePaper({
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
@@ -748,7 +748,7 @@ class AiPaperService {
       }
     }
 
-    // 2. Embedded Spark-X2.6-4B HTTP primary fallback (locked priority: Spark -> Gemini -> optional OpenAI-compat)
+    // 2. Embedded Spark-X2.6-4B HTTP single pipeline (default local fallback)
     if (_config.hasSpark) {
       cancelToken?.throwIfCancelled();
       final sparkName = '星火 ${_config.effectiveSparkModel}';
@@ -819,69 +819,7 @@ class AiPaperService {
       }
     }
 
-    // 3. Embedded Gemini fallback
-    if (_config.hasGemini) {
-      cancelToken?.throwIfCancelled();
-      try {
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 0.22,
-          stage: '正在调用 Gemini 实时命制「${difficulty.label}」模拟卷...',
-          activeIdx: 0,
-        );
-        final gemini = geminiClientFactory?.call(_config.geminiApiKey) ??
-            GeminiClient(apiKey: _config.geminiApiKey);
-        final raw = await gemini.generateJsonText(
-          systemInstruction: paperSystemPrompt,
-          prompt: promptText,
-          temperature: 0.7,
-        );
-        cancelToken?.throwIfCancelled();
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 0.68,
-          stage: '正在校验真题结构与词数...',
-          activeIdx: 1,
-        );
-        final paper = parseAndValidateAiPaperJson(
-          raw,
-          fallbackId: paperId,
-          topic: effectiveTopic,
-          difficulty: difficulty,
-        );
-        cancelToken?.throwIfCancelled();
-        final finalized = await _attachAzureAudioIfConfigured(
-          paper,
-          raw,
-          (msg) => emitDirectProgress(
-            engine: 'Gemini',
-            value: 0.85,
-            stage: msg,
-            activeIdx: 2,
-            detail: msg,
-          ),
-        );
-        cancelToken?.throwIfCancelled();
-        await GlyphGuard.ensurePaper(finalized);
-        emitDirectProgress(
-          engine: 'Gemini',
-          value: 1.0,
-          stage: '模拟卷已就绪',
-          activeIdx: 3,
-          allDone: true,
-        );
-        return finalized;
-      } on AiGenerationCancelledException {
-        rethrow;
-      } catch (e) {
-        if (cancelToken?.isCancelled == true) {
-          throw const AiGenerationCancelledException();
-        }
-        errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
-      }
-    }
-
-    // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark & Gemini)
+    // 3. Optional embedded OpenAI-compatible LLM / extensible provider channel (single-AI execution)
     if (_config.hasOpenAiCompat) {
       cancelToken?.throwIfCancelled();
       final llmName = _config.effectiveLlmModel;
@@ -946,6 +884,71 @@ class AiPaperService {
         errors.add(
           '$llmName: ${_sanitizeError(e, _config.llmApiKey)}',
         );
+      }
+    }
+
+    // 4. Future extensible AiLlmProvider channel (paperGeneration capability)
+    final extraRegistry = AiProviderRegistry(
+      extraProvidersFactory?.call() ?? const [],
+    );
+    final extraProvider = extraRegistry.primaryFor(AiCapability.paperGeneration);
+    if (extraProvider != null) {
+      cancelToken?.throwIfCancelled();
+      final pName = extraProvider.displayName;
+      try {
+        emitDirectProgress(
+          engine: pName,
+          value: 0.22,
+          stage: '正在调用 $pName 实时命制「${difficulty.label}」模拟卷...',
+          activeIdx: 0,
+        );
+        final raw = await extraProvider.generateJsonText(
+          systemInstruction: paperSystemPrompt,
+          prompt: promptText,
+          temperature: 0.7,
+        );
+        cancelToken?.throwIfCancelled();
+        emitDirectProgress(
+          engine: pName,
+          value: 0.68,
+          stage: '正在校验真题结构与词数...',
+          activeIdx: 1,
+        );
+        final paper = parseAndValidateAiPaperJson(
+          raw,
+          fallbackId: paperId,
+          topic: effectiveTopic,
+          difficulty: difficulty,
+        );
+        cancelToken?.throwIfCancelled();
+        final finalized = await _attachAzureAudioIfConfigured(
+          paper,
+          raw,
+          (msg) => emitDirectProgress(
+            engine: pName,
+            value: 0.85,
+            stage: msg,
+            activeIdx: 2,
+            detail: msg,
+          ),
+        );
+        cancelToken?.throwIfCancelled();
+        await GlyphGuard.ensurePaper(finalized);
+        emitDirectProgress(
+          engine: pName,
+          value: 1.0,
+          stage: '模拟卷已就绪',
+          activeIdx: 3,
+          allDone: true,
+        );
+        return finalized;
+      } on AiGenerationCancelledException {
+        rethrow;
+      } catch (e) {
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
+        errors.add('$pName: ${_sanitizeError(e, '')}');
       }
     }
 

@@ -38,7 +38,10 @@
       --radius: 12px;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent !important; }
+    a, button, input, textarea, select, [tabindex] { outline: none !important; -webkit-tap-highlight-color: transparent !important; }
+    html, body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    input, textarea, [contenteditable="true"], .allow-copy, .allow-copy *, .codebox code, .sha code, .lic-pre, .term pre { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 
     html {
       background: var(--canvas-bg);
@@ -367,5 +370,22 @@
       <p style="margin-top:6px;">本工具仅供日常英语听说学习与模拟训练参考，与任何官方考试机构或商业软件无隶属关系。</p>
     </footer>
   </main>
+  <script>
+    (function(){
+      var ALLOW = 'input,textarea,[contenteditable="true"],.allow-copy,.codebox code,.sha code,.lic-pre,.term pre';
+      function ok(n){ var el = n && n.nodeType === 1 ? n : (n && n.parentElement ? n.parentElement : null); return !!(el && el.closest && el.closest(ALLOW)); }
+      function selOk(){ var s = window.getSelection ? window.getSelection() : null; return !!(s && s.anchorNode && ok(s.anchorNode) && (!s.focusNode || ok(s.focusNode))); }
+      document.addEventListener('copy', function(e){ if (!ok(e.target) && !selOk()) e.preventDefault(); });
+      document.addEventListener('cut', function(e){ if (!ok(e.target) && !selOk()) e.preventDefault(); });
+      document.addEventListener('selectstart', function(e){ if (!ok(e.target)) e.preventDefault(); });
+      document.addEventListener('dragstart', function(e){ if (!ok(e.target)) e.preventDefault(); });
+      document.addEventListener('keydown', function(e){
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+          var k = String(e.key || '').toLowerCase();
+          if ((k === 'c' || k === 'x' || k === 'a') && !ok(document.activeElement)) e.preventDefault();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

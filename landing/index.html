@@ -439,6 +439,11 @@ body{
 *,*::before,*::after{-webkit-tap-highlight-color:transparent !important}
 a,button,input,textarea,select,summary,[tabindex],[role="button"],.brand,.logo,.btn,.icon-btn,.back,.chip span,.opt,.tabs a,.nav-links a,.menu a,footer a{-webkit-tap-highlight-color:transparent !important;outline:none !important}
 *:focus,*:focus-visible,*:focus-within,*:active{outline:none !important}
+html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable="true"],.allow-copy,.allow-copy *,.codebox code,.sha code,.lic-pre,.term pre,.term pre *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.term-copy{margin-left:auto;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#d7dde8;font:500 12px var(--mono);cursor:pointer;transition:transform .18s cubic-bezier(.34,1.56,.64,1),background .2s}
+.term-copy:active{transform:scale(.96)}
+.term .mock-bar span{margin-right:0}
 </style>
 </head>
 <body>
@@ -567,7 +572,7 @@ a,button,input,textarea,select,summary,[tabindex],[role="button"],.brand,.logo,.
         <div class="card wide rv">
           <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14.5"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5H6.5A2.5 2.5 0 0 0 4 19.5Z"/><path d="M9 7h6M9 11h4"/></svg></div>
           <h3>48 套真题内置</h3>
-          <p>真题目录与题目文本随应用一同发布，启动即可离线加载，无需另行导入。也支持导入标准化 <code>.zip</code> 试卷包，便于自主编写与分享。</p>
+          <p>真题目录与题目文本随应用一同发布，启动即可在线加载，无需另行导入。也支持导入标准化 <code>.zip</code> 试卷包，便于自主编写与分享。</p>
         </div>
         <div class="card rv">
           <div class="ico"><svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/></svg></div>
@@ -686,8 +691,8 @@ a,button,input,textarea,select,summary,[tabindex],[role="button"],.brand,.logo,.
         </div>
       </div>
       <div class="term rv">
-        <div class="mock-bar"><i></i><i></i><i></i><span>terminal</span></div>
-<pre><span class="c"># 获取源码</span>
+        <div class="mock-bar"><i></i><i></i><i></i><span>terminal</span><button class="term-copy" type="button" id="copyTermBtn" aria-label="复制命令">复制</button></div>
+<pre id="termCmds"><span class="c"># 获取源码</span>
 <span class="p">$</span> git clone <span class="s">https://github.com/Yuan0-o/OpenCELST</span>
 <span class="p">$</span> cd OpenCELST
 
@@ -994,6 +999,40 @@ a,button,input,textarea,select,summary,[tabindex],[role="button"],.brand,.logo,.
   }
   window.addEventListener('scroll', function(){ if (!ticking) { ticking = true; requestAnimationFrame(markSec); } }, {passive:true});
   markSec();
+
+  // copy protection (allow inputs & code blocks with copy buttons)
+  var COPY_ALLOW_SEL = 'input,textarea,[contenteditable="true"],.allow-copy,.codebox code,.sha code,.lic-pre,.term pre';
+  function isCopyAllowed(node){
+    var el = node && node.nodeType === 1 ? node : (node && node.parentElement ? node.parentElement : null);
+    return !!(el && el.closest && el.closest(COPY_ALLOW_SEL));
+  }
+  function isSelectionAllowed(){
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || !sel.anchorNode) return false;
+    return isCopyAllowed(sel.anchorNode) && (!sel.focusNode || isCopyAllowed(sel.focusNode));
+  }
+  document.addEventListener('copy', function(e){ if (!isCopyAllowed(e.target) && !isSelectionAllowed()) e.preventDefault(); });
+  document.addEventListener('cut', function(e){ if (!isCopyAllowed(e.target) && !isSelectionAllowed()) e.preventDefault(); });
+  document.addEventListener('selectstart', function(e){ if (!isCopyAllowed(e.target)) e.preventDefault(); });
+  document.addEventListener('dragstart', function(e){ if (!isCopyAllowed(e.target)) e.preventDefault(); });
+  document.addEventListener('keydown', function(e){
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      var k = String(e.key || '').toLowerCase();
+      if ((k === 'c' || k === 'x' || k === 'a') && !isCopyAllowed(document.activeElement)) e.preventDefault();
+    }
+  });
+  var copyTermBtn = document.getElementById('copyTermBtn');
+  if (copyTermBtn) {
+    copyTermBtn.addEventListener('click', function(){
+      var txt = 'git clone https://github.com/Yuan0-o/OpenCELST\ncd OpenCELST\nflutter pub get\nflutter run -d chrome';
+      var done = function(){ copyTermBtn.textContent = '已复制'; setTimeout(function(){ copyTermBtn.textContent = '复制'; }, 1500); };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(txt).then(done, function(){});
+      } else {
+        try { var ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); done(); } catch (err) {}
+      }
+    });
+  }
 
   // mock bars
   var mock = document.getElementById('mock');

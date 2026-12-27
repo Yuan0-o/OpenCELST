@@ -35,7 +35,7 @@ String stripThinkingTags(String raw) {
       .trim();
 }
 
-/// Parses a grading JSON payload returned by Spark-X2.6-4B, Gemini, or
+/// Parses a grading JSON payload returned by Spark-X2.6-4B or future
 /// OpenAI-compatible models, stripping `<think>` blocks and markdown fences.
 SparkGradeResult parseSparkGradeJson(
   String raw, {
@@ -82,7 +82,7 @@ SparkGradeResult parseSparkGradeJson(
 }
 
 /// Builds a unified CELST rubric prompt for open-ended grading across
-/// Spark-X2.6-4B, Gemini, and OpenAI-compatible models.
+/// Spark-X2.6-4B and future OpenAI-compatible models.
 String buildCelstOpenRubricPrompt({
   required String taskType,
   required String prompt,
@@ -316,6 +316,24 @@ class XfSparkGrader {
         client.close();
       }
     }
+  }
+
+  /// Reserved AI assistant chat channel backed by Spark-X2.6-4B.
+  Future<String> chatAssistant({
+    required String prompt,
+    String? systemInstruction,
+    double temperature = 0.7,
+    int maxTokens = 2048,
+    Duration timeout = const Duration(seconds: 45),
+  }) {
+    return generateJsonText(
+      prompt: prompt,
+      systemInstruction: systemInstruction ??
+          '你是 OpenCELST 广东高考英语听说学习助手，回答简洁、准确、友好。',
+      temperature: temperature,
+      maxTokens: maxTokens,
+      timeout: timeout,
+    );
   }
 
   Future<SparkGradeResult> gradeOpenAnswer({

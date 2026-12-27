@@ -1418,7 +1418,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: p.secondaryFill,
                       ),
                       child: CelstGroupedRow(
-                        title: '选择在线试卷',
+                        title: '选择历年真题',
                         subtitle: activeEntry != null
                             ? _displayTitleFor(activeEntry)
                             : '正在加载真题题库...',
@@ -1611,7 +1611,7 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
             padding: const EdgeInsets.fromLTRB(20, 2, 12, 8),
             child: Row(
               children: [
-                Text('选择在线试卷', style: IosText.headline(color: p.label)),
+                Text('选择历年真题', style: IosText.headline(color: p.label)),
                 if (widget.initialYearKey != 'all') ...[
                   const SizedBox(width: 8),
                   Container(

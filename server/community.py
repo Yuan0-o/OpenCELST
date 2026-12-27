@@ -303,7 +303,7 @@ async def _refresh_release() -> None:
 
 
 async def _rewrite_pending(entries: list[dict]) -> None:
-    """后台：把尚未改写的条目分批交给星火。只用星火（不走 Gemini）。"""
+    """后台：把尚未改写的条目分批交给星火（单链路）。"""
     spec = llm_failover.resolve_spark_provider()
     if spec is None:
         return
@@ -349,7 +349,7 @@ def _schedule_rewrite(entries: list[dict]) -> None:
 
 @router.get("/changelog")
 async def get_changelog(
-    days: int = Query(30, ge=1, le=120),
+    days: int = Query(30, ge=1, le=3650),
     before: str = Query("", max_length=10),
 ):
     await asyncio.gather(_refresh_commits(), _refresh_release())
@@ -360,9 +360,8 @@ async def get_changelog(
     if not isinstance(overrides, dict):
         overrides = {}
     shown = core.apply_overrides(entries, rewrites, overrides)
-    grouped = core.group_changelog(shown, _cl["release_at"])
-    if before:
-        grouped = [d for d in grouped if d["date"] < before]
+    all_grouped = core.group_changelog(shown, _cl["release_at"])
+    grouped = [d for d in all_grouped if d["date"] < before] if before else all_grouped
     page = grouped[:days]
     spark_ready = llm_failover.resolve_spark_provider() is not None
     attempts = _rewrite_state["attempts"]
@@ -381,6 +380,9 @@ async def get_changelog(
             "ok": True,
             "days": page,
             "has_more": len(grouped) > len(page),
+            "total_days": len(all_grouped),
+            "earliest_date": all_grouped[-1]["date"] if all_grouped else "",
+            "latest_date": all_grouped[0]["date"] if all_grouped else "",
             "released_at": _cl["release_at"],
             "stale": bool(_cl["stale"]),
             "rewrite_pending": pending,

@@ -3,10 +3,11 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../xfyun/xf_spark_grader.dart';
+import 'ai_provider_channel.dart';
 
 /// OpenAI-compatible REST client (DeepSeek, Zhipu GLM, SiliconFlow, Qwen, proxies, etc.)
-/// for JSON paper generation and open-ended CELST grading.
-class OpenAiCompatClient {
+/// implementing [AiLlmProvider] so future providers can plug into any capability channel.
+class OpenAiCompatClient extends AiLlmProvider {
   static const String _envBaseUrl = String.fromEnvironment('LLM_BASE_URL');
   static const String _envApiKey = String.fromEnvironment('LLM_API_KEY');
   static const String _envModel = String.fromEnvironment('LLM_MODEL');
@@ -15,21 +16,38 @@ class OpenAiCompatClient {
   static String get envApiKey => _envApiKey.trim();
   static String get envModel => _envModel.trim();
 
+  @override
+  final String id;
   final String baseUrl;
   final String apiKey;
   final String model;
   final http.Client? httpClient;
+  @override
+  final Set<AiCapability> capabilities;
+  @override
+  final double gradingWeight;
 
   const OpenAiCompatClient({
+    this.id = 'openai',
     required this.baseUrl,
     required this.apiKey,
     this.model = '',
     this.httpClient,
+    this.capabilities = const {
+      AiCapability.paperGeneration,
+      AiCapability.openGrading,
+      AiCapability.assistant,
+    },
+    this.gradingWeight = 1.0,
   });
 
   String get effectiveModel =>
       model.trim().isEmpty ? 'deepseek-chat' : model.trim();
 
+  @override
+  String get displayName => '$id ($effectiveModel)';
+
+  @override
   bool get isConfigured =>
       baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
 
@@ -44,6 +62,7 @@ class OpenAiCompatClient {
     return Uri.parse(normalized);
   }
 
+  @override
   Future<String> generateJsonText({
     required String prompt,
     String? systemInstruction,
@@ -99,6 +118,22 @@ class OpenAiCompatClient {
     }
   }
 
+  @override
+  Future<String> chatAssistant({
+    required String prompt,
+    String? systemInstruction,
+    double temperature = 0.7,
+    Duration timeout = const Duration(seconds: 45),
+  }) {
+    return generateJsonText(
+      prompt: prompt,
+      systemInstruction: systemInstruction,
+      temperature: temperature,
+      timeout: timeout,
+    );
+  }
+
+  @override
   Future<SparkGradeResult> gradeOpenAnswer({
     required String taskType,
     required String prompt,

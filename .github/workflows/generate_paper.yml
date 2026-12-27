@@ -2,9 +2,9 @@ name: Generate CELST Paper（AI 一键出卷）
 
 # 手动触发：在 GitHub 网页 Actions 页填主题和试卷 ID，即可生成一套带配音的模拟卷
 # 并自动提交到 papers/。需要在仓库 Settings → Secrets and variables → Actions 至少配置 1 组：
-#   SPARK_API_KEY（主引擎：讯飞星火 Spark-X2.6-4B；可选 SPARK_BASE_URL / SPARK_MODEL）
-#   GEMINI_API_KEY（星火失败/额度上限时自动 fallback 到 Gemini，支持多 Key 轮换；可选 GEMINI_MODEL）
-#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（可选 OpenAI 兼容接口，如 DeepSeek、智谱，最后兜底）
+#   SPARK_API_KEY（当前默认单链路：讯飞星火 Spark-X2.6-4B；可选 SPARK_BASE_URL / SPARK_MODEL）
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（可选未来扩展 OpenAI 兼容接口）
+#   LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON / LLM_GENERATION_ORDER（可选未来扩展）
 
 on:
   workflow_dispatch:
@@ -45,21 +45,14 @@ jobs:
 
       - name: AI 出卷（生成 manifest 与对话稿）
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
-          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
-          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
           SPARK_API_KEY: ${{ secrets.SPARK_API_KEY }}
           SPARK_BASE_URL: ${{ secrets.SPARK_BASE_URL }}
           SPARK_MODEL: ${{ secrets.SPARK_MODEL }}
-          COARENA_API_KEY: ${{ secrets.COARENA_API_KEY }}
-          COARENA_BASE_URL: ${{ secrets.COARENA_BASE_URL }}
-          COARENA_MODEL: ${{ secrets.COARENA_MODEL }}
-          COARENA_MODELS: ${{ secrets.COARENA_MODELS }}
           LLM_EXTRA_PROVIDERS: ${{ secrets.LLM_EXTRA_PROVIDERS }}
+          LLM_PROVIDERS_JSON: ${{ secrets.LLM_PROVIDERS_JSON }}
           LLM_GENERATION_ORDER: ${{ secrets.LLM_GENERATION_ORDER }}
           INPUT_TOPIC: ${{ inputs.topic }}
           INPUT_PAPER_ID: ${{ inputs.paper_id }}

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
-阶段性最终规则（严禁随意改动优先级）：
-  1. 开放题评分与 AI 出卷统一链路：讯飞星火 spark-x2.6-4b 主引擎 → CoArena（auto 动态探测）备用 → Google Gemini（多 Key 轮换）兜底 → 可选扩展/OpenAI 兼容最后兜底
+阶段性最终规则：
+  1. 当前仅启用讯飞星火 spark-x2.6-4b 单链路（已移除不稳定的 Gemini 与 CoArena）；
+     同时保留可扩展多供应商注册与分能力通道（出卷单 AI、评分支持未来多 AI 加权集成、预留 AI 助手）
   2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
   4. 缓存已生成的模拟卷并暴露 /papers/index.json 与 /papers/{filename}
@@ -632,6 +633,7 @@ def health():
         "generate_paper_job_cancel": True,
         "generation_strategy": llm_failover.describe_generation_strategy(),
         "grading_strategy": llm_failover.describe_grading_strategy(),
+        "assistant_strategy": llm_failover.describe_assistant_strategy(),
         "community": {
             "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
             "feedback_private_repo": bool(os.environ.get("FEEDBACK_REPO", "").strip()),
@@ -652,6 +654,7 @@ async def probe_llm_providers(
             "status": "ok",
             "generation_strategy": llm_failover.describe_generation_strategy(),
             "grading_strategy": llm_failover.describe_grading_strategy(),
+            "assistant_strategy": llm_failover.describe_assistant_strategy(),
             "providers": results,
         },
         headers=_NO_CACHE_HEADERS,

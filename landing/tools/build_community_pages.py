@@ -232,19 +232,20 @@ CSP_BASE = (
 
 CHANGELOG_CSS = r"""
 .cl-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:760px;margin:8px auto 22px;flex-wrap:wrap}
-.cl-tools .meta{font-size:13px;color:var(--dim)}
-.sw{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none;min-height:36px}
+.cl-tools .meta{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+.sw{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none;min-height:44px}
 .sw input{appearance:none;-webkit-appearance:none;width:34px;height:20px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line2);position:relative;cursor:pointer;transition:background .2s}
 .sw input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .2s,background .2s}
 .sw input:checked{background:var(--cyan);border-color:transparent}
 .sw input:checked::after{transform:translateX(14px);background:#fff}
-.tl{position:relative;max-width:760px;margin:0 auto;padding-left:30px}
+.cl-scope{max-width:760px;margin:0 auto}
+.tl{position:relative;margin:0 auto;padding-left:30px}
 .tl::before{content:"";position:absolute;left:7px;top:8px;bottom:8px;width:2px;border-radius:2px;background:linear-gradient(var(--line2),var(--line) 80%,transparent)}
 .day{position:relative;margin-bottom:22px;scroll-margin-top:calc(var(--nav-h) + 16px)}
 .day::before{content:"";position:absolute;left:-30px;top:22px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:2px solid var(--line2);box-sizing:border-box}
 .day.new::before{border:0;background:var(--grad);box-shadow:0 0 0 4px color-mix(in srgb,var(--cyan) 18%,transparent)}
 .day-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.day-head h2{font-size:18px;font-weight:650}
+.day-head h2{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
 .day-head h2 a{color:inherit}
 .grp+.grp{margin-top:14px}
 .grp h3{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin-bottom:6px}
@@ -254,10 +255,34 @@ CHANGELOG_CSS = r"""
 .grp li::before{content:"";position:absolute;left:3px;top:.72em;width:5px;height:5px;border-radius:50%;background:var(--dim)}
 .grp li .raw{display:none;font:12px var(--mono);color:var(--dim);margin-top:2px;word-break:break-word}
 .show-raw .grp li .raw{display:block}
-.more{display:flex;justify-content:center;margin-top:8px}
+.more{display:flex;justify-content:center;margin-top:14px}
+.more .btn{min-height:44px;padding:0 22px;gap:8px}
+.more .btn .chev-btn{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .24s cubic-bezier(.22,1,.36,1)}
+.more .btn[aria-expanded=true] .chev-btn{transform:rotate(180deg)}
+.archive{margin-top:16px;display:grid;gap:10px}
+.archive[hidden]{display:none}
+.archive-mode-hint{font-size:12.5px;color:var(--dim);text-align:center;margin-bottom:4px;font-variant-numeric:tabular-nums}
+.arc-list{display:grid;gap:10px}
+.arc-card{border:1px solid var(--glass-border);border-radius:20px;background:var(--surface);backdrop-filter:saturate(180%) blur(24px);-webkit-backdrop-filter:saturate(180%) blur(24px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 10px 26px -18px rgba(0,0,0,.28);overflow:hidden;scroll-margin-top:calc(var(--nav-h) + 16px);transition:border-color .2s,background .2s}
+.arc-card.arc-nested{border-radius:16px;background:var(--surface-2);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:inset 0 1px 0 var(--glass-sheen)}
+.arc-card.arc-open{border-color:color-mix(in srgb,var(--blue) 42%,var(--glass-border))}
+.arc-head{width:100%;min-height:52px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:transparent;border:0;color:var(--text);text-align:left;cursor:pointer;font:inherit;transition:transform .18s cubic-bezier(.34,1.56,.64,1),background .2s}
+.arc-head:active{transform:scale(.985)}
+.arc-title-wrap{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.arc-title{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--text)}
+.arc-card.arc-nested .arc-title{font-size:15px}
+.arc-meta{display:flex;align-items:center;gap:8px;flex:none}
+.arc-count{font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.arc-chev{width:18px;height:18px;flex:none;fill:none;stroke:var(--dim);stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;transition:transform .24s cubic-bezier(.22,1,.36,1),stroke .2s}
+.arc-card.arc-open > .arc-head > .arc-meta > .arc-chev{transform:rotate(90deg);stroke:var(--blue)}
+.arc-body{padding:0 16px 16px;border-top:1px solid var(--line)}
+.arc-body[hidden]{display:none}
+.arc-body > .grp:first-child,.arc-body > .arc-list:first-child{margin-top:14px}
 .err{text-align:center;padding:32px 0;color:var(--muted)}
 .err .btn{margin-top:12px}
-@media (max-width:720px){.tl{padding-left:24px}.tl::before{left:5px}.day::before{left:-24px;width:14px;height:14px;top:20px}.grp li{font-size:14.5px}}
+@media (prefers-reduced-transparency:reduce){.arc-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
+@media (prefers-reduced-motion:reduce){.arc-chev,.more .btn .chev-btn,.arc-head{transition:none}.arc-head:active{transform:none}}
+@media (max-width:720px){.tl{padding-left:24px}.tl::before{left:5px}.day::before{left:-24px;width:14px;height:14px;top:20px}.grp li{font-size:14.5px}.arc-head{padding:12px 14px}.arc-body{padding:0 14px 14px}}
 """
 
 CHANGELOG_BODY = r"""<main>
@@ -274,66 +299,296 @@ CHANGELOG_BODY = r"""<main>
       <label class="sw"><input type="checkbox" id="rawToggle">显示开发者原文</label>
     </div>
     <div class="card narrow" id="loading"><span class="skel" style="width:30%"></span><span class="skel"></span><span class="skel" style="width:80%"></span><span class="skel" style="width:60%"></span></div>
-    <div class="tl" id="tl" aria-live="polite"></div>
-    <div class="more"><button class="btn btn-ghost" id="moreBtn" type="button" hidden>加载更早的记录</button></div>
+    <div class="cl-scope" id="clScope">
+      <div class="tl" id="tl" aria-live="polite"></div>
+      <div class="archive" id="earlierWrap" hidden></div>
+    </div>
+    <div class="more"><button class="btn btn-ghost" id="moreBtn" type="button" aria-expanded="false" aria-controls="earlierWrap" hidden><span id="moreBtnLabel">加载更早的记录</span><svg class="chev-btn" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
   </div>
 </main>"""
 
 CHANGELOG_JS = r"""
 var ICON = { feature:'✨', fix:'🛠', improve:'⚡', papers:'📚' };
-var tl = $('tl'), lastDate = '', loaded = 0;
-function dateZh(d){ var p = d.split('-'); return p.length === 3 ? (p[0] + ' 年 ' + (+p[1]) + ' 月 ' + (+p[2]) + ' 日') : d; }
-function renderDays(days){
-  var html = '';
-  days.forEach(function(d, i){
-    var badge = d.released === false ? '<span class="pill wait"><i></i>即将发布</span>'
-              : d.released === true ? '<span class="pill ok"><i></i>已包含在最新安装包</span>' : '';
-    html += '<section class="day' + (loaded === 0 && i === 0 ? ' new' : '') + '" id="' + esc(d.date) + '">' +
-      '<div class="day-head"><h2><a href="#' + esc(d.date) + '">' + esc(dateZh(d.date)) + '</a></h2>' + badge + '</div><div class="card">';
-    d.groups.forEach(function(g){
-      html += '<div class="grp"><h3><span class="ic" aria-hidden="true">' + (ICON[g.category] || '•') + '</span>' + esc(g.label) + '</h3><ul>';
-      g.items.forEach(function(it){
-        html += '<li>' + esc(it.text) + (it.source !== 'raw' ? '<div class="raw">' + esc((it.scopes && it.scopes.length ? '[' + it.scopes.join(',') + '] ' : '') + it.raw) + '</div>' : '') + '</li>';
-      });
-      html += '</ul></div>';
-    });
-    html += '</div></section>';
-  });
-  tl.insertAdjacentHTML('beforeend', html);
-  loaded += days.length;
+var CHEV_SVG = '<svg class="arc-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+var tl = $('tl'), earlierWrap = $('earlierWrap'), clScope = $('clScope'), moreBtn = $('moreBtn'), moreBtnLabel = $('moreBtnLabel');
+var allDays = [], earlierDays = [], earlierLoaded = false, archiveOpen = false, archiveMode = 'day';
+var apiEarliest = '', apiLatest = '';
+
+function parseYmd(s){
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  return m ? { y:+m[1], m:+m[2], d:+m[3] } : null;
 }
-async function load(){
-  var btn = $('moreBtn');
-  btn.disabled = true;
+function pad2(n){ return n < 10 ? ('0' + n) : String(n); }
+function daysInMonth(y, m){ return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+function addCalendarMonths(ymd, months){
+  var p = parseYmd(ymd);
+  if (!p) return '';
+  var total = (p.y * 12 + (p.m - 1)) + months;
+  var ny = Math.floor(total / 12);
+  var nm = (total % 12) + 1;
+  var nd = Math.min(p.d, daysInMonth(ny, nm));
+  return ny + '-' + pad2(nm) + '-' + pad2(nd);
+}
+function computeArchiveMode(earliestYmd, refYmd){
+  if (!parseYmd(earliestYmd) || !parseYmd(refYmd)) return 'day';
+  if (refYmd >= addCalendarMonths(earliestYmd, 24)) return 'year';
+  if (refYmd >= addCalendarMonths(earliestYmd, 3)) return 'month';
+  return 'day';
+}
+function todayYmd(){
   try {
-    var j = await api('/api/community/changelog?days=20' + (lastDate ? '&before=' + encodeURIComponent(lastDate) : ''));
+    var parts = new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(new Date());
+    var map = {};
+    parts.forEach(function(pt){ map[pt.type] = pt.value; });
+    if (map.year && map.month && map.day) return map.year + '-' + map.month + '-' + map.day;
+  } catch (e) {}
+  var now = new Date();
+  return now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+}
+function dateZh(d){ var p = d.split('-'); return p.length === 3 ? (p[0] + ' 年 ' + (+p[1]) + ' 月 ' + (+p[2]) + ' 日') : d; }
+function monthZh(ym){ var p = ym.split('-'); return p.length === 2 ? (p[0] + ' 年 ' + (+p[1]) + ' 月') : ym; }
+function yearZh(y){ return y + ' 年'; }
+function countDayItems(d){
+  var n = 0;
+  (d.groups || []).forEach(function(g){ n += (g.items || []).length; });
+  return n;
+}
+function badgeHtml(d, isToday){
+  if (isToday && d.released === false) return '<span class="pill wait"><i></i>今日 · 即将发布</span>';
+  if (isToday && d.released === true) return '<span class="pill ok"><i></i>今日 · 已包含在最新安装包</span>';
+  if (isToday) return '<span class="pill info"><i></i>今日</span>';
+  return d.released === false ? '<span class="pill wait"><i></i>即将发布</span>'
+       : d.released === true ? '<span class="pill ok"><i></i>已包含在最新安装包</span>' : '';
+}
+function dayGroupsHtml(d){
+  var html = '';
+  (d.groups || []).forEach(function(g){
+    html += '<div class="grp"><h3><span class="ic" aria-hidden="true">' + (ICON[g.category] || '•') + '</span>' + esc(g.label) + '</h3><ul>';
+    (g.items || []).forEach(function(it){
+      html += '<li>' + esc(it.text) + (it.source !== 'raw' ? '<div class="raw">' + esc((it.scopes && it.scopes.length ? '[' + it.scopes.join(',') + '] ' : '') + it.raw) + '</div>' : '') + '</li>';
+    });
+    html += '</ul></div>';
+  });
+  return html;
+}
+function renderPrimaryDay(d, isToday){
+  tl.innerHTML =
+    '<section class="day new" id="' + esc(d.date) + '">' +
+      '<div class="day-head"><h2><a href="#' + esc(d.date) + '">' + esc(dateZh(d.date)) + '</a></h2>' + badgeHtml(d, isToday) + '</div>' +
+      '<div class="card">' + dayGroupsHtml(d) + '</div>' +
+    '</section>';
+}
+function renderDayCardHtml(d, nested){
+  var cnt = countDayItems(d);
+  var badge = d.released === false ? '<span class="pill wait"><i></i>待发布</span>'
+            : d.released === true ? '<span class="pill ok"><i></i>已发布</span>' : '';
+  return '<div class="arc-card' + (nested ? ' arc-nested' : '') + '" data-level="day" data-key="' + esc(d.date) + '" id="' + esc(d.date) + '">' +
+    '<button class="arc-head" type="button" aria-expanded="false">' +
+      '<span class="arc-title-wrap"><span class="arc-title">' + esc(dateZh(d.date)) + '</span>' + badge + '</span>' +
+      '<span class="arc-meta"><span class="arc-count">' + cnt + ' 项更新</span>' + CHEV_SVG + '</span>' +
+    '</button>' +
+    '<div class="arc-body" hidden>' + dayGroupsHtml(d) + '</div>' +
+  '</div>';
+}
+function groupByMonth(days){
+  var map = {}, order = [];
+  days.forEach(function(d){
+    var ym = String(d.date || '').slice(0, 7);
+    if (!map[ym]) { map[ym] = []; order.push(ym); }
+    map[ym].push(d);
+  });
+  return order.map(function(ym){ return { key: ym, days: map[ym] }; });
+}
+function groupByYear(days){
+  var map = {}, order = [];
+  days.forEach(function(d){
+    var y = String(d.date || '').slice(0, 4);
+    if (!map[y]) { map[y] = []; order.push(y); }
+    map[y].push(d);
+  });
+  return order.map(function(y){ return { key: y, months: groupByMonth(map[y]) }; });
+}
+function renderMonthCardHtml(m, nested){
+  var totalItems = 0;
+  m.days.forEach(function(d){ totalItems += countDayItems(d); });
+  var inner = '<div class="arc-list">' + m.days.map(function(d){ return renderDayCardHtml(d, true); }).join('') + '</div>';
+  return '<div class="arc-card' + (nested ? ' arc-nested' : '') + '" data-level="month" data-key="' + esc(m.key) + '">' +
+    '<button class="arc-head" type="button" aria-expanded="false">' +
+      '<span class="arc-title-wrap"><span class="arc-title">' + esc(monthZh(m.key)) + '</span></span>' +
+      '<span class="arc-meta"><span class="arc-count">' + m.days.length + ' 天 · ' + totalItems + ' 项</span>' + CHEV_SVG + '</span>' +
+    '</button>' +
+    '<div class="arc-body" hidden>' + inner + '</div>' +
+  '</div>';
+}
+function renderYearCardHtml(yObj){
+  var totalDays = 0, totalItems = 0;
+  yObj.months.forEach(function(m){
+    totalDays += m.days.length;
+    m.days.forEach(function(d){ totalItems += countDayItems(d); });
+  });
+  var inner = '<div class="arc-list">' + yObj.months.map(function(m){ return renderMonthCardHtml(m, true); }).join('') + '</div>';
+  return '<div class="arc-card" data-level="year" data-key="' + esc(yObj.key) + '">' +
+    '<button class="arc-head" type="button" aria-expanded="false">' +
+      '<span class="arc-title-wrap"><span class="arc-title">' + esc(yearZh(yObj.key)) + '</span></span>' +
+      '<span class="arc-meta"><span class="arc-count">' + yObj.months.length + ' 个月 · ' + totalDays + ' 天 · ' + totalItems + ' 项</span>' + CHEV_SVG + '</span>' +
+    '</button>' +
+    '<div class="arc-body" hidden>' + inner + '</div>' +
+  '</div>';
+}
+function renderArchive(){
+  if (!earlierDays.length) {
+    earlierWrap.innerHTML = '';
+    earlierWrap.hidden = true;
+    moreBtn.hidden = true;
+    return;
+  }
+  var earliest = apiEarliest || allDays[allDays.length - 1].date;
+  var latest = apiLatest || allDays[0].date;
+  var today = todayYmd();
+  var ref = today > latest ? today : latest;
+  archiveMode = computeArchiveMode(earliest, ref);
+  var hint = '';
+  var bodyHtml = '';
+  if (archiveMode === 'year') {
+    hint = '历史跨度已满两年 · 按年 → 月 → 日折叠归档';
+    bodyHtml = '<div class="arc-list">' + groupByYear(earlierDays).map(renderYearCardHtml).join('') + '</div>';
+  } else if (archiveMode === 'month') {
+    hint = '历史跨度已满三个月 · 按月 → 日折叠归档';
+    bodyHtml = '<div class="arc-list">' + groupByMonth(earlierDays).map(function(m){ return renderMonthCardHtml(m, false); }).join('') + '</div>';
+  } else {
+    hint = '共 ' + earlierDays.length + ' 天历史记录 · 点击日期展开';
+    bodyHtml = '<div class="arc-list">' + earlierDays.map(function(d){ return renderDayCardHtml(d, false); }).join('') + '</div>';
+  }
+  earlierWrap.innerHTML = '<div class="archive-mode-hint">' + esc(hint) + '</div>' + bodyHtml;
+  earlierWrap.hidden = !archiveOpen;
+  earlierLoaded = true;
+  moreBtn.hidden = false;
+  syncMoreBtn();
+}
+function syncMoreBtn(){
+  moreBtn.setAttribute('aria-expanded', archiveOpen ? 'true' : 'false');
+  moreBtnLabel.textContent = archiveOpen ? '收起更早的记录' : '加载更早的记录';
+}
+function collapseCard(card){
+  card.classList.remove('arc-open');
+  var head = card.querySelector(':scope > .arc-head');
+  var body = card.querySelector(':scope > .arc-body');
+  if (head) head.setAttribute('aria-expanded', 'false');
+  if (body) body.hidden = true;
+  // Also collapse nested open cards inside
+  card.querySelectorAll('.arc-card.arc-open').forEach(function(sub){
+    sub.classList.remove('arc-open');
+    var sh = sub.querySelector(':scope > .arc-head');
+    var sb = sub.querySelector(':scope > .arc-body');
+    if (sh) sh.setAttribute('aria-expanded', 'false');
+    if (sb) sb.hidden = true;
+  });
+}
+function expandCard(card){
+  // Accordion: collapse sibling cards in the same .arc-list
+  var list = card.parentElement;
+  if (list) {
+    Array.prototype.forEach.call(list.children, function(sib){
+      if (sib !== card && sib.classList && sib.classList.contains('arc-card') && sib.classList.contains('arc-open')) {
+        collapseCard(sib);
+      }
+    });
+  }
+  card.classList.add('arc-open');
+  var head = card.querySelector(':scope > .arc-head');
+  var body = card.querySelector(':scope > .arc-body');
+  if (head) head.setAttribute('aria-expanded', 'true');
+  if (body) body.hidden = false;
+}
+earlierWrap.addEventListener('click', function(e){
+  var head = e.target && e.target.closest ? e.target.closest('.arc-head') : null;
+  if (!head || !earlierWrap.contains(head)) return;
+  var card = head.parentElement;
+  if (!card || !card.classList.contains('arc-card')) return;
+  if (card.classList.contains('arc-open')) collapseCard(card);
+  else expandCard(card);
+});
+function openHashTarget(){
+  if (location.hash.length <= 1) return;
+  var key = decodeURIComponent(location.hash.slice(1));
+  if (!allDays.length) return;
+  if (allDays[0].date === key) {
+    var topEl = document.getElementById(key);
+    if (topEl) topEl.scrollIntoView({ block:'start', behavior: reduce ? 'auto' : 'smooth' });
+    return;
+  }
+  var match = earlierDays.filter(function(d){ return d.date === key; })[0];
+  if (!match) return;
+  if (!earlierLoaded) renderArchive();
+  archiveOpen = true;
+  earlierWrap.hidden = false;
+  syncMoreBtn();
+  var dayCard = earlierWrap.querySelector('.arc-card[data-level="day"][data-key="' + key + '"]');
+  if (!dayCard) return;
+  var chain = [];
+  var cur = dayCard;
+  while (cur && earlierWrap.contains(cur)) {
+    if (cur.classList && cur.classList.contains('arc-card')) chain.unshift(cur);
+    cur = cur.parentElement;
+  }
+  chain.forEach(expandCard);
+  dayCard.scrollIntoView({ block:'start', behavior: reduce ? 'auto' : 'smooth' });
+}
+moreBtn.addEventListener('click', function(){
+  if (!earlierDays.length) return;
+  if (!earlierLoaded) renderArchive();
+  archiveOpen = !archiveOpen;
+  earlierWrap.hidden = !archiveOpen;
+  syncMoreBtn();
+  if (archiveOpen) {
+    earlierWrap.scrollIntoView({ block:'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }
+});
+async function load(){
+  moreBtn.disabled = true;
+  try {
+    var j = await api('/api/community/changelog?days=3650');
     $('loading').hidden = true;
     $('stale').hidden = !j.stale;
-    if (!j.days.length && !loaded) { tl.innerHTML = '<div class="empty">还没有可展示的更新记录。</div>'; }
-    renderDays(j.days);
-    if (j.days.length) lastDate = j.days[j.days.length - 1].date;
-    btn.hidden = !j.has_more;
+    allDays = Array.isArray(j.days) ? j.days : [];
+    apiEarliest = j.earliest_date || (allDays.length ? allDays[allDays.length - 1].date : '');
+    apiLatest = j.latest_date || (allDays.length ? allDays[0].date : '');
+    if (!allDays.length) {
+      tl.innerHTML = '<div class="empty">还没有可展示的更新记录。</div>';
+      earlierWrap.hidden = true;
+      moreBtn.hidden = true;
+    } else {
+      var today = todayYmd();
+      renderPrimaryDay(allDays[0], allDays[0].date === today);
+      earlierDays = allDays.slice(1);
+      archiveOpen = false;
+      earlierLoaded = false;
+      if (earlierDays.length) {
+        earlierWrap.hidden = true;
+        moreBtn.hidden = false;
+        syncMoreBtn();
+      } else {
+        earlierWrap.hidden = true;
+        moreBtn.hidden = true;
+      }
+      openHashTarget();
+    }
     var meta = j.updated_at ? ('更新于 ' + fmtDate(j.updated_at)) : '';
     if (j.rewrite_pending) meta += (meta ? ' · ' : '') + j.rewrite_pending + ' 条正在整理成中文';
     $('meta').textContent = meta;
-    if (loaded === j.days.length && location.hash.length > 1) {
-      var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-      if (el) el.scrollIntoView({ block:'start', behavior: reduce ? 'auto' : 'smooth' });
-    }
   } catch (e) {
     $('loading').hidden = true;
-    if (!loaded) {
-      tl.innerHTML = '<div class="err">加载失败：' + esc(e.message) + '<br><button class="btn btn-ghost btn-sm" type="button" id="retry">重试</button></div>';
-      $('retry').addEventListener('click', function(){ tl.innerHTML = ''; $('loading').hidden = false; load(); });
-      $('meta').textContent = '';
-    } else { toast(esc(e.message)); }
-  } finally { btn.disabled = false; }
+    tl.innerHTML = '<div class="err">加载失败：' + esc(e.message) + '<br><button class="btn btn-ghost btn-sm" type="button" id="retry">重试</button></div>';
+    $('retry').addEventListener('click', function(){ tl.innerHTML = ''; $('loading').hidden = false; load(); });
+    $('meta').textContent = '';
+    moreBtn.hidden = true;
+  } finally { moreBtn.disabled = false; }
 }
-$('moreBtn').addEventListener('click', load);
 var rawT = $('rawToggle');
 try { rawT.checked = localStorage.getItem('oc-cl-raw') === '1'; } catch (e) {}
-function applyRaw(){ tl.classList.toggle('show-raw', rawT.checked); try { localStorage.setItem('oc-cl-raw', rawT.checked ? '1' : '0'); } catch (e) {} }
+function applyRaw(){ clScope.classList.toggle('show-raw', rawT.checked); try { localStorage.setItem('oc-cl-raw', rawT.checked ? '1' : '0'); } catch (e) {} }
 rawT.addEventListener('change', applyRaw); applyRaw();
+addEventListener('hashchange', openHashTarget);
 load();
 """
 

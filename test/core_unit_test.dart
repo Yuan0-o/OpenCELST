@@ -12,7 +12,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
-import 'package:opencelst/core/ai/gemini_client.dart';
+import 'package:opencelst/core/ai/ai_provider_channel.dart';
 import 'package:opencelst/core/ai/openai_compat_client.dart';
 import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
@@ -1194,8 +1194,7 @@ Woman：Got it, thanks.
 
     test('LLM graders return 0 immediately for empty/whitespace/punctuation-only transcripts', () async {
       final spark = XfSparkGrader();
-      final gemini = const GeminiClient(apiKey: 'dummy');
-      final openAi = const OpenAiCompatClient(
+      const openAi = OpenAiCompatClient(
         baseUrl: 'https://invalid.example.com/v1',
         apiKey: 'dummy',
       );
@@ -1211,16 +1210,6 @@ Woman：Got it, thanks.
         expect(sRes.score, 0.0);
         expect(sRes.keyPointsHit, isEmpty);
         expect(sRes.feedback, contains('未检测到朗读'));
-
-        final gRes = await gemini.gradeOpenAnswer(
-          taskType: '故事复述',
-          prompt: 'Hint',
-          studentTranscript: transcript,
-          keyPoints: const ['k1'],
-          fullScore: 24.0,
-        );
-        expect(gRes.score, 0.0);
-        expect(gRes.keyPointsHit, isEmpty);
 
         final oRes = await openAi.gradeOpenAnswer(
           taskType: '故事复述',
@@ -1306,9 +1295,50 @@ Woman：Got it, thanks.
       expect(svc.activeEngineSummary, contains('spark-x2.6-4b'));
     });
 
-    test('CelstEvaluator prioritizes spark-x2.6-4b and falls back to Gemini', () async {
-      // 1) Both Spark and Gemini configured -> spark-x2.6-4b wins, Gemini is not called.
-      var geminiCalls = 0;
+    test('AiProviderRegistry routes paperGeneration, openGrading, and assistant capabilities', () {
+      const genOnly = OpenAiCompatClient(
+        id: 'gen-only',
+        baseUrl: 'https://gen.example.com/v1',
+        apiKey: 'sk-gen',
+        model: 'gen-model',
+        capabilities: {AiCapability.paperGeneration},
+      );
+      const gradeOnly = OpenAiCompatClient(
+        id: 'grade-only',
+        baseUrl: 'https://grade.example.com/v1',
+        apiKey: 'sk-grade',
+        model: 'grade-model',
+        capabilities: {AiCapability.openGrading},
+        gradingWeight: 0.6,
+      );
+      const assistantOnly = OpenAiCompatClient(
+        id: 'assistant-only',
+        baseUrl: 'https://assist.example.com/v1',
+        apiKey: 'sk-assist',
+        model: 'assist-model',
+        capabilities: {AiCapability.assistant},
+      );
+      const unconfigured = OpenAiCompatClient(
+        id: 'empty',
+        baseUrl: 'https://empty.example.com/v1',
+        apiKey: '',
+      );
+
+      final registry = AiProviderRegistry([
+        unconfigured,
+        genOnly,
+        gradeOnly,
+        assistantOnly,
+      ]);
+
+      expect(registry.primaryFor(AiCapability.paperGeneration)?.id, 'gen-only');
+      expect(registry.allFor(AiCapability.openGrading).map((p) => p.id), ['grade-only']);
+      expect(registry.primaryFor(AiCapability.assistant)?.id, 'assistant-only');
+    });
+
+    test('CelstEvaluator uses backend proxy -> Spark -> extensible OpenAI-compat channel', () async {
+      // 1) Both Spark and optional OpenAI-compat configured -> spark-x2.6-4b wins.
+      var openAiCalls = 0;
       late http.Request sparkReq;
       final sparkOk = MockClient((req) async {
         sparkReq = req;
@@ -1327,14 +1357,18 @@ Woman：Got it, thanks.
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final gemUnused = MockClient((req) async {
-        geminiCalls += 1;
+      final openAiUnused = MockClient((req) async {
+        openAiCalls += 1;
         return http.Response('{}', 500);
       });
       final sparkFirstEval = CelstEvaluator(
         XfKeyPool(),
-        geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        openAiClientProvider: () => OpenAiCompatClient(
+          baseUrl: 'https://compat.example.com/v1',
+          apiKey: 'sk-test-key',
+          model: 'deepseek-chat',
+          httpClient: openAiUnused,
+        ),
         sparkGraderProvider: () => XfSparkGrader(
           apiKey: 'ak-test-key',
           httpClient: sparkOk,
@@ -1359,9 +1393,9 @@ Woman：Got it, thanks.
       expect(sparkRes.keyPointsHit, const ['idea']);
       expect(sparkRes.keyPointsMissed, const ['tense']);
       expect(sparkRes.feedback, 'Spark 判分');
-      expect(geminiCalls, 0);
+      expect(openAiCalls, 0);
 
-      // 2) Spark returns 429 quota error -> falls back to Gemini.
+      // 2) Spark returns 429 quota error -> falls back to optional OpenAI-compat channel.
       final spark429 = MockClient((req) async {
         return http.Response(
           jsonEncode({
@@ -1371,19 +1405,15 @@ Woman：Got it, thanks.
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final gemOk = MockClient((req) async {
-        expect(req.url.host, 'generativelanguage.googleapis.com');
+      final openAiOk = MockClient((req) async {
+        expect(req.url.host, 'compat.example.com');
         return http.Response(
           jsonEncode({
-            'candidates': [
+            'choices': [
               {
-                'content': {
-                  'parts': [
-                    {
-                      'text':
-                          '{"score": 2.0, "hit": ["idea"], "missed": [], "feedback": "Gemini 兜底判分"}',
-                    },
-                  ],
+                'message': {
+                  'content':
+                      '{"score": 2.0, "hit": ["idea"], "missed": [], "feedback": "扩展通道判分"}',
                 },
               },
             ],
@@ -1394,14 +1424,18 @@ Woman：Got it, thanks.
       });
       final fallbackEval = CelstEvaluator(
         XfKeyPool(),
-        geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
+        openAiClientProvider: () => OpenAiCompatClient(
+          baseUrl: 'https://compat.example.com/v1',
+          apiKey: 'sk-test-key',
+          model: 'deepseek-chat',
+          httpClient: openAiOk,
+        ),
         sparkGraderProvider: () => XfSparkGrader(
           apiKey: 'ak-test-key',
           httpClient: spark429,
         ),
       );
-      final gemFallbackRes = await fallbackEval.gradeOpenTranscript(
+      final openAiFallbackRes = await fallbackEval.gradeOpenTranscript(
         taskType: '角色扮演-提问',
         prompt: '你是怎么有这个想法的？',
         studentTranscript: 'How you get this idea?',
@@ -1409,27 +1443,10 @@ Woman：Got it, thanks.
         fullScore: 2.0,
         referenceAnswer: 'How did you get this idea?',
       );
-      expect(gemFallbackRes.score, 2.0);
-      expect(gemFallbackRes.feedback, 'Gemini 兜底判分');
+      expect(openAiFallbackRes.score, 2.0);
+      expect(openAiFallbackRes.feedback, '扩展通道判分');
 
-      // 3) No Spark key -> goes directly to Gemini.
-      final gemOnlyEval = CelstEvaluator(
-        XfKeyPool(),
-        geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
-        sparkGraderProvider: () => XfSparkGrader(apiKey: ''),
-      );
-      final directGemRes = await gemOnlyEval.gradeOpenTranscript(
-        taskType: '角色扮演-盲听回答',
-        prompt: 'How long?',
-        studentTranscript: 'For two years.',
-        keyPoints: const ['years'],
-        fullScore: 2.0,
-      );
-      expect(directGemRes.score, 2.0);
-      expect(directGemRes.feedback, 'Gemini 兜底判分');
-
-      // 4) Backend /api/grade-open configured -> uses backend proxy first.
+      // 3) Backend /api/grade-open configured -> uses backend proxy first.
       late http.Request backendReq;
       final backendOk = MockClient((req) async {
         backendReq = req;
@@ -1448,14 +1465,17 @@ Woman：Got it, thanks.
       final failClient = MockClient((req) async => http.Response('cors', 502));
       final backendEval = CelstEvaluator(
         XfKeyPool(),
-        geminiKeyProvider: () => 'gem-test-key',
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: failClient),
+        openAiClientProvider: () => OpenAiCompatClient(
+          baseUrl: 'https://compat.example.com/v1',
+          apiKey: 'sk-test-key',
+          httpClient: failClient,
+        ),
         sparkGraderProvider: () => XfSparkGrader(
           apiKey: 'ak-test-key',
           httpClient: failClient,
         ),
         backendBaseUrlProvider: () => 'https://api.opencelst.cv/',
-        backendTokenProvider: () => 'tok-test-123',
+        backendTokenProvider: () => 'proxy-tok',
         httpClient: backendOk,
       );
       final backendRes = await backendEval.gradeOpenTranscript(
@@ -1466,14 +1486,14 @@ Woman：Got it, thanks.
         fullScore: 24.0,
       );
       expect(backendReq.url.toString(), 'https://api.opencelst.cv/api/grade-open');
-      expect(backendReq.headers['X-Access-Token'], 'tok-test-123');
+      expect(backendReq.headers['X-Access-Token'], 'proxy-tok');
       expect(backendRes.score, 18.5);
       expect(backendRes.keyPointsHit, const ['k1']);
       expect(backendRes.keyPointsMissed, const ['k2']);
       expect(backendRes.feedback, '后端代理判分');
     });
 
-    test('AiPaperService prioritizes Spark-X2.6-4B and falls back to Gemini on 429 quota error', () async {
+    test('AiPaperService uses Spark-X2.6-4B single pipeline and supports extensible providers', () async {
       final paperJson = jsonEncode({
         'schemaVersion': 1,
         'id': 'paper-fixture-1',
@@ -1522,13 +1542,10 @@ Woman：Got it, thanks.
         },
       });
 
-      const cfg = AiPaperConfig(
-        geminiApiKey: 'gem-test-key',
-        sparkApiKey: 'ak-test-key',
-      );
+      const cfg = AiPaperConfig(sparkApiKey: 'ak-test-key');
 
-      // 1) Both Spark and Gemini configured -> Spark-X2.6-4B succeeds (max_tokens: 8192), Gemini is not called.
-      var geminiCalls = 0;
+      // 1) Spark configured alongside extra provider -> Spark-X2.6-4B wins (max_tokens: 8192).
+      var extraCalls = 0;
       late http.Request sparkReq;
       final sparkOk = MockClient((req) async {
         sparkReq = req;
@@ -1546,13 +1563,18 @@ Woman：Got it, thanks.
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final gemUnused = MockClient((req) async {
-        geminiCalls += 1;
-        return http.Response('{}', 500);
-      });
+      final extraUnused = OpenAiCompatClient(
+        id: 'future-ai',
+        baseUrl: 'https://future.example.com/v1',
+        apiKey: 'sk-future',
+        httpClient: MockClient((req) async {
+          extraCalls += 1;
+          return http.Response('{}', 500);
+        }),
+      );
       final sparkFirstSvc = AiPaperService(
         XfKeyPool(),
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        extraProvidersFactory: () => [extraUnused],
         sparkGraderFactory: (c) => XfSparkGrader(
           apiKey: c.sparkApiKey,
           baseUrl: c.effectiveSparkBaseUrl,
@@ -1573,10 +1595,10 @@ Woman：Got it, thanks.
       expect(sparkPaper.partB.threeQuestions.length, 3);
       expect(sparkPaper.partB.fiveAnswers.length, 5);
       expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
-      expect(geminiCalls, 0);
+      expect(extraCalls, 0);
 
-      // 2) Spark returns 429 quota error -> falls back to Gemini.
-      var geminiCalledOnFallback = false;
+      // 2) Spark returns 429 quota error -> falls back to extensible provider channel.
+      var extraCalledOnFallback = false;
       final spark429 = MockClient((req) async {
         return http.Response(
           jsonEncode({
@@ -1586,28 +1608,29 @@ Woman：Got it, thanks.
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final gemOk = MockClient((req) async {
-        geminiCalledOnFallback = true;
-        expect(req.url.host, 'generativelanguage.googleapis.com');
-        return http.Response(
-          jsonEncode({
-            'candidates': [
-              {
-                'content': {
-                  'parts': [
-                    {'text': paperJson},
-                  ],
+      final extraOk = OpenAiCompatClient(
+        id: 'future-ai',
+        baseUrl: 'https://future.example.com/v1',
+        apiKey: 'sk-future',
+        httpClient: MockClient((req) async {
+          extraCalledOnFallback = true;
+          expect(req.url.host, 'future.example.com');
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {'content': paperJson},
                 },
-              },
-            ],
-          }),
-          200,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      });
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
       final fallbackSvc = AiPaperService(
         XfKeyPool(),
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemOk),
+        extraProvidersFactory: () => [extraOk],
         sparkGraderFactory: (c) => XfSparkGrader(
           apiKey: c.sparkApiKey,
           baseUrl: c.effectiveSparkBaseUrl,
@@ -1616,10 +1639,10 @@ Woman：Got it, thanks.
         ),
       );
       await fallbackSvc.saveConfig(cfg);
-      final gemPaper = await fallbackSvc.generatePaper(topic: '测试主题');
-      expect(geminiCalledOnFallback, isTrue);
-      expect(gemPaper.partB.threeQuestions.length, 3);
-      expect(gemPaper.partB.fiveAnswers.length, 5);
+      final extraPaper = await fallbackSvc.generatePaper(topic: '测试主题');
+      expect(extraCalledOnFallback, isTrue);
+      expect(extraPaper.partB.threeQuestions.length, 3);
+      expect(extraPaper.partB.fiveAnswers.length, 5);
     });
 
     test('trimPcmSilenceWithOffset & normalizePcmWithOffset preserve leading trim frames', () {
@@ -1692,7 +1715,6 @@ Woman：Got it, thanks.
 
     test('CelstEvaluator routes ISE, IAT, and open grading through backend proxy first', () async {
       final seenPaths = <String>[];
-      var gemCalled = false;
       var sparkCalled = false;
       final proxyClient = MockClient((req) async {
         seenPaths.add(req.url.path);
@@ -1725,8 +1747,8 @@ Woman：Got it, thanks.
               'score': 2.0,
               'hit': ['two years'],
               'missed': [],
-              'feedback': '加权评分通过',
-              'provider': 'ensemble:gemini(55%)+spark(45%)',
+              'feedback': '代理评分通过',
+              'provider': 'spark:spark-x2.6-4b',
             }),
             200,
             headers: const {'content-type': 'application/json; charset=utf-8'},
@@ -1739,14 +1761,6 @@ Woman：Got it, thanks.
         XfKeyPool(),
         backendBaseUrlProvider: () => 'https://api.opencelst.cv/',
         backendTokenProvider: () => 'proxy-tok',
-        geminiKeyProvider: () => 'unused-gem',
-        geminiClientFactory: (k) => GeminiClient(
-          apiKey: k,
-          httpClient: MockClient((_) async {
-            gemCalled = true;
-            return http.Response('{}', 500);
-          }),
-        ),
         sparkGraderProvider: () => XfSparkGrader(
           apiKey: 'unused-spark',
           httpClient: MockClient((_) async {
@@ -1786,10 +1800,9 @@ Woman：Got it, thanks.
       expect(pb.hasError, isFalse);
       expect(pb.transcript, 'For two years.');
       expect(pb.score, 2.0);
-      expect(pb.feedback, '加权评分通过');
+      expect(pb.feedback, '代理评分通过');
 
       expect(seenPaths, ['/api/xf/ise', '/api/xf/iat', '/api/grade-open']);
-      expect(gemCalled, isFalse);
       expect(sparkCalled, isFalse);
     });
 
@@ -2243,7 +2256,7 @@ Woman：Got it, thanks.
 
     test('AiPaperService.generatePaper aborts polling immediately when cancelToken is cancelled and notifies backend', () async {
       final seen = <String>[];
-      var geminiCalls = 0;
+      var sparkCalls = 0;
       final cancelToken = AiGenerationCancelToken();
       final client = MockClient((req) async {
         seen.add('${req.method} ${req.url.path}');
@@ -2299,8 +2312,8 @@ Woman：Got it, thanks.
         }
         return http.Response('not found', 404);
       });
-      final gemUnused = MockClient((req) async {
-        geminiCalls += 1;
+      final sparkUnused = MockClient((req) async {
+        sparkCalls += 1;
         return http.Response('{}', 500);
       });
 
@@ -2308,11 +2321,14 @@ Woman：Got it, thanks.
         XfKeyPool(),
         httpClient: client,
         pollInterval: const Duration(seconds: 5),
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        sparkGraderFactory: (cfg) => XfSparkGrader(
+          apiKey: cfg.sparkApiKey,
+          httpClient: sparkUnused,
+        ),
       );
       await svc.saveConfig(const AiPaperConfig(
         apiBaseUrl: 'https://api.opencelst.cv',
-        geminiApiKey: 'unused-gemini-key',
+        sparkApiKey: 'unused-spark-key',
       ));
 
       await expectLater(
@@ -2329,7 +2345,7 @@ Woman：Got it, thanks.
       );
       await Future<void>.delayed(Duration.zero);
 
-      expect(geminiCalls, 0);
+      expect(sparkCalls, 0);
       expect(seen, contains('POST /api/generate-paper/jobs'));
       expect(seen, contains('GET /api/generate-paper/jobs/job-cancel-unit'));
       expect(seen, contains('POST /api/generate-paper/jobs/job-cancel-unit/cancel'));
@@ -2343,7 +2359,7 @@ Woman：Got it, thanks.
       final seen = <String>[];
       String? createdPaperId;
       String? cancelledPaperId;
-      var geminiCalls = 0;
+      var sparkCalls = 0;
       final createGate = Completer<http.Response>();
       final cancelToken = AiGenerationCancelToken();
 
@@ -2373,8 +2389,8 @@ Woman：Got it, thanks.
         return http.Response('unexpected', 500);
       });
 
-      final gemUnused = MockClient((req) async {
-        geminiCalls += 1;
+      final sparkUnused = MockClient((req) async {
+        sparkCalls += 1;
         return http.Response('{}', 500);
       });
 
@@ -2382,11 +2398,14 @@ Woman：Got it, thanks.
         XfKeyPool(),
         httpClient: client,
         pollInterval: Duration.zero,
-        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+        sparkGraderFactory: (cfg) => XfSparkGrader(
+          apiKey: cfg.sparkApiKey,
+          httpClient: sparkUnused,
+        ),
       );
       await svc.saveConfig(const AiPaperConfig(
         apiBaseUrl: 'https://api.opencelst.cv',
-        geminiApiKey: 'test-key-must-not-run',
+        sparkApiKey: 'test-key-must-not-run',
       ));
 
       final future = svc.generatePaper(
@@ -2425,7 +2444,7 @@ Woman：Got it, thanks.
       );
       await Future<void>.delayed(Duration.zero);
 
-      expect(geminiCalls, 0);
+      expect(sparkCalls, 0);
       expect(seen, contains('POST /api/generate-paper/jobs/job-race-1/cancel'));
       expect(seen.any((s) => s.startsWith('GET ')), isFalse);
     });

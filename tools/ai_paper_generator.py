@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""AI 出卷：讯飞星火 spark-x2.6-4b 主引擎，失败切 CoArena（auto 动态探测），再切 Gemini（单模型多 Key 轮换），可选 OpenAI 兼容仅作最后兜底。
+"""AI 出卷：当前默认讯飞星火 spark-x2.6-4b 单链路，并为未来多供应商扩展保留通道（LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON / LLM_BASE_URL）。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
-凭证只从环境变量读取，绝不硬编码（严格按锁定优先级自动 fallback）：
+凭证只从环境变量读取，绝不硬编码：
   1. SPARK_API_KEY（或兼容 SPARK_API_PASSWORD；可选 SPARK_BASE_URL / SPARK_MODEL，默认星火 spark-x2.6-4b）
-  2. COARENA_API_KEY（默认 https://coarena.ai/api/v1，model=auto 动态探测）
-  3. GEMINI_API_KEY / GEMINI_API_KEY_2 / GEMINI_API_KEY_3 / ... / GEMINI_API_KEYS（可选 GEMINI_MODEL，默认 gemini-2.5-flash）
-  4. LLM_BASE_URL + LLM_API_KEY（可选 OpenAI 兼容最后兜底，如 deepseek-chat / glm-4-flash）
+  2. LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON（可选未来扩展供应商）
+  3. LLM_BASE_URL + LLM_API_KEY（可选通用 OpenAI 兼容接口，如 deepseek-chat / glm-4-flash）
 
 用法：
   python tools/ai_paper_generator.py --topic "校园环保" --id celst-ai-001 --out work/celst-ai-001
@@ -23,20 +22,14 @@ import sys
 import urllib.error
 import urllib.request
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 DEFAULT_SPARK_MAX_TOKENS = 8192
-DEFAULT_COARENA_BASE_URL = "https://coarena.ai/api/v1"
-DEFAULT_COARENA_MODEL = "auto"
-DEFAULT_COARENA_MAX_TOKENS = 8192
 
 _EXTRA_SECRET_PATTERNS = (
-    re.compile(r"\bcoa_[0-9A-Za-z\-_]{8,}"),
     re.compile(r"\bak-[0-9A-Za-z\-_]{8,}"),
     re.compile(r"\bsk-[0-9A-Za-z\-_]{8,}"),
-    re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}"),
 )
 
 _MODEL_API_OFF_PATTERNS = (
@@ -159,7 +152,7 @@ def is_model_api_off_error(status_code, message, headers=None):
     del status_code
     if headers:
         for k, v in headers.items():
-            if str(k).lower() == "x-coarena-model-api" and "switched-off" in str(v or "").lower():
+            if str(k).lower().endswith("-model-api") and "switched-off" in str(v or "").lower():
                 return True
     lower = (message or "").lower()
     return any(pat in lower for pat in _MODEL_API_OFF_PATTERNS)
@@ -196,18 +189,6 @@ def strip_thinking_tags(text):
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
     cleaned = re.sub(r"<think>[\s\S]*?(?=\{|$)", "", cleaned, flags=re.IGNORECASE)
     return cleaned
-
-
-def default_gemini_thinking_level(model, env=None):
-    source = os.environ if env is None else env
-    raw = str(source.get("GEMINI_THINKING_LEVEL", "") or "").strip()
-    if raw:
-        if raw.lower() in ("none", "off", "default"):
-            return ""
-        return raw.upper()
-    if str(model or "").strip().lower().startswith(("gemini-4", "gemini-3")):
-        return "LOW"
-    return ""
 
 
 def normalize_bearer_token(raw):
@@ -359,85 +340,6 @@ def call_llm(base_url, api_key, model, topic, paper_id, max_tokens=None):
     return raw_content
 
 
-def call_gemini(api_key, model, topic, paper_id):
-    user_prompt = f"主题：{topic}\n试卷ID：{paper_id}\n请命制这套模拟卷，只输出 JSON。"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    generation_config = {"temperature": 0.7, "responseMimeType": "application/json"}
-    thinking_level = default_gemini_thinking_level(model)
-    if thinking_level:
-        generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
-    payload = {
-        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": generation_config,
-    }
-
-    def _send(req_payload):
-        body = json.dumps(req_payload).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    try:
-        data = _send(payload)
-    except urllib.error.HTTPError as e:
-        raw_body = b""
-        try:
-            raw_body = e.read()
-        except Exception:
-            pass
-        lower_body = raw_body.decode("utf-8", errors="replace").lower()
-        if (
-            e.code == 400
-            and "thinkingConfig" in generation_config
-            and any(tok in lower_body for tok in ("thinking", "invalid_argument", "unknown name"))
-        ):
-            retry_gen_cfg = {k: v for k, v in generation_config.items() if k != "thinkingConfig"}
-            retry_payload = {**payload, "generationConfig": retry_gen_cfg}
-            data = _send(retry_payload)
-        else:
-            raise urllib.error.HTTPError(
-                e.url or url,
-                e.code,
-                e.msg,
-                e.hdrs,
-                io.BytesIO(raw_body),
-            ) from e
-    candidates = data.get("candidates") or []
-    if not candidates:
-        raise ValueError("Gemini 未返回候选内容")
-    parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-    non_thought = [
-        str(p.get("text") or "")
-        for p in parts
-        if isinstance(p, dict) and not p.get("thought") and str(p.get("text") or "").strip()
-    ]
-    if non_thought:
-        text = "\n".join(non_thought)
-    else:
-        all_texts = [
-            str(p.get("text") or "")
-            for p in parts
-            if isinstance(p, dict) and str(p.get("text") or "").strip()
-        ]
-        text = "\n".join(all_texts)
-    if not text or not str(text).strip():
-        finish = (candidates[0] or {}).get("finishReason")
-        raise ValueError(f"Gemini 返回内容为空 (finishReason={finish}, parts_count={len(parts)})")
-    return str(text)
-
-
-_GEMINI_KEY_INDEXED_RE = re.compile(r"^GEMINI_API_KEY_(\d+)$")
-
-
 def _parse_csv_list(raw_value):
     if isinstance(raw_value, (list, tuple)):
         items = [str(x or "").strip() for x in raw_value]
@@ -511,18 +413,10 @@ def resolve_indexed_keys(prefix, env=None, aliases=(), strip_bearer=False):
     return deduped
 
 
-def resolve_gemini_keys(env=None):
-    return resolve_indexed_keys("GEMINI", env)
-
-
 def _rank_models_sync(items):
     keywords = (
-        "claude-fable",
-        "claude-sonnet",
-        "gemini-2.5-flash",
-        "gemini-3",
-        "gemini-4",
-        "gemini-",
+        "spark",
+        "claude-",
         "gpt-",
         "deepseek",
         "qwen",
@@ -655,38 +549,9 @@ def resolve_cli_providers(env=None):
     if spark_group:
         groups["spark"] = spark_group
 
-    coarena_group = _build_cli_openai_group(
-        "coarena", "COARENA", source,
-        default_base_url=DEFAULT_COARENA_BASE_URL,
-        default_model=DEFAULT_COARENA_MODEL,
-        default_max_tokens=DEFAULT_COARENA_MAX_TOKENS,
-        auto_discover_default=True,
-    )
-    if coarena_group:
-        groups["coarena"] = coarena_group
-
-    gemini_keys = resolve_gemini_keys(source)
-    if gemini_keys:
-        gemini_model = str(source.get("GEMINI_MODEL", "") or "").strip() or DEFAULT_GEMINI_MODEL
-        single = len(gemini_keys) == 1
-        groups["gemini"] = [
-            {
-                "kind": "gemini",
-                "provider_id": "gemini",
-                "name": "gemini" if single else f"gemini#{idx}",
-                "model": gemini_model,
-                "candidate_models": [],
-                "auto_discover_models": False,
-                "api_key": gemini_key,
-                "base_url": "",
-                "max_tokens": None,
-            }
-            for idx, gemini_key in enumerate(gemini_keys, 1)
-        ]
-
     for raw_pid in _parse_csv_list(source.get("LLM_EXTRA_PROVIDERS", "")):
         pid = _normalize_provider_id(raw_pid)
-        if not pid or pid in ("spark", "coarena", "gemini", "openai") or pid in groups:
+        if not pid or pid in ("spark", "openai") or pid in groups:
             continue
         prefix = re.sub(r"[^A-Z0-9]", "_", pid.upper()).strip("_")
         grp = _build_cli_openai_group(pid, prefix, source, default_model="auto", require_explicit_base=True)
@@ -738,7 +603,7 @@ def resolve_cli_providers(env=None):
                     }
                     for idx, k in enumerate(keys, 1)
                 ]
-                if pid not in ("spark", "coarena", "gemini", "openai") and pid not in extra_order:
+                if pid not in ("spark", "openai") and pid not in extra_order:
                     extra_order.append(pid)
 
     openai_group = _build_cli_openai_group(
@@ -749,7 +614,7 @@ def resolve_cli_providers(env=None):
     if openai_group and "openai" not in groups:
         groups["openai"] = openai_group
 
-    default_order = ["spark", "coarena", "gemini", *extra_order, "openai"]
+    default_order = ["spark", *extra_order, "openai"]
     ordered_ids = []
     seen = set()
     for raw_pid in _parse_csv_list(source.get("LLM_GENERATION_ORDER", "")):
@@ -772,7 +637,7 @@ def generate_with_failover(topic, paper_id, env=None):
     providers = resolve_cli_providers(env)
     if not providers:
         raise RuntimeError(
-            "缺少大模型环境变量，请至少配置 SPARK_API_KEY / COARENA_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一"
+            "缺少大模型环境变量，请至少配置 SPARK_API_KEY 或 (LLM_BASE_URL + LLM_API_KEY) / LLM_EXTRA_PROVIDERS"
         )
 
     all_secrets = [p["api_key"] for p in providers if p.get("api_key")]
@@ -785,15 +650,6 @@ def generate_with_failover(topic, paper_id, env=None):
             continue
         name = p["name"]
         try:
-            if p["kind"] == "gemini":
-                raw = call_gemini(p["api_key"], p["model"], topic, paper_id)
-                parsed = extract_json(raw)
-                if not isinstance(parsed.get("manifest"), dict):
-                    raise ValueError("缺少 manifest 对象")
-                if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
-                    raise ValueError("缺少有效的 dialogueLines 数组")
-                return parsed, name
-
             candidate_models = list(p.get("candidate_models") or [])
             if p["model"] and p["model"].lower() != "auto" and p["model"] not in candidate_models:
                 candidate_models.insert(0, p["model"])
@@ -1003,7 +859,7 @@ def main():
     providers = resolve_cli_providers()
     if not providers:
         print(
-            "错误：缺少大模型环境变量，请至少配置 SPARK_API_KEY / GEMINI_API_KEY / (LLM_BASE_URL + LLM_API_KEY) 之一",
+            "错误：缺少大模型环境变量，请至少配置 SPARK_API_KEY 或 (LLM_BASE_URL + LLM_API_KEY) / LLM_EXTRA_PROVIDERS",
             file=sys.stderr,
         )
         return 2
