@@ -5,13 +5,16 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
@@ -54,6 +57,98 @@ def _build_tar_gz(manifest: dict, files: dict[str, dict[str, bytes]], prefix: st
 class FetchResourcesTests(unittest.TestCase):
     def test_default_repo(self) -> None:
         self.assertEqual(fr.DEFAULT_REPO, "Yuan0-o/OpenCELST-resources")
+
+    def test_allowed_token_hosts_and_archive_url(self) -> None:
+        self.assertIn("api.github.com", fr.ALLOWED_TOKEN_HOSTS)
+        self.assertEqual(
+            fr.build_archive_url("Yuan0-o/OpenCELST-resources", "main", token=""),
+            "https://github.com/Yuan0-o/OpenCELST-resources/archive/main.tar.gz",
+        )
+        self.assertEqual(
+            fr.build_archive_url("Yuan0-o/OpenCELST-resources", "main", token="secret-tok"),
+            "https://api.github.com/repos/Yuan0-o/OpenCELST-resources/tarball/main",
+        )
+
+    def test_sanitize_error_redacts_query_token(self) -> None:
+        self.assertEqual(
+            fr._sanitize_error("GET https://codeload.github.com/a/b?foo=1&token=abc123&bar=2 failed"),
+            "GET https://codeload.github.com/a/b?foo=1&token=***&bar=2 failed",
+        )
+        self.assertEqual(
+            fr._sanitize_error("GET https://codeload.github.com/a/b?token=xyz999 failed"),
+            "GET https://codeload.github.com/a/b?token=*** failed",
+        )
+
+    def test_download_archive_auth_headers_and_fail_fast(self) -> None:
+        captured: list[object] = []
+
+        class _FakeResp:
+            status = 200
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: object) -> bool:
+                return False
+
+            def read(self) -> bytes:
+                return b"ok-bytes"
+
+        def _fake_urlopen(req: object, timeout: int = 120) -> _FakeResp:
+            captured.append(req)
+            return _FakeResp()
+
+        with mock.patch.dict(os.environ, {"OPENCELST_RESOURCES_TOKEN": "tok-123"}, clear=True):
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                data = fr.download_archive(
+                    "https://api.github.com/repos/Yuan0-o/OpenCELST-resources/tarball/main"
+                )
+        self.assertEqual(data, b"ok-bytes")
+        hdrs = {k.lower(): v for k, v in captured[-1].header_items()}  # type: ignore[attr-defined]
+        self.assertEqual(hdrs.get("authorization"), "Bearer tok-123")
+        self.assertEqual(hdrs.get("accept"), "application/vnd.github+json")
+        self.assertEqual(hdrs.get("x-github-api-version"), "2022-11-28")
+
+        captured.clear()
+        with mock.patch.dict(os.environ, {"OPENCELST_RESOURCES_TOKEN": "tok-123"}, clear=True):
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                fr.download_archive("https://example.com/archive.tar.gz")
+        hdrs = {k.lower(): v for k, v in captured[-1].header_items()}  # type: ignore[attr-defined]
+        self.assertNotIn("authorization", hdrs)
+
+        captured.clear()
+        with mock.patch.dict(
+            os.environ,
+            {"GITHUB_TOKEN": "gh-default", "GH_TOKEN": "gh-cli"},
+            clear=True,
+        ):
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                fr.download_archive(
+                    "https://api.github.com/repos/Yuan0-o/OpenCELST-resources/tarball/main"
+                )
+        hdrs = {k.lower(): v for k, v in captured[-1].header_items()}  # type: ignore[attr-defined]
+        self.assertNotIn("authorization", hdrs)
+
+        attempts = 0
+
+        def _fake_404(req: object, timeout: int = 120) -> _FakeResp:
+            nonlocal attempts
+            attempts += 1
+            raise urllib.error.HTTPError(
+                "https://github.com/Yuan0-o/OpenCELST-resources/archive/main.tar.gz",
+                404,
+                "Not Found",
+                None,  # type: ignore[arg-type]
+                None,
+            )
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_404):
+                with self.assertRaisesRegex(RuntimeError, "OPENCELST_RESOURCES_TOKEN"):
+                    fr.download_archive(
+                        "https://github.com/Yuan0-o/OpenCELST-resources/archive/main.tar.gz"
+                    )
+        self.assertEqual(attempts, 1)
 
     def test_expand_groups_and_aliases(self) -> None:
         self.assertEqual(fr.expand_groups("app"), ["fonts", "brand", "audio"])

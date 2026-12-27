@@ -135,6 +135,7 @@ sudo systemctl restart opencelst-api
 |---|---|---|
 | `VPS_HOST` | ✅ | VPS 公网 IP 或域名 |
 | `VPS_SSH_KEY` | ✅ | `setup_autodeploy.sh` 生成的 Ed25519 私钥全文 |
+| `OPENCELST_RESOURCES_TOKEN` | ✅ | 私有资源仓库 `Yuan0-o/OpenCELST-resources` 只读 Token（Contents: Read-only），供 CI 7 个 Job 拉取外部资源 |
 | `VPS_USER` | 可选 | SSH 用户名（默认 `root`） |
 | `VPS_PORT` | 可选 | SSH 端口（默认 `22`） |
 | `VPS_SSH_KNOWN_HOSTS` | 可选 | `ssh-keyscan` 固定主机指纹（推荐） |

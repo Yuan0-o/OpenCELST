@@ -37,7 +37,11 @@ python3 -m venv "$VENV_DIR"
 
 echo "=== 3/5 初始化 .env ==="
 if [ -f "$APP_DIR/tools/fetch_resources.py" ]; then
-  python3 "$APP_DIR/tools/fetch_resources.py" --root "$APP_DIR" --groups server
+  RES_TOKEN="${OPENCELST_RESOURCES_TOKEN:-}"
+  if [ -z "$RES_TOKEN" ] && [ -f "$SERVER_DIR/.env" ]; then
+    RES_TOKEN="$(sed -n 's/^[[:space:]]*OPENCELST_RESOURCES_TOKEN[[:space:]]*=[[:space:]]*//p' "$SERVER_DIR/.env" | tail -n1 | sed 's/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/')"
+  fi
+  OPENCELST_RESOURCES_TOKEN="$RES_TOKEN" python3 "$APP_DIR/tools/fetch_resources.py" --root "$APP_DIR" --groups server
 fi
 if [ ! -f "$SERVER_DIR/.env" ]; then
   cp "$SERVER_DIR/.env.example" "$SERVER_DIR/.env"

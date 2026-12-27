@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Yuan0-o/OpenCELST-resources/main/assets/brand/logo.png" alt="OpenCELST Logo" width="144" />
+  <img src="https://app.opencelst.cv/logo.png" alt="OpenCELST Logo" width="144" />
 </p>
 
 <h1 align="center">OpenCELST</h1>
@@ -47,7 +47,7 @@
 
 ## 技术栈
 
-- **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，字体、品牌图片与考场引导音频托管于独立资源仓库 [`Yuan0-o/OpenCELST-resources`](https://github.com/Yuan0-o/OpenCELST-resources)（CI 构建时自动拉取，本地运行 `python3 tools/fetch_resources.py --groups app,server` 获取）
+- **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，字体、品牌图片与考场引导音频托管于独立**私有**资源仓库 [`Yuan0-o/OpenCELST-resources`](https://github.com/Yuan0-o/OpenCELST-resources)（CI 通过 Secret `OPENCELST_RESOURCES_TOKEN` 自动拉取，本地运行 `OPENCELST_RESOURCES_TOKEN=... python3 tools/fetch_resources.py --groups app,server` 或使用 `--source-dir` 获取）
 - **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
 - **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **spark-x2.6-4b**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），以及 CoArena、Google Gemini 与 OpenAI 兼容接口（`web_socket_channel`、`http`、`crypto`、`http_parser`）
 - **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`

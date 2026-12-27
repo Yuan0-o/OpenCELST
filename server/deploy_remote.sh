@@ -75,7 +75,11 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
     install -m 0644 "$BUNDLE_DIR/server/assets/partA_bgm_default.mp3" "$REPO_DIR/server/assets/partA_bgm_default.mp3"
     echo "Synced server/assets/partA_bgm_default.mp3 from deploy bundle."
   elif [ -f "$REPO_DIR/tools/fetch_resources.py" ]; then
-    python3 "$REPO_DIR/tools/fetch_resources.py" --root "$REPO_DIR" --groups server
+    RES_TOKEN="${OPENCELST_RESOURCES_TOKEN:-}"
+    if [ -z "$RES_TOKEN" ] && [ -f "$REPO_DIR/server/.env" ]; then
+      RES_TOKEN="$(sed -n 's/^[[:space:]]*OPENCELST_RESOURCES_TOKEN[[:space:]]*=[[:space:]]*//p' "$REPO_DIR/server/.env" | tail -n1 | sed 's/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/')"
+    fi
+    OPENCELST_RESOURCES_TOKEN="$RES_TOKEN" python3 "$REPO_DIR/tools/fetch_resources.py" --root "$REPO_DIR" --groups server
   fi
   if [ ! -s "$REPO_DIR/server/assets/partA_bgm_default.mp3" ]; then
     echo "ERROR: Missing $REPO_DIR/server/assets/partA_bgm_default.mp3" >&2

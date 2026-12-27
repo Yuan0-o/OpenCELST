@@ -28,6 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups app,server
       - name: Resolve monotonic build number
         id: build_ver
@@ -70,6 +72,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -343,6 +347,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups app
       - uses: actions/setup-java@v4
         with:
@@ -498,6 +504,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
         shell: pwsh
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: |
           if (Get-Command python -ErrorAction SilentlyContinue) {
             python tools/fetch_resources.py --groups app
@@ -663,6 +671,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -843,6 +853,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -1089,6 +1101,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups server
       - uses: actions/download-artifact@v4
         with:

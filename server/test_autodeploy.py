@@ -352,6 +352,9 @@ server {
         self.assertIn("_verify=", wf)
         # All 7 checkout jobs must fetch external binary resources from OpenCELST-resources
         self.assertGreaterEqual(wf.count("tools/fetch_resources.py"), 7)
+        self.assertGreaterEqual(
+            wf.count("OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}"), 7
+        )
         self.assertNotIn("OpenCELST_resources", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", deploy_sh)

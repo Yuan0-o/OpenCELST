@@ -18,7 +18,7 @@
 - Never commit or print API keys, tokens, or SSH credentials.
 
 ## Verification & Deployment
-- Large binary resources (fonts, brand icons, bundled audio, server BGM, UI preview screenshots) live in `Yuan0-o/OpenCELST-resources` and are gitignored locally; fetch them with `python3 tools/fetch_resources.py --groups app,server` (CI fetches automatically).
+- Large binary resources (fonts, brand icons, bundled audio, server BGM, UI preview screenshots) live in the private repo `Yuan0-o/OpenCELST-resources` and are gitignored locally; CI fetches them via `OPENCELST_RESOURCES_TOKEN`, and local fetches use `OPENCELST_RESOURCES_TOKEN=... python3 tools/fetch_resources.py --groups app,server` or `--source-dir ../OpenCELST-resources`.
 - Backend & tooling unit tests:
   - `python3 tools/check_font_coverage.py`
   - `python3 -m unittest discover -s server -p "test_*.py"`

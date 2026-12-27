@@ -12,6 +12,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import sys
 import tarfile
 import time
@@ -24,7 +25,7 @@ from typing import Iterable
 DEFAULT_REPO = "Yuan0-o/OpenCELST-resources"
 DEFAULT_REF = "main"
 ALLOWED_TOKEN_HOSTS = frozenset(
-    {"github.com", "codeload.github.com", "raw.githubusercontent.com"}
+    {"api.github.com", "github.com", "codeload.github.com", "raw.githubusercontent.com"}
 )
 GROUP_ALIASES: dict[str, tuple[str, ...]] = {
     "app": ("fonts", "brand", "audio"),
@@ -158,22 +159,44 @@ def _is_target_valid(target: Path, expected_size: int, expected_sha: str) -> boo
         return False
 
 
-def download_archive(url: str, retries: int = 3) -> bytes:
+_TOKEN_QUERY_RE = re.compile(r"([?&]token=)[^&\s'\"]+")
+
+
+def _sanitize_error(msg: str) -> str:
+    """Redact pre-signed query tokens so they never leak into logs."""
+    return _TOKEN_QUERY_RE.sub(r"\1***", msg)
+
+
+def build_archive_url(repo: str, ref: str, token: str = "") -> str:
+    """Return the GitHub tarball URL appropriate for authenticated or public access."""
+    if token.strip():
+        return f"https://api.github.com/repos/{repo}/tarball/{ref}"
+    return f"https://github.com/{repo}/archive/{ref}.tar.gz"
+
+
+def download_archive(url: str, retries: int = 3, *, token: str | None = None) -> bytes:
     """Download a .tar.gz archive with retries.
 
     IMPORTANT: Intentionally does NOT read GITHUB_TOKEN / GH_TOKEN because a
     workflow's default token is scoped only to the calling repository and can
-    trigger HTTP 401/404 against another public repository. Only uses
+    trigger HTTP 401/404 against another repository. Only uses
     OPENCELST_RESOURCES_TOKEN when explicitly provided for allowed GitHub hosts.
     """
     headers = {"User-Agent": "OpenCELST-Resource-Fetcher/1.0"}
-    token = os.environ.get("OPENCELST_RESOURCES_TOKEN", "").strip()
+    resolved_token = (
+        os.environ.get("OPENCELST_RESOURCES_TOKEN", "").strip()
+        if token is None
+        else token.strip()
+    )
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
-    if token and host in ALLOWED_TOKEN_HOSTS:
-        headers["Authorization"] = f"Bearer {token}"
+    if host == "api.github.com":
+        headers["Accept"] = "application/vnd.github+json"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    if resolved_token and host in ALLOWED_TOKEN_HOSTS:
+        headers["Authorization"] = f"Bearer {resolved_token}"
 
-    last_err: Exception | None = None
+    last_err: str | None = None
     backoffs = (2, 4)
     for attempt in range(1, retries + 1):
         try:
@@ -183,16 +206,36 @@ def download_archive(url: str, retries: int = 3) -> bytes:
                 if status != 200:
                     raise urllib.error.HTTPError(url, status, f"HTTP {status}", resp.headers, None)
                 return resp.read()
-        except Exception as exc:
-            last_err = exc
+        except urllib.error.HTTPError as exc:
+            err_msg = _sanitize_error(str(exc))
+            if exc.code in (401, 403, 404):
+                hint = ""
+                if not resolved_token:
+                    hint = " (if the repository is private, set OPENCELST_RESOURCES_TOKEN or pass --source-dir)"
+                elif exc.code in (401, 403):
+                    hint = " (verify OPENCELST_RESOURCES_TOKEN validity and Contents read permission)"
+                raise RuntimeError(
+                    f"Failed to download {_sanitize_error(url)}: {err_msg}{hint}"
+                ) from exc
+            last_err = err_msg
             if attempt < retries:
                 delay = backoffs[min(attempt - 1, len(backoffs) - 1)]
                 print(
-                    f"[resources] Download attempt {attempt}/{retries} failed ({exc}); retrying in {delay}s...",
+                    f"[resources] Download attempt {attempt}/{retries} failed ({err_msg}); retrying in {delay}s...",
                     file=sys.stderr,
                 )
                 time.sleep(delay)
-    raise RuntimeError(f"Failed to download {url} after {retries} attempts: {last_err}")
+        except Exception as exc:
+            err_msg = _sanitize_error(str(exc))
+            last_err = err_msg
+            if attempt < retries:
+                delay = backoffs[min(attempt - 1, len(backoffs) - 1)]
+                print(
+                    f"[resources] Download attempt {attempt}/{retries} failed ({err_msg}); retrying in {delay}s...",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+    raise RuntimeError(f"Failed to download {_sanitize_error(url)} after {retries} attempts: {last_err}")
 
 
 def sync_from_source_dir(
@@ -356,8 +399,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             source_label = f"dir:{args.source_dir}"
         else:
-            archive_url = args.archive_url or f"https://github.com/{args.repo}/archive/{args.ref}.tar.gz"
-            archive_bytes = download_archive(archive_url)
+            token = os.environ.get("OPENCELST_RESOURCES_TOKEN", "").strip()
+            archive_url = args.archive_url or build_archive_url(args.repo, args.ref, token=token)
+            archive_bytes = download_archive(archive_url, token=token)
             stats = sync_from_archive_bytes(
                 root,
                 archive_bytes,
