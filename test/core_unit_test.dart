@@ -2052,6 +2052,195 @@ Woman：Got it, thanks.
       expect(pollCalls, 7);
     });
 
+    test('AiPaperService falls back to zero-preflight /papers/<id>.zip when primary /download fails', () async {
+      final fixturePaper = buildTestPaper();
+      final archive = Archive();
+      final manifestBytes = utf8.encode(jsonEncode(fixturePaper.toJson()));
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final fakeMp3 = Uint8List.fromList(List.filled(2048, 7));
+      for (final p in [
+        fixturePaper.partA.modelAudio,
+        fixturePaper.partB.dialogueAudio,
+        fixturePaper.partC.storyAudio,
+        ...fixturePaper.partB.threeQuestions.map((q) => q.computerReplyAudio),
+        ...fixturePaper.partB.fiveAnswers.map((q) => q.questionAudio),
+      ]) {
+        archive.addFile(ArchiveFile(p, fakeMp3.length, fakeMp3));
+      }
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      var primaryDlCalls = 0;
+      var fallbackDlCalls = 0;
+      final fallbackHeaders = <String, String>{};
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-fb-1',
+              'paper_id': 'celst-fb-paper',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-fb-1') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-fb-1',
+              'paper_id': 'celst-fb-paper',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '模拟卷已生成并校验完成',
+              'elapsed_sec': 12,
+              'download_url': '/papers/celst-fb-paper.zip',
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+                {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'done', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-fb-1/download') {
+          primaryDlCalls += 1;
+          throw http.ClientException('Failed to fetch', req.url);
+        }
+        if (req.method == 'GET' && req.url.path == '/papers/celst-fb-paper.zip') {
+          fallbackDlCalls += 1;
+          fallbackHeaders.addAll(req.headers);
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {'content-type': 'application/zip'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(
+        apiBaseUrl: 'https://api.opencelst.cv',
+        apiToken: 'secret-tok',
+      ));
+
+      final events = <AiGenerationProgress>[];
+      final paper = await svc.generatePaper(
+        difficulty: ExamDifficulty.standard,
+        onProgress: events.add,
+      );
+
+      expect(paper.id, fixturePaper.id);
+      expect(primaryDlCalls, 2);
+      expect(fallbackDlCalls, 1);
+      expect(fallbackHeaders.keys.any((k) => k.toLowerCase() == 'x-access-token'), isFalse);
+      expect(fallbackHeaders.keys.any((k) => k.toLowerCase() == 'content-type'), isFalse);
+      double prev = -1;
+      for (final e in events) {
+        expect(e.progress, greaterThanOrEqualTo(prev));
+        prev = e.progress;
+      }
+      expect(events.first.progress, lessThan(1.0));
+      expect(events.any((e) => e.detail.contains('备用通道')), isTrue);
+      expect(events.last.progress, 1.0);
+    });
+
+    test('AiPaperService preserves high progress and fails last step when all downloads fail', () async {
+      var primaryDlCalls = 0;
+      var fallbackDlCalls = 0;
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-fb-fail',
+              'paper_id': 'celst-fb-fail',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'pending', 'detail': ''},
+                {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'pending', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-fb-fail') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-fb-fail',
+              'paper_id': 'celst-fb-fail',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '模拟卷已生成并校验完成',
+              'elapsed_sec': 15,
+              'download_url': '/papers/celst-fb-fail.zip',
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'done', 'detail': ''},
+                {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'done', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-fb-fail/download') {
+          primaryDlCalls += 1;
+          throw http.ClientException('Failed to fetch', req.url);
+        }
+        if (req.method == 'GET' && req.url.path == '/papers/celst-fb-fail.zip') {
+          fallbackDlCalls += 1;
+          throw http.ClientException('Failed to fetch', req.url);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      final events = <AiGenerationProgress>[];
+      await expectLater(
+        () => svc.generatePaper(
+          difficulty: ExamDifficulty.standard,
+          onProgress: events.add,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(primaryDlCalls, 2);
+      expect(fallbackDlCalls, 3);
+      expect(events, isNotEmpty);
+      final last = events.last;
+      expect(last.failed, isTrue);
+      expect(last.progress, greaterThanOrEqualTo(0.90));
+      expect(last.progress, lessThan(1.0));
+      expect(last.steps.firstWhere((s) => s.key == 'llm_script').status, AiStepStatus.done);
+      expect(last.steps.firstWhere((s) => s.key == 'zip_verify').status, AiStepStatus.failed);
+    });
+
     test('AiPaperService.generatePaper aborts polling immediately when cancelToken is cancelled and notifies backend', () async {
       final seen = <String>[];
       var geminiCalls = 0;

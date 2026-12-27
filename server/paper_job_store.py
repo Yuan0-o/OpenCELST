@@ -446,4 +446,9 @@ class PaperJobStore:
             "error": rec["error"],
             "headers": dict(rec["headers"]),
             "download_ready": rec["status"] == "succeeded" and bool(rec["zip_path"]),
+            "download_url": (
+                f"/papers/{rec['paper_id']}.zip"
+                if (rec["status"] == "succeeded" and bool(rec["zip_path"]))
+                else None
+            ),
         }

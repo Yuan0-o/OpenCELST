@@ -1599,12 +1599,26 @@ async def cancel_generate_paper_job(
     return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
+def _sanitize_http_headers(headers: dict[str, str]) -> dict[str, str]:
+    cleaned: dict[str, str] = {}
+    for raw_k, raw_v in (headers or {}).items():
+        key = str(raw_k or "").replace("\r", "").replace("\n", "").strip()
+        if not key:
+            continue
+        val = str(raw_v or "").replace("\r", "").replace("\n", " ").strip()
+        # HTTP/1.1 headers in Starlette/Uvicorn must be latin-1 encodable.
+        val = val.encode("latin-1", "replace").decode("latin-1")
+        cleaned[key] = val
+    return cleaned
+
+
 @app.get("/api/generate-paper/jobs/{job_id}/download")
 def download_generate_paper_job(
     job_id: str,
+    token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token or token)
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -1618,9 +1632,16 @@ def download_generate_paper_job(
     if info is None or not info[0].exists():
         raise HTTPException(status_code=404, detail="生成的题包文件不存在")
     zip_path, headers = info
+    clean_headers = _sanitize_http_headers(
+        {k: v for k, v in headers.items() if str(k).lower() != "content-disposition"}
+    )
     return FileResponse(
         zip_path,
         media_type="application/zip",
         filename=zip_path.name,
-        headers={**headers, **_NO_CACHE_HEADERS},
+        headers={
+            **clean_headers,
+            **_NO_CACHE_HEADERS,
+            "Access-Control-Allow-Origin": "*",
+        },
     )

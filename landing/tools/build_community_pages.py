@@ -133,7 +133,7 @@ def footer(current: str) -> str:
         out.append(f'      <a href="{href}"{attrs}>{label}</a>')
     out.append('      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>')
     return (
-        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2027</span> OpenCELST · MIT License · <!--email_off--><a class=\"foot-mail\" href=\"mailto:support@opencelst.cv\">support@opencelst.cv</a><!--/email_off--></div>\n    <nav>\n"
+        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2027</span> OpenCELST · MIT License · <!--email_off--><span class=\"foot-mail\">support@opencelst.cv</span><!--/email_off--></div>\n    <nav>\n"
         + "\n".join(out)
         + "\n    </nav>\n  </div>\n</footer>"
     )

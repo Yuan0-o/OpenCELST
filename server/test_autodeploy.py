@@ -568,7 +568,7 @@ server {{
         email = "support@opencelst.cv"
         mailto = f'href="mailto:{email}"'
 
-        # All 5 static sites expose support@opencelst.cv in <footer>
+        # All 5 static sites expose support@opencelst.cv as plain text in <footer> (no mailto)
         for rel in (
             "index.html",
             "download.html",
@@ -579,13 +579,20 @@ server {{
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             m_foot = re.search(r"<footer>(.*?)</footer>", page_html, re.S)
             self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
-            self.assertIn(mailto, m_foot.group(1), f"landing/{rel} footer missing mailto")
-            self.assertIn(email, m_foot.group(1), f"landing/{rel} footer missing email text")
-            self.assertIn("<!--email_off-->", m_foot.group(1), f"landing/{rel} footer missing email_off guard")
+            self.assertIn(
+                f'<!--email_off--><span class="foot-mail">{email}</span><!--/email_off-->',
+                m_foot.group(1),
+                f"landing/{rel} footer missing plain support email span",
+            )
+            self.assertNotIn("mailto:", m_foot.group(1), f"landing/{rel} footer must not trigger mailto")
 
-        # index.html: #opensource button/subtext + menu .m-mail (outside .m-res, no svg)
+        # index.html: #opensource button/subtext + menu .m-res plain link (no .m-mail box, no exact email)
         index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
-        self.assertIn(f'<!--email_off--><a class="m-mail" {mailto}><span>官方邮箱</span><code>{email}</code></a><!--/email_off-->', index_html)
+        self.assertNotIn("m-mail", index_html)
+        m_res = re.search(r'<div class="m-res">(.*?)</div>', index_html, re.S)
+        self.assertIsNotNone(m_res, "landing/index.html missing .m-res")
+        self.assertIn(f'<!--email_off--><a {mailto}>官方邮箱</a><!--/email_off-->', m_res.group(1))
+        self.assertNotIn(f"<code>{email}</code>", m_res.group(1))
         m_os = re.search(r'<section id="opensource">(.*?)</section>', index_html, re.S)
         self.assertIsNotNone(m_os, "landing/index.html missing #opensource")
         self.assertIn(mailto, m_os.group(1))

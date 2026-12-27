@@ -659,6 +659,12 @@ class AiPaperService {
     final promptText =
         '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
 
+    AiGenerationProgress? lastEmittedProgress;
+    void reportProgress(AiGenerationProgress progress) {
+      lastEmittedProgress = progress;
+      onProgress?.call(progress);
+    }
+
     void emitDirectProgress({
       required String engine,
       required double value,
@@ -700,7 +706,7 @@ class AiPaperService {
           detail: activeIdx == 2 ? (failedDetail ?? detail) : '',
         ),
       ];
-      onProgress?.call(
+      reportProgress(
         AiGenerationProgress(
           progress: value,
           stageLabel: stage,
@@ -727,7 +733,7 @@ class AiPaperService {
           paperId,
           difficulty,
           onStatus: onStatus,
-          onProgress: onProgress,
+          onProgress: reportProgress,
           cancelToken: cancelToken,
         );
         await GlyphGuard.ensurePaper(generated);
@@ -962,8 +968,16 @@ class AiPaperService {
       throw StateError(msg);
     }
     final summary = '所有出卷引擎均失败：${errors.join("；")}';
-    onProgress?.call(
-      AiGenerationProgress(
+    onProgress?.call(_buildFailureProgress(lastEmittedProgress, summary));
+    throw StateError(summary);
+  }
+
+  static AiGenerationProgress _buildFailureProgress(
+    AiGenerationProgress? last,
+    String summary,
+  ) {
+    if (last == null) {
+      return AiGenerationProgress(
         progress: 0.25,
         stageLabel: '生成失败',
         engineLabel: '出卷异常',
@@ -973,9 +987,48 @@ class AiPaperService {
         ),
         failed: true,
         errorMessage: summary,
-      ),
+      );
+    }
+    List<AiGenerationStep> updatedSteps;
+    if (last.steps.isEmpty) {
+      updatedSteps = AiGenerationProgress.buildBackendSteps(
+        activeIndex: 1,
+        failedDetail: summary,
+      );
+    } else if (last.steps.any((s) => s.status == AiStepStatus.failed)) {
+      updatedSteps = last.steps
+          .map(
+            (s) => s.status == AiStepStatus.failed && s.detail.trim().isEmpty
+                ? s.copyWith(detail: summary)
+                : s,
+          )
+          .toList();
+    } else if (last.steps.any((s) => s.status == AiStepStatus.running)) {
+      var marked = false;
+      updatedSteps = last.steps.map((s) {
+        if (!marked && s.status == AiStepStatus.running) {
+          marked = true;
+          return s.copyWith(status: AiStepStatus.failed, detail: summary);
+        }
+        return s;
+      }).toList();
+    } else {
+      updatedSteps = List<AiGenerationStep>.from(last.steps);
+      final idx = updatedSteps.length - 1;
+      updatedSteps[idx] = updatedSteps[idx].copyWith(
+        status: AiStepStatus.failed,
+        detail: summary,
+      );
+    }
+    return last.copyWith(
+      progress: last.progress.clamp(0.05, 0.99),
+      stageLabel: '生成失败',
+      engineLabel:
+          last.engineLabel.trim().isNotEmpty ? last.engineLabel : '出卷异常',
+      steps: updatedSteps,
+      failed: true,
+      errorMessage: summary,
     );
-    throw StateError(summary);
   }
 
   String _sanitizeError(Object error, String secret) {
@@ -1407,13 +1460,15 @@ class AiPaperService {
           final statusJson = jsonDecode(
             utf8.decode(statusResp.bodyBytes, allowMalformed: true),
           ) as Map<String, dynamic>;
+          final jobStatus = (statusJson['status'] ?? '').toString().toLowerCase();
           final snap = AiGenerationProgress.fromJobJson(
             statusJson,
             minProgress: maxProgress,
           );
-          maxProgress = max(maxProgress, snap.progress);
-          lastSnap = snap;
-          final jobStatus = (statusJson['status'] ?? '').toString().toLowerCase();
+          if (jobStatus != 'succeeded') {
+            maxProgress = max(maxProgress, snap.progress);
+            lastSnap = snap;
+          }
 
           if (jobStatus == 'cancelled') {
             throw const AiGenerationCancelledException();
@@ -1424,53 +1479,181 @@ class AiPaperService {
           }
           if (jobStatus == 'succeeded') {
             cancelToken?.throwIfCancelled();
-            emitProgress(
-              snap.copyWith(
-                progress: max(maxProgress, 0.96),
-                stageLabel: '正在下载并解析题包...',
-              ),
+            final downloadProgress = min(0.98, max(maxProgress, 0.96));
+            final downloadSnap = snap.copyWith(
+              progress: downloadProgress,
+              stageLabel: '正在下载并解析题包...',
+              detail: '题包已生成，正在下载...',
             );
+            maxProgress = downloadProgress;
+            lastSnap = downloadSnap;
+            emitProgress(downloadSnap);
             emitStatus('正在下载并解析题包...');
+
+            bool isValidZipResponse(http.Response r) =>
+                r.statusCode == 200 &&
+                r.bodyBytes.length >= 4 &&
+                r.bodyBytes[0] == 0x50 &&
+                r.bodyBytes[1] == 0x4B;
+
+            Future<http.Response> getWithOptionalFreshClient(
+              Uri uri,
+              Map<String, String> headers, {
+              required bool useFreshClient,
+            }) async {
+              if (!useFreshClient) {
+                return client
+                    .get(uri, headers: headers)
+                    .timeout(const Duration(seconds: 60));
+              }
+              final fresh = http.Client();
+              void abortFresh() => fresh.close();
+              cancelToken?.addListener(abortFresh);
+              try {
+                cancelToken?.throwIfCancelled();
+                return await fresh
+                    .get(uri, headers: headers)
+                    .timeout(const Duration(seconds: 60));
+              } finally {
+                cancelToken?.removeListener(abortFresh);
+                fresh.close();
+              }
+            }
+
+            final resolvedPaperId =
+                (statusJson['paper_id'] ?? paperId).toString().trim();
+            final rawDownloadUrl =
+                (statusJson['download_url'] ?? '').toString().trim();
+            Uri? fallbackUri;
+            if (rawDownloadUrl.isNotEmpty) {
+              if (rawDownloadUrl.startsWith('http://') ||
+                  rawDownloadUrl.startsWith('https://')) {
+                fallbackUri = Uri.tryParse(rawDownloadUrl);
+              } else {
+                final normalizedPath = rawDownloadUrl.startsWith('/')
+                    ? rawDownloadUrl
+                    : '/$rawDownloadUrl';
+                fallbackUri = Uri.tryParse('$base$normalizedPath');
+              }
+            } else if (resolvedPaperId.isNotEmpty) {
+              fallbackUri = Uri.tryParse('$base/papers/$resolvedPaperId.zip');
+            }
+
             http.Response? dlResp;
-            for (var attempt = 1; attempt <= 3; attempt++) {
+            Object? lastDownloadError;
+            StackTrace? lastDownloadStack;
+            http.Response? lastBadResp;
+
+            // Phase 1: primary job download endpoint (2 attempts).
+            final primaryUri =
+                Uri.parse('$base/api/generate-paper/jobs/$jobId/download');
+            for (var attempt = 1; attempt <= 2; attempt++) {
               cancelToken?.throwIfCancelled();
               try {
-                final candidate = await client
-                    .get(
-                      Uri.parse('$base/api/generate-paper/jobs/$jobId/download'),
-                      headers: downloadHeaders,
-                    )
-                    .timeout(const Duration(seconds: 60));
-                if (candidate.statusCode == 200 ||
-                    !isTransientStatus(candidate.statusCode) ||
-                    attempt == 3) {
+                final candidate = await getWithOptionalFreshClient(
+                  primaryUri,
+                  downloadHeaders,
+                  useFreshClient: ownsClient && attempt > 1,
+                );
+                if (isValidZipResponse(candidate)) {
                   dlResp = candidate;
                   break;
                 }
-              } on http.ClientException {
+                lastBadResp = candidate;
+                lastDownloadError = null;
+                lastDownloadStack = null;
+                if (!isTransientStatus(candidate.statusCode) &&
+                    candidate.statusCode != 200) {
+                  // Break to fallback channel if available (e.g. 404/409/410/500).
+                  break;
+                }
+              } on http.ClientException catch (err, st) {
                 if (cancelToken?.isCancelled == true) {
                   throw const AiGenerationCancelledException();
                 }
-                if (attempt == 3) rethrow;
-              } on TimeoutException {
+                lastDownloadError = err;
+                lastDownloadStack = st;
+              } on TimeoutException catch (err, st) {
                 if (cancelToken?.isCancelled == true) {
                   throw const AiGenerationCancelledException();
                 }
-                if (attempt == 3) rethrow;
+                lastDownloadError = err;
+                lastDownloadStack = st;
               }
-              await _waitOrCancel(
-                pollInterval == Duration.zero
-                    ? Duration.zero
-                    : Duration(seconds: attempt),
-                cancelToken,
-              );
+              if (attempt < 2) {
+                await _waitOrCancel(
+                  pollInterval == Duration.zero
+                      ? Duration.zero
+                      : Duration(seconds: attempt),
+                  cancelToken,
+                );
+              }
             }
+
+            // Phase 2: zero-preflight simple CORS fallback (/papers/<paper_id>.zip).
+            if (dlResp == null && fallbackUri != null) {
+              for (var attempt = 1; attempt <= 3; attempt++) {
+                cancelToken?.throwIfCancelled();
+                emitProgress(
+                  downloadSnap.copyWith(
+                    detail: '主下载通道波动，正在切换备用通道获取题包（$attempt/3）...',
+                  ),
+                );
+                try {
+                  final candidate = await getWithOptionalFreshClient(
+                    fallbackUri,
+                    const <String, String>{},
+                    useFreshClient: ownsClient,
+                  );
+                  if (isValidZipResponse(candidate)) {
+                    dlResp = candidate;
+                    break;
+                  }
+                  lastBadResp = candidate;
+                  lastDownloadError = null;
+                  lastDownloadStack = null;
+                } on http.ClientException catch (err, st) {
+                  if (cancelToken?.isCancelled == true) {
+                    throw const AiGenerationCancelledException();
+                  }
+                  lastDownloadError = err;
+                  lastDownloadStack = st;
+                } on TimeoutException catch (err, st) {
+                  if (cancelToken?.isCancelled == true) {
+                    throw const AiGenerationCancelledException();
+                  }
+                  lastDownloadError = err;
+                  lastDownloadStack = st;
+                }
+                if (attempt < 3) {
+                  await _waitOrCancel(
+                    pollInterval == Duration.zero
+                        ? Duration.zero
+                        : Duration(seconds: attempt),
+                    cancelToken,
+                  );
+                }
+              }
+            }
+
             cancelToken?.throwIfCancelled();
-            final resolvedDlResp = dlResp!;
-            if (resolvedDlResp.statusCode != 200) {
-              final msg =
-                  utf8.decode(resolvedDlResp.bodyBytes, allowMalformed: true);
-              throw StateError('下载题包失败 HTTP ${resolvedDlResp.statusCode}: $msg');
+            final resolvedDlResp = dlResp;
+            if (resolvedDlResp == null) {
+              if (lastDownloadError != null && lastDownloadStack != null) {
+                Error.throwWithStackTrace(
+                  lastDownloadError,
+                  lastDownloadStack,
+                );
+              }
+              if (lastBadResp != null) {
+                if (lastBadResp.statusCode == 200) {
+                  throw StateError('下载题包内容损坏（非有效 ZIP 文件）');
+                }
+                final msg =
+                    utf8.decode(lastBadResp.bodyBytes, allowMalformed: true);
+                throw StateError('下载题包失败 HTTP ${lastBadResp.statusCode}: $msg');
+              }
+              throw StateError('下载题包失败：未收到有效响应');
             }
             final paper =
                 PaperRepository.importFromZipBytes(resolvedDlResp.bodyBytes);

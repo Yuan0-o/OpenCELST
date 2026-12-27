@@ -192,6 +192,7 @@ class GeneratePaperJobStoreTests(unittest.TestCase):
         jid = created["job_id"]
         self.assertEqual(created["status"], "queued")
         self.assertEqual(created["progress"], 0)
+        self.assertIsNone(created["download_url"])
         self.assertEqual(len(created["steps"]), 6)
 
         prev = 0
@@ -223,6 +224,7 @@ class GeneratePaperJobStoreTests(unittest.TestCase):
             self.assertEqual(done["status"], "succeeded")
             self.assertEqual(done["progress"], 100)
             self.assertTrue(done["download_ready"])
+            self.assertEqual(done["download_url"], "/papers/celst-e2e-1.zip")
             self.assertTrue(all(s["status"] == "done" for s in done["steps"]))
 
             info = store.get_download_info(jid)
@@ -408,6 +410,40 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         self.assertIn("no-store", src)
         self.assertNotIn("status_code=502", src)
         self.assertIn("@app.exception_handler(Exception)", src)
+        self.assertIn("def _sanitize_http_headers(", src)
+        dl_fn = next(
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "download_generate_paper_job"
+        )
+        dl_segment = ast.get_source_segment(src, dl_fn) or ""
+        self.assertIn("token: Optional[str] = Query(default=None)", dl_segment)
+        self.assertIn("_check_token(x_access_token or token)", dl_segment)
+        self.assertIn("content-disposition", dl_segment)
+        self.assertIn("Access-Control-Allow-Origin", dl_segment)
+
+        # Verify _sanitize_http_headers strips CR/LF and non-latin-1 characters safely
+        helper_fn = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_sanitize_http_headers"
+        )
+        ns: dict[str, object] = {}
+        exec(compile(ast.Module(body=[helper_fn], type_ignores=[]), "<sanitize>", "exec"), ns)
+        sanitize_fn = ns["_sanitize_http_headers"]
+        sanitized = sanitize_fn(
+            {
+                "X-Paper-Id": "p1\r\nInjected",
+                "X-LLM-Provider": "spark:模型",
+                " ": "ignored",
+            }
+        )
+        self.assertEqual(sanitized["X-Paper-Id"], "p1 Injected")
+        self.assertEqual(sanitized["X-LLM-Provider"], "spark:??")
+        self.assertEqual(list(sanitized.keys()), ["X-Paper-Id", "X-LLM-Provider"])
+        for v in sanitized.values():
+            v.encode("latin-1")
 
         part_a_src = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
         part_a_tree = ast.parse(part_a_src, filename="server/part_a_video.py")
