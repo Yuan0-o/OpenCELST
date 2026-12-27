@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
@@ -166,16 +167,29 @@ class GlyphGuard {
     await ensure(buf.toString());
   }
 
-  /// Schedules a post-first-frame background prefetch of the extended CJK font
-  /// without leaving pending timers in widget tests.
+  static bool get _isFlutterTestBinding {
+    try {
+      final name = WidgetsBinding.instance.runtimeType.toString();
+      return name.contains('TestWidgetsFlutterBinding');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Schedules a low-priority idle prefetch of the extended CJK font after first frame.
+  /// Skipped automatically under `TestWidgetsFlutterBinding` to prevent asynchronous
+  /// `fontsChange` system callbacks from firing after widget test teardown.
   static void scheduleIdlePreload() {
-    if (_idleScheduled || _extLoaded) return;
+    if (_idleScheduled || _extLoaded || _isFlutterTestBinding) return;
     _idleScheduled = true;
     try {
       SchedulerBinding.instance.addPostFrameCallback((_) {
-        scheduleMicrotask(() {
-          unawaited(_ensureCoverageLoaded().then((_) => ensureExtLoaded()));
-        });
+        SchedulerBinding.instance.scheduleTask(
+          () {
+            unawaited(_ensureCoverageLoaded().then((_) => ensureExtLoaded()));
+          },
+          Priority.idle,
+        );
       });
     } catch (_) {
       // Ignore if called outside a bound Flutter scheduler.
