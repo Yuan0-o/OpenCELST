@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch external binary resources for OpenCELST from Yuan0-o/OpenCELST_resources.
+"""Fetch external binary resources for OpenCELST from Yuan0-o/OpenCELST-resources.
 
 Pure Python 3 standard library implementation (works on Linux, macOS, Windows, and VPS).
 Verifies every file against manifest.json (byte size + SHA-256) and writes atomically.
@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable
 
-DEFAULT_REPO = "Yuan0-o/OpenCELST_resources"
+DEFAULT_REPO = "Yuan0-o/OpenCELST-resources"
 DEFAULT_REF = "main"
 ALLOWED_TOKEN_HOSTS = frozenset(
     {"github.com", "codeload.github.com", "raw.githubusercontent.com"}

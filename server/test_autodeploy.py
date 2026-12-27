@@ -350,8 +350,9 @@ server {
         self.assertIn("flutter_service_worker.js", wf)
         self.assertIn("cf-cache-status", wf)
         self.assertIn("_verify=", wf)
-        # All 7 checkout jobs must fetch external binary resources from OpenCELST_resources
+        # All 7 checkout jobs must fetch external binary resources from OpenCELST-resources
         self.assertGreaterEqual(wf.count("tools/fetch_resources.py"), 7)
+        self.assertNotIn("OpenCELST_resources", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", deploy_sh)
         # Ensure we didn't disturb the 7 flutter build commands invariant
@@ -385,7 +386,7 @@ server {
         self.assertEqual(
             tracked_bins,
             [],
-            f"External binary resources must live in OpenCELST_resources, not OpenCELST: {tracked_bins}",
+            f"External binary resources must live in OpenCELST-resources, not OpenCELST: {tracked_bins}",
         )
 
     def test_license_page_synced_with_repo_license_and_menu_updated(self) -> None:

@@ -35,7 +35,7 @@ server/.venv/
 server/generated_papers/
 server/data/
 
-# External binary resources fetched from Yuan0-o/OpenCELST_resources via tools/fetch_resources.py
+# External binary resources fetched from Yuan0-o/OpenCELST-resources via tools/fetch_resources.py
 assets/fonts/
 assets/brand/
 assets/audio/

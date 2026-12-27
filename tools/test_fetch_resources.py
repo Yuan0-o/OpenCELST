@@ -36,7 +36,7 @@ def _make_manifest(files: dict[str, dict[str, bytes]]) -> dict:
     return {"schemaVersion": 1, "groups": groups}
 
 
-def _build_tar_gz(manifest: dict, files: dict[str, dict[str, bytes]], prefix: str = "OpenCELST_resources-main") -> bytes:
+def _build_tar_gz(manifest: dict, files: dict[str, dict[str, bytes]], prefix: str = "OpenCELST-resources-main") -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         manifest_bytes = json.dumps(manifest).encode("utf-8")
@@ -52,6 +52,9 @@ def _build_tar_gz(manifest: dict, files: dict[str, dict[str, bytes]], prefix: st
 
 
 class FetchResourcesTests(unittest.TestCase):
+    def test_default_repo(self) -> None:
+        self.assertEqual(fr.DEFAULT_REPO, "Yuan0-o/OpenCELST-resources")
+
     def test_expand_groups_and_aliases(self) -> None:
         self.assertEqual(fr.expand_groups("app"), ["fonts", "brand", "audio"])
         self.assertEqual(

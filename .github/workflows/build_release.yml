@@ -27,7 +27,7 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups app,server
       - name: Resolve monotonic build number
         id: build_ver
@@ -69,7 +69,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -342,7 +342,7 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups app
       - uses: actions/setup-java@v4
         with:
@@ -496,7 +496,7 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         shell: pwsh
         run: |
           if (Get-Command python -ErrorAction SilentlyContinue) {
@@ -662,7 +662,7 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -842,7 +842,7 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
@@ -1088,7 +1088,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch external binary resources (OpenCELST_resources)
+      - name: Fetch external binary resources (OpenCELST-resources)
         run: python3 tools/fetch_resources.py --groups server
       - uses: actions/download-artifact@v4
         with:
