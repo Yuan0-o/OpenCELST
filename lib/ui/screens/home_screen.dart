@@ -105,6 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _generatingPaper = false;
   String? _statusMessage;
   AiGenerationProgress? _aiProgress;
+  AiGenerationCancelToken? _aiCancelToken;
+  int _aiGenerationSeq = 0;
 
   CelstPaper? _selectedPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
@@ -192,6 +194,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _aiCancelToken?.cancel();
+    _aiCancelToken = null;
     _desktopListCtrl.dispose();
     super.dispose();
   }
@@ -369,12 +373,32 @@ class _HomeScreenState extends State<HomeScreen> {
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
     var selectedDifficulty = ExamDifficulty.standard;
     Timer? elapsedTimer;
+    AiGenerationCancelToken? activeToken;
     var elapsedSec = 0;
+
+    void cancelActiveGeneration({bool clearState = true}) {
+      elapsedTimer?.cancel();
+      elapsedTimer = null;
+      final token = activeToken;
+      activeToken = null;
+      if (token != null) {
+        token.cancel();
+        if (identical(_aiCancelToken, token)) {
+          _aiCancelToken = null;
+        }
+      }
+      if (clearState && mounted && (_generatingPaper || _aiProgress != null)) {
+        setState(() {
+          _generatingPaper = false;
+          _aiProgress = null;
+        });
+      }
+    }
 
     try {
       await showDialog<void>(
         context: context,
-        barrierDismissible: !_generatingPaper,
+        barrierDismissible: true,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDlg) {
             final p = CelstColors.of(ctx);
@@ -388,38 +412,40 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DifficultySpectrumBar(
-                      value: selectedDifficulty,
-                      enabled: !_generatingPaper,
-                      onChanged: (d) {
-                        if (ctx.mounted) {
-                          setDlg(() => selectedDifficulty = d);
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      decoration: CelstShape.squircleDecoration(
-                        radius: IosRadius.xs,
-                        color: p.fill,
+                    if (!_generatingPaper) ...[
+                      DifficultySpectrumBar(
+                        value: selectedDifficulty,
+                        enabled: !_generatingPaper,
+                        onChanged: (d) {
+                          if (ctx.mounted) {
+                            setDlg(() => selectedDifficulty = d);
+                          }
+                        },
                       ),
-                      child: Text(
-                        selectedDifficulty.description,
-                        textAlign: TextAlign.left,
-                        style: IosText.caption1(color: p.textBody)
-                            .copyWith(height: 1.4),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        decoration: CelstShape.squircleDecoration(
+                          radius: IosRadius.xs,
+                          color: p.fill,
+                        ),
+                        child: Text(
+                          selectedDifficulty.description,
+                          textAlign: TextAlign.left,
+                          style: IosText.caption1(color: p.textBody)
+                              .copyWith(height: 1.4),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '系统将随机抓取视频与主题自动命制试卷',
-                      textAlign: TextAlign.center,
-                      style: IosText.caption1(color: p.secondaryLabel),
-                    ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '系统将随机抓取视频与主题自动命制试卷',
+                        textAlign: TextAlign.center,
+                        style: IosText.caption1(color: p.secondaryLabel),
+                      ),
+                    ],
                     if (_generatingPaper || currentProgress != null) ...[
-                      const SizedBox(height: 14),
+                      if (!_generatingPaper) const SizedBox(height: 14),
                       AiGenerationProgressView(
                         progress: currentProgress ??
                             AiGenerationProgress.initial(
@@ -436,14 +462,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 actions: [
                   CelstAlertAction(
                     label: const Text('取消'),
-                    onPressed: _generatingPaper
-                        ? null
-                        : () {
-                            if (currentProgress?.failed == true) {
-                              setState(() => _aiProgress = null);
-                            }
-                            Navigator.pop(ctx);
-                          },
+                    onPressed: () {
+                      cancelActiveGeneration(clearState: true);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
                   ),
                   CelstAlertAction(
                     label: Text(
@@ -457,11 +479,20 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: _generatingPaper
                         ? null
                         : () async {
+                            final token = AiGenerationCancelToken();
+                            final seq = ++_aiGenerationSeq;
+                            activeToken = token;
+                            _aiCancelToken = token;
                             elapsedSec = 0;
                             elapsedTimer?.cancel();
                             elapsedTimer = Timer.periodic(
                               const Duration(seconds: 1),
                               (_) {
+                                if (token.isCancelled ||
+                                    _aiGenerationSeq != seq ||
+                                    !mounted) {
+                                  return;
+                                }
                                 elapsedSec += 1;
                                 if (ctx.mounted) setDlg(() {});
                               },
@@ -478,13 +509,22 @@ class _HomeScreenState extends State<HomeScreen> {
                             try {
                               final paper = await svc.generatePaper(
                                 difficulty: selectedDifficulty,
+                                cancelToken: token,
                                 onProgress: (prog) {
-                                  if (!mounted) return;
+                                  if (token.isCancelled ||
+                                      _aiGenerationSeq != seq ||
+                                      !mounted) {
+                                    return;
+                                  }
                                   setState(() => _aiProgress = prog);
                                   if (ctx.mounted) setDlg(() {});
                                 },
                               );
-                              if (!mounted) return;
+                              if (token.isCancelled ||
+                                  _aiGenerationSeq != seq ||
+                                  !mounted) {
+                                return;
+                              }
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
@@ -492,8 +532,14 @@ class _HomeScreenState extends State<HomeScreen> {
                               _addAndSelectLocalPaper(paper,
                                   status: '已生成模拟卷：${paper.title}');
                               if (ctx.mounted) Navigator.pop(ctx);
+                            } on AiGenerationCancelledException {
+                              return;
                             } catch (e) {
-                              if (!mounted) return;
+                              if (token.isCancelled ||
+                                  _aiGenerationSeq != seq ||
+                                  !mounted) {
+                                return;
+                              }
                               final prev = _aiProgress;
                               final errMsg = prev?.errorMessage ??
                                   e
@@ -515,8 +561,14 @@ class _HomeScreenState extends State<HomeScreen> {
                               });
                               if (ctx.mounted) setDlg(() {});
                             } finally {
-                              elapsedTimer?.cancel();
-                              elapsedTimer = null;
+                              if (identical(activeToken, token)) {
+                                elapsedTimer?.cancel();
+                                elapsedTimer = null;
+                                activeToken = null;
+                              }
+                              if (identical(_aiCancelToken, token)) {
+                                _aiCancelToken = null;
+                              }
                             }
                           },
                   ),
@@ -527,7 +579,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } finally {
-      elapsedTimer?.cancel();
+      cancelActiveGeneration(clearState: true);
     }
   }
 

@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
@@ -360,6 +363,146 @@ void main() {
     await tester.pump();
     expect(find.textContaining('常用核心词汇'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AI generate dialog hides difficulty bar during generation and allows cancelling cleanly',
+      (tester) async {
+    for (final sz in const [Size(360, 640), Size(1280, 720)]) {
+      await setViewport(tester, sz);
+      final seen = <String>[];
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-ui-cancel',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {
+                  'key': 'video_clips',
+                  'label': '抓取 Part A 视频素材',
+                  'status': 'running',
+                  'detail': '',
+                },
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/generate-paper/jobs/job-ui-cancel') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-ui-cancel',
+              'status': 'running',
+              'progress': 27,
+              'current_step': 'llm_script',
+              'message': '正在命制模拟卷...',
+              'elapsed_sec': 1,
+              'steps': [
+                {
+                  'key': 'video_clips',
+                  'label': '抓取 Part A 视频素材',
+                  'status': 'done',
+                  'detail': '5 个片段',
+                },
+                {
+                  'key': 'llm_script',
+                  'label': 'AI 命制全卷剧本',
+                  'status': 'running',
+                  'detail': '正在按「标准实战」命制全卷剧本...',
+                },
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' &&
+            req.url.path == '/api/generate-paper/jobs/job-ui-cancel/cancel') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-ui-cancel',
+              'status': 'cancelled',
+              'progress': 27,
+              'current_step': 'llm_script',
+              'message': '用户已取消出卷',
+              'elapsed_sec': 1,
+              'steps': [],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: const Duration(seconds: 5),
+      );
+      await svc.saveConfig(
+        const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: HomeScreen(
+            key: ValueKey('home-${sz.width.toInt()}x${sz.height.toInt()}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            aiPaperService: svc,
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('AI 生成新卷'));
+      await tester.tap(find.text('AI 生成新卷'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(DifficultySpectrumBar), findsOneWidget);
+      expect(find.text('立即生成'), findsOneWidget);
+
+      await tester.tap(find.text('立即生成'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(DifficultySpectrumBar), findsNothing);
+      expect(find.text('系统将随机抓取视频与主题自动命制试卷'), findsNothing);
+      expect(find.byType(AiGenerationProgressView), findsOneWidget);
+      expect(find.text('生成中...'), findsOneWidget);
+      expect(find.text('取消'), findsOneWidget);
+
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.textContaining('生成失败'), findsNothing);
+      expect(
+        seen,
+        contains('POST /api/generate-paper/jobs/job-ui-cancel/cancel'),
+      );
+
+      await tester.ensureVisible(find.text('AI 生成新卷'));
+      await tester.tap(find.text('AI 生成新卷'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(DifficultySpectrumBar), findsOneWidget);
+      expect(find.byType(AiGenerationProgressView), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('Part B 三问 displays ONLY ONE question at a time', (tester) async {

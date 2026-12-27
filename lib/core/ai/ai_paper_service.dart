@@ -295,6 +295,54 @@ class AiGenerationProgress {
   }
 }
 
+/// Thrown when the user cancels an in-flight AI paper generation request.
+class AiGenerationCancelledException implements Exception {
+  final String message;
+
+  const AiGenerationCancelledException([this.message = '已取消生成试卷']);
+
+  @override
+  String toString() => message;
+}
+
+/// Cooperative cancellation token for [AiPaperService.generatePaper].
+class AiGenerationCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) {
+    _listeners.remove(listener);
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final snapshot = List<void Function()>.from(_listeners);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
+
+  void throwIfCancelled() {
+    if (_cancelled) {
+      throw const AiGenerationCancelledException();
+    }
+  }
+}
+
 /// Unified one-click AI paper generator supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
 /// 2) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
@@ -520,7 +568,9 @@ class AiPaperService {
     ExamDifficulty difficulty = ExamDifficulty.standard,
     void Function(String status)? onStatus,
     void Function(AiGenerationProgress progress)? onProgress,
+    AiGenerationCancelToken? cancelToken,
   }) async {
+    cancelToken?.throwIfCancelled();
     final trimmed = topic.trim();
     final effectiveTopic = (trimmed.isEmpty || trimmed == '随机')
         ? pickRandomTopic()
@@ -539,6 +589,7 @@ class AiPaperService {
       bool allDone = false,
       String? failedDetail,
     }) {
+      if (cancelToken?.isCancelled == true) return;
       onStatus?.call(detail.isNotEmpty ? detail : stage);
       final steps = [
         AiGenerationStep(
@@ -586,23 +637,33 @@ class AiPaperService {
 
     // 1. Prefer backend VPS returning full .zip with random Part A video & real MP3s
     if (_config.hasBackendServer) {
+      cancelToken?.throwIfCancelled();
       try {
-        onStatus?.call(
-          '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
-        );
+        if (cancelToken?.isCancelled != true) {
+          onStatus?.call(
+            '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
+          );
+        }
         return await _generateViaBackend(
           paperId,
           difficulty,
           onStatus: onStatus,
           onProgress: onProgress,
+          cancelToken: cancelToken,
         );
+      } on AiGenerationCancelledException {
+        rethrow;
       } catch (e) {
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
         errors.add('出卷后端: ${_sanitizeError(e, _config.apiToken)}');
       }
     }
 
     // 2. Embedded Spark-X2.6-4B HTTP primary fallback (locked priority: Spark -> Gemini -> optional OpenAI-compat)
     if (_config.hasSpark) {
+      cancelToken?.throwIfCancelled();
       final sparkName = '星火 ${_config.effectiveSparkModel}';
       try {
         emitDirectProgress(
@@ -624,6 +685,7 @@ class AiPaperService {
           maxTokens: 8192,
           timeout: const Duration(seconds: 95),
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: sparkName,
           value: 0.68,
@@ -636,6 +698,7 @@ class AiPaperService {
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
           paper,
           raw,
@@ -647,6 +710,7 @@ class AiPaperService {
             detail: msg,
           ),
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: sparkName,
           value: 1.0,
@@ -655,7 +719,12 @@ class AiPaperService {
           allDone: true,
         );
         return finalized;
+      } on AiGenerationCancelledException {
+        rethrow;
       } catch (e) {
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
         errors.add(
           '$sparkName: ${_sanitizeError(e, _config.sparkApiKey)}',
         );
@@ -664,6 +733,7 @@ class AiPaperService {
 
     // 3. Embedded Gemini fallback
     if (_config.hasGemini) {
+      cancelToken?.throwIfCancelled();
       try {
         emitDirectProgress(
           engine: 'Gemini',
@@ -678,6 +748,7 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: 'Gemini',
           value: 0.68,
@@ -690,6 +761,7 @@ class AiPaperService {
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
           paper,
           raw,
@@ -701,6 +773,7 @@ class AiPaperService {
             detail: msg,
           ),
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: 'Gemini',
           value: 1.0,
@@ -709,13 +782,19 @@ class AiPaperService {
           allDone: true,
         );
         return finalized;
+      } on AiGenerationCancelledException {
+        rethrow;
       } catch (e) {
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
         errors.add('Gemini: ${_sanitizeError(e, _config.geminiApiKey)}');
       }
     }
 
     // 4. Optional embedded OpenAI-compatible LLM last resort (strictly after Spark & Gemini)
     if (_config.hasOpenAiCompat) {
+      cancelToken?.throwIfCancelled();
       final llmName = _config.effectiveLlmModel;
       try {
         emitDirectProgress(
@@ -734,6 +813,7 @@ class AiPaperService {
           prompt: promptText,
           temperature: 0.7,
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: llmName,
           value: 0.68,
@@ -746,6 +826,7 @@ class AiPaperService {
           topic: effectiveTopic,
           difficulty: difficulty,
         );
+        cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
           paper,
           raw,
@@ -757,6 +838,7 @@ class AiPaperService {
             detail: msg,
           ),
         );
+        cancelToken?.throwIfCancelled();
         emitDirectProgress(
           engine: llmName,
           value: 1.0,
@@ -765,13 +847,19 @@ class AiPaperService {
           allDone: true,
         );
         return finalized;
+      } on AiGenerationCancelledException {
+        rethrow;
       } catch (e) {
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
         errors.add(
           '$llmName: ${_sanitizeError(e, _config.llmApiKey)}',
         );
       }
     }
 
+    cancelToken?.throwIfCancelled();
     if (errors.isEmpty) {
       const msg = 'AI 出卷服务暂不可用，请稍后重试';
       onProgress?.call(
@@ -869,11 +957,75 @@ class AiPaperService {
     return paper;
   }
 
+  Future<void> _waitOrCancel(
+    Duration delay,
+    AiGenerationCancelToken? cancelToken,
+  ) async {
+    cancelToken?.throwIfCancelled();
+    if (delay <= Duration.zero) return;
+    if (cancelToken == null) {
+      await Future.delayed(delay);
+      return;
+    }
+    final completer = Completer<void>();
+    Timer? timer;
+    void onCancel() {
+      timer?.cancel();
+      if (!completer.isCompleted) {
+        completer.completeError(const AiGenerationCancelledException());
+      }
+    }
+
+    cancelToken.addListener(onCancel);
+    if (cancelToken.isCancelled) {
+      cancelToken.removeListener(onCancel);
+      throw const AiGenerationCancelledException();
+    }
+    timer = Timer(delay, () {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    try {
+      await completer.future;
+    } finally {
+      timer.cancel();
+      cancelToken.removeListener(onCancel);
+    }
+  }
+
+  Future<void> _notifyBackendCancel(
+    String base,
+    String jobId,
+    Map<String, String> headers, {
+    http.Client? reuseClient,
+  }) async {
+    final uri = Uri.parse('$base/api/generate-paper/jobs/$jobId/cancel');
+    if (reuseClient != null) {
+      try {
+        await reuseClient
+            .post(uri, headers: headers)
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      return;
+    }
+    final tmpClient = http.Client();
+    try {
+      await tmpClient
+          .post(uri, headers: headers)
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+    } finally {
+      tmpClient.close();
+    }
+  }
+
   Future<CelstPaper> _generateViaBackend(
     String paperId,
     ExamDifficulty difficulty, {
     void Function(String status)? onStatus,
     void Function(AiGenerationProgress progress)? onProgress,
+    AiGenerationCancelToken? cancelToken,
   }) async {
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
@@ -895,6 +1047,40 @@ class AiPaperService {
     });
     final ownsClient = httpClient == null;
     final client = httpClient ?? http.Client();
+    var clientClosed = false;
+    String? activeJobId;
+    Timer? estTimer;
+
+    void emitProgress(AiGenerationProgress p) {
+      if (cancelToken?.isCancelled == true) return;
+      onProgress?.call(p);
+    }
+
+    void emitStatus(String s) {
+      if (cancelToken?.isCancelled == true) return;
+      onStatus?.call(s);
+    }
+
+    void onCancel() {
+      estTimer?.cancel();
+      final jid = activeJobId;
+      if (jid != null && jid.isNotEmpty) {
+        unawaited(
+          _notifyBackendCancel(
+            base,
+            jid,
+            downloadHeaders,
+            reuseClient: ownsClient ? null : client,
+          ),
+        );
+      }
+      if (ownsClient && !clientClosed) {
+        clientClosed = true;
+        client.close();
+      }
+    }
+
+    cancelToken?.addListener(onCancel);
 
     bool isTransientStatus(int code) =>
         code == 429 || code == 502 || code == 503 || code == 504;
@@ -907,8 +1093,9 @@ class AiPaperService {
     }
 
     try {
+      cancelToken?.throwIfCancelled();
       // Try async progress-job endpoint first (retry once on transient fetch errors).
-      onProgress?.call(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
+      emitProgress(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
       http.Response createResp;
       try {
         createResp = await client
@@ -919,7 +1106,10 @@ class AiPaperService {
             )
             .timeout(const Duration(seconds: 30));
       } on http.ClientException {
-        await Future.delayed(retryDelay(1));
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
+        await _waitOrCancel(retryDelay(1), cancelToken);
         createResp = await client
             .post(
               Uri.parse('$base/api/generate-paper/jobs'),
@@ -928,6 +1118,7 @@ class AiPaperService {
             )
             .timeout(const Duration(seconds: 30));
       }
+      cancelToken?.throwIfCancelled();
 
       if (createResp.statusCode == 200 ||
           createResp.statusCode == 201 ||
@@ -939,6 +1130,10 @@ class AiPaperService {
         if (jobId.isEmpty) {
           throw StateError('出卷任务缺少 job_id');
         }
+        activeJobId = jobId;
+        if (cancelToken?.isCancelled == true) {
+          throw const AiGenerationCancelledException();
+        }
         var maxProgress = 0.05;
         final initial = AiGenerationProgress.fromJobJson(
           createdJson,
@@ -948,11 +1143,12 @@ class AiPaperService {
         var lastSnap = initial;
         var consecutiveTransientErrors = 0;
         const maxTransientPollErrors = 6;
-        onProgress?.call(initial);
-        onStatus?.call(initial.stageLabel);
+        emitProgress(initial);
+        emitStatus(initial.stageLabel);
 
         final deadline = DateTime.now().add(const Duration(seconds: 180));
         while (DateTime.now().isBefore(deadline)) {
+          cancelToken?.throwIfCancelled();
           http.Response statusResp;
           try {
             statusResp = await client
@@ -962,39 +1158,49 @@ class AiPaperService {
                 )
                 .timeout(const Duration(seconds: 30));
           } on http.ClientException {
+            if (cancelToken?.isCancelled == true) {
+              throw const AiGenerationCancelledException();
+            }
             consecutiveTransientErrors += 1;
             if (consecutiveTransientErrors > maxTransientPollErrors) rethrow;
-            onProgress?.call(
+            emitProgress(
               lastSnap.copyWith(
                 detail:
                     '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
               ),
             );
-            await Future.delayed(retryDelay(consecutiveTransientErrors));
+            await _waitOrCancel(retryDelay(consecutiveTransientErrors), cancelToken);
             continue;
           } on TimeoutException {
+            if (cancelToken?.isCancelled == true) {
+              throw const AiGenerationCancelledException();
+            }
             consecutiveTransientErrors += 1;
             if (consecutiveTransientErrors > maxTransientPollErrors) rethrow;
-            onProgress?.call(
+            emitProgress(
               lastSnap.copyWith(
                 detail:
                     '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
               ),
             );
-            await Future.delayed(retryDelay(consecutiveTransientErrors));
+            await _waitOrCancel(retryDelay(consecutiveTransientErrors), cancelToken);
             continue;
           }
+          cancelToken?.throwIfCancelled();
           if (statusResp.statusCode != 200) {
             if (isTransientStatus(statusResp.statusCode)) {
               consecutiveTransientErrors += 1;
               if (consecutiveTransientErrors <= maxTransientPollErrors) {
-                onProgress?.call(
+                emitProgress(
                   lastSnap.copyWith(
                     detail:
                         '网络波动，正在自动重试（$consecutiveTransientErrors/$maxTransientPollErrors）...',
                   ),
                 );
-                await Future.delayed(retryDelay(consecutiveTransientErrors));
+                await _waitOrCancel(
+                  retryDelay(consecutiveTransientErrors),
+                  cancelToken,
+                );
                 continue;
               }
             }
@@ -1013,20 +1219,25 @@ class AiPaperService {
           lastSnap = snap;
           final jobStatus = (statusJson['status'] ?? '').toString().toLowerCase();
 
+          if (jobStatus == 'cancelled') {
+            throw const AiGenerationCancelledException();
+          }
           if (jobStatus == 'failed') {
-            onProgress?.call(snap);
+            emitProgress(snap);
             throw StateError(snap.errorMessage ?? '云端出卷任务失败');
           }
           if (jobStatus == 'succeeded') {
-            onProgress?.call(
+            cancelToken?.throwIfCancelled();
+            emitProgress(
               snap.copyWith(
                 progress: max(maxProgress, 0.96),
                 stageLabel: '正在下载并解析题包...',
               ),
             );
-            onStatus?.call('正在下载并解析题包...');
+            emitStatus('正在下载并解析题包...');
             http.Response? dlResp;
             for (var attempt = 1; attempt <= 3; attempt++) {
+              cancelToken?.throwIfCancelled();
               try {
                 final candidate = await client
                     .get(
@@ -1041,16 +1252,24 @@ class AiPaperService {
                   break;
                 }
               } on http.ClientException {
+                if (cancelToken?.isCancelled == true) {
+                  throw const AiGenerationCancelledException();
+                }
                 if (attempt == 3) rethrow;
               } on TimeoutException {
+                if (cancelToken?.isCancelled == true) {
+                  throw const AiGenerationCancelledException();
+                }
                 if (attempt == 3) rethrow;
               }
-              await Future.delayed(
+              await _waitOrCancel(
                 pollInterval == Duration.zero
                     ? Duration.zero
                     : Duration(seconds: attempt),
+                cancelToken,
               );
             }
+            cancelToken?.throwIfCancelled();
             final resolvedDlResp = dlResp!;
             if (resolvedDlResp.statusCode != 200) {
               final msg =
@@ -1059,7 +1278,8 @@ class AiPaperService {
             }
             final paper =
                 PaperRepository.importFromZipBytes(resolvedDlResp.bodyBytes);
-            onProgress?.call(
+            cancelToken?.throwIfCancelled();
+            emitProgress(
               snap.copyWith(
                 progress: 1.0,
                 stageLabel: '模拟卷已就绪',
@@ -1069,13 +1289,13 @@ class AiPaperService {
                     .toList(),
               ),
             );
-            onStatus?.call('模拟卷已就绪');
+            emitStatus('模拟卷已就绪');
             return _resolveRelativeVideoUrl(paper, base);
           }
 
-          onProgress?.call(snap);
-          onStatus?.call(snap.detail.isNotEmpty ? snap.detail : snap.stageLabel);
-          await Future.delayed(pollInterval);
+          emitProgress(snap);
+          emitStatus(snap.detail.isNotEmpty ? snap.detail : snap.stageLabel);
+          await _waitOrCancel(pollInterval, cancelToken);
         }
         throw TimeoutException('云端出卷任务超时（180 秒）');
       }
@@ -1098,6 +1318,7 @@ class AiPaperService {
       ];
 
       void emitEstimated() {
+        if (cancelToken?.isCancelled == true) return;
         final elapsed = DateTime.now().difference(startedAt).inSeconds;
         var activeIdx = 0;
         var target = milestones.first.$2;
@@ -1109,7 +1330,7 @@ class AiPaperService {
         }
         estProgress = max(estProgress, min(0.92, max(target, estProgress + 0.015)));
         final label = milestones[activeIdx].$3;
-        onProgress?.call(
+        emitProgress(
           AiGenerationProgress(
             progress: estProgress,
             stageLabel: label,
@@ -1123,11 +1344,11 @@ class AiPaperService {
             ),
           ),
         );
-        onStatus?.call('$label（估算进度 ${(estProgress * 100).round()}%）');
+        emitStatus('$label（估算进度 ${(estProgress * 100).round()}%）');
       }
 
+      cancelToken?.throwIfCancelled();
       emitEstimated();
-      Timer? estTimer;
       try {
         estTimer = Timer.periodic(const Duration(seconds: 2), (_) {
           emitEstimated();
@@ -1139,12 +1360,14 @@ class AiPaperService {
               body: body,
             )
             .timeout(const Duration(seconds: 180));
+        cancelToken?.throwIfCancelled();
         if (resp.statusCode != 200) {
           final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
           throw StateError('HTTP ${resp.statusCode}: $msg');
         }
         final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
-        onProgress?.call(
+        cancelToken?.throwIfCancelled();
+        emitProgress(
           AiGenerationProgress(
             progress: 1.0,
             stageLabel: '模拟卷已就绪',
@@ -1155,13 +1378,17 @@ class AiPaperService {
             steps: AiGenerationProgress.buildBackendSteps(allDone: true),
           ),
         );
-        onStatus?.call('模拟卷已就绪');
+        emitStatus('模拟卷已就绪');
         return _resolveRelativeVideoUrl(paper, base);
       } finally {
         estTimer?.cancel();
+        estTimer = null;
       }
     } finally {
-      if (ownsClient) {
+      cancelToken?.removeListener(onCancel);
+      estTimer?.cancel();
+      if (ownsClient && !clientClosed) {
+        clientClosed = true;
         client.close();
       }
     }

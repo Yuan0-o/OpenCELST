@@ -24,6 +24,7 @@ PAPER_JOB_STEPS: tuple[tuple[str, str, int], ...] = (
 
 _STEP_INDEX = {key: idx for idx, (key, _, _) in enumerate(PAPER_JOB_STEPS)}
 _STEP_WEIGHT = {key: weight for key, _, weight in PAPER_JOB_STEPS}
+_TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
 _SECRET_PATTERNS = (
     (re.compile(r"Bearer\s+\S+", re.IGNORECASE), "Bearer ***"),
@@ -88,7 +89,7 @@ class PaperJobStore:
         expired = [
             jid
             for jid, rec in self._jobs.items()
-            if rec["status"] in ("succeeded", "failed")
+            if rec["status"] in _TERMINAL_STATUSES
             and (now - rec["updated_at"]) > self._ttl_seconds
         ]
         for jid in expired:
@@ -98,7 +99,7 @@ class PaperJobStore:
             ordered = sorted(
                 self._jobs.items(),
                 key=lambda item: (
-                    0 if item[1]["status"] in ("succeeded", "failed") else 1,
+                    0 if item[1]["status"] in _TERMINAL_STATUSES else 1,
                     item[1]["updated_at"],
                 ),
             )
@@ -146,7 +147,7 @@ class PaperJobStore:
         now = time.time()
         with self._lock:
             rec = self._jobs.get(job_id)
-            if rec is None or rec["status"] in ("succeeded", "failed"):
+            if rec is None or rec["status"] in _TERMINAL_STATUSES:
                 return
             idx = _STEP_INDEX[step_key]
             for i, step in enumerate(rec["steps"]):
@@ -170,7 +171,7 @@ class PaperJobStore:
         now = time.time()
         with self._lock:
             rec = self._jobs.get(job_id)
-            if rec is None or rec["status"] in ("succeeded", "failed"):
+            if rec is None or rec["status"] in _TERMINAL_STATUSES:
                 return
             idx = _STEP_INDEX[step_key]
             for i, step in enumerate(rec["steps"]):
@@ -198,7 +199,7 @@ class PaperJobStore:
         now = time.time()
         with self._lock:
             rec = self._jobs.get(job_id)
-            if rec is None:
+            if rec is None or rec["status"] == "cancelled":
                 return
             for step in rec["steps"]:
                 step["status"] = "done"
@@ -222,7 +223,7 @@ class PaperJobStore:
         clean = sanitize_error_text(error)
         with self._lock:
             rec = self._jobs.get(job_id)
-            if rec is None:
+            if rec is None or rec["status"] == "cancelled":
                 return
             target_key = step_key if step_key in _STEP_INDEX else rec["current_step"]
             if target_key not in _STEP_INDEX:
@@ -235,6 +236,31 @@ class PaperJobStore:
             rec["message"] = clean
             rec["error"] = clean
             rec["updated_at"] = now
+
+    def is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            return rec is not None and rec["status"] == "cancelled"
+
+    def mark_cancelled(
+        self,
+        job_id: str,
+        reason: str = "用户已取消出卷",
+    ) -> Optional[dict[str, Any]]:
+        now = time.time()
+        clean = sanitize_error_text(reason)
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return None
+            if rec["status"] in ("succeeded", "failed"):
+                return self._snapshot_locked(rec, now)
+            if rec["status"] != "cancelled":
+                rec["status"] = "cancelled"
+                rec["message"] = clean
+                rec["error"] = clean
+                rec["updated_at"] = now
+            return self._snapshot_locked(rec, now)
 
     def get_job(self, job_id: str) -> Optional[dict[str, Any]]:
         now = time.time()

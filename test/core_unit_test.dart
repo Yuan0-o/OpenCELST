@@ -2047,6 +2047,104 @@ Woman：Got it, thanks.
       expect(pollCalls, 7);
     });
 
+    test('AiPaperService.generatePaper aborts polling immediately when cancelToken is cancelled and notifies backend', () async {
+      final seen = <String>[];
+      var geminiCalls = 0;
+      final cancelToken = AiGenerationCancelToken();
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-cancel-unit',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-cancel-unit') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-cancel-unit',
+              'status': 'running',
+              'progress': 32,
+              'current_step': 'llm_script',
+              'message': '命制中',
+              'elapsed_sec': 2,
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 视频素材', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制全卷剧本', 'status': 'running', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/job-cancel-unit/cancel') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-cancel-unit',
+              'status': 'cancelled',
+              'progress': 32,
+              'current_step': 'llm_script',
+              'message': '用户已取消出卷',
+              'elapsed_sec': 2,
+              'steps': [],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final gemUnused = MockClient((req) async {
+        geminiCalls += 1;
+        return http.Response('{}', 500);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: const Duration(seconds: 5),
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+      );
+      await svc.saveConfig(const AiPaperConfig(
+        apiBaseUrl: 'https://api.opencelst.cv',
+        geminiApiKey: 'unused-gemini-key',
+      ));
+
+      await expectLater(
+        () => svc.generatePaper(
+          difficulty: ExamDifficulty.standard,
+          cancelToken: cancelToken,
+          onProgress: (prog) {
+            if (prog.progress >= 0.30) {
+              cancelToken.cancel();
+            }
+          },
+        ),
+        throwsA(isA<AiGenerationCancelledException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(geminiCalls, 0);
+      expect(seen, contains('POST /api/generate-paper/jobs'));
+      expect(seen, contains('GET /api/generate-paper/jobs/job-cancel-unit'));
+      expect(seen, contains('POST /api/generate-paper/jobs/job-cancel-unit/cancel'));
+      expect(
+        seen.where((s) => s == 'GET /api/generate-paper/jobs/job-cancel-unit').length,
+        1,
+      );
+    });
+
     test('AiPaperService falls back to legacy POST /api/generate-paper with estimated progress on 404', () async {
       final fixturePaper = buildTestPaper();
       final archive = Archive();

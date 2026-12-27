@@ -391,6 +391,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             ("POST", "/api/generate-paper"),
             ("POST", "/api/generate-paper/jobs"),
             ("GET", "/api/generate-paper/jobs/{job_id}"),
+            ("POST", "/api/generate-paper/jobs/{job_id}/cancel"),
             ("GET", "/api/generate-paper/jobs/{job_id}/download"),
             ("GET", "/api/llm/probe"),
             ("GET", "/health"),
@@ -563,6 +564,46 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         bad_manifest["partB"]["fiveAnswers"][2]["questionEn"] = ""
         with self.assertRaisesRegex(ValueError, "questionEn"):
             parse_paper(json.dumps({"manifest": bad_manifest}, ensure_ascii=False))
+
+    def test_paper_job_store_cancel_is_terminal_and_idempotent(self) -> None:
+        from server.paper_job_store import PaperJobStore
+
+        store = PaperJobStore()
+        created = store.create_job(paper_id="cancel-1", difficulty="standard", topic="校园马拉松")
+        jid = created["job_id"]
+        self.assertFalse(store.is_cancelled(jid))
+
+        store.start_step(jid, "video_clips", detail="抓取中")
+        cancelled = store.mark_cancelled(jid)
+        self.assertIsNotNone(cancelled)
+        assert cancelled is not None
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertTrue(store.is_cancelled(jid))
+        self.assertEqual(cancelled["message"], "用户已取消出卷")
+
+        # Idempotent cancel and no transition back to running/succeeded/failed
+        cancelled_again = store.mark_cancelled(jid, reason="再次取消")
+        assert cancelled_again is not None
+        self.assertEqual(cancelled_again["status"], "cancelled")
+        self.assertEqual(cancelled_again["message"], "用户已取消出卷")
+
+        store.start_step(jid, "llm_script", detail="不应生效")
+        store.complete_step(jid, "llm_script", detail="不应生效")
+        store.mark_succeeded(jid, zip_path="/tmp/fake.zip")
+        store.mark_failed(jid, "late error")
+        snap = store.get_job(jid)
+        assert snap is not None
+        self.assertEqual(snap["status"], "cancelled")
+        self.assertIsNone(store.get_download_info(jid))
+
+        # Succeeded/failed jobs remain immutable when cancel is requested
+        done_job = store.create_job(paper_id="done-1", difficulty="basic", topic="生态办公楼")
+        done_id = done_job["job_id"]
+        store.mark_succeeded(done_id, zip_path="/tmp/done.zip")
+        after_cancel = store.mark_cancelled(done_id)
+        assert after_cancel is not None
+        self.assertEqual(after_cancel["status"], "succeeded")
+        self.assertFalse(store.is_cancelled(done_id))
 
 
 if __name__ == "__main__":

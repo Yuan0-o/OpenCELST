@@ -98,6 +98,7 @@ GEN_SEMAPHORE = asyncio.Semaphore(2)
 XF_SEMAPHORE = asyncio.Semaphore(4)
 PAPER_JOBS = paper_job_store.PaperJobStore()
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
+_BACKGROUND_JOB_TASKS_BY_ID: dict[str, asyncio.Task] = {}
 MAX_XF_PCM_BYTES = 12 * 1024 * 1024  # 12 MB (~6+ min @ 16kHz/16-bit mono)
 
 
@@ -1041,6 +1042,8 @@ async def _execute_paper_job(
 
     def _on_step(step_key: str, status: str, detail: str = "") -> None:
         nonlocal last_step
+        if PAPER_JOBS.is_cancelled(job_id):
+            raise asyncio.CancelledError()
         last_step = step_key
         if status == "running":
             PAPER_JOBS.start_step(job_id, step_key, detail=detail)
@@ -1055,6 +1058,9 @@ async def _execute_paper_job(
             on_step=_on_step,
         )
         PAPER_JOBS.mark_succeeded(job_id, zip_path=zip_path, headers=resp_headers)
+    except asyncio.CancelledError:
+        PAPER_JOBS.mark_cancelled(job_id)
+        raise
     except HTTPException as exc:
         PAPER_JOBS.mark_failed(job_id, exc.detail, step_key=last_step)
     except Exception as exc:
@@ -1078,16 +1084,24 @@ async def create_generate_paper_job(
         difficulty=difficulty,
         topic=topic,
     )
+    job_id = snapshot["job_id"]
     task = asyncio.create_task(
         _execute_paper_job(
-            job_id=snapshot["job_id"],
+            job_id=job_id,
             paper_id=paper_id,
             difficulty=difficulty,
             topic=topic,
         )
     )
     _BACKGROUND_JOB_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_JOB_TASKS.discard)
+    _BACKGROUND_JOB_TASKS_BY_ID[job_id] = task
+
+    def _cleanup_job_task(done_task: asyncio.Task) -> None:
+        _BACKGROUND_JOB_TASKS.discard(done_task)
+        if _BACKGROUND_JOB_TASKS_BY_ID.get(job_id) is done_task:
+            _BACKGROUND_JOB_TASKS_BY_ID.pop(job_id, None)
+
+    task.add_done_callback(_cleanup_job_task)
     return JSONResponse(snapshot, status_code=202, headers=_NO_CACHE_HEADERS)
 
 
@@ -1101,6 +1115,24 @@ async def get_generate_paper_job(
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
     return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
+
+
+@app.post("/api/generate-paper/jobs/{job_id}/cancel")
+async def cancel_generate_paper_job(
+    job_id: str,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    current = PAPER_JOBS.get_job(job_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    if current["status"] in ("queued", "running"):
+        snapshot = PAPER_JOBS.mark_cancelled(job_id) or current
+        task = _BACKGROUND_JOB_TASKS_BY_ID.get(job_id)
+        if task is not None and not task.done():
+            task.cancel()
+        return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
+    return JSONResponse(current, headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/generate-paper/jobs/{job_id}/download")
