@@ -163,10 +163,46 @@ def footer(current: str) -> str:
     )
 
 
-def page(parts: dict, *, title: str, desc: str, url: str, pg: str, csp: str, css: str, body: str, js: str, current: str) -> str:
-    header = parts["header"].replace('<span class="pg">下载</span>', f'<span class="pg">{pg}</span>')
-    if f'<span class="pg">{pg}</span>' not in header:
-        raise SystemExit("header page label replace failed")
+def page(
+    parts: dict,
+    *,
+    title: str,
+    desc: str,
+    url: str,
+    pg: str,
+    csp: str,
+    css: str,
+    body: str,
+    js: str,
+    current: str,
+    issue_crumb: bool = False,
+) -> str:
+    if issue_crumb:
+        old_brand = (
+            '    <a class="brand" href="https://opencelst.cv" data-home-nav aria-label="OpenCELST 官网">\n'
+            '      <span class="logo" role="img" aria-label="OpenCELST"></span>\n'
+            '      OpenCELST<span class="sl">/</span><span class="pg">下载</span>\n'
+            '    </a>'
+        )
+        new_brand = (
+            '    <div class="brand nav-crumb" aria-label="页面路径">\n'
+            '      <a class="brand-home" href="https://opencelst.cv" data-home-nav aria-label="OpenCELST 官网">\n'
+            '        <span class="logo" role="img" aria-label="OpenCELST"></span>\n'
+            '        <span class="brand-name">OpenCELST</span>\n'
+            '      </a>\n'
+            '      <span class="sl" aria-hidden="true">/</span>\n'
+            f'      <a class="pg crumb-root" id="navPg" href="#/mine">{pg}</a>\n'
+            '      <span class="sl crumb-issue-sl" id="navIssueSl" aria-hidden="true" hidden>/</span>\n'
+            '      <span class="pg crumb-issue" id="navIssueTitle" hidden></span>\n'
+            '    </div>'
+        )
+        if old_brand not in parts["header"]:
+            raise SystemExit("header brand replace failed for issue_crumb")
+        header = parts["header"].replace(old_brand, new_brand, 1)
+    else:
+        header = parts["header"].replace('<span class="pg">下载</span>', f'<span class="pg">{pg}</span>')
+        if f'<span class="pg">{pg}</span>' not in header:
+            raise SystemExit("header page label replace failed")
     ios_glass_block = ""
     m_ios = re.search(r'<style id="oc-ios-glass">.*?</style>', SRC.read_text(encoding="utf-8"), re.S)
     if m_ios:
@@ -708,7 +744,7 @@ html[data-theme=light] .status-pill.info{color:var(--blue);background:color-mix(
 .th-meta{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
 .th-refresh{border-radius:99px;-webkit-tap-highlight-color:transparent;outline:none;min-height:36px;padding:0 14px}
 .th-refresh:focus,.th-refresh:focus-visible{outline:none}
-.chat-body{height:clamp(420px,56vh,640px);min-height:400px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px;display:flex;flex-direction:column;gap:14px;background:color-mix(in srgb,var(--bg) 42%,transparent);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.chat-body{flex:1 1 auto;min-height:0;height:clamp(420px,56vh,640px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px;display:flex;flex-direction:column;gap:14px;background:color-mix(in srgb,var(--bg) 42%,transparent);scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .chat-body::-webkit-scrollbar{width:5px}
 .chat-body::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px}
 .chat-body::-webkit-scrollbar-track{background:transparent}
@@ -745,10 +781,35 @@ html[data-theme=light] .bubble.in{background:var(--bg2);border-color:var(--line)
 .mail-card p{font-size:13.5px;color:var(--muted);line-height:1.6}
 .mail-card .mc-act{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mail-card .mc-act .btn{min-width:44px;min-height:44px}
-@media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}.chat-head,.chat-foot{background:var(--bg2)}.oc-alert-bg{backdrop-filter:none;-webkit-backdrop-filter:none}.oc-alert{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
-@media (prefers-reduced-motion:reduce){.mine-item,.mine-item a,.mine-del,.mine-clear,.oc-alert-btn,.chat-back,.status-pill{transition:none}.mine-item a:active,.mine-del:active,.mine-clear:active,.chat-back:active{transform:none}}
-@media (hover:hover) and (pointer:fine){.mine-item:hover{border-color:var(--line2);background:var(--surface-2)}.mine-del:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}.mine-clear:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}.oc-alert-btn:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}.chat-back:hover{background:var(--surface)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}}
-@media (max-width:720px){.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.mine-scroll{max-height:320px}.chat-head{padding:12px 14px}.chat-back{width:44px;height:44px}.th-refresh{min-height:44px;min-width:64px}.chat-body{height:clamp(380px,54vh,560px);min-height:360px;padding:14px 12px;gap:12px}.chat-row{max-width:92%}.chat-foot{padding:10px 12px 12px}.chat-input{font-size:15px;padding:10px 14px}.chat-send{min-width:68px;padding:0 16px}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}}
+.nav .wrap{gap:12px}
+.brand.nav-crumb{min-width:0;flex:1;overflow:hidden;gap:8px}
+.brand-home{display:inline-flex;align-items:center;gap:10px;flex:none;white-space:nowrap;-webkit-tap-highlight-color:transparent;outline:none}
+.brand.nav-crumb .sl{flex:none}
+.crumb-root{flex:none;white-space:nowrap;pointer-events:none;transition:color .2s;-webkit-tap-highlight-color:transparent;outline:none}
+html.thread-mode .crumb-root{pointer-events:auto;cursor:pointer}
+.crumb-root:focus,.crumb-root:focus-visible,.brand-home:focus,.brand-home:focus-visible{outline:none}
+.crumb-issue-sl[hidden],.crumb-issue[hidden]{display:none}
+.crumb-issue{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text) !important;font-weight:600 !important}
+.nav-right{flex:none}
+html.thread-mode,html.thread-mode body{height:100vh;height:100dvh;max-height:100dvh;overflow:hidden}
+html.thread-mode .nav{flex:none;background:var(--nav-bg);backdrop-filter:saturate(180%) blur(28px);-webkit-backdrop-filter:saturate(180%) blur(28px);border-color:var(--line);box-shadow:inset 0 1px 0 var(--glass-sheen),0 8px 24px -16px rgba(0,0,0,.28)}
+html.thread-mode main{flex:1 1 auto;min-height:0;padding:0;display:flex;flex-direction:column;overflow:hidden}
+html.thread-mode main>.wrap{flex:1 1 auto;min-height:0;max-width:none;width:100%;padding:0;display:flex;flex-direction:column;overflow:hidden}
+html.thread-mode .hero,html.thread-mode .tabs,html.thread-mode .priv,html.thread-mode #off,html.thread-mode .mail-card,html.thread-mode footer{display:none !important}
+html.thread-mode #v-thread{flex:1 1 auto;min-height:0;max-width:none;width:100%;margin:0;display:flex;flex-direction:column;overflow:hidden}
+html.thread-mode #v-thread[hidden]{display:none !important}
+html.thread-mode .chat-card{flex:1 1 auto;min-height:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+html.thread-mode .chat-state{max-width:680px;width:100%;margin:auto;padding:32px 24px}
+html.thread-mode .chat-head{flex:none;padding:10px max(20px,calc((100% - 920px)/2));border-bottom:1px solid var(--line);background:var(--surface);backdrop-filter:saturate(180%) blur(24px);-webkit-backdrop-filter:saturate(180%) blur(24px)}
+html.thread-mode .chat-body{flex:1 1 auto;height:auto;min-height:0;max-height:none;padding:20px max(20px,calc((100% - 920px)/2)) 24px;background:transparent}
+html.thread-mode .chat-row{max-width:min(78%,680px)}
+html.thread-mode .chat-foot{flex:none;padding:12px max(20px,calc((100% - 920px)/2)) calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--nav-bg);backdrop-filter:saturate(180%) blur(28px);-webkit-backdrop-filter:saturate(180%) blur(28px);box-shadow:inset 0 1px 0 var(--glass-sheen)}
+html.thread-mode .toast{bottom:calc(96px + env(safe-area-inset-bottom))}
+@media (prefers-reduced-transparency:reduce){.mail-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}.chat-head,.chat-foot,html.thread-mode .nav,html.thread-mode .chat-head,html.thread-mode .chat-foot{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}.oc-alert-bg{backdrop-filter:none;-webkit-backdrop-filter:none}.oc-alert{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
+@media (prefers-reduced-motion:reduce){.mine-item,.mine-item a,.mine-del,.mine-clear,.oc-alert-btn,.chat-back,.status-pill,.crumb-root{transition:none}.mine-item a:active,.mine-del:active,.mine-clear:active,.chat-back:active{transform:none}}
+@media (hover:hover) and (pointer:fine){.mine-item:hover{border-color:var(--line2);background:var(--surface-2)}.mine-del:hover{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent)}.mine-clear:hover{background:color-mix(in srgb,var(--red) 10%,transparent)}.oc-alert-btn:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}.chat-back:hover{background:var(--surface)}.tabs a:hover{color:var(--text)}.cp:hover{color:var(--text)}html.thread-mode .crumb-root:hover{color:var(--text)}}
+@media (max-width:720px){.brand.nav-crumb{font-size:15px;gap:6px}.brand-home{gap:7px}.f .row2,.lookup{grid-template-columns:1fr}.lookup .btn{width:100%}.f .actions .btn{width:100%;height:48px}.mine-scroll{max-height:320px}.chat-head{padding:12px 14px}.chat-back{width:44px;height:44px}.th-refresh{min-height:44px;min-width:64px}.chat-body{height:clamp(380px,54vh,560px);min-height:360px;padding:14px 12px;gap:12px}.chat-row{max-width:92%}.chat-foot{padding:10px 12px 12px}.chat-input{font-size:15px;padding:10px 14px}.chat-send{min-width:68px;padding:0 16px}.mail-card .mc-act{width:100%}.mail-card .mc-act .btn{flex:1 1 auto}html.thread-mode .chat-head{padding:10px 14px}html.thread-mode .chat-body{padding:14px 12px 18px;gap:12px}html.thread-mode .chat-row{max-width:92%}html.thread-mode .chat-foot{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}html.thread-mode .toast{bottom:calc(90px + env(safe-area-inset-bottom))}}
+@media (max-width:520px){html.thread-mode .brand-name{display:none}}
 """
 
 ISSUE_BODY = r"""<main>
@@ -950,15 +1011,45 @@ function findKey(ticket){ var x = loadTickets().filter(function(t){ return t.tic
 function shareLink(t, k){ return location.origin + location.pathname + '#/t/' + t + '/' + encodeURIComponent(k); }
 
 // ---------- router ----------
+var BASE_TITLE = '问题反馈 · OpenCELST';
+function setThreadChrome(isThread, issueTitle){
+  document.documentElement.classList.toggle('thread-mode', !!isThread);
+  var sl = $('navIssueSl'), el = $('navIssueTitle'), pg = $('navPg');
+  if (isThread) {
+    var label = String(issueTitle || '').trim();
+    if (sl) sl.hidden = !label;
+    if (el) {
+      el.hidden = !label;
+      el.textContent = label;
+      if (label) el.setAttribute('title', label);
+      else el.removeAttribute('title');
+    }
+    if (pg) pg.setAttribute('aria-label', '返回问题反馈');
+    document.title = label ? (label + ' · ' + BASE_TITLE) : BASE_TITLE;
+  } else {
+    if (sl) sl.hidden = true;
+    if (el) { el.hidden = true; el.textContent = ''; el.removeAttribute('title'); }
+    if (pg) pg.removeAttribute('aria-label');
+    document.title = BASE_TITLE;
+  }
+}
 function route(){
   var h = location.hash || '#/new', m;
   var view = 'new';
   if (h === '#/mine') view = 'mine';
   else if ((m = h.match(/^#\/t\/(OC-[A-Z0-9]{8})(?:\/(.+))?$/))) {
     view = 'thread';
+    var cached = loadTickets().filter(function(t){ return t.ticket === m[1]; })[0] || null;
     var key = m[2] ? decodeURIComponent(m[2]) : findKey(m[1]);
-    if (m[2]) { saveTicket({ ticket:m[1], key:key, title: (loadTickets().filter(function(t){ return t.ticket === m[1]; })[0] || {}).title || '', at:'' }); history.replaceState(history.state, '', '#/t/' + m[1]); }
+    if (m[2]) { saveTicket({ ticket:m[1], key:key, title: (cached && cached.title) || '', at:'' }); history.replaceState(history.state, '', '#/t/' + m[1]); }
+    setThreadChrome(true, (cached && cached.title) || m[1]);
     showThread(m[1], key);
+  }
+  if (view !== 'thread') {
+    curThread = '';
+    curThreadKey = '';
+    setThreadChrome(false);
+    if (typeof onScroll === 'function') onScroll();
   }
   ['new', 'mine', 'thread'].forEach(function(v){ $('v-' + v).hidden = v !== view; });
   document.querySelectorAll('.tabs a').forEach(function(a){
@@ -1269,6 +1360,7 @@ async function showThread(t, k, opts){
     lastAutoRefresh = Date.now();
     var effectiveStatus = resolveStatus(j.status, j.messages);
     saveTicket({ ticket:t, key:k, title:j.title, at:j.created_at, status:effectiveStatus, statusAt:Date.now() }, { keepOrder:true });
+    setThreadChrome(true, j.title || t);
     renderThread(j, k, { preserveState: !!opts.keep && sameTicket, forceScrollBottom: !opts.keep || !sameTicket });
     if (opts.toast) toast('<span class="ck">✓</span><span>已刷新</span>');
   } catch (e) {
@@ -1295,6 +1387,7 @@ function renderThread(j, k, opts){
   var effectiveStatus = resolveStatus(j.status, msgs);
   var hasDevReply = msgs.some(function(m){ return m && m.role === 'maintainer'; });
   var isClosed = effectiveStatus === 'resolved' || effectiveStatus === 'not_planned';
+  setThreadChrome(true, j.title || j.ticket);
 
   var html = '<div class="chat-head">' +
     '<div class="chat-head-left">' +
@@ -1587,6 +1680,7 @@ def main() -> int:
             body=ISSUE_BODY,
             js=ISSUE_JS,
             current="反馈",
+            issue_crumb=True,
         ),
         LANDING / "license" / "index.html": page(
             parts,

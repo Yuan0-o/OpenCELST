@@ -798,7 +798,7 @@ server {{
         self.assertIn("chat-send", issue_html)
         self.assertIn('id="replyTx"', issue_html)
         self.assertIn('id="rBtn"', issue_html)
-        self.assertIn("chat-body{height:clamp(420px,56vh,640px)", issue_html)
+        self.assertIn("html.thread-mode .chat-body{flex:1 1 auto;", issue_html)
         self.assertIn("opts.refresh !== false", issue_html)
         self.assertIn("preserveState", issue_html)
 
@@ -916,6 +916,76 @@ server {{
             )
             proc = subprocess.run([node, "-e", js], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, f"node check failed: {proc.stderr}")
+
+    def test_issue_page_thread_breadcrumb_and_fullscreen_chat(self) -> None:
+        issue_html = (ROOT_DIR / "landing" / "issue" / "index.html").read_text(encoding="utf-8")
+        cl_html = (ROOT_DIR / "landing" / "changelog" / "index.html").read_text(encoding="utf-8")
+        lic_html = (ROOT_DIR / "landing" / "license" / "index.html").read_text(encoding="utf-8")
+
+        # Breadcrumb markup only on issue page; changelog and license remain unchanged
+        for token in (
+            'class="brand nav-crumb"',
+            'id="navPg"',
+            'href="#/mine">问题反馈</a>',
+            'id="navIssueSl"',
+            'id="navIssueTitle"',
+            "html.thread-mode",
+            "100dvh",
+            "html.thread-mode .hero,html.thread-mode .tabs,html.thread-mode .priv,html.thread-mode #off,html.thread-mode .mail-card,html.thread-mode footer{display:none !important}",
+            "html.thread-mode .toast{bottom:calc(96px + env(safe-area-inset-bottom))}",
+            "function setThreadChrome(",
+            "setThreadChrome(true, j.title || t);",
+            "setThreadChrome(true, j.title || j.ticket);",
+            "setThreadChrome(false);",
+        ):
+            self.assertIn(token, issue_html, token)
+        self.assertIn('<span class="pg">更新日志</span>', cl_html)
+        self.assertIn('<span class="pg">许可证</span>', lic_html)
+        self.assertNotIn("navIssueTitle", cl_html)
+        self.assertNotIn("navIssueTitle", lic_html)
+
+        node = shutil.which("node")
+        if node:
+            m_script = re.search(r"<script>\n(\(function\(\)\{.*?\}\)\(\);)\n</script>", issue_html, re.S)
+            self.assertIsNotNone(m_script, "Could not extract main inline script from issue/index.html")
+            syntax_js = f"new Function({m_script.group(1)!r}); console.log('inline script syntax OK');"
+            proc = subprocess.run([node, "-e", syntax_js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"inline script syntax check failed: {proc.stderr}")
+
+            m_fn = re.search(
+                r"var BASE_TITLE = .*?;\nfunction setThreadChrome\(.*?\n\}",
+                issue_html,
+                re.S,
+            )
+            self.assertIsNotNone(m_fn, "Could not extract setThreadChrome from issue/index.html")
+            behavior_js = (
+                "const cls = new Set();\n"
+                "const makeEl = () => ({ hidden: false, textContent: '', attrs: {}, setAttribute(k, v){ this.attrs[k] = v; }, removeAttribute(k){ delete this.attrs[k]; } });\n"
+                "const els = { navIssueSl: makeEl(), navIssueTitle: makeEl(), navPg: makeEl() };\n"
+                "const $ = id => els[id] || null;\n"
+                "const document = { title: '', documentElement: { classList: { toggle(c, on){ if (on) cls.add(c); else cls.delete(c); } } } };\n"
+                + m_fn.group(0)
+                + "\nconst assert = require('assert');\n"
+                + "setThreadChrome(true, 'Part B 播放无声');\n"
+                + "assert.strictEqual(cls.has('thread-mode'), true);\n"
+                + "assert.strictEqual(els.navIssueSl.hidden, false);\n"
+                + "assert.strictEqual(els.navIssueTitle.hidden, false);\n"
+                + "assert.strictEqual(els.navIssueTitle.textContent, 'Part B 播放无声');\n"
+                + "assert.strictEqual(els.navIssueTitle.attrs.title, 'Part B 播放无声');\n"
+                + "assert.strictEqual(els.navPg.attrs['aria-label'], '返回问题反馈');\n"
+                + "assert.strictEqual(document.title, 'Part B 播放无声 · 问题反馈 · OpenCELST');\n"
+                + "setThreadChrome(false);\n"
+                + "assert.strictEqual(cls.has('thread-mode'), false);\n"
+                + "assert.strictEqual(els.navIssueSl.hidden, true);\n"
+                + "assert.strictEqual(els.navIssueTitle.hidden, true);\n"
+                + "assert.strictEqual(els.navIssueTitle.textContent, '');\n"
+                + "assert.strictEqual('title' in els.navIssueTitle.attrs, false);\n"
+                + "assert.strictEqual('aria-label' in els.navPg.attrs, false);\n"
+                + "assert.strictEqual(document.title, '问题反馈 · OpenCELST');\n"
+                + "console.log('node setThreadChrome OK');\n"
+            )
+            proc2 = subprocess.run([node, "-e", behavior_js], capture_output=True, text=True, check=False)
+            self.assertEqual(proc2.returncode, 0, f"setThreadChrome behavior check failed: {proc2.stderr}")
 
 
 if __name__ == "__main__":
