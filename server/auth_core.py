@@ -475,7 +475,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
     subject = f"欢迎加入 OpenCELST，{clean_nick}！"
     intro = "OpenCELST 是一个开源的非营利性非公益项目，致力于广东英语听说高效备考。"
     feedback = "使用过程中若遇到问题、题目纠错或有功能建议，欢迎随时在 App 内「账号 → 问题反馈」提交工单，或直接联系 support@opencelst.cv。"
-    sign = "祝你备考顺利、口语进步！\nEvander Zhao、Kevin Lin"
+    sign = "祝你备考顺利、口语进步！\nEvander Y.Zhao、Kevin Lin"
     text = (
         f"你好，{clean_nick}：\n\n"
         "欢迎你！你的邮箱已成功绑定至 OpenCELST 账号。\n"
@@ -496,7 +496,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
       <p style="font-size:14.5px;line-height:1.7;color:#1C1C1E;margin:0;"><strong>关于我们</strong>：{_html.escape(intro)}</p>
     </div>
     <p style="font-size:14.5px;line-height:1.7;color:#3C3C43;margin:0 0 18px;">{_html.escape(feedback)}</p>
-    <p style="font-size:15px;line-height:1.8;color:#1C1C1E;margin:20px 0 0;">祝你备考顺利！<br><strong>Evander Zhao、Kevin Lin</strong></p>
+    <p style="font-size:15px;line-height:1.8;color:#1C1C1E;margin:20px 0 0;">祝你备考顺利！<br><strong>Evander Y.Zhao、Kevin Lin</strong></p>
     <hr style="border:none;border-top:1px solid rgba(60,60,67,0.14);margin:24px 0 16px;">
     <div style="font-size:12px;color:#8E8E93;">OpenCELST · https://opencelst.cv · support@opencelst.cv</div>
   </div>

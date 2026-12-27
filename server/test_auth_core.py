@@ -209,7 +209,8 @@ class AuthCoreTests(unittest.TestCase):
             self.assertIn("开源的非营利性非公益项目", body)
             self.assertIn("广东英语听说高效备考", body)
             self.assertIn("反馈", body)
-            self.assertIn("Evander Zhao", body)
+            self.assertIn("Evander Y.Zhao", body)
+            self.assertNotIn("Evander Zhao", body)
             self.assertNotIn("Lucien Zhao", body)
             self.assertIn("Kevin Lin", body)
 
