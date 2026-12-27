@@ -70,6 +70,18 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
   git -C "$REPO_DIR" reset --hard origin/main
   DEPLOYED_SHA="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
 
+  mkdir -p "$REPO_DIR/server/assets"
+  if [ -s "$BUNDLE_DIR/server/assets/partA_bgm_default.mp3" ]; then
+    install -m 0644 "$BUNDLE_DIR/server/assets/partA_bgm_default.mp3" "$REPO_DIR/server/assets/partA_bgm_default.mp3"
+    echo "Synced server/assets/partA_bgm_default.mp3 from deploy bundle."
+  elif [ -f "$REPO_DIR/tools/fetch_resources.py" ]; then
+    python3 "$REPO_DIR/tools/fetch_resources.py" --root "$REPO_DIR" --groups server
+  fi
+  if [ ! -s "$REPO_DIR/server/assets/partA_bgm_default.mp3" ]; then
+    echo "ERROR: Missing $REPO_DIR/server/assets/partA_bgm_default.mp3" >&2
+    exit 1
+  fi
+
   REQ_FILE="$REPO_DIR/server/requirements.txt"
   VENV_DIR="$REPO_DIR/server/.venv"
   REQ_STAMP="$VENV_DIR/.requirements.sha256"

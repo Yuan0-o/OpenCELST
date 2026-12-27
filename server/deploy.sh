@@ -36,6 +36,9 @@ python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install -r "$SERVER_DIR/requirements.txt"
 
 echo "=== 3/5 初始化 .env ==="
+if [ -f "$APP_DIR/tools/fetch_resources.py" ]; then
+  python3 "$APP_DIR/tools/fetch_resources.py" --root "$APP_DIR" --groups server
+fi
 if [ ! -f "$SERVER_DIR/.env" ]; then
   cp "$SERVER_DIR/.env.example" "$SERVER_DIR/.env"
   echo ">>> 已生成 $SERVER_DIR/.env，请稍后填入 GEMINI_API_KEY 或 LLM_API_KEY / SPARK_API_KEY！"

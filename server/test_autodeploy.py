@@ -350,11 +350,43 @@ server {
         self.assertIn("flutter_service_worker.js", wf)
         self.assertIn("cf-cache-status", wf)
         self.assertIn("_verify=", wf)
+        # All 7 checkout jobs must fetch external binary resources from OpenCELST_resources
+        self.assertGreaterEqual(wf.count("tools/fetch_resources.py"), 7)
+        self.assertIn("server/assets/partA_bgm_default.mp3", wf)
+        self.assertIn("server/assets/partA_bgm_default.mp3", deploy_sh)
         # Ensure we didn't disturb the 7 flutter build commands invariant
         build_count = len(
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)
         )
         self.assertEqual(build_count, 7)
+
+    def test_no_external_binary_resources_tracked_in_git(self) -> None:
+        if not (ROOT_DIR / ".git").exists():
+            self.skipTest("Not a git checkout")
+        proc = subprocess.run(
+            ["git", "ls-files"],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        forbidden_prefixes = (
+            "assets/fonts/",
+            "assets/brand/",
+            "assets/audio/",
+            "server/assets/",
+            "docs/ui-preview/",
+        )
+        tracked_bins = [
+            line
+            for line in proc.stdout.splitlines()
+            if any(line.startswith(p) for p in forbidden_prefixes)
+        ]
+        self.assertEqual(
+            tracked_bins,
+            [],
+            f"External binary resources must live in OpenCELST_resources, not OpenCELST: {tracked_bins}",
+        )
 
     def test_license_page_synced_with_repo_license_and_menu_updated(self) -> None:
         landing_dir = ROOT_DIR / "landing"

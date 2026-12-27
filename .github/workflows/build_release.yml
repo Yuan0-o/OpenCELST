@@ -27,6 +27,8 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups app,server
       - name: Resolve monotonic build number
         id: build_ver
         env:
@@ -67,6 +69,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -338,6 +342,8 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups app
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -490,6 +496,14 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        shell: pwsh
+        run: |
+          if (Get-Command python -ErrorAction SilentlyContinue) {
+            python tools/fetch_resources.py --groups app
+          } else {
+            py -3 tools/fetch_resources.py --groups app
+          }
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -648,6 +662,8 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -826,6 +842,8 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups app
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -1070,6 +1088,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch external binary resources (OpenCELST_resources)
+        run: python3 tools/fetch_resources.py --groups server
       - uses: actions/download-artifact@v4
         with:
           name: OpenCELST-Web-Bundle
@@ -1094,7 +1114,8 @@ jobs:
             landing/_headers \
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \
-            server/setup_autodeploy.sh; do
+            server/setup_autodeploy.sh \
+            server/assets/partA_bgm_default.mp3; do
             test -s "$f" || { echo "ERROR: Missing or empty deploy file: $f" >&2; exit 1; }
           done
           python3 - "$BUILD_NUMBER" <<'PY'
@@ -1111,11 +1132,12 @@ jobs:
           bash -n server/setup_autodeploy.sh
           python3 -m py_compile server/configure_web_cache_headers.py
           rm -rf dist/stage dist/deploy-bundle.tar.gz
-          mkdir -p dist/stage/web dist/stage/landing dist/stage/server
+          mkdir -p dist/stage/web dist/stage/landing dist/stage/server/assets
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
           cp -a landing/issue landing/changelog landing/license dist/stage/landing/
           cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
+          cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
           chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
           tar -czf dist/deploy-bundle.tar.gz -C dist/stage .
           ls -lh dist/deploy-bundle.tar.gz
