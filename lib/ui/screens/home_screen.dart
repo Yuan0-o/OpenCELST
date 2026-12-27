@@ -722,8 +722,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ('Part B', '角色扮演', '16分'),
       ('Part C', '故事复述', '24分'),
     ];
+    final listHeight = (MediaQuery.sizeOf(context).height - 460.0).clamp(160.0, 300.0);
 
-    return SingleChildScrollView(
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -1039,7 +1043,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       );
                                     }
                                     return Container(
-                                      height: 300,
+                                      height: listHeight,
                                       clipBehavior: Clip.antiAlias,
                                       decoration: CelstShape.squircleDecoration(
                                         radius: IosRadius.md,
@@ -1053,6 +1057,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                         controller: _desktopListCtrl,
                                         thumbVisibility: true,
                                         child: ListView.separated(
+                                          physics: const BouncingScrollPhysics(),
                                           controller: _desktopListCtrl,
                                           itemCount: entries.length,
                                           separatorBuilder: (_, __) => Padding(
@@ -1114,6 +1119,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -1201,7 +1207,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildMobileBody() {
-    return SingleChildScrollView(
+    final compactHeight = MediaQuery.sizeOf(context).height < 720;
+    final cardGap = compactHeight ? IosSpacing.s8 : IosSpacing.s12;
+    final ctaGap = compactHeight ? IosSpacing.s12 : IosSpacing.s16;
+
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -1212,11 +1225,11 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildHomeHeroCard(desktop: false),
-              const SizedBox(height: IosSpacing.s12),
+              SizedBox(height: cardGap),
               _buildStructureList(compact: true),
-              const SizedBox(height: IosSpacing.s12),
+              SizedBox(height: cardGap),
               _buildMobilePaperCard(),
-              const SizedBox(height: IosSpacing.s16),
+              SizedBox(height: ctaGap),
               SizedBox(
                 width: double.infinity,
                 height: 50,
@@ -1238,6 +1251,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

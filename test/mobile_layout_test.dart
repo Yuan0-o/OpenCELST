@@ -2652,4 +2652,89 @@ void main() {
     expect(find.byType(AiGenerationProgressView), findsOneWidget);
     await expectDialogLocked();
   });
+
+  testWidgets('HomeScreen tabs and SoundCheckScreen do not scroll vertically',
+      (tester) async {
+    for (final size in const [Size(390, 844), Size(1280, 720)]) {
+      await setViewport(tester, size);
+      await tester.pumpWidget(
+        MaterialApp(
+          scrollBehavior: const CelstScrollBehavior(),
+          theme: CelstColors.theme(),
+          home: HomeScreen(
+            key: ValueKey('noscroll-home-${size.width}x${size.height}'),
+            keyPool: XfKeyPool(),
+            paperRepository: PaperRepository(),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final nav = find.byType(FloatingGlassNavBar);
+      final verticalScrollers = find.byWidgetPredicate(
+        (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
+      );
+      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+        if (tabLabel != '首页') {
+          await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+
+        expect(
+          verticalScrollers,
+          findsOneWidget,
+          reason: '$size -> $tabLabel should have a single outer vertical scroller',
+        );
+        final scroller = tester.widget<SingleChildScrollView>(verticalScrollers);
+        expect(
+          scroller.physics,
+          isA<NeverScrollableScrollPhysics>(),
+          reason: '$size -> $tabLabel must lock outer vertical scroll',
+        );
+        final scrollableState = tester.state<ScrollableState>(
+          find.descendant(of: verticalScrollers, matching: find.byType(Scrollable)).first,
+        );
+        expect(scrollableState.position.pixels, 0.0);
+        await tester.dragFrom(
+          Offset(size.width * 0.5, size.height * 0.4),
+          const Offset(0, -200),
+        );
+        await tester.pump();
+        expect(scrollableState.position.pixels, 0.0);
+        await tester.dragFrom(
+          Offset(size.width * 0.5, size.height * 0.4),
+          const Offset(0, 200),
+        );
+        await tester.pump();
+        expect(scrollableState.position.pixels, 0.0);
+        expect(tester.takeException(), isNull);
+      }
+    }
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const CelstScrollBehavior(),
+        theme: CelstColors.theme(),
+        home: SoundCheckScreen(
+          onConfirmed: (_, __) {},
+          onBack: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final scScroller = find.byType(SingleChildScrollView).first;
+    final scState = tester.state<ScrollableState>(
+      find.descendant(of: scScroller, matching: find.byType(Scrollable)),
+    );
+    expect(scState.position.pixels, 0.0);
+    await tester.dragFrom(const Offset(195, 420), const Offset(0, -200));
+    await tester.pump();
+    expect(scState.position.pixels, 0.0);
+    await tester.dragFrom(const Offset(195, 420), const Offset(0, 200));
+    await tester.pump();
+    expect(scState.position.pixels, 0.0);
+    expect(tester.takeException(), isNull);
+  });
 }

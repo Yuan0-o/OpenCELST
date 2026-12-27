@@ -183,14 +183,21 @@ html[data-theme=dark] #themeBtn .i-sun,html[data-theme=light] #themeBtn .i-moon{
 .btn-text{background:none;border:0;color:var(--muted);height:44px;padding:0 12px;font-size:14px;border-radius:10px}
 
 
-footer{border-top:1px solid var(--line);padding:32px 0 calc(36px + env(safe-area-inset-bottom));font-size:13px;color:var(--dim)}
-footer .wrap{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
-footer .foot-mail{color:var(--muted)}
-footer nav{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 22px}
-footer nav a{padding:6px 4px}
+footer{border-top:1px solid var(--line);padding:40px 0 calc(36px + env(safe-area-inset-bottom));font-size:13px;color:var(--dim)}
+.foot-wrap{display:flex;flex-direction:column;gap:24px}
+.foot-top{display:flex;align-items:center}
+.foot-brand{display:inline-flex;align-items:center;gap:10px;font-weight:650;font-size:17px;letter-spacing:.2px;color:var(--text);min-height:44px}
+.foot-brand .logo{width:30px;height:30px;flex:none}
+.foot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:20px 48px}
+.foot-col{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.foot-col h4{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+.foot-col a{display:inline-flex;align-items:center;min-height:36px;font-size:14px;color:var(--muted);transition:color .2s}
+.foot-col a.cur{color:var(--text);font-weight:600}
+.foot-bottom{border-top:1px solid var(--line);padding-top:20px;text-align:center;color:var(--dim);line-height:1.7}
 /* toast */
-.toast{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:80;max-width:min(420px,calc(100vw - 32px));padding:12px 16px;border-radius:14px;border:1px solid var(--line2);background:var(--dlg-bg);box-shadow:var(--shadow-lg);font-size:13.5px;display:flex;gap:10px;align-items:center;opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .25s,transform .25s}
+.toast{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:80;max-width:min(420px,calc(100vw - 32px));padding:12px 16px;border-radius:14px;border:1px solid var(--line2);background:var(--dlg-bg);box-shadow:var(--shadow-lg);font-size:13.5px;display:flex;gap:10px;align-items:center;justify-content:center;text-align:center;opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .25s,transform .25s}
 .toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast:has(button){justify-content:space-between;text-align:left}
 .toast .ck{color:var(--g);font-weight:700}
 .toast button{background:none;border:0;color:var(--cyan);padding:8px 2px;min-height:36px;white-space:nowrap}
 .toast span.fn{word-break:break-all}
@@ -229,7 +236,9 @@ footer a.cur{color:var(--text)}
   .icon-btn{width:44px;height:44px}
   .hero{padding:32px 0 12px}
   .card{padding:18px}
-  .toast{right:16px;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:none;justify-content:space-between}
+  .toast{right:16px;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:none;justify-content:center;text-align:center}
+  .foot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}
+  .foot-col a{min-height:44px;font-size:14.5px}
 }
 @media (prefers-reduced-motion:reduce){.skel{animation:none}#themeBtn svg{transition:none}.toast{transition:opacity .2s;transform:none}}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
@@ -420,16 +429,28 @@ footer a.cur{color:var(--text)}
 </main>
 
 <footer>
-  <div class="wrap">
-    <div>© <span id="yr">2027</span> OpenCELST · MIT License · <!--email_off--><span class="foot-mail">support@opencelst.cv</span><!--/email_off--></div>
-    <nav>
-      <a href="https://opencelst.cv" data-home-nav>官网</a>
-      <a href="https://download.opencelst.cv">下载</a>
-      <a href="https://changelog.opencelst.cv">更新日志</a>
-      <a href="https://issue.opencelst.cv" class="cur" aria-current="page">反馈</a>
-      <a href="https://license.opencelst.cv">许可证</a>
-      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>
+  <div class="wrap foot-wrap">
+    <div class="foot-top">
+      <a class="foot-brand" href="https://opencelst.cv" data-home-nav aria-label="OpenCELST 官网">
+        <span class="logo" role="img" aria-label="OpenCELST"></span>
+        <span>OpenCELST</span>
+      </a>
+    </div>
+    <nav class="foot-grid" aria-label="页脚导航">
+      <div class="foot-col">
+        <h4>产品</h4>
+        <a href="https://app.opencelst.cv" target="_blank" rel="noopener">在线测评</a>
+        <a href="https://download.opencelst.cv">下载</a>
+        <a href="https://changelog.opencelst.cv">更新日志</a>
+      </div>
+      <div class="foot-col">
+        <h4>资源</h4>
+        <a href="https://issue.opencelst.cv" class="cur" aria-current="page">反馈</a>
+        <a href="https://license.opencelst.cv">许可证</a>
+        <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>
+      </div>
     </nav>
+    <div class="foot-bottom">© <span id="yr">2027</span> OpenCELST · MIT License</div>
   </div>
 </footer>
 
@@ -789,7 +810,7 @@ document.addEventListener('click', function(e){
   var orig = b.dataset.cpLabel || '复制';
   copyText(b.dataset.cp).then(function(){
     lbl.textContent = '已复制';
-    if (b.dataset.cpToast) toast('<span class="ck">✓</span> ' + esc(b.dataset.cpToast));
+    if (b.dataset.cpToast) toast('<span class="ck">✓</span><span>' + esc(b.dataset.cpToast) + '</span>');
     setTimeout(function(){ lbl.textContent = orig; }, 1500);
   }, function(){ toast('复制失败，请手动选择复制'); });
 });
@@ -857,7 +878,7 @@ function renderThread(j, k){
     var b = $('rBtn'); b.disabled = true; b.textContent = '发送中…';
     try {
       var r = await api('/api/community/feedback/' + j.ticket + '/reply', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Feedback-Key': k }, body: JSON.stringify({ text: tx }), cache:'no-store', timeout:30000 });
-      renderThread(r, k); toast('<span class="ck">✓</span> 已发送');
+      renderThread(r, k); toast('<span class="ck">✓</span><span>已发送</span>');
     } catch (ex) { $('rErr').textContent = ex.message; b.disabled = false; b.textContent = '发送'; }
   });
 }

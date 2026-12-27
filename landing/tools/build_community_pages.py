@@ -29,7 +29,7 @@ def extract(src: str) -> dict:
     favicon = re.search(r'<link rel="icon"[^>]*>', src).group(0)
     head_script = re.search(r"<script>\(function\(\)\{var k='oc-theme'.*?</script>", src, re.S).group(0)
     css_base = between(src, "html[data-theme=dark]{", "/* hero */", include_end=False)
-    css_foot = between(src, "footer{border-top", "footer nav a{padding:6px 4px}")
+    css_foot = between(src, "footer{border-top", ".foot-bottom{border-top:1px solid var(--line);padding-top:20px;text-align:center;color:var(--dim);line-height:1.7}")
     css_toast = between(src, "/* toast */", ".toast span.fn{word-break:break-all}")
     header = between(src, '<header class="nav" id="nav">', "</header>")
     js_common = between(src, "function esc(s){", "onScroll(); addEventListener('scroll', onScroll, {passive:true});")
@@ -82,7 +82,9 @@ footer a.cur{color:var(--text)}
   .icon-btn{width:44px;height:44px}
   .hero{padding:32px 0 12px}
   .card{padding:18px}
-  .toast{right:16px;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:none;justify-content:space-between}
+  .toast{right:16px;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:none;justify-content:center;text-align:center}
+  .foot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px}
+  .foot-col a{min-height:44px;font-size:14.5px}
 }
 @media (prefers-reduced-motion:reduce){.skel{animation:none}#themeBtn svg{transition:none}.toast{transition:opacity .2s;transform:none}}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
@@ -118,24 +120,46 @@ async function api(path, opts){
 
 
 def footer(current: str) -> str:
-    links = [
-        ("https://opencelst.cv", "官网", True),
-        ("https://download.opencelst.cv", "下载", False),
-        ("https://changelog.opencelst.cv", "更新日志", False),
-        ("https://issue.opencelst.cv", "反馈", False),
-        ("https://license.opencelst.cv", "许可证", False),
+    product_links = [
+        ("https://app.opencelst.cv", "在线测评", ' target="_blank" rel="noopener"'),
+        ("https://download.opencelst.cv", "下载", ""),
+        ("https://changelog.opencelst.cv", "更新日志", ""),
     ]
-    out = []
-    for href, label, home in links:
-        attrs = ' data-home-nav' if home else ''
-        if label == current:
-            attrs += ' class="cur" aria-current="page"'
-        out.append(f'      <a href="{href}"{attrs}>{label}</a>')
-    out.append('      <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>')
+    resource_links = [
+        ("https://issue.opencelst.cv", "反馈", ""),
+        ("https://license.opencelst.cv", "许可证", ""),
+        ("https://github.com/Yuan0-o/OpenCELST", "GitHub", ' target="_blank" rel="noopener"'),
+    ]
+
+    def _render(items: list[tuple[str, str, str]]) -> str:
+        lines = []
+        for href, label, extra in items:
+            cur_attr = ' class="cur" aria-current="page"' if label == current else ""
+            lines.append(f'        <a href="{href}"{extra}{cur_attr}>{label}</a>')
+        return "\n".join(lines)
+
     return (
-        "<footer>\n  <div class=\"wrap\">\n    <div>© <span id=\"yr\">2027</span> OpenCELST · MIT License · <!--email_off--><span class=\"foot-mail\">support@opencelst.cv</span><!--/email_off--></div>\n    <nav>\n"
-        + "\n".join(out)
-        + "\n    </nav>\n  </div>\n</footer>"
+        "<footer>\n"
+        '  <div class="wrap foot-wrap">\n'
+        '    <div class="foot-top">\n'
+        '      <a class="foot-brand" href="https://opencelst.cv" data-home-nav aria-label="OpenCELST 官网">\n'
+        '        <span class="logo" role="img" aria-label="OpenCELST"></span>\n'
+        "        <span>OpenCELST</span>\n"
+        "      </a>\n"
+        "    </div>\n"
+        '    <nav class="foot-grid" aria-label="页脚导航">\n'
+        '      <div class="foot-col">\n'
+        "        <h4>产品</h4>\n"
+        + _render(product_links)
+        + "\n      </div>\n"
+        '      <div class="foot-col">\n'
+        "        <h4>资源</h4>\n"
+        + _render(resource_links)
+        + "\n      </div>\n"
+        "    </nav>\n"
+        '    <div class="foot-bottom">© <span id="yr">2027</span> OpenCELST · MIT License</div>\n'
+        "  </div>\n"
+        "</footer>"
     )
 
 
@@ -658,7 +682,7 @@ document.addEventListener('click', function(e){
   var orig = b.dataset.cpLabel || '复制';
   copyText(b.dataset.cp).then(function(){
     lbl.textContent = '已复制';
-    if (b.dataset.cpToast) toast('<span class="ck">✓</span> ' + esc(b.dataset.cpToast));
+    if (b.dataset.cpToast) toast('<span class="ck">✓</span><span>' + esc(b.dataset.cpToast) + '</span>');
     setTimeout(function(){ lbl.textContent = orig; }, 1500);
   }, function(){ toast('复制失败，请手动选择复制'); });
 });
@@ -726,7 +750,7 @@ function renderThread(j, k){
     var b = $('rBtn'); b.disabled = true; b.textContent = '发送中…';
     try {
       var r = await api('/api/community/feedback/' + j.ticket + '/reply', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Feedback-Key': k }, body: JSON.stringify({ text: tx }), cache:'no-store', timeout:30000 });
-      renderThread(r, k); toast('<span class="ck">✓</span> 已发送');
+      renderThread(r, k); toast('<span class="ck">✓</span><span>已发送</span>');
     } catch (ex) { $('rErr').textContent = ex.message; b.disabled = false; b.textContent = '发送'; }
   });
 }
@@ -863,7 +887,7 @@ if (copyBtn && licEl) {
     var label = copyBtn.querySelector('span');
     copyText(licEl.textContent).then(function(){
       if (label) { label.textContent = '已复制'; setTimeout(function(){ label.textContent = '复制全文'; }, 1600); }
-      toast('<span class="ck">✓</span> 已复制 LICENSE 全文');
+      toast('<span class="ck">✓</span><span>已复制 LICENSE 全文</span>');
     }, function(){
       toast('复制失败，请手动选择复制');
     });
@@ -881,7 +905,7 @@ if (dlBtn && licEl) {
       a.click();
       a.remove();
       setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
-      toast('<span class="ck">✓</span> 已开始下载 <span class="fn">LICENSE</span>');
+      toast('<span class="ck">✓</span><span>已开始下载 <span class="fn">LICENSE</span></span>');
     } catch (e) {
       toast('下载失败，请复制全文或前往 GitHub 下载');
     }

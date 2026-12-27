@@ -75,6 +75,7 @@ _SHELL_STYLE_TAG = """<style id="oc-shell-theme">
       radial-gradient(55% 50% at 24% 86%, rgba(48, 176, 199, 0.14), transparent 70%),
       radial-gradient(45% 42% at 82% 76%, rgba(255, 45, 85, 0.08), transparent 70%);
     color-scheme: light;
+    overflow: hidden;
     overscroll-behavior: none;
   }
   @media (prefers-color-scheme: dark) {
@@ -113,11 +114,8 @@ _SHELL_STYLE_TAG = """<style id="oc-shell-theme">
 _SHELL_SCRIPT_TAG = (
     '<script id="oc-theme-init">'
     '(function(){'
-    'var k="oc-theme",p=null;'
-    'try{var q=new URLSearchParams(location.search);var tv=(q.get("theme")||"").toLowerCase();'
-    'if(tv==="dark"||tv==="light"||tv==="system")p=tv;}catch(e){}'
-    'if(!p){try{var m=document.cookie.match(/(?:^|;\\s*)oc-theme=(dark|light)(?:;|$)/);if(m)p=m[1];}catch(e){}}'
-    'if(!p){try{var v=localStorage.getItem(k);if(v==="dark"||v==="light")p=v;}catch(e){}}'
+    'var k="oc-app-theme",p=null;'
+    'try{var v=localStorage.getItem(k);if(v==="dark"||v==="light")p=v;}catch(e){}'
     'p=p||"system";'
     'var dark=false;try{dark=matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}'
     'var isDark=p==="dark"||(p==="system"&&dark);'

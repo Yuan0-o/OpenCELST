@@ -568,7 +568,7 @@ server {{
         email = "support@opencelst.cv"
         mailto = f'href="mailto:{email}"'
 
-        # All 5 static sites expose support@opencelst.cv as plain text in <footer> (no mailto)
+        # All 5 static sites: giffgaff-style footer with single logo, no email, centered bottom copyright
         for rel in (
             "index.html",
             "download.html",
@@ -579,16 +579,26 @@ server {{
             page_html = (landing_dir / rel).read_text(encoding="utf-8")
             m_foot = re.search(r"<footer>(.*?)</footer>", page_html, re.S)
             self.assertIsNotNone(m_foot, f"landing/{rel} missing <footer>")
-            self.assertIn(
-                f'<!--email_off--><span class="foot-mail">{email}</span><!--/email_off-->',
-                m_foot.group(1),
-                f"landing/{rel} footer missing plain support email span",
+            foot_html = m_foot.group(1)
+            self.assertNotIn(email, foot_html, f"landing/{rel} footer must not contain email")
+            self.assertNotIn("foot-mail", foot_html, f"landing/{rel} footer must not contain foot-mail")
+            self.assertNotIn("mailto:", foot_html, f"landing/{rel} footer must not contain mailto:")
+            self.assertIn('class="foot-brand"', foot_html, f"landing/{rel} footer missing .foot-brand")
+            self.assertEqual(
+                len(re.findall(r'class="logo"', foot_html)),
+                1,
+                f"landing/{rel} footer must contain exactly one OpenCELST logo",
             )
-            self.assertNotIn("mailto:", m_foot.group(1), f"landing/{rel} footer must not trigger mailto")
+            self.assertIn('class="foot-grid"', foot_html, f"landing/{rel} footer missing .foot-grid")
+            self.assertIn('class="foot-bottom"', foot_html, f"landing/{rel} footer missing .foot-bottom")
+            for label in ("在线测评", "下载", "更新日志", "反馈", "许可证", "GitHub"):
+                self.assertIn(label, foot_html, f"landing/{rel} footer missing {label}")
 
-        # index.html: #opensource button/subtext + menu .m-res plain link (no .m-mail box, no exact email)
+        # index.html: #opensource keeps 联系我们 button without subtext sentence; .m-res plain link
         index_html = (landing_dir / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("m-mail", index_html)
+        self.assertNotIn("os-mail", index_html)
+        self.assertNotIn("合作、题库纠错或安全披露", index_html)
         m_res = re.search(r'<div class="m-res">(.*?)</div>', index_html, re.S)
         self.assertIsNotNone(m_res, "landing/index.html missing .m-res")
         self.assertIn(f'<!--email_off--><a {mailto}>官方邮箱</a><!--/email_off-->', m_res.group(1))
@@ -598,19 +608,26 @@ server {{
         self.assertIn(mailto, m_os.group(1))
         self.assertIn("联系我们", m_os.group(1))
 
-        # download.html: .foot-note includes issue link + support email
+        # download.html: .foot-note split into 3 centered <span> sentences
         dl_html = (landing_dir / "download.html").read_text(encoding="utf-8")
         m_fn = re.search(r'<p class="foot-note">(.*?)</p>', dl_html, re.S)
         self.assertIsNotNone(m_fn, "landing/download.html missing .foot-note")
+        spans = re.findall(r"<span>(.*?)</span>", m_fn.group(1), re.S)
+        self.assertEqual(len(spans), 3, "download.html .foot-note must have exactly 3 sentences")
+        self.assertTrue(spans[0].startswith("所有文件"))
+        self.assertTrue(spans[1].startswith("下载慢"))
+        self.assertTrue(spans[2].startswith("安装遇到问题"))
         self.assertIn(mailto, m_fn.group(1))
         self.assertIn('href="https://issue.opencelst.cv"', m_fn.group(1))
 
-        # issue/index.html: mail-card + copy button + #off fallback + .warnbox fallback
+        # issue/index.html: mail-card + copy button + centered toast + fallbacks
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")
         self.assertIn("邮件备选通道", issue_html)
         self.assertIn(f'data-cp="{email}"', issue_html)
         self.assertIn("发送邮件", issue_html)
         self.assertIn("复制邮箱", issue_html)
+        self.assertIn("justify-content:center;text-align:center", issue_html)
+        self.assertNotIn("max-width:none;justify-content:space-between", issue_html)
         self.assertIn(f'id="off" hidden>反馈表单暂时关闭，请直接发送邮件至 <!--email_off--><a class="mail-link" {mailto}>{email}</a><!--/email_off-->。</div>', issue_html)
         self.assertIn(f'如有紧急情况可凭工单号邮件联系 <a class="mail-link" {mailto}>{email}</a>', issue_html)
 

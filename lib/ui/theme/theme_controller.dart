@@ -7,8 +7,9 @@ import 'celst_theme.dart';
 import 'ios_tokens.dart';
 
 /// Persisted cross-platform theme mode controller.
-/// Syncs with `oc-theme` cookie + `localStorage` on Web so opencelst.cv and
-/// app.opencelst.cv share the same appearance setting.
+/// On Web, `app.opencelst.cv` persists its own origin-local appearance
+/// (`oc-app-theme` in `localStorage`) independent of `opencelst.cv` and other
+/// static subdomains.
 ///
 /// Glass transparency follows OS accessibility settings (`highContrast` /
 /// `prefers-reduced-transparency`) automatically without an in-app switch.
@@ -82,6 +83,9 @@ class ThemeController extends ChangeNotifier {
           _mode = next;
           notified = true;
         }
+        try {
+          persistWebThemePreference(encodeMode(next));
+        } catch (_) {}
       }
     } catch (_) {}
 

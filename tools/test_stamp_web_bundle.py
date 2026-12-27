@@ -198,12 +198,15 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertIn("#000000", stamped)
             self.assertIn("#F2F2F7", stamped)
             self.assertIn("min-height: 100dvh", stamped)
-            # Pre-boot script must stay read-only on URL/cookie so Dart owns persistence & replaceState
+            self.assertIn("overflow: hidden;", stamped)
+            # Pre-boot script must stay origin-local (oc-app-theme) and never read/write cookies
             script_match = mod._SHELL_SCRIPT_RE.search(stamped)
             self.assertIsNotNone(script_match)
             assert script_match is not None
+            self.assertIn("oc-app-theme", script_match.group(0))
+            self.assertNotIn("document.cookie", script_match.group(0))
+            self.assertNotIn('"oc-theme"', script_match.group(0))
             self.assertNotIn("replaceState", script_match.group(0))
-            self.assertNotIn("document.cookie=", script_match.group(0))
             mod.verify_stamped_web_bundle(web_dir, 90)
 
             # Re-stamp must be 100% idempotent (counts remain exactly 1)

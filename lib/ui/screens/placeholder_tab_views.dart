@@ -222,7 +222,10 @@ class _PlaceholderTabBody extends StatelessWidget {
     final desktop = isDesktopLandscape(context);
     final p = CelstColors.of(context);
 
-    return SingleChildScrollView(
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+      physics: const NeverScrollableScrollPhysics(),
       controller: scrollController,
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -263,6 +266,7 @@ class _PlaceholderTabBody extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
