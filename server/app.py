@@ -414,15 +414,13 @@ async def _adjust_part_a_text_length(
     paper_id: str,
     difficulty: str,
 ) -> str:
-    """Rewrites Part A narration if outside 95~115 words while staying faithful to the video clips."""
-    wc = count_english_words(text)
-    if 95 <= wc <= 115:
-        return text
-    prompt = (
-        f"请将下面基于视频素材的英语朗读短文改写为严格 100~110 个英文单词（绝对不能少于 95 词或多于 115 词），"
-        f"保留视频画面信息，严禁出现任何括号或方括号。只输出 JSON：{{\"text\": \"...\"}}。\n\n"
-        f"当前词数：{wc}\n视频素材：\n{_format_clip_descriptions(prefetched)}\n\n原稿：{text}"
-    )
+    """Rewrites Part A narration if outside 94~115 words while staying faithful to the video clips (up to 3 attempts)."""
+    def _distance(wc_val: int) -> int:
+        if wc_val < 94:
+            return 94 - wc_val
+        if wc_val > 115:
+            return wc_val - 115
+        return 0
 
     def _parse_adjusted_text(raw_text: str) -> str:
         obj = apg.extract_json(raw_text)
@@ -431,21 +429,50 @@ async def _adjust_part_a_text_length(
             raise ValueError("改写结果缺少 text")
         return cleaned
 
-    try:
-        res = await _generate_with_failover(
-            topic,
-            paper_id,
-            difficulty,
-            override_prompt=prompt,
-            system_text="You are an expert English editor. Output only valid JSON with key \"text\".",
-            parse_fn=_parse_adjusted_text,
+    current = text
+    best = text
+    best_dist = _distance(count_english_words(text))
+    if best_dist == 0:
+        return text
+
+    clip_desc = _format_clip_descriptions(prefetched)
+    for attempt in range(3):
+        cur_wc = count_english_words(current)
+        if cur_wc < 94:
+            delta = max(12, 104 - cur_wc)
+            direction = f"当前仅 {cur_wc} 词（偏短，必须增加约 {delta} 个英文单词，补充 1~2 句画面细节，使总词数落在 100~108 词之间）"
+        else:
+            delta = max(10, cur_wc - 104)
+            direction = f"当前 {cur_wc} 词（偏长，必须删减约 {delta} 个英文单词，使总词数落在 100~108 词之间）"
+        prompt = (
+            f"请将下面基于视频素材的英语朗读短文改写为严格 100~108 个英文单词（绝对不能少于 94 词或多于 115 词），"
+            f"保留视频画面信息，严禁出现任何括号或方括号。只输出 JSON：{{\"text\": \"...\"}}。\n\n"
+            f"第 {attempt + 1} 次改写要求：{direction}\n视频素材：\n{clip_desc}\n\n原稿：{current}"
         )
-        candidate = res.parsed
-        if candidate and 94 <= count_english_words(candidate) <= 115:
-            return candidate
-    except Exception:
-        pass
-    return text
+        try:
+            res = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                override_prompt=prompt,
+                system_text="You are an expert English editor. Output only valid JSON with key \"text\".",
+                parse_fn=_parse_adjusted_text,
+            )
+            candidate = res.parsed
+            if not candidate:
+                continue
+            cand_dist = _distance(count_english_words(candidate))
+            if cand_dist == 0:
+                return candidate
+            if cand_dist < best_dist:
+                best = candidate
+                best_dist = cand_dist
+                current = candidate
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            continue
+    return best
 
 
 async def _adjust_part_c_story_length(
@@ -454,15 +481,13 @@ async def _adjust_part_c_story_length(
     paper_id: str,
     difficulty: str,
 ) -> str:
-    """Rewrites Part C story transcript if outside 160~240 words."""
-    wc = count_english_words(story)
-    if 160 <= wc <= 240:
-        return story
-    prompt = (
-        f"请将下面第三人称过去时英语记叙文故事改写为严格 185~210 个英文单词（绝对不能少于 160 词或多于 240 词），"
-        f"保留核心人物、冲突与结局，严禁出现任何括号或方括号。只输出 JSON：{{\"storyTranscript\": \"...\"}}。\n\n"
-        f"当前词数：{wc}\n原稿：{story}"
-    )
+    """Rewrites Part C story transcript if outside 160~240 words (up to 3 attempts)."""
+    def _distance(wc_val: int) -> int:
+        if wc_val < 160:
+            return 160 - wc_val
+        if wc_val > 240:
+            return wc_val - 240
+        return 0
 
     def _parse_adjusted_story(raw_text: str) -> str:
         obj = apg.extract_json(raw_text)
@@ -471,21 +496,52 @@ async def _adjust_part_c_story_length(
             raise ValueError("改写结果缺少 storyTranscript")
         return cleaned
 
-    try:
-        res = await _generate_with_failover(
-            topic,
-            paper_id,
-            difficulty,
-            override_prompt=prompt,
-            system_text="You are an expert English editor. Output only valid JSON with key \"storyTranscript\".",
-            parse_fn=_parse_adjusted_story,
+    current = story
+    best = story
+    best_dist = _distance(count_english_words(story))
+    if best_dist == 0:
+        return story
+
+    for attempt in range(3):
+        cur_wc = count_english_words(current)
+        if cur_wc < 160:
+            delta = max(35, 198 - cur_wc)
+            direction = (
+                f"当前仅 {cur_wc} 词（偏短，必须至少增加 {delta} 个英文单词，"
+                f"补充 2~3 句具体的经过、细节或人物反应，使总词数落在 190~215 词之间）"
+            )
+        else:
+            delta = max(25, cur_wc - 200)
+            direction = f"当前 {cur_wc} 词（偏长，必须删减约 {delta} 个英文单词，使总词数落在 185~210 词之间）"
+        prompt = (
+            f"请将下面第三人称过去时英语记叙文故事改写为严格 185~215 个英文单词（绝对不能少于 160 词或多于 240 词），"
+            f"保留核心人物、冲突与结局，严禁出现任何括号或方括号。只输出 JSON：{{\"storyTranscript\": \"...\"}}。\n\n"
+            f"第 {attempt + 1} 次改写要求：{direction}\n原稿：{current}"
         )
-        candidate = res.parsed
-        if candidate and 160 <= count_english_words(candidate) <= 240:
-            return candidate
-    except Exception:
-        pass
-    return story
+        try:
+            res = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                override_prompt=prompt,
+                system_text="You are an expert English editor. Output only valid JSON with key \"storyTranscript\".",
+                parse_fn=_parse_adjusted_story,
+            )
+            candidate = res.parsed
+            if not candidate:
+                continue
+            cand_dist = _distance(count_english_words(candidate))
+            if cand_dist == 0:
+                return candidate
+            if cand_dist < best_dist:
+                best = candidate
+                best_dist = cand_dist
+                current = candidate
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            continue
+    return best
 
 
 def _sanitize_id(raw_id: Optional[str]) -> str:

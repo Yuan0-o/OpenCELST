@@ -744,6 +744,66 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             idx_after = json.loads((gen_dir / "index.json").read_text(encoding="utf-8"))
             self.assertEqual(idx_after, [])
 
+    def test_adjust_word_count_retries_iteratively_with_direction(self) -> None:
+        import asyncio
+        import re
+        import types
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+
+        seen_prompts_c: list[str] = []
+        replies_c = [
+            " ".join(["word"] * 154),  # still short, closer than 142
+            " ".join(["word"] * 195),  # valid!
+        ]
+
+        async def fake_gen_c(topic, paper_id, difficulty, override_prompt=None, system_text=None, parse_fn=None):
+            seen_prompts_c.append(str(override_prompt or ""))
+            raw = json.dumps({"storyTranscript": replies_c.pop(0)})
+            return types.SimpleNamespace(parsed=parse_fn(raw))
+
+        seen_prompts_a: list[str] = []
+        replies_a = [
+            " ".join(["word"] * 88),   # still short, closer than 80
+            " ".join(["word"] * 104),  # valid!
+        ]
+
+        async def fake_gen_a(topic, paper_id, difficulty, override_prompt=None, system_text=None, parse_fn=None):
+            seen_prompts_a.append(str(override_prompt or ""))
+            raw = json.dumps({"text": replies_a.pop(0)})
+            return types.SimpleNamespace(parsed=parse_fn(raw))
+
+        ns: dict = {
+            "asyncio": asyncio,
+            "re": re,
+            "apg": apg,
+            "_format_clip_descriptions": lambda pref: "clip desc",
+            "_generate_with_failover": fake_gen_c,
+        }
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in (
+                "count_english_words",
+                "_adjust_part_a_text_length",
+                "_adjust_part_c_story_length",
+            ):
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+
+        out_c = asyncio.run(ns["_adjust_part_c_story_length"](" ".join(["word"] * 142), "t", "p1", "standard"))
+        self.assertEqual(ns["count_english_words"](out_c), 195)
+        self.assertEqual(len(seen_prompts_c), 2)
+        self.assertIn("142", seen_prompts_c[0])
+        self.assertIn("154", seen_prompts_c[1])
+        self.assertIn("偏短", seen_prompts_c[0])
+
+        ns["_generate_with_failover"] = fake_gen_a
+        out_a = asyncio.run(ns["_adjust_part_a_text_length"](" ".join(["word"] * 80), {}, "t", "p1", "standard"))
+        self.assertEqual(ns["count_english_words"](out_a), 104)
+        self.assertEqual(len(seen_prompts_a), 2)
+        self.assertIn("80", seen_prompts_a[0])
+        self.assertIn("88", seen_prompts_a[1])
+        self.assertIn("偏短", seen_prompts_a[0])
+
 
 if __name__ == "__main__":
     unittest.main()
