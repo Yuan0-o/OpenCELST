@@ -19,16 +19,18 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
@@ -98,6 +100,7 @@ XF_SEMAPHORE = asyncio.Semaphore(4)
 PAPER_JOBS = paper_job_store.PaperJobStore()
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
 _BACKGROUND_JOB_TASKS_BY_ID: dict[str, asyncio.Task] = {}
+_GENERATED_INDEX_LOCK = threading.Lock()
 MAX_XF_PCM_BYTES = 12 * 1024 * 1024  # 12 MB (~6+ min @ 16kHz/16-bit mono)
 
 
@@ -139,6 +142,11 @@ class GenerateRequest(BaseModel):
     topic: Optional[str] = None
     paper_id: Optional[str] = None
     difficulty: str = "standard"
+
+
+class CancelPaperJobRequest(BaseModel):
+    job_id: Optional[str] = None
+    paper_id: Optional[str] = None
 
 
 class GradeOpenRequest(BaseModel):
@@ -517,6 +525,7 @@ def health():
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
         "generate_paper_jobs": True,
+        "generate_paper_job_cancel": True,
         "generation_strategy": llm_failover.describe_generation_strategy(),
         "grading_strategy": llm_failover.describe_grading_strategy(),
         "community": {
@@ -824,24 +833,121 @@ def _repack_part_a_metadata(
     return False
 
 
+def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Path:
+    paper_id = str(manifest["id"])
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    final_zip = GENERATED_DIR / f"{paper_id}.zip"
+    tmp_zip = GENERATED_DIR / f".{paper_id}.zip.tmp.{os.getpid()}.{random.randint(1000, 9999)}"
+    try:
+        shutil.copy2(str(staged_zip), str(tmp_zip))
+        os.replace(str(tmp_zip), str(final_zip))
+    except Exception:
+        if tmp_zip.exists():
+            try:
+                tmp_zip.unlink()
+            except OSError:
+                pass
+        raise
+
+    with _GENERATED_INDEX_LOCK:
+        index_path = GENERATED_DIR / "index.json"
+        index: list = []
+        if index_path.exists():
+            try:
+                loaded = json.loads(index_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, list):
+                    index = loaded
+            except Exception:
+                index = []
+        entry = {
+            "id": paper_id,
+            "title": manifest["title"],
+            "url": f"papers/{paper_id}.zip",
+            "topic": topic,
+            "createdAt": datetime.date.today().isoformat(),
+        }
+        index = [e for e in index if isinstance(e, dict) and e.get("id") != paper_id] + [entry]
+        index.sort(key=lambda e: str(e.get("id") or ""))
+        tmp_idx = GENERATED_DIR / f".index.json.tmp.{os.getpid()}.{random.randint(1000, 9999)}"
+        try:
+            tmp_idx.write_text(
+                json.dumps(index, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(str(tmp_idx), str(index_path))
+        except Exception:
+            if tmp_idx.exists():
+                try:
+                    tmp_idx.unlink()
+                except OSError:
+                    pass
+            raise
+    return final_zip
+
+
+def _unpublish_generated_paper(paper_id: str) -> None:
+    target_id = str(paper_id or "").strip()
+    if not target_id:
+        return
+    with _GENERATED_INDEX_LOCK:
+        final_zip = GENERATED_DIR / f"{target_id}.zip"
+        if final_zip.exists():
+            try:
+                final_zip.unlink()
+            except OSError:
+                pass
+        index_path = GENERATED_DIR / "index.json"
+        if index_path.exists():
+            try:
+                loaded = json.loads(index_path.read_text(encoding="utf-8"))
+            except Exception:
+                return
+            if not isinstance(loaded, list):
+                return
+            filtered = [e for e in loaded if not (isinstance(e, dict) and e.get("id") == target_id)]
+            if len(filtered) != len(loaded):
+                tmp_idx = GENERATED_DIR / f".index.json.tmp.{os.getpid()}.{random.randint(1000, 9999)}"
+                try:
+                    tmp_idx.write_text(
+                        json.dumps(filtered, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    os.replace(str(tmp_idx), str(index_path))
+                except Exception:
+                    if tmp_idx.exists():
+                        try:
+                            tmp_idx.unlink()
+                        except OSError:
+                            pass
+
+
 async def _run_paper_generation(
     *,
     paper_id: str,
     difficulty: str,
     topic: str,
     on_step=None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> tuple[Path, dict[str, str]]:
+    def _check_cancelled() -> None:
+        if is_cancelled is not None and is_cancelled():
+            raise asyncio.CancelledError()
+
     def _emit(step_key: str, status: str, detail: str = "") -> None:
+        _check_cancelled()
         if on_step is not None:
             on_step(step_key, status, detail)
 
     current_step = "video_clips"
+    _check_cancelled()
     async with GEN_SEMAPHORE:
+        _check_cancelled()
         tmpdir = tempfile.mkdtemp(prefix="celst-srv-")
         try:
             current_step = "video_clips"
             _emit(current_step, "running", "正在随机抓取 Part A 高清视频素材...")
             prefetched = await part_a_video.prefetch_random_part_a_clips(clip_count=5)
+            _check_cancelled()
             clip_count = len(prefetched.get("clips") or [])
             theme = str(prefetched.get("theme") or "documentary")
             _emit(
@@ -859,6 +965,7 @@ async def _run_paper_generation(
                 prefetched=prefetched,
                 parse_fn=_parse_paper_response,
             )
+            _check_cancelled()
             provider = llm_result.provider
             manifest, dialogue_lines = llm_result.parsed
             llm_detail = f"引擎：{provider}"
@@ -905,7 +1012,9 @@ async def _run_paper_generation(
             part_a_text = manifest["partA"]["text"]
             wc = count_english_words(part_a_text)
             if not (95 <= wc <= 115):
+                _check_cancelled()
                 adjusted = await _adjust_part_a_text_length(part_a_text, prefetched, topic, paper_id, difficulty)
+                _check_cancelled()
                 manifest["partA"]["text"] = adjusted
                 sents = part_a_video.split_sentences(adjusted)
                 if sents:
@@ -915,9 +1024,11 @@ async def _run_paper_generation(
             part_c_story = manifest["partC"]["storyTranscript"]
             c_wc = count_english_words(part_c_story)
             if not (160 <= c_wc <= 240):
+                _check_cancelled()
                 manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
                     part_c_story, topic, paper_id, difficulty
                 )
+                _check_cancelled()
 
             for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
                 q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
@@ -933,7 +1044,11 @@ async def _run_paper_generation(
             current_step = "tts_packaging"
             _emit(current_step, "running", "正在合成 Part B / Part C 考试配音...")
             work_dir = Path(tmpdir) / "work"
+            staged_papers_dir = Path(tmpdir) / "staged_papers"
+            tts_tmp_dir = Path(tmpdir) / "tts_tmp"
             work_dir.mkdir(parents=True, exist_ok=True)
+            staged_papers_dir.mkdir(parents=True, exist_ok=True)
+            tts_tmp_dir.mkdir(parents=True, exist_ok=True)
             (work_dir / "manifest.json").write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -941,26 +1056,31 @@ async def _run_paper_generation(
                 json.dumps(dialogue_lines, ensure_ascii=False, indent=2), encoding="utf-8"
             )
 
-            proc = await asyncio.to_thread(
-                subprocess.run,
-                [
-                    sys.executable,
-                    str(TOOLS_DIR / "tts_packager.py"),
-                    "--in",
-                    str(work_dir),
-                    "--topic",
-                    topic,
-                    "--papers-dir",
-                    str(GENERATED_DIR),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=150,
-            )
-            if proc.returncode != 0:
-                raise HTTPException(status_code=500, detail=f"配音打包失败: {proc.stderr or proc.stdout}")
+            _check_cancelled()
+            try:
+                rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_async(
+                    [
+                        sys.executable,
+                        str(TOOLS_DIR / "tts_packager.py"),
+                        "--in",
+                        str(work_dir),
+                        "--topic",
+                        topic,
+                        "--papers-dir",
+                        str(staged_papers_dir),
+                    ],
+                    timeout=150.0,
+                    capture_output=True,
+                    env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
+                )
+            except asyncio.TimeoutError:
+                raise HTTPException(status_code=500, detail="配音打包超时")
+            if rc != 0:
+                detail = (proc_stderr or proc_stdout).decode("utf-8", "replace").strip()
+                raise HTTPException(status_code=500, detail=f"配音打包失败: {detail}")
+            _check_cancelled()
 
-            zip_path = GENERATED_DIR / f"{paper_id}.zip"
+            zip_path = staged_papers_dir / f"{paper_id}.zip"
             v_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
             if v_errors:
                 raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
@@ -978,6 +1098,7 @@ async def _run_paper_generation(
                     out_dir=vid_out_dir,
                     prefetched=prefetched,
                 )
+                _check_cancelled()
                 repacked_ok = await asyncio.to_thread(
                     _repack_part_a_metadata,
                     zip_path,
@@ -992,9 +1113,12 @@ async def _run_paper_generation(
                         "done",
                         f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
                     )
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
                 print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
 
+            _check_cancelled()
             if not repacked_ok:
                 fallback_meta = await asyncio.to_thread(
                     _build_fallback_part_a_meta,
@@ -1026,6 +1150,9 @@ async def _run_paper_generation(
             if final_errors:
                 raise HTTPException(status_code=500, detail=f"最终题包校验失败: {'; '.join(final_errors)}")
 
+            _check_cancelled()
+            final_zip = await asyncio.to_thread(_publish_generated_paper, zip_path, manifest, topic)
+
             resp_headers = {
                 "Content-Disposition": f'attachment; filename="{paper_id}.zip"',
                 "X-Paper-Id": paper_id,
@@ -1040,8 +1167,8 @@ async def _run_paper_generation(
                 resp_headers["X-PartA-Voice"] = str(video_meta.get("voice_engine", ""))
                 resp_headers["X-PartA-Video-Source"] = str(video_meta.get("video_source_name", ""))
 
-            _emit(current_step, "done", f"题包校验通过（{zip_path.name}）")
-            return zip_path, resp_headers
+            _emit(current_step, "done", f"题包校验通过（{final_zip.name}）")
+            return final_zip, resp_headers
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -1049,6 +1176,7 @@ async def _run_paper_generation(
 @app.post("/api/generate-paper")
 async def generate_paper(
     req: GenerateRequest,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token)
@@ -1059,11 +1187,41 @@ async def generate_paper(
     difficulty = _normalize_difficulty(req.difficulty)
     paper_id = _sanitize_id(req.paper_id)
 
-    zip_path, resp_headers = await _run_paper_generation(
-        paper_id=paper_id,
-        difficulty=difficulty,
-        topic=topic,
+    disconnected = False
+    gen_task = asyncio.create_task(
+        _run_paper_generation(
+            paper_id=paper_id,
+            difficulty=difficulty,
+            topic=topic,
+            is_cancelled=lambda: disconnected,
+        )
     )
+
+    async def _watch_disconnect() -> None:
+        nonlocal disconnected
+        while not gen_task.done():
+            await asyncio.sleep(0.5)
+            try:
+                if await request.is_disconnected():
+                    disconnected = True
+                    if not gen_task.done():
+                        gen_task.cancel()
+                    return
+            except Exception:
+                return
+
+    watcher = asyncio.create_task(_watch_disconnect())
+    try:
+        zip_path, resp_headers = await gen_task
+    except asyncio.CancelledError:
+        await asyncio.to_thread(_unpublish_generated_paper, paper_id)
+        raise
+    finally:
+        watcher.cancel()
+        try:
+            await watcher
+        except asyncio.CancelledError:
+            pass
     return Response(
         content=zip_path.read_bytes(),
         media_type="application/zip",
@@ -1096,15 +1254,33 @@ async def _execute_paper_job(
             difficulty=difficulty,
             topic=topic,
             on_step=_on_step,
+            is_cancelled=lambda: PAPER_JOBS.is_cancelled(job_id),
         )
+        if PAPER_JOBS.is_cancelled(job_id):
+            await asyncio.to_thread(_unpublish_generated_paper, paper_id)
+            raise asyncio.CancelledError()
         PAPER_JOBS.mark_succeeded(job_id, zip_path=zip_path, headers=resp_headers)
     except asyncio.CancelledError:
         PAPER_JOBS.mark_cancelled(job_id)
+        await asyncio.to_thread(_unpublish_generated_paper, paper_id)
         raise
     except HTTPException as exc:
         PAPER_JOBS.mark_failed(job_id, exc.detail, step_key=last_step)
     except Exception as exc:
         PAPER_JOBS.mark_failed(job_id, exc, step_key=last_step)
+
+
+def _cancel_job_id(job_id: str) -> Optional[dict]:
+    current = PAPER_JOBS.get_job(job_id)
+    if current is None:
+        return None
+    if current["status"] in ("queued", "running"):
+        snapshot = PAPER_JOBS.mark_cancelled(job_id) or current
+        task = _BACKGROUND_JOB_TASKS_BY_ID.get(job_id)
+        if task is not None and not task.done():
+            task.cancel()
+        return snapshot
+    return current
 
 
 @app.post("/api/generate-paper/jobs", status_code=202)
@@ -1119,12 +1295,17 @@ async def create_generate_paper_job(
     topic = random.choice(RANDOM_TOPICS)
     difficulty = _normalize_difficulty(req.difficulty)
     paper_id = _sanitize_id(req.paper_id)
+    pre_cancelled = PAPER_JOBS.consume_cancelled_paper_id(paper_id)
     snapshot = PAPER_JOBS.create_job(
         paper_id=paper_id,
         difficulty=difficulty,
         topic=topic,
     )
     job_id = snapshot["job_id"]
+    if pre_cancelled:
+        cancelled_snap = PAPER_JOBS.mark_cancelled(job_id) or snapshot
+        return JSONResponse(cancelled_snap, status_code=202, headers=_NO_CACHE_HEADERS)
+
     task = asyncio.create_task(
         _execute_paper_job(
             job_id=job_id,
@@ -1145,6 +1326,33 @@ async def create_generate_paper_job(
     return JSONResponse(snapshot, status_code=202, headers=_NO_CACHE_HEADERS)
 
 
+@app.post("/api/generate-paper/jobs/cancel")
+async def cancel_generate_paper_job_by_ref(
+    req: CancelPaperJobRequest,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token)
+    raw_job_id = (req.job_id or "").strip()
+    if raw_job_id:
+        snapshot = _cancel_job_id(raw_job_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+        return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
+    raw_paper_id = (req.paper_id or "").strip()
+    if raw_paper_id:
+        pid = _sanitize_id(raw_paper_id)
+        PAPER_JOBS.record_cancelled_paper_id(pid)
+        existing = PAPER_JOBS.find_job_by_paper_id(pid)
+        if existing is not None:
+            snapshot = _cancel_job_id(existing["job_id"]) or existing
+            return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
+        return JSONResponse(
+            {"status": "cancelled", "paper_id": pid, "message": "用户已取消出卷"},
+            headers=_NO_CACHE_HEADERS,
+        )
+    raise HTTPException(status_code=400, detail="缺少 job_id 或 paper_id")
+
+
 @app.get("/api/generate-paper/jobs/{job_id}")
 async def get_generate_paper_job(
     job_id: str,
@@ -1163,16 +1371,10 @@ async def cancel_generate_paper_job(
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token)
-    current = PAPER_JOBS.get_job(job_id)
-    if current is None:
+    snapshot = _cancel_job_id(job_id)
+    if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
-    if current["status"] in ("queued", "running"):
-        snapshot = PAPER_JOBS.mark_cancelled(job_id) or current
-        task = _BACKGROUND_JOB_TASKS_BY_ID.get(job_id)
-        if task is not None and not task.done():
-            task.cancel()
-        return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
-    return JSONResponse(current, headers=_NO_CACHE_HEADERS)
+    return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/generate-paper/jobs/{job_id}/download")
@@ -1184,6 +1386,8 @@ def download_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    if snapshot["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail=snapshot["error"] or "出卷任务已取消")
     if snapshot["status"] == "failed":
         raise HTTPException(status_code=503, detail=snapshot["error"] or "出卷任务失败")
     if snapshot["status"] != "succeeded":

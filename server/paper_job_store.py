@@ -77,13 +77,35 @@ class PaperJobStore:
     def __init__(self, max_jobs: int = 32, ttl_seconds: float = 1800.0) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._cancelled_paper_ids: dict[str, float] = {}
         self._max_jobs = max(1, int(max_jobs))
         self._ttl_seconds = max(1.0, float(ttl_seconds))
+        self._cancelled_paper_ttl_seconds = 300.0
+        self._max_cancelled_paper_ids = 128
 
     def prune(self) -> None:
         now = time.time()
         with self._lock:
             self._prune_locked(now)
+            self._prune_cancelled_paper_ids_locked(now)
+
+    def _prune_cancelled_paper_ids_locked(self, now: float) -> None:
+        expired = [
+            pid
+            for pid, ts in self._cancelled_paper_ids.items()
+            if (now - ts) > self._cancelled_paper_ttl_seconds
+        ]
+        for pid in expired:
+            self._cancelled_paper_ids.pop(pid, None)
+
+        if len(self._cancelled_paper_ids) > self._max_cancelled_paper_ids:
+            ordered = sorted(
+                self._cancelled_paper_ids.items(),
+                key=lambda item: item[1],
+            )
+            excess = len(self._cancelled_paper_ids) - self._max_cancelled_paper_ids
+            for pid, _ in ordered[:excess]:
+                self._cancelled_paper_ids.pop(pid, None)
 
     def _prune_locked(self, now: float) -> None:
         expired = [
@@ -242,6 +264,39 @@ class PaperJobStore:
             rec = self._jobs.get(job_id)
             return rec is not None and rec["status"] == "cancelled"
 
+    def find_job_by_paper_id(self, paper_id: str) -> Optional[dict[str, Any]]:
+        target = (paper_id or "").strip()
+        if not target:
+            return None
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            matches = [
+                rec for rec in self._jobs.values() if rec.get("paper_id") == target
+            ]
+            if not matches:
+                return None
+            latest = max(matches, key=lambda rec: rec["created_at"])
+            return self._snapshot_locked(latest, now)
+
+    def record_cancelled_paper_id(self, paper_id: str) -> None:
+        target = (paper_id or "").strip()
+        if not target:
+            return
+        now = time.time()
+        with self._lock:
+            self._cancelled_paper_ids[target] = now
+            self._prune_cancelled_paper_ids_locked(now)
+
+    def consume_cancelled_paper_id(self, paper_id: str) -> bool:
+        target = (paper_id or "").strip()
+        if not target:
+            return False
+        now = time.time()
+        with self._lock:
+            self._prune_cancelled_paper_ids_locked(now)
+            return self._cancelled_paper_ids.pop(target, None) is not None
+
     def mark_cancelled(
         self,
         job_id: str,
@@ -259,6 +314,7 @@ class PaperJobStore:
                 rec["status"] = "cancelled"
                 rec["message"] = clean
                 rec["error"] = clean
+                rec["zip_path"] = None
                 rec["updated_at"] = now
             return self._snapshot_locked(rec, now)
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -2147,6 +2148,169 @@ Woman：Got it, thanks.
         seen.where((s) => s == 'GET /api/generate-paper/jobs/job-cancel-unit').length,
         1,
       );
+    });
+
+    test('AiPaperService.generatePaper cancels in-flight job creation by paper_id and by job_id when response arrives', () async {
+      final seen = <String>[];
+      String? createdPaperId;
+      String? cancelledPaperId;
+      var geminiCalls = 0;
+      final createGate = Completer<http.Response>();
+      final cancelToken = AiGenerationCancelToken();
+
+      final client = MockClient((req) async {
+        seen.add('${req.method} ${req.url.path}');
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          createdPaperId = body['paper_id']?.toString();
+          return createGate.future;
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/cancel') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          cancelledPaperId = body['paper_id']?.toString();
+          return http.Response(
+            jsonEncode({'status': 'cancelled', 'paper_id': cancelledPaperId}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/job-race-1/cancel') {
+          return http.Response(
+            jsonEncode({'job_id': 'job-race-1', 'status': 'cancelled'}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('unexpected', 500);
+      });
+
+      final gemUnused = MockClient((req) async {
+        geminiCalls += 1;
+        return http.Response('{}', 500);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+        geminiClientFactory: (key) => GeminiClient(apiKey: key, httpClient: gemUnused),
+      );
+      await svc.saveConfig(const AiPaperConfig(
+        apiBaseUrl: 'https://api.opencelst.cv',
+        geminiApiKey: 'test-key-must-not-run',
+      ));
+
+      final future = svc.generatePaper(
+        difficulty: ExamDifficulty.standard,
+        cancelToken: cancelToken,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, contains('POST /api/generate-paper/jobs'));
+      expect(createdPaperId, isNotNull);
+
+      cancelToken.cancel();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, contains('POST /api/generate-paper/jobs/cancel'));
+      expect(cancelledPaperId, createdPaperId);
+
+      createGate.complete(
+        http.Response(
+          jsonEncode({
+            'job_id': 'job-race-1',
+            'paper_id': createdPaperId,
+            'status': 'queued',
+            'progress': 0,
+            'current_step': 'video_clips',
+            'message': '排队中',
+            'elapsed_sec': 0,
+            'steps': [],
+          }),
+          202,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+
+      await expectLater(
+        () => future,
+        throwsA(isA<AiGenerationCancelledException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(geminiCalls, 0);
+      expect(seen, contains('POST /api/generate-paper/jobs/job-race-1/cancel'));
+      expect(seen.any((s) => s.startsWith('GET ')), isFalse);
+    });
+
+    test('AiPaperService.generatePaper retries backend cancel notification on transient 503', () async {
+      var cancelAttempts = 0;
+      final cancelToken = AiGenerationCancelToken();
+
+      final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-retry-cancel',
+              'status': 'queued',
+              'progress': 5,
+              'current_step': 'video_clips',
+              'message': '排队中',
+              'elapsed_sec': 0,
+              'steps': [],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-retry-cancel') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-retry-cancel',
+              'status': 'running',
+              'progress': 35,
+              'current_step': 'llm_script',
+              'message': '命制中',
+              'elapsed_sec': 1,
+              'steps': [],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs/job-retry-cancel/cancel') {
+          cancelAttempts += 1;
+          if (cancelAttempts == 1) {
+            return http.Response('temporarily unavailable', 503);
+          }
+          return http.Response(
+            jsonEncode({'job_id': 'job-retry-cancel', 'status': 'cancelled'}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('unexpected', 404);
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+
+      await expectLater(
+        () => svc.generatePaper(
+          difficulty: ExamDifficulty.standard,
+          cancelToken: cancelToken,
+          onProgress: (prog) {
+            if (prog.progress >= 0.30) {
+              cancelToken.cancel();
+            }
+          },
+        ),
+        throwsA(isA<AiGenerationCancelledException>()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(cancelAttempts, 2);
     });
 
     test('AiPaperService falls back to legacy POST /api/generate-paper with estimated progress on 404', () async {

@@ -390,6 +390,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         expected = {
             ("POST", "/api/generate-paper"),
             ("POST", "/api/generate-paper/jobs"),
+            ("POST", "/api/generate-paper/jobs/cancel"),
             ("GET", "/api/generate-paper/jobs/{job_id}"),
             ("POST", "/api/generate-paper/jobs/{job_id}/cancel"),
             ("GET", "/api/generate-paper/jobs/{job_id}/download"),
@@ -398,9 +399,12 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(routes), f"Missing routes: {expected - routes}")
         self.assertIn('"generate_paper_jobs": True', src)
+        self.assertIn('"generate_paper_job_cancel": True', src)
         self.assertIn('"generation_strategy":', src)
         self.assertIn("async def _adjust_part_c_story_length(", src)
         self.assertIn("async def get_generate_paper_job(", src)
+        self.assertIn("_run_subprocess_async", src)
+        self.assertNotIn("asyncio.to_thread(\n                subprocess.run", src)
         self.assertIn("no-store", src)
         self.assertNotIn("status_code=502", src)
         self.assertIn("@app.exception_handler(Exception)", src)
@@ -413,7 +417,9 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             if isinstance(node, ast.AsyncFunctionDef) and node.name == "build_part_a_audio_and_playlist"
         )
         build_segment = ast.get_source_segment(part_a_src, build_fn) or ""
-        self.assertIn("asyncio.to_thread", build_segment)
+        self.assertIn("_run_subprocess_async", build_segment)
+        self.assertIn("_probe_duration_async", build_segment)
+        self.assertNotIn("subprocess.run", build_segment)
 
     def test_app_py_part_a_fallback_preserves_video_source_and_subtitles(self) -> None:
         src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
@@ -604,6 +610,139 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         assert after_cancel is not None
         self.assertEqual(after_cancel["status"], "succeeded")
         self.assertFalse(store.is_cancelled(done_id))
+
+    def test_paper_job_store_cancel_by_paper_id_and_precancel_tombstone(self) -> None:
+        import time
+        from server.paper_job_store import PaperJobStore
+
+        store = PaperJobStore()
+        first = store.create_job(paper_id="dup-pid", difficulty="basic", topic="慢旅行")
+        time.sleep(0.01)
+        second = store.create_job(paper_id="dup-pid", difficulty="standard", topic="古扇展览")
+
+        found = store.find_job_by_paper_id("dup-pid")
+        assert found is not None
+        self.assertEqual(found["job_id"], second["job_id"])
+        self.assertNotEqual(found["job_id"], first["job_id"])
+        self.assertIsNone(store.find_job_by_paper_id("missing-pid"))
+
+        self.assertFalse(store.consume_cancelled_paper_id("race-pid"))
+        store.record_cancelled_paper_id("race-pid")
+        self.assertTrue(store.consume_cancelled_paper_id("race-pid"))
+        self.assertFalse(store.consume_cancelled_paper_id("race-pid"))
+
+        # Expired tombstone is pruned and not consumed
+        store.record_cancelled_paper_id("stale-pid")
+        store._cancelled_paper_ids["stale-pid"] = time.time() - 301.0
+        self.assertFalse(store.consume_cancelled_paper_id("stale-pid"))
+
+    def test_cancellable_subprocess_kills_process_group_on_cancel(self) -> None:
+        import asyncio
+        import os
+        import time
+        from server import part_a_video
+
+        if os.name != "posix":
+            self.skipTest("process group cancellation test requires POSIX")
+
+        with tempfile.TemporaryDirectory(prefix="celst-cancel-pg-") as td:
+            pid_file = Path(td) / "pids.txt"
+            child_code = (
+                "import os, subprocess, sys, time; "
+                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "open(sys.argv[1], 'w').write(f'{os.getpid()}\\n{gc.pid}\\n'); "
+                "time.sleep(60)"
+            )
+
+            async def _run() -> list[int]:
+                task = asyncio.create_task(
+                    part_a_video._run_subprocess_async(
+                        [sys.executable, "-c", child_code, str(pid_file)],
+                        timeout=30.0,
+                        capture_output=True,
+                    )
+                )
+                deadline = time.monotonic() + 5.0
+                pids: list[int] = []
+                while time.monotonic() < deadline:
+                    if pid_file.exists():
+                        lines = [ln.strip() for ln in pid_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                        if len(lines) >= 2:
+                            pids = [int(lines[0]), int(lines[1])]
+                            break
+                    await asyncio.sleep(0.05)
+                self.assertEqual(len(pids), 2, "child and grandchild PIDs were not recorded")
+
+                started_cancel = time.monotonic()
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertLess(time.monotonic() - started_cancel, 5.0)
+                return pids
+
+            pids = asyncio.run(_run())
+            deadline = time.monotonic() + 1.0
+            for pid in pids:
+                alive = True
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        alive = False
+                        break
+                    time.sleep(0.05)
+                self.assertFalse(alive, f"process {pid} was still alive after cancellation")
+
+    def test_publish_and_unpublish_generated_paper_atomic(self) -> None:
+        import datetime
+        import os
+        import random
+        import threading
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+
+        with tempfile.TemporaryDirectory(prefix="celst-pub-") as td:
+            td_path = Path(td)
+            staged_zip = td_path / "staged.zip"
+            staged_zip.write_bytes(b"PK\x03\x04staged-zip-content")
+            gen_dir = td_path / "generated_papers"
+
+            ns = {
+                "Path": Path,
+                "GENERATED_DIR": gen_dir,
+                "_GENERATED_INDEX_LOCK": threading.Lock(),
+                "shutil": shutil,
+                "os": os,
+                "random": random,
+                "json": json,
+                "datetime": datetime,
+            }
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef) and node.name in (
+                    "_publish_generated_paper",
+                    "_unpublish_generated_paper",
+                ):
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+
+            publish_fn = ns["_publish_generated_paper"]
+            unpublish_fn = ns["_unpublish_generated_paper"]
+
+            final_zip = publish_fn(
+                staged_zip,
+                {"id": "celst-pub-1", "title": "AI 模拟卷 · 测试"},
+                "测试",
+            )
+            self.assertTrue(final_zip.exists())
+            self.assertEqual(final_zip, gen_dir / "celst-pub-1.zip")
+            idx_data = json.loads((gen_dir / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(idx_data), 1)
+            self.assertEqual(idx_data[0]["id"], "celst-pub-1")
+
+            unpublish_fn("celst-pub-1")
+            self.assertFalse(final_zip.exists())
+            idx_after = json.loads((gen_dir / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(idx_after, [])
 
 
 if __name__ == "__main__":

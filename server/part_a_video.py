@@ -14,6 +14,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -334,6 +335,95 @@ def probe_duration(path: Path) -> float:
         timeout=15,
     ).strip()
     return max(0.1, float(out))
+
+
+def _signal_process_group(proc: asyncio.subprocess.Process, sig: int) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, sig)
+        elif sig == signal.SIGTERM:
+            proc.terminate()
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            if sig == signal.SIGTERM:
+                proc.terminate()
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+
+
+async def _terminate_subprocess(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    _signal_process_group(proc, signal.SIGTERM)
+    try:
+        await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=1.5)
+    except asyncio.TimeoutError:
+        _signal_process_group(proc, signal.SIGKILL)
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=2.0)
+        except BaseException:
+            _signal_process_group(proc, signal.SIGKILL)
+    except asyncio.CancelledError:
+        _signal_process_group(proc, signal.SIGKILL)
+        try:
+            await proc.wait()
+        except BaseException:
+            pass
+    finally:
+        if proc.returncode is None:
+            _signal_process_group(proc, signal.SIGKILL)
+
+
+async def _run_subprocess_async(
+    cmd: Sequence[str],
+    *,
+    timeout: Optional[float] = None,
+    capture_output: bool = False,
+    env: Optional[Mapping[str, str]] = None,
+) -> tuple[int, bytes, bytes]:
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE if capture_output else asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE if capture_output else asyncio.subprocess.DEVNULL,
+        start_new_session=(os.name == "posix"),
+        env=dict(env) if env is not None else None,
+    )
+    try:
+        coro = proc.communicate()
+        stdout, stderr = (
+            await asyncio.wait_for(coro, timeout=timeout)
+            if timeout is not None
+            else await coro
+        )
+    except BaseException:
+        await _terminate_subprocess(proc)
+        raise
+    return int(proc.returncode or 0), stdout or b"", stderr or b""
+
+
+async def _probe_duration_async(path: Path) -> float:
+    rc, out, err = await _run_subprocess_async(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        timeout=15.0,
+        capture_output=True,
+    )
+    if rc != 0:
+        detail = err.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"ffprobe failed ({rc}): {detail}")
+    return max(0.1, float(out.decode("utf-8", "replace").strip()))
 
 
 async def _synth_edge_tts(sentence: str, out_mp3: Path, voice: str) -> None:
@@ -709,7 +799,7 @@ async def build_part_a_audio_and_playlist(
             sp = td_path / f"s{i}.mp3"
             await _synthesize_sentence(sent, sp, voice=voice_name)
             sent_mp3s.append(sp)
-            raw_durations.append(await asyncio.to_thread(probe_duration, sp))
+            raw_durations.append(await _probe_duration_async(sp))
 
         plan = plan_timeline(raw_durations)
         speed = plan["speed"]
@@ -724,57 +814,59 @@ async def build_part_a_audio_and_playlist(
             for i, slot in enumerate(slots)
         ]
 
-        def _assemble_audio_sync() -> float:
-            audio_parts: list[Path] = []
-            for i, (s_mp3, slot) in enumerate(zip(sent_mp3s, slots)):
-                adj_wav = td_path / f"adj{i}.wav"
-                af = f"atempo={speed:.4f}" if abs(speed - 1.0) > 0.01 else "anull"
-                subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(s_mp3), "-af", af, "-ar", "24000", "-ac", "1", str(adj_wav)],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-                gap_wav = td_path / f"gap{i}.wav"
-                subprocess.run(
-                    ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{slot['gap_sec']:.3f}", str(gap_wav)],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-                audio_parts.extend([adj_wav, gap_wav])
-
-            a_list = td_path / "a_list.txt"
-            a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")
-            narr_wav = td_path / "narr.wav"
-            subprocess.run(
-                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(narr_wav)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        async def _run_ffmpeg_checked(cmd: list[str]) -> None:
+            rc, _out, err = await _run_subprocess_async(
+                cmd,
+                timeout=60.0,
+                capture_output=True,
             )
+            if rc != 0:
+                detail = err.decode("utf-8", "replace").strip()
+                raise RuntimeError(f"ffmpeg failed ({rc}): {detail}")
 
-            if bgm_enabled and DEFAULT_BGM_MP3.exists():
-                fade_out = max(1.0, total_sec - 2.2)
-                fc = (
-                    f"[0:a]{LOUDNORM_FILTER}[narr];"
-                    f"[1:a]volume=0.06,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
-                    f"[narr][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]"
-                )
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-i", str(narr_wav), "-stream_loop", "-1", "-i", str(DEFAULT_BGM_MP3),
-                        "-filter_complex", fc, "-map", "[out]",
-                        "-t", f"{total_sec:.3f}", "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            else:
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", "-i", str(narr_wav),
-                        "-af", LOUDNORM_FILTER,
-                        "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            return probe_duration(out_audio)
+        audio_parts: list[Path] = []
+        for i, (s_mp3, slot) in enumerate(zip(sent_mp3s, slots)):
+            adj_wav = td_path / f"adj{i}.wav"
+            af = f"atempo={speed:.4f}" if abs(speed - 1.0) > 0.01 else "anull"
+            await _run_ffmpeg_checked(
+                ["ffmpeg", "-y", "-i", str(s_mp3), "-af", af, "-ar", "24000", "-ac", "1", str(adj_wav)]
+            )
+            gap_wav = td_path / f"gap{i}.wav"
+            await _run_ffmpeg_checked(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{slot['gap_sec']:.3f}", str(gap_wav)]
+            )
+            audio_parts.extend([adj_wav, gap_wav])
 
-        final_dur = await asyncio.to_thread(_assemble_audio_sync)
+        a_list = td_path / "a_list.txt"
+        a_list.write_text("\n".join(f"file '{p}'" for p in audio_parts), encoding="utf-8")
+        narr_wav = td_path / "narr.wav"
+        await _run_ffmpeg_checked(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(a_list), "-c", "copy", str(narr_wav)]
+        )
+
+        if bgm_enabled and DEFAULT_BGM_MP3.exists():
+            fade_out = max(1.0, total_sec - 2.2)
+            fc = (
+                f"[0:a]{LOUDNORM_FILTER}[narr];"
+                f"[1:a]volume=0.06,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out:.2f}:d=2.0[bgm];"
+                f"[narr][bgm]amix=inputs=2:duration=first:dropout_transition=2[out]"
+            )
+            await _run_ffmpeg_checked(
+                [
+                    "ffmpeg", "-y", "-i", str(narr_wav), "-stream_loop", "-1", "-i", str(DEFAULT_BGM_MP3),
+                    "-filter_complex", fc, "-map", "[out]",
+                    "-t", f"{total_sec:.3f}", "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
+                ]
+            )
+        else:
+            await _run_ffmpeg_checked(
+                [
+                    "ffmpeg", "-y", "-i", str(narr_wav),
+                    "-af", LOUDNORM_FILTER,
+                    "-ar", "24000", "-ac", "1", "-b:a", "64k", str(out_audio),
+                ]
+            )
+        final_dur = await _probe_duration_async(out_audio)
     video_source_obj = assemble_clip_playlist_source(slots, clips, final_dur)
     return {
         "audio_path": str(out_audio),

@@ -577,7 +577,8 @@ class AiPaperService {
     final effectiveTopic = (trimmed.isEmpty || trimmed == '随机')
         ? pickRandomTopic()
         : trimmed;
-    final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}';
+    final suffix = _rng.nextInt(0x10000).toRadixString(16).padLeft(4, '0');
+    final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}-$suffix';
     final errors = <String>[];
     final promptText =
         '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
@@ -1004,6 +1005,55 @@ class AiPaperService {
     }
   }
 
+  Future<void> _postCancelWithRetry(
+    Uri uri,
+    Map<String, String> headers, {
+    String? body,
+    http.Client? reuseClient,
+  }) async {
+    bool isTransientStatus(int code) =>
+        code == 429 || code == 502 || code == 503 || code == 504;
+
+    final client = reuseClient ?? http.Client();
+    final ownsClient = reuseClient == null;
+    try {
+      for (var attempt = 1; attempt <= 3; attempt++) {
+        try {
+          final resp = await client
+              .post(uri, headers: headers, body: body)
+              .timeout(const Duration(seconds: 8));
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            return;
+          }
+          if (resp.statusCode == 400 ||
+              resp.statusCode == 404 ||
+              resp.statusCode == 405) {
+            return;
+          }
+          if (!isTransientStatus(resp.statusCode) || attempt == 3) {
+            return;
+          }
+        } on http.ClientException {
+          if (attempt == 3) return;
+        } on TimeoutException {
+          if (attempt == 3) return;
+        } catch (_) {
+          return;
+        }
+        final delay = pollInterval == Duration.zero
+            ? Duration.zero
+            : Duration(milliseconds: 400 * attempt);
+        if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
+      }
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
+  }
+
   Future<void> _notifyBackendCancel(
     String base,
     String jobId,
@@ -1011,23 +1061,26 @@ class AiPaperService {
     http.Client? reuseClient,
   }) async {
     final uri = Uri.parse('$base/api/generate-paper/jobs/$jobId/cancel');
-    if (reuseClient != null) {
-      try {
-        await reuseClient
-            .post(uri, headers: headers)
-            .timeout(const Duration(seconds: 5));
-      } catch (_) {}
-      return;
-    }
-    final tmpClient = http.Client();
-    try {
-      await tmpClient
-          .post(uri, headers: headers)
-          .timeout(const Duration(seconds: 5));
-    } catch (_) {
-    } finally {
-      tmpClient.close();
-    }
+    await _postCancelWithRetry(uri, headers, reuseClient: reuseClient);
+  }
+
+  Future<void> _notifyBackendCancelByPaperId(
+    String base,
+    String paperId,
+    Map<String, String> headers, {
+    http.Client? reuseClient,
+  }) async {
+    final uri = Uri.parse('$base/api/generate-paper/jobs/cancel');
+    final jsonHeaders = <String, String>{
+      'Content-Type': 'application/json',
+      ...headers,
+    };
+    await _postCancelWithRetry(
+      uri,
+      jsonHeaders,
+      body: jsonEncode({'paper_id': paperId}),
+      reuseClient: reuseClient,
+    );
   }
 
   Future<CelstPaper> _generateViaBackend(
@@ -1059,6 +1112,9 @@ class AiPaperService {
     final client = httpClient ?? http.Client();
     var clientClosed = false;
     String? activeJobId;
+    var createRequestStarted = false;
+    var cancelNotifiedForJob = false;
+    var cancelNotifiedForPaper = false;
     Timer? estTimer;
 
     void emitProgress(AiGenerationProgress p) {
@@ -1071,18 +1127,39 @@ class AiPaperService {
       onStatus?.call(s);
     }
 
+    void notifyCancelJob(String jid) {
+      if (jid.isEmpty || cancelNotifiedForJob) return;
+      cancelNotifiedForJob = true;
+      unawaited(
+        _notifyBackendCancel(
+          base,
+          jid,
+          downloadHeaders,
+          reuseClient: ownsClient ? null : client,
+        ),
+      );
+    }
+
+    void notifyCancelPaper() {
+      if (paperId.isEmpty || cancelNotifiedForPaper) return;
+      cancelNotifiedForPaper = true;
+      unawaited(
+        _notifyBackendCancelByPaperId(
+          base,
+          paperId,
+          downloadHeaders,
+          reuseClient: ownsClient ? null : client,
+        ),
+      );
+    }
+
     void onCancel() {
       estTimer?.cancel();
       final jid = activeJobId;
       if (jid != null && jid.isNotEmpty) {
-        unawaited(
-          _notifyBackendCancel(
-            base,
-            jid,
-            downloadHeaders,
-            reuseClient: ownsClient ? null : client,
-          ),
-        );
+        notifyCancelJob(jid);
+      } else if (createRequestStarted) {
+        notifyCancelPaper();
       }
       if (ownsClient && !clientClosed) {
         clientClosed = true;
@@ -1107,6 +1184,7 @@ class AiPaperService {
       // Try async progress-job endpoint first (retry once on transient fetch errors).
       emitProgress(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
       http.Response createResp;
+      createRequestStarted = true;
       try {
         createResp = await client
             .post(
@@ -1128,7 +1206,25 @@ class AiPaperService {
             )
             .timeout(const Duration(seconds: 30));
       }
-      cancelToken?.throwIfCancelled();
+      if (cancelToken?.isCancelled == true) {
+        if (createResp.statusCode == 200 ||
+            createResp.statusCode == 201 ||
+            createResp.statusCode == 202) {
+          try {
+            final lateCreated = jsonDecode(
+              utf8.decode(createResp.bodyBytes, allowMalformed: true),
+            );
+            if (lateCreated is Map<String, dynamic>) {
+              final lateJobId = (lateCreated['job_id'] ?? '').toString().trim();
+              if (lateJobId.isNotEmpty) {
+                activeJobId = lateJobId;
+                notifyCancelJob(lateJobId);
+              }
+            }
+          } catch (_) {}
+        }
+        throw const AiGenerationCancelledException();
+      }
 
       if (createResp.statusCode == 200 ||
           createResp.statusCode == 201 ||
@@ -1142,6 +1238,11 @@ class AiPaperService {
         }
         activeJobId = jobId;
         if (cancelToken?.isCancelled == true) {
+          notifyCancelJob(jobId);
+          throw const AiGenerationCancelledException();
+        }
+        if ((createdJson['status'] ?? '').toString().toLowerCase() ==
+            'cancelled') {
           throw const AiGenerationCancelledException();
         }
         var maxProgress = 0.05;
