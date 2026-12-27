@@ -144,72 +144,75 @@ class _CelstChipStripState extends State<CelstChipStrip> {
         _syncFadeEdges();
         return false;
       },
-      child: SingleChildScrollView(
-        controller: _scrollCtrl,
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(
-          horizontal: widget.horizontalPadding,
-          vertical: 6,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: List.generate(widget.items.length, (i) {
-            final item = widget.items[i];
-            final selected = item.id == widget.selectedId;
-            return Padding(
-              key: _keyFor(item.id),
-              padding: EdgeInsets.only(
-                right: i < widget.items.length - 1 ? IosSpacing.s8 : 0,
-              ),
-              child: PressableScale(
-                child: DecoratedBox(
-                  decoration: selected
-                      ? ShapeDecoration(
-                          shape: const StadiumBorder(),
-                          shadows: [
-                            BoxShadow(
-                              color: p.accent.withValues(
-                                alpha: p.isDark ? 0.34 : 0.24,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: SingleChildScrollView(
+          controller: _scrollCtrl,
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.horizontalPadding,
+            vertical: 6,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(widget.items.length, (i) {
+              final item = widget.items[i];
+              final selected = item.id == widget.selectedId;
+              return Padding(
+                key: _keyFor(item.id),
+                padding: EdgeInsets.only(
+                  right: i < widget.items.length - 1 ? IosSpacing.s8 : 0,
+                ),
+                child: PressableScale(
+                  child: DecoratedBox(
+                    decoration: selected
+                        ? ShapeDecoration(
+                            shape: const StadiumBorder(),
+                            shadows: [
+                              BoxShadow(
+                                color: p.accent.withValues(
+                                  alpha: p.isDark ? 0.34 : 0.24,
+                                ),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
                               ),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        )
-                      : const BoxDecoration(),
-                  child: ChoiceChip(
-                    label: Text(
-                      item.label,
-                      style: labelStyle.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : p.label,
-                        fontFeatures: IosText.tabular,
+                            ],
+                          )
+                        : const BoxDecoration(),
+                    child: ChoiceChip(
+                      label: Text(
+                        item.label,
+                        style: labelStyle.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: selected ? Colors.white : p.label,
+                          fontFeatures: IosText.tabular,
+                        ),
                       ),
+                      selected: selected,
+                      showCheckmark: false,
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                      visualDensity: const VisualDensity(vertical: -2),
+                      labelPadding: const EdgeInsets.symmetric(
+                        horizontal: IosSpacing.s12,
+                        vertical: 0,
+                      ),
+                      padding: EdgeInsets.zero,
+                      selectedColor: p.accent,
+                      backgroundColor: p.fill,
+                      side: BorderSide.none,
+                      shape: const StadiumBorder(),
+                      onSelected: (sel) {
+                        if (sel && !selected) {
+                          triggerIosHaptic(selection: true);
+                          widget.onSelected(item.id);
+                        }
+                      },
                     ),
-                    selected: selected,
-                    showCheckmark: false,
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                    visualDensity: const VisualDensity(vertical: -2),
-                    labelPadding: const EdgeInsets.symmetric(
-                      horizontal: IosSpacing.s12,
-                      vertical: 0,
-                    ),
-                    padding: EdgeInsets.zero,
-                    selectedColor: p.accent,
-                    backgroundColor: p.fill,
-                    side: BorderSide.none,
-                    shape: const StadiumBorder(),
-                    onSelected: (sel) {
-                      if (sel && !selected) {
-                        triggerIosHaptic(selection: true);
-                        widget.onSelected(item.id);
-                      }
-                    },
                   ),
                 ),
-              ),
-            );
-          }),
+              );
+            }),
+          ),
         ),
       ),
     );

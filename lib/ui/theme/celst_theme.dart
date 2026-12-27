@@ -69,6 +69,12 @@ class CelstScrollBehavior extends MaterialScrollBehavior {
     Widget child,
     ScrollableDetails details,
   ) {
+    // Never paint a scrollbar on horizontal strips (e.g. capsule filter chips):
+    // RawScrollbar applies MediaQuery bottom-inset padding and draws a line
+    // right across compact pill rows on mobile/edge-to-edge screens.
+    if (axisDirectionToAxis(details.direction) == Axis.horizontal) {
+      return child;
+    }
     return RawScrollbar(
       controller: details.controller,
       thickness: 3.0,

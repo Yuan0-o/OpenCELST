@@ -166,6 +166,75 @@ void main() {
   });
 
   testWidgets(
+      'CelstChipStrip and horizontal scrollables never paint a scrollbar under CelstScrollBehavior',
+      (tester) async {
+    var selected = 'all';
+    final years = [
+      const CelstChipItem(id: 'all', label: '全部 (48)'),
+      for (var y = 2026; y >= 2016; y--) CelstChipItem(id: '$y', label: '$y'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(bottom: 34),
+          ),
+          child: ScrollConfiguration(
+            behavior: const CelstScrollBehavior(),
+            child: StatefulBuilder(
+              builder: (ctx, setState) => Scaffold(
+                body: Column(
+                  children: [
+                    SizedBox(
+                      width: 340,
+                      child: CelstChipStrip(
+                        items: years,
+                        selectedId: selected,
+                        onSelected: (v) => setState(() => selected = v),
+                      ),
+                    ),
+                    const Expanded(
+                      child: SingleChildScrollView(
+                        child: SizedBox(height: 1200, width: double.infinity),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Drag the year capsule strip horizontally and verify no scrollbar overlays it.
+    await tester.drag(find.byType(CelstChipStrip), const Offset(-260, 0));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(CelstChipStrip),
+        matching: find.byType(RawScrollbar),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(CelstChipStrip),
+        matching: find.byType(Scrollbar),
+      ),
+      findsNothing,
+    );
+
+    // Vertical scrollables under CelstScrollBehavior keep the thin iOS scrollbar.
+    expect(find.byType(RawScrollbar), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'CelstGroupedList, CelstSegmentedControl, and CelstAlertDialog render cleanly',
       (tester) async {
     var selected = 'a';
