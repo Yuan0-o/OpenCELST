@@ -166,18 +166,16 @@ class GlyphGuard {
     await ensure(buf.toString());
   }
 
-  /// Schedules a low-priority idle prefetch of the extended CJK font after first frame.
+  /// Schedules a post-first-frame background prefetch of the extended CJK font
+  /// without leaving pending timers in widget tests.
   static void scheduleIdlePreload() {
     if (_idleScheduled || _extLoaded) return;
     _idleScheduled = true;
     try {
       SchedulerBinding.instance.addPostFrameCallback((_) {
-        SchedulerBinding.instance.scheduleTask(
-          () {
-            unawaited(_ensureCoverageLoaded().then((_) => ensureExtLoaded()));
-          },
-          Priority.idle,
-        );
+        scheduleMicrotask(() {
+          unawaited(_ensureCoverageLoaded().then((_) => ensureExtLoaded()));
+        });
       });
     } catch (_) {
       // Ignore if called outside a bound Flutter scheduler.

@@ -41,6 +41,7 @@ class CelstChipStrip extends StatefulWidget {
 
 class _CelstChipStripState extends State<CelstChipStrip> {
   final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _viewportKey = GlobalKey();
   final Map<String, GlobalKey> _itemKeys = {};
   bool _canScrollLeft = false;
   bool _canScrollRight = false;
@@ -94,20 +95,41 @@ class _CelstChipStripState extends State<CelstChipStrip> {
   }
 
   void _ensureSelectedVisible({required bool animate}) {
-    if (!mounted) return;
-    final ctx = _itemKeys[widget.selectedId]?.currentContext;
-    if (ctx == null) return;
+    if (!mounted || !_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (!pos.hasContentDimensions || pos.maxScrollExtent <= 0) return;
+    final itemBox =
+        _itemKeys[widget.selectedId]?.currentContext?.findRenderObject()
+            as RenderBox?;
+    final viewportBox =
+        _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (itemBox == null ||
+        viewportBox == null ||
+        !itemBox.hasSize ||
+        !viewportBox.hasSize) {
+      return;
+    }
+    // Scroll ONLY this horizontal strip (never ancestor vertical Scrollables).
+    final itemTopLeft = itemBox.localToGlobal(
+      Offset.zero,
+      ancestor: viewportBox,
+    );
+    final itemCenterX = itemTopLeft.dx + itemBox.size.width / 2;
+    final viewportCenterX = viewportBox.size.width / 2;
+    final delta = itemCenterX - viewportCenterX;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    if ((target - pos.pixels).abs() < 1.0) return;
+
     final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    try {
-      Scrollable.ensureVisible(
-        ctx,
-        alignment: 0.5,
-        duration: (!animate || disableAnim)
-            ? Duration.zero
-            : const Duration(milliseconds: 260),
+    if (!animate || disableAnim) {
+      _scrollCtrl.jumpTo(target);
+    } else {
+      _scrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
-    } catch (_) {}
+    }
   }
 
   @override
@@ -222,6 +244,7 @@ class _CelstChipStripState extends State<CelstChipStrip> {
     }
 
     return SizedBox(
+      key: _viewportKey,
       height: 44,
       child: scroller,
     );

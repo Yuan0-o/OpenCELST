@@ -458,6 +458,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          key: ValueKey('app-${sz.width.toInt()}x${sz.height.toInt()}'),
           theme: CelstColors.theme(),
           home: HomeScreen(
             key: ValueKey('home-${sz.width.toInt()}x${sz.height.toInt()}'),
