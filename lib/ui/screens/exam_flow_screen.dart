@@ -775,12 +775,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        await _playSystemPrompt('exam_intro', 'assets/audio/exam_intro.mp3', epoch, fallbackMs: 52700);
+        unawaited(_playSystemPrompt('exam_intro', 'assets/audio/exam_intro.mp3', epoch, fallbackMs: 52700));
 
       // Part A
       case _Stage.aIntro:
         _partAVideoFallback = false;
-        await _playSystemPrompt('partA_intro', 'assets/audio/partA_intro.mp3', epoch, fallbackMs: 9200);
+        unawaited(_playSystemPrompt('partA_intro', 'assets/audio/partA_intro.mp3', epoch, fallbackMs: 9200));
       case _Stage.aListen:
         final segMs = paper.resolvedPartAListenSec * 1000;
         if (paper.hasPartAVideo && !_partAVideoFallback) {
@@ -790,24 +790,26 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           if (paper.hasPartASubtitleTimeline) {
             _startSubtitleTicker();
           }
-          await _playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs);
+          unawaited(_playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs));
         }
       case _Stage.aPrepPrompt:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        await _playSystemPrompt('partA_prep', 'assets/audio/partA_prep.mp3', epoch, fallbackMs: 3800);
+        unawaited(_playSystemPrompt('partA_prep', 'assets/audio/partA_prep.mp3', epoch, fallbackMs: 3800));
       case _Stage.aPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
         _startVirtualCountdown(_partAPrepMs);
       case _Stage.aListenAgainPrompt:
-        await _playSystemPrompt(
-          'partA_listen_again',
-          'assets/audio/partA_listen_again.mp3',
-          epoch,
-          fallbackMs: 6600,
+        unawaited(
+          _playSystemPrompt(
+            'partA_listen_again',
+            'assets/audio/partA_listen_again.mp3',
+            epoch,
+            fallbackMs: 6600,
+          ),
         );
       case _Stage.aListenAgainCountdown:
         if (_partAListenAgainCountdownMs <= 0) {
@@ -820,7 +822,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         final hasLocalModelAudio =
             paper.audioAssets[paper.partA.modelAudio]?.isNotEmpty ?? false;
         if (hasLocalModelAudio) {
-          await _playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs);
+          unawaited(_playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs));
         } else if (paper.hasPartAVideo && !_partAVideoFallback) {
           // Hidden audio-only reuse of the cached Part A video stream while showing pure text
           setState(() => _partAVideoToken += 1);
@@ -829,7 +831,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           _startVirtualCountdown(segMs);
         }
       case _Stage.aRecordPrompt:
-        await _playSystemPrompt('partA_record', 'assets/audio/partA_record.mp3', epoch, fallbackMs: 3400);
+        unawaited(_playSystemPrompt('partA_record', 'assets/audio/partA_record.mp3', epoch, fallbackMs: 3400));
       case _Stage.aRecordCountdown:
         if (_partARecordCountdownMs <= 0) {
           unawaited(_enterStage(_Stage.aRecord));
@@ -873,7 +875,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
         }
-        await _playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 18100);
+        unawaited(_playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 18100));
       case _Stage.bScenarioPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partB.audioUrls));
@@ -886,16 +888,18 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           _startVirtualCountdown(_partBCountdownMs);
         }
       case _Stage.bDialogue:
-        await _playRemoteAudioSegment(
-          epoch: epoch,
-          assetKey: paper.partB.dialogueAudio,
-          audioUrls: paper.partB.audioUrls,
-          startSec: paper.partB.dialogueStartSec,
-          endSec: paper.partB.dialogueEndSec,
-          fallbackMs: 55000,
+        unawaited(
+          _playRemoteAudioSegment(
+            epoch: epoch,
+            assetKey: paper.partB.dialogueAudio,
+            audioUrls: paper.partB.audioUrls,
+            startSec: paper.partB.dialogueStartSec,
+            endSec: paper.partB.dialogueEndSec,
+            fallbackMs: 55000,
+          ),
         );
       case _Stage.bAskPrompt:
-        await _playSystemPrompt('partB_ask_prompt', 'assets/audio/partB_ask_prompt.mp3', epoch, fallbackMs: 11100);
+        unawaited(_playSystemPrompt('partB_ask_prompt', 'assets/audio/partB_ask_prompt.mp3', epoch, fallbackMs: 11100));
       case _Stage.bAskPrep:
         final q = paper.partB.threeQuestions[_bIndex];
         _startVirtualCountdown((q.prepareSec > 0 ? q.prepareSec : paper.flow.partBAskPrepSec) * 1000);
@@ -910,39 +914,45 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAskReply1:
       case _Stage.bAskReply2:
         final askItem = paper.partB.threeQuestions[_bIndex];
-        await _playRemoteAudioSegment(
-          epoch: epoch,
-          assetKey: askItem.computerReplyAudio,
-          audioUrls: paper.partB.audioUrls,
-          startSec: askItem.replyStartSec,
-          endSec: askItem.replyEndSec,
-          fallbackMs: 8000,
+        unawaited(
+          _playRemoteAudioSegment(
+            epoch: epoch,
+            assetKey: askItem.computerReplyAudio,
+            audioUrls: paper.partB.audioUrls,
+            startSec: askItem.replyStartSec,
+            endSec: askItem.replyEndSec,
+            fallbackMs: 8000,
+          ),
         );
       case _Stage.bAskReplyGap:
         final askItem = paper.partB.threeQuestions[_bIndex];
         _startVirtualCountdown(paper.effectiveReplyGapMs(askItem));
       case _Stage.bAnsPrompt:
-        await _playSystemPrompt('partB_ans_prompt', 'assets/audio/partB_ans_prompt.mp3', epoch, fallbackMs: 11400);
+        unawaited(_playSystemPrompt('partB_ans_prompt', 'assets/audio/partB_ans_prompt.mp3', epoch, fallbackMs: 11400));
       case _Stage.bAnsLead:
         final idx = _bIndex.clamp(0, 4);
         final numIdx = idx + 1;
-        await _playSystemPrompt(
-          'partB_q${numIdx}_lead',
-          'assets/audio/partB_q${numIdx}_lead.mp3',
-          epoch,
-          fallbackMs: _kAnsLeadFallbackMs[idx],
+        unawaited(
+          _playSystemPrompt(
+            'partB_q${numIdx}_lead',
+            'assets/audio/partB_q${numIdx}_lead.mp3',
+            epoch,
+            fallbackMs: _kAnsLeadFallbackMs[idx],
+          ),
         );
       case _Stage.bAnsLeadGap:
         _startVirtualCountdown(paper.flow.partBAnsLeadPauseMs > 0 ? paper.flow.partBAnsLeadPauseMs : 2700);
       case _Stage.bAnsListen:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
-        await _playRemoteAudioSegment(
-          epoch: epoch,
-          assetKey: ansItem.questionAudio,
-          audioUrls: paper.partB.audioUrls,
-          startSec: ansItem.questionStartSec,
-          endSec: ansItem.questionEndSec,
-          fallbackMs: 6000,
+        unawaited(
+          _playRemoteAudioSegment(
+            epoch: epoch,
+            assetKey: ansItem.questionAudio,
+            audioUrls: paper.partB.audioUrls,
+            startSec: ansItem.questionStartSec,
+            endSec: ansItem.questionEndSec,
+            fallbackMs: 6000,
+          ),
         );
       case _Stage.bAnsPrep:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
@@ -962,20 +972,22 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (paper.partC.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partC.audioUrls));
         }
-        await _playSystemPrompt('partC_intro', 'assets/audio/partC_intro.mp3', epoch, fallbackMs: 9800);
+        unawaited(_playSystemPrompt('partC_intro', 'assets/audio/partC_intro.mp3', epoch, fallbackMs: 9800));
       case _Stage.cPromptRead:
         if (paper.partC.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(paper.partC.audioUrls));
         }
         _startVirtualCountdown(_partCSynopsisReadMs);
       case _Stage.cListen1:
-        await _playRemoteAudioSegment(
-          epoch: epoch,
-          assetKey: paper.partC.storyAudio,
-          audioUrls: paper.partC.audioUrls,
-          startSec: paper.partC.firstPlayStartSec,
-          endSec: paper.partC.firstPlayEndSec,
-          fallbackMs: 60000,
+        unawaited(
+          _playRemoteAudioSegment(
+            epoch: epoch,
+            assetKey: paper.partC.storyAudio,
+            audioUrls: paper.partC.audioUrls,
+            startSec: paper.partC.firstPlayStartSec,
+            endSec: paper.partC.firstPlayEndSec,
+            fallbackMs: 60000,
+          ),
         );
       case _Stage.cListenGap:
         if (_partCInterPlayGapMs <= 0) {
@@ -984,18 +996,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           _startVirtualCountdown(_partCInterPlayGapMs);
         }
       case _Stage.cListen2:
-        await _playRemoteAudioSegment(
-          epoch: epoch,
-          assetKey: paper.partC.storyAudio,
-          audioUrls: paper.partC.audioUrls,
-          startSec: paper.partC.secondPlayStartSec,
-          endSec: paper.partC.secondPlayEndSec,
-          fallbackMs: 60000,
+        unawaited(
+          _playRemoteAudioSegment(
+            epoch: epoch,
+            assetKey: paper.partC.storyAudio,
+            audioUrls: paper.partC.audioUrls,
+            startSec: paper.partC.secondPlayStartSec,
+            endSec: paper.partC.secondPlayEndSec,
+            fallbackMs: 60000,
+          ),
         );
       case _Stage.cPrep:
         _startVirtualCountdown(_partCPrepMs);
       case _Stage.cRetellPrompt:
-        await _playSystemPrompt('partC_retell', 'assets/audio/partC_retell.mp3', epoch, fallbackMs: 6200);
+        unawaited(_playSystemPrompt('partC_retell', 'assets/audio/partC_retell.mp3', epoch, fallbackMs: 6200));
       case _Stage.cRetellCountdown:
         if (_partCRetellCountdownMs <= 0) {
           unawaited(_enterStage(_Stage.cRecord));
