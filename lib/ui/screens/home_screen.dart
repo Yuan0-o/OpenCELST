@@ -609,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const SizedBox(width: 8),
                       if (job.isReady && job.readyPaper != null)
                         GlassButton(
-                          variant: GlassButtonVariant.accent,
+                          variant: GlassButtonVariant.filled,
                           onPressed: () {
                             final paper = job.readyPaper!;
                             _sessionGeneratedAiPaperIds.add(paper.id);

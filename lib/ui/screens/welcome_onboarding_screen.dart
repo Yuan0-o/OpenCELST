@@ -129,7 +129,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
                         decoration: CelstShape.squircleDecoration(
                           radius: 10,
                           color: p.accentSoft,
-                          border: Border.all(
+                          side: BorderSide(
                             color: p.accent.withValues(alpha: 0.25),
                             width: 0.8,
                           ),
@@ -313,7 +313,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
                               end: Alignment.bottomRight,
                               colors: gradientColors,
                             ),
-                            boxShadow: [
+                            shadows: [
                               BoxShadow(
                                 color: gradientColors.first
                                     .withValues(alpha: 0.30),
@@ -437,7 +437,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
           decoration: CelstShape.squircleDecoration(
             radius: IosRadius.md,
             color: p.tertiaryFill,
-            border: Border.all(color: p.borderSubtle, width: 0.6),
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
           ),
           child: SelectableText(
             'MIT License\n\n'
@@ -528,7 +528,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         SizedBox(
           width: double.infinity,
           child: GlassButton(
-            variant: GlassButtonVariant.accent,
+            variant: GlassButtonVariant.filled,
             onPressed: _finish,
             child: const Text('已知晓，进入首页'),
           ),

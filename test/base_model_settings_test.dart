@@ -26,22 +26,33 @@ void main() {
       expect(s.gradingWeights, {BaseModelCatalog.sparkId: 100});
       expect(s.normalizedGradingWeights, {BaseModelCatalog.sparkId: 1.0});
       expect(
-        BaseModelCatalog.builtIn.map((m) => m.id).toList(),
+        BaseModelCatalog.builtinModels.map((m) => m.id).toList(),
         [BaseModelCatalog.sparkId],
       );
     });
 
-    test('migrateLite maps legacy spark_lite identifiers to spark', () async {
-      expect(BaseModelSettings.migrateLite('spark_lite'), BaseModelCatalog.sparkId);
-      expect(BaseModelSettings.migrateLite('spark-lite'), BaseModelCatalog.sparkId);
-      expect(BaseModelSettings.migrateLite('lite'), BaseModelCatalog.sparkId);
-      expect(BaseModelSettings.migrateLite('deepseek'), 'deepseek');
+    test('fromJson migrates legacy spark_lite identifiers to spark', () async {
+      final parsed = BaseModelSettings.fromJson({
+        'paper_model_id': 'spark_lite',
+        'assistant_model_id': 'lite',
+        'grading_weights': {'spark_lite': 60, 'deepseek': 40},
+        'selected_custom_models': ['gpt-4o-mini'],
+        'active_assistant_model': 'gpt-4o-mini',
+      });
+      expect(parsed.paperModelId, BaseModelCatalog.sparkId);
+      expect(parsed.assistantModelId, BaseModelCatalog.sparkId);
+      expect(parsed.gradingWeights, {
+        BaseModelCatalog.sparkId: 60,
+        'deepseek': 40,
+      });
+      expect(parsed.selectedCustomModels, ['gpt-4o-mini']);
+      expect(parsed.activeAssistantModel, 'gpt-4o-mini');
 
       SharedPreferences.setMockInitialValues({
-        BaseModelSettings.storageKey: jsonEncode({
-          'paper_model': 'spark_lite',
-          'assistant_model': 'lite',
-          'grading_weights': {'spark_lite': 60, 'deepseek': 40},
+        'opencelst_base_model_settings_v1': jsonEncode({
+          'paper_model_id': 'spark-lite',
+          'assistant_model_id': 'sparklite',
+          'grading_weights': {'spark_lite': 100},
           'selected_custom_models': ['gpt-4o-mini'],
           'active_assistant_model': 'gpt-4o-mini',
         }),
@@ -49,10 +60,7 @@ void main() {
       final loaded = await BaseModelSettings.load();
       expect(loaded.paperModelId, BaseModelCatalog.sparkId);
       expect(loaded.assistantModelId, BaseModelCatalog.sparkId);
-      expect(loaded.gradingWeights, {
-        BaseModelCatalog.sparkId: 60,
-        'deepseek': 40,
-      });
+      expect(loaded.gradingWeights, {BaseModelCatalog.sparkId: 100});
       expect(loaded.selectedCustomModels, ['gpt-4o-mini']);
       expect(loaded.activeAssistantModel, 'gpt-4o-mini');
     });

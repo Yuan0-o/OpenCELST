@@ -16,6 +16,7 @@ import '../../core/history/exam_history_store.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
+import '../theme/squircle.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/tab_hero_card.dart';
 import 'in_app_browser_screen.dart';

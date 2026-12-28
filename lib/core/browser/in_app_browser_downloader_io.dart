@@ -359,13 +359,14 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     final targetName = _basename(target.path);
     filename = targetName;
     partFile = File('${target.path}.part');
-    sink = partFile.openWrite();
+    final activeSink = partFile.openWrite();
+    sink = activeSink;
     onProgress(0, totalBytes, filename);
 
     var lastReportAt = DateTime.now();
     await for (final chunk in response.stream) {
       if (cancelToken?.isCancelled == true) {
-        await sink.close();
+        await activeSink.close();
         sink = null;
         if (partFile.existsSync()) {
           await partFile.delete();
@@ -378,7 +379,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
           message: '已取消下载',
         );
       }
-      sink.add(chunk);
+      activeSink.add(chunk);
       receivedBytes += chunk.length;
       final now = DateTime.now();
       if (now.difference(lastReportAt).inMilliseconds >= 80 ||
@@ -388,8 +389,8 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       }
     }
 
-    await sink.flush();
-    await sink.close();
+    await activeSink.flush();
+    await activeSink.close();
     sink = null;
 
     if (cancelToken?.isCancelled == true) {
@@ -492,13 +493,14 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
     final targetName = _basename(target.path);
     filename = targetName;
     partFile = File('${target.path}.part');
-    sink = partFile.openWrite();
+    final activeSink = partFile.openWrite();
+    sink = activeSink;
     onProgress(0, totalBytes, filename);
 
     var lastReportAt = DateTime.now();
     await for (final chunk in response.stream) {
       if (cancelToken?.isCancelled == true) {
-        await sink.close();
+        await activeSink.close();
         sink = null;
         if (partFile.existsSync()) {
           await partFile.delete();
@@ -511,7 +513,7 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
           message: '已取消下载',
         );
       }
-      sink.add(chunk);
+      activeSink.add(chunk);
       receivedBytes += chunk.length;
       final now = DateTime.now();
       if (now.difference(lastReportAt).inMilliseconds >= 80 ||
@@ -521,8 +523,8 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
       }
     }
 
-    await sink.flush();
-    await sink.close();
+    await activeSink.flush();
+    await activeSink.close();
     sink = null;
 
     if (cancelToken?.isCancelled == true) {

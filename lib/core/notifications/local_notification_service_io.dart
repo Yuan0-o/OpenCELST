@@ -42,15 +42,13 @@ Future<void> showLocalSystemNotification({
     if (Platform.isWindows) {
       final t = _escapePowerShell(title);
       final b = _escapePowerShell(body);
-      final ps = r'''
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
-$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
-$nodes = $template.GetElementsByTagName("text")
-$nodes.Item(0).AppendChild($template.CreateTextNode('''' + t + r'''')) > $null
-$nodes.Item(1).AppendChild($template.CreateTextNode('''' + b + r'''')) > $null
-$toast = [Windows.UI.Notifications.ToastNotification]::new($template)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("OpenCELST").Show($toast)
-''';
+      final ps = '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > \$null\n'
+          '\$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)\n'
+          '\$nodes = \$template.GetElementsByTagName("text")\n'
+          '\$nodes.Item(0).AppendChild(\$template.CreateTextNode(\'$t\')) > \$null\n'
+          '\$nodes.Item(1).AppendChild(\$template.CreateTextNode(\'$b\')) > \$null\n'
+          '\$toast = [Windows.UI.Notifications.ToastNotification]::new(\$template)\n'
+          '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("OpenCELST").Show(\$toast)\n';
       await Process.run('powershell', ['-NoProfile', '-Command', ps]);
     }
   } catch (_) {

@@ -1135,29 +1135,30 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                                     .selectedCustomModels
                                                     .contains(mid);
                                                 return PressableScale(
-                                                  onTap: () {
-                                                    triggerIosHaptic(selection: true);
-                                                    final next = List<String>.from(
-                                                      _baseModels.selectedCustomModels,
-                                                    );
-                                                    if (!sel) {
-                                                      if (!next.contains(mid)) {
-                                                        next.add(mid);
-                                                      }
-                                                      if (_modelCtrl.text.trim().isEmpty) {
-                                                        _modelCtrl.text = mid;
-                                                      }
-                                                    } else {
-                                                      next.remove(mid);
-                                                    }
-                                                    setState(() {
-                                                      _baseModels = _baseModels
-                                                          .setSelectedCustomModels(
-                                                        next,
+                                                  child: GestureDetector(
+                                                    onTap: () {
+                                                      triggerIosHaptic(selection: true);
+                                                      final next = List<String>.from(
+                                                        _baseModels.selectedCustomModels,
                                                       );
-                                                    });
-                                                  },
-                                                  child: Container(
+                                                      if (!sel) {
+                                                        if (!next.contains(mid)) {
+                                                          next.add(mid);
+                                                        }
+                                                        if (_modelCtrl.text.trim().isEmpty) {
+                                                          _modelCtrl.text = mid;
+                                                        }
+                                                      } else {
+                                                        next.remove(mid);
+                                                      }
+                                                      setState(() {
+                                                        _baseModels = _baseModels
+                                                            .setSelectedCustomModels(
+                                                          next,
+                                                        );
+                                                      });
+                                                    },
+                                                    child: Container(
                                                     padding: const EdgeInsets.symmetric(
                                                       horizontal: 12,
                                                       vertical: 7,
@@ -1201,6 +1202,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                                         ),
                                                       ],
                                                     ),
+                                                  ),
                                                   ),
                                                 );
                                               },
