@@ -117,7 +117,7 @@ class WelcomeOnboardingScreen extends StatelessWidget {
                         for (var i = 0; i < cards.length; i++) ...[
                           GlassSurface(
                             backdrop: false,
-                            radius: IosRadius.lg,
+                            shape: CelstShape.squircle(IosRadius.lg),
                             padding: const EdgeInsets.all(18),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -172,7 +172,8 @@ class WelcomeOnboardingScreen extends StatelessWidget {
                   child: SizedBox(
                     width: double.infinity,
                     height: 50,
-                    child: GlassButton.filled(
+                    child: GlassButton(
+                      variant: GlassButtonVariant.filled,
                       onPressed: onContinue,
                       child: const Text('已知晓，开始使用'),
                     ),

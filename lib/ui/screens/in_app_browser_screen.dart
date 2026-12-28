@@ -266,7 +266,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                 padding: const EdgeInsets.all(24),
                 child: GlassSurface(
                   backdrop: false,
-                  radius: IosRadius.lg,
+                  shape: CelstShape.squircle(IosRadius.lg),
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -278,12 +278,14 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          GlassButton.filled(
+                          GlassButton(
+                            variant: GlassButtonVariant.filled,
                             onPressed: _reload,
                             child: const Text('重试'),
                           ),
                           const SizedBox(width: 10),
-                          GlassButton.glass(
+                          GlassButton(
+                            variant: GlassButtonVariant.glass,
                             onPressed: _copyLink,
                             child: const Text('复制链接'),
                           ),

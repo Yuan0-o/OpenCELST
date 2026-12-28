@@ -141,7 +141,6 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                     icon: Icons.delete_outline_rounded,
                     iconBg: p.red,
                     title: '删除',
-                    titleColor: p.redText,
                     onTap: () {
                       Navigator.of(ctx).pop();
                       _confirmDelete(entry);
@@ -760,7 +759,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                       if (filtered.isEmpty)
                         GlassSurface(
                           backdrop: false,
-                          radius: IosRadius.md,
+                          shape: CelstShape.squircle(IosRadius.md),
                           padding: const EdgeInsets.all(18),
                           child: Text(
                             '当前筛选下暂无记录',
@@ -782,7 +781,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                               onLongPress: () => _showEntryActions(entry),
                               child: GlassSurface(
                                 backdrop: false,
-                                radius: IosRadius.md,
+                                shape: CelstShape.squircle(IosRadius.md),
                                 padding: const EdgeInsets.all(14),
                                 child: Row(
                                   children: [

@@ -183,7 +183,6 @@ class ArchivedHistoryPage extends StatelessWidget {
                     icon: Icons.delete_outline_rounded,
                     iconBg: p.red,
                     title: '删除记录',
-                    titleColor: p.redText,
                     onTap: () {
                       Navigator.of(ctx).pop();
                       historyStore.deleteEntry(entry.id);
@@ -234,7 +233,7 @@ class ArchivedHistoryPage extends StatelessWidget {
                           onTap: () => _showActions(context, e),
                           child: GlassSurface(
                             backdrop: false,
-                            radius: IosRadius.md,
+                            shape: CelstShape.squircle(IosRadius.md),
                             padding: const EdgeInsets.all(14),
                             child: Row(
                               children: [
@@ -314,7 +313,7 @@ class AdvancedSettingsPage extends StatelessWidget {
                 padding: const EdgeInsets.all(24),
                 child: GlassSurface(
                   backdrop: false,
-                  radius: IosRadius.lg,
+                  shape: CelstShape.squircle(IosRadius.lg),
                   padding: const EdgeInsets.all(24),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -429,7 +428,8 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                               style: IosText.subheadline(color: p.redText),
                             ),
                             const SizedBox(height: 12),
-                            GlassButton.glass(
+                            GlassButton(
+                              variant: GlassButtonVariant.glass,
                               onPressed: _load,
                               child: const Text('重试'),
                             ),
@@ -448,7 +448,7 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                                 if (summary == null || !summary.emailBound)
                                   GlassSurface(
                                     backdrop: false,
-                                    radius: IosRadius.lg,
+                                    shape: CelstShape.squircle(IosRadius.lg),
                                     padding: const EdgeInsets.all(20),
                                     child: Text(
                                       '绑定邮箱后自动解锁专属邀请码列表',

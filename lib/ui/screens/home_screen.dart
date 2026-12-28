@@ -346,7 +346,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadOnlineScrapedFeed() async {
-    final apiBase = widget.aiPaperService.config.apiBaseUrl;
+    final apiBase = widget.aiPaperService?.config.apiBaseUrl ?? '';
     if (apiBase.trim().isEmpty) return;
     final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
     if (!mounted || feed.isEmpty) return;
@@ -503,7 +503,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (hasMore) ...[
           const SizedBox(height: IosSpacing.s8),
           Center(
-            child: GlassButton.glass(
+            child: GlassButton(
+              variant: GlassButtonVariant.glass,
               onPressed: () {
                 setState(() {
                   _visibleFeedCount = (_visibleFeedCount + 6)
@@ -524,7 +525,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: _loadingPaper ? null : () => _startOnlineFeedPaper(entry),
       child: GlassSurface(
         backdrop: false,
-        radius: IosRadius.md,
+        shape: CelstShape.squircle(IosRadius.md),
         padding: const EdgeInsets.all(14),
         child: Row(
           children: [
