@@ -41,8 +41,11 @@ class ConfigureAndroidReleaseTests(unittest.TestCase):
             self.assertIn("useLegacyPackaging = true", out)
             pg = root / "android" / "app" / "proguard-rules.pro"
             self.assertTrue(pg.is_file())
-            self.assertIn("webviewflutter", pg.read_text(encoding="utf-8"))
-            self.assertIn("media_kit_video", pg.read_text(encoding="utf-8"))
+            pg_text = pg.read_text(encoding="utf-8")
+            self.assertIn("webviewflutter", pg_text)
+            self.assertIn("media_kit_video", pg_text)
+            self.assertIn("-keep class in.alexmercerind.** { *; }", pg_text)
+            self.assertNotIn("`", pg_text)
 
     def test_patches_groovy(self) -> None:
         with tempfile.TemporaryDirectory() as td:

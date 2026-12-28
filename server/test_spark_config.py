@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure stdlib contract tests for Spark-X2.6-4B migration & secret hygiene."""
+"""Pure stdlib contract tests for Spark Lite migration & secret hygiene."""
 from __future__ import annotations
 
 import ast
@@ -43,8 +43,8 @@ def _load_spark_symbols() -> tuple[str, str, object, object]:
 class SparkConfigTests(unittest.TestCase):
     def test_backend_spark_defaults_and_active_providers(self) -> None:
         base_url, model, spark_config, active_providers = _load_spark_symbols()
-        self.assertEqual(base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(model, "spark-x2.6-4b")
+        self.assertEqual(base_url, "https://spark-api-open.xf-yun.com/v1")
+        self.assertEqual(model, "lite")
 
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(spark_config(), ("", base_url, model))
@@ -52,36 +52,47 @@ class SparkConfigTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"SPARK_API_KEY": "ak-test-key"}, clear=True):
             self.assertEqual(spark_config(), ("ak-test-key", base_url, model))
-            self.assertEqual(active_providers(), ["spark (spark-x2.6-4b)"])
+            self.assertEqual(active_providers(), ["spark (lite)"])
 
         with mock.patch.dict(
             os.environ,
             {
-                "SPARK_API_KEY": "ak-custom",
-                "SPARK_BASE_URL": "https://example.com/v2",
-                "SPARK_MODEL": "Spark-X2.6-4B-Custom",
+                "XF_APP_ID": "test-app-id",
+                "XF_API_KEY": "test-api-key",
+                "XF_API_SECRET": "test-api-secret",
+            },
+            clear=True,
+        ):
+            self.assertEqual(active_providers(), ["spark (lite)"])
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SPARK_API_KEY": "pwd-custom",
+                "SPARK_BASE_URL": "https://example.com/v1",
+                "SPARK_MODEL": "Spark-Lite-Custom",
             },
             clear=True,
         ):
             self.assertEqual(
                 spark_config(),
-                ("ak-custom", "https://example.com/v2", "Spark-X2.6-4B-Custom"),
+                ("pwd-custom", "https://example.com/v1", "Spark-Lite-Custom"),
             )
-            self.assertEqual(active_providers(), ["spark (Spark-X2.6-4B-Custom)"])
+            self.assertEqual(active_providers(), ["spark (Spark-Lite-Custom)"])
 
         # Legacy GEMINI_API_KEY and COARENA_API_KEY must be ignored — Spark single pipeline only.
         with mock.patch.dict(
             os.environ,
             {
                 "GEMINI_API_KEY": "gem-test",
-                "SPARK_API_KEY": "ak-test",
+                "SPARK_API_KEY": "pwd-test",
                 "COARENA_API_KEY": "coa_" + "test_secret_12345",
             },
             clear=True,
         ):
             self.assertEqual(
                 active_providers(),
-                ["spark (spark-x2.6-4b)"],
+                ["spark (lite)"],
             )
 
         with mock.patch.dict(
@@ -94,11 +105,17 @@ class SparkConfigTests(unittest.TestCase):
         ):
             self.assertEqual(active_providers(), [])
 
-    def test_backend_has_no_spark_lite_remnants(self) -> None:
-        app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
-        self.assertNotIn("spark_lite", app_src)
-        self.assertNotIn('"lite"', app_src)
-        self.assertNotIn("spark-api-open.xf-yun.com", app_src)
+    def test_backend_migrated_to_spark_lite_no_x26_remnants(self) -> None:
+        for rel in (
+            "server/app.py",
+            "server/llm_failover.py",
+            "tools/ai_paper_generator.py",
+            "lib/core/xfyun/xf_spark_grader.dart",
+        ):
+            src = (ROOT_DIR / rel).read_text(encoding="utf-8")
+            self.assertNotIn("spark-x2.6-4b", src.lower(), f"Found retired spark-x2.6-4b in {rel}")
+            if rel in ("server/app.py", "lib/core/xfyun/xf_spark_grader.dart"):
+                self.assertNotIn("maas-api.cn-huabei-1.xf-yun.com", src, f"Found retired MaaS host in {rel}")
 
     def test_ci_workflow_embeds_no_provider_secrets_in_client_builds(self) -> None:
         wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(
@@ -150,25 +167,26 @@ class SparkConfigTests(unittest.TestCase):
                 f"{removed_wf} must be removed",
             )
 
-    def test_dart_sources_migrated_to_spark_x26_4b(self) -> None:
+    def test_dart_sources_migrated_to_spark_lite(self) -> None:
         grader_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "xf_spark_grader.dart").read_text(
             encoding="utf-8"
         )
-        self.assertIn("https://maas-api.cn-huabei-1.xf-yun.com/v2", grader_src)
-        self.assertIn("'spark-x2.6-4b'", grader_src)
+        self.assertIn("https://spark-api-open.xf-yun.com/v1", grader_src)
+        self.assertIn("'lite'", grader_src)
         self.assertIn("Authorization", grader_src)
         self.assertIn("Bearer", grader_src)
 
         for dart_path in (ROOT_DIR / "lib").rglob("*.dart"):
             text = dart_path.read_text(encoding="utf-8")
-            self.assertIsNone(
-                re.search(r"domain['\"]\s*:\s*['\"]lite", text),
-                f"Found retired domain:lite in {dart_path}",
+            self.assertNotIn(
+                "spark-x2.6-4b",
+                text.lower(),
+                f"Found retired spark-x2.6-4b in {dart_path}",
             )
             self.assertNotIn(
-                "spark-api.xf-yun.com",
+                "maas-api.cn-huabei-1.xf-yun.com",
                 text,
-                f"Found retired Spark WSS host in {dart_path}",
+                f"Found retired Xingchen MaaS host in {dart_path}",
             )
 
     def test_backend_parse_grade_payload_strips_think_and_clamps(self) -> None:
@@ -257,7 +275,7 @@ class SparkConfigTests(unittest.TestCase):
         self.assertNotIn("Gemini", paper_svc_src)
         self.assertNotIn("gemini", paper_svc_src)
         spark_call_slice = ps_body[ps_spark_idx : ps_spark_idx + 260]
-        self.assertIn("maxTokens: 8192", spark_call_slice)
+        self.assertIn("maxTokens: 4096", spark_call_slice)
 
         secret_re = re.compile(r"ak-[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}|coa_[A-Za-z0-9_-]{10,}")
         for rel in ("lib", "server", "tools", ".github", "test", "README.md"):

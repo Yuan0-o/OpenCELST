@@ -230,10 +230,15 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        "[3] AI & Speech Services (Spark + iFlytek ISE/IAT proxy; Gemini purged)",
+        "[3] AI & Speech Services (Spark Lite + iFlytek ISE/IAT proxy; Gemini purged)",
         (
+            "SPARK_APP_ID",
             "SPARK_API_KEY",
+            "SPARK_API_SECRET",
             "SPARK_API_PASSWORD",
+            "SPARK_WS_URL",
+            "SPARK_WS_DOMAIN",
+            "SPARK_PROTOCOL",
             "SPARK_BASE_URL",
             "SPARK_MODEL",
             "SPARK_ENABLE_THINKING",
@@ -520,10 +525,24 @@ def reorganize_vault_file(
                 if val.strip() or mapped not in merged:
                     merged[mapped] = val.strip()
 
+    # When both legacy_env_path and target_path exist, ingest the older file first so
+    # newer edits (e.g. credentials freshly appended to server/.env) take precedence.
+    sources: list[tuple[int, int, Path]] = []
     if legacy_env_path is not None and legacy_env_path.exists():
-        _ingest(parse_env_file(legacy_env_path), is_bootstrap=False)
+        try:
+            legacy_mtime = legacy_env_path.stat().st_mtime_ns
+        except OSError:
+            legacy_mtime = 0
+        sources.append((legacy_mtime, 0, legacy_env_path))
     if target_path.exists():
-        _ingest(parse_env_file(target_path), is_bootstrap=False)
+        try:
+            target_mtime = target_path.stat().st_mtime_ns
+        except OSError:
+            target_mtime = 0
+        sources.append((target_mtime, 1, target_path))
+    sources.sort(key=lambda item: (item[0], item[1]))
+    for _, _, src_path in sources:
+        _ingest(parse_env_file(src_path), is_bootstrap=False)
     if bootstrap_updates:
         _ingest(bootstrap_updates, is_bootstrap=True)
 

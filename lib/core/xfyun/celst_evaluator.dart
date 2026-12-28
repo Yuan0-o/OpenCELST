@@ -19,7 +19,7 @@ import 'xf_spark_grader.dart';
 
 /// Unified evaluator that:
 /// 1) Runs batch grading ONLY AFTER all exam recordings finish (zero mid-exam network jitter)
-/// 2) Uses iFlytek ISE/IAT + Spark-X2.6-4B (with extensible multi-AI grading channel) and XfKeyPool automatic failover
+/// 2) Uses iFlytek ISE/IAT + Spark Lite (with extensible multi-AI grading channel) and XfKeyPool automatic failover
 /// 3) Always reports honest errors with preserved local recordings when grading services are unavailable
 class CelstEvaluator {
   static const String noSpeechOpenFeedback =
@@ -397,7 +397,7 @@ class CelstEvaluator {
 
   /// Grades an open-ended transcript with strict production proxy-first priority:
   /// 1) Server proxy `POST <backendBaseUrl>/api/grade-open` (Spark single pipeline today; multi-AI weighted ensemble ready)
-  /// 2) Local iFlytek Xingchen MaaS `spark-x2.6-4b` HTTP (`XfSparkGrader`) — dev/test only when no backend URL is set
+  /// 2) Local iFlytek Spark Lite HTTP (`XfSparkGrader`) — dev/test only when no backend URL is set
   /// 3) Optional local OpenAI-compatible / extensible [AiLlmProvider] channel
   Future<SparkGradeResult> gradeOpenTranscript({
     required String taskType,
@@ -467,7 +467,7 @@ class CelstEvaluator {
       }
     }
 
-    // 2) Local iFlytek Xingchen MaaS spark-x2.6-4b HTTP (dev / fallback)
+    // 2) Local iFlytek Spark Lite HTTP (dev / fallback)
     if (grade == null) {
       final XfSparkGrader sparkGrader = sparkGraderProvider?.call() ?? _spark;
       if (sparkGrader.isConfigured) {

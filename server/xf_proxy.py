@@ -79,11 +79,15 @@ def _pick_first(obj: Mapping[str, Any], keys: Sequence[str]) -> str:
 
 
 def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCredential]:
-    """Decode XF_KEY_POOL_B64 (array or single object, camelCase/snake_case),
-    falling back to XF_APP_ID + XF_API_KEY + XF_API_SECRET.
+    """Resolve iFlytek credentials from XF_APP_ID/XF_API_KEY/XF_API_SECRET and XF_KEY_POOL_B64.
+
+    When both single-env credentials (XF_APP_ID/XF_API_KEY/XF_API_SECRET) and
+    XF_KEY_POOL_B64 are configured, the explicit single-env credential is
+    prepended ahead of pool entries and deduplicated by (app_id, api_key, api_secret)
+    so a newly configured app becomes primary while older pool entries remain failover.
     """
     source = os.environ if env is None else env
-    out: list[XfCredential] = []
+    pool_creds: list[XfCredential] = []
 
     raw_b64 = re.sub(r"\s+", "", str(source.get("XF_KEY_POOL_B64", "") or ""))
     if raw_b64:
@@ -107,24 +111,33 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
                     api_secret=_pick_first(item, ("apiSecret", "apisecret", "api_secret")),
                 )
                 if cred.is_valid:
-                    out.append(cred)
+                    pool_creds.append(cred)
         except Exception:
             # Ignore malformed XF_KEY_POOL_B64 and allow single-env fallback.
             pass
 
-    if not out:
-        app_id = str(source.get("XF_APP_ID", "") or "").strip()
-        api_key = str(source.get("XF_API_KEY", "") or "").strip()
-        api_secret = str(source.get("XF_API_SECRET", "") or "").strip()
-        if app_id and api_key and api_secret:
-            out.append(
-                XfCredential(
-                    name="default",
-                    app_id=app_id,
-                    api_key=api_key,
-                    api_secret=api_secret,
-                )
+    ordered: list[XfCredential] = []
+    app_id = str(source.get("XF_APP_ID", "") or "").strip()
+    api_key = str(source.get("XF_API_KEY", "") or "").strip()
+    api_secret = str(source.get("XF_API_SECRET", "") or "").strip()
+    if app_id and api_key and api_secret:
+        ordered.append(
+            XfCredential(
+                name="default",
+                app_id=app_id,
+                api_key=api_key,
+                api_secret=api_secret,
             )
+        )
+    ordered.extend(pool_creds)
+
+    out: list[XfCredential] = []
+    seen: set[tuple[str, str, str]] = set()
+    for cred in ordered:
+        ident = (cred.app_id, cred.api_key, cred.api_secret)
+        if ident not in seen:
+            seen.add(ident)
+            out.append(cred)
     return out
 
 

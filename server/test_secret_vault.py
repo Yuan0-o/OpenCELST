@@ -141,6 +141,47 @@ class SecretVaultStorageTests(unittest.TestCase):
             self.assertIn("[6] Auth, Security & Community Feedback", raw_text)
             self.assertIn("[7] Additional Runtime Keys", raw_text)
 
+    def test_newer_legacy_env_overrides_older_vault_and_spark_ws_keys_runtime_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            target = tmp_path / "secrets.env"
+            legacy_env = tmp_path / "server.env"
+            target.write_text(
+                "\n".join([
+                    "SPARK_APP_ID=old_app",
+                    "SPARK_API_KEY=old_key",
+                    "SPARK_API_SECRET=old_sec",
+                    "VIMEO_ACCESS_TOKEN=keep_vimeo",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            legacy_env.write_text(
+                "\n".join([
+                    "SPARK_APP_ID=new_app",
+                    "SPARK_API_KEY=new_key",
+                    "SPARK_API_SECRET=new_sec",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            now = time.time()
+            os.utime(target, (now - 100, now - 100))
+            os.utime(legacy_env, (now, now))
+
+            sv.reorganize_vault_file(target, legacy_env_path=legacy_env)
+            parsed = sv.parse_env_file(target)
+            self.assertEqual(parsed["SPARK_APP_ID"], "new_app")
+            self.assertEqual(parsed["SPARK_API_KEY"], "new_key")
+            self.assertEqual(parsed["SPARK_API_SECRET"], "new_sec")
+            self.assertEqual(parsed["VIMEO_ACCESS_TOKEN"], "keep_vimeo")
+
+            with mock.patch.dict(os.environ, {}, clear=True):
+                loaded = sv.load_runtime_env(target)
+                self.assertIn("SPARK_APP_ID", loaded)
+                self.assertIn("SPARK_API_SECRET", loaded)
+                self.assertEqual(os.environ.get("SPARK_APP_ID"), "new_app")
+
     def test_load_runtime_env_excludes_vault_ci_and_gemini(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / "secrets.env"

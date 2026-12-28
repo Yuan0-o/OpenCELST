@@ -87,6 +87,24 @@ class XfProxyUnitTests(unittest.TestCase):
         })
         self.assertEqual(len(fb), 1)
         self.assertEqual(fb[0].app_id, "envApp")
+
+        # Simultaneous XF_APP_ID/KEY/SECRET + XF_KEY_POOL_B64: single-env prepended & deduplicated
+        both_new = xp.resolve_xf_credentials({
+            "XF_KEY_POOL_B64": arr_b64,
+            "XF_APP_ID": "newApp",
+            "XF_API_KEY": "newKey",
+            "XF_API_SECRET": "newSec",
+        })
+        self.assertEqual([c.app_id for c in both_new], ["newApp", "appA", "appB"])
+        self.assertEqual(both_new[0].name, "default")
+
+        both_dup = xp.resolve_xf_credentials({
+            "XF_KEY_POOL_B64": arr_b64,
+            "XF_APP_ID": "appA",
+            "XF_API_KEY": "kA",
+            "XF_API_SECRET": "sA",
+        })
+        self.assertEqual([c.app_id for c in both_dup], ["appA", "appB"])
         self.assertEqual(xp.resolve_xf_credentials({}), [])
 
     def test_build_xf_signed_url_matches_dart_hmac_vector(self) -> None:

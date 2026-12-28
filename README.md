@@ -33,7 +33,7 @@
 - **多账号密钥池与多引擎自动容灾**
   - 源码仓库 **0 明文密钥**，所有凭证在构建阶段通过 **GitHub Secrets / `--dart-define`** 注入。
   - `XfKeyPool` 支持讯飞多账号轮询：遇到 `11200`（总额度耗尽/未授权）、`11201`（当日上限）或 `10114` / `11202` / `11203`（并发或 QPS 限流）时自动冷却并切换下一可用账号，无缝重推内存音频。
-  - 开放题判分与 AI 出卷当前仅走 **讯飞星火 spark-x2.6-4b** 单链路，并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及预留 AI 助手）保留可扩展通道。
+  - 开放题判分与 AI 出卷当前仅走 **讯飞星火 Spark Lite (`lite`)** 单链路，并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及预留 AI 助手）保留可扩展通道。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
 - **标准化题库包 `.zip`与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `media/` 媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，同时向后兼容旧版 `audio/` / `video/` 目录布局。
@@ -46,7 +46,7 @@
 
 - **客户端框架**：Flutter（Dart `>=3.5.0 <4.0.0`），原生 `StatefulWidget` 状态管理，字体、品牌图片与考场引导音频托管于独立**私有**资源仓库 [`Yuan0-o/OpenCELST-resources`](https://github.com/Yuan0-o/OpenCELST-resources)（CI 通过 Secret `OPENCELST_RESOURCES_TOKEN` 自动拉取，本地运行 `OPENCELST_RESOURCES_TOKEN=... python3 tools/fetch_resources.py --groups app,server` 或使用 `--source-dir` 获取）
 - **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
-- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **spark-x2.6-4b**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权），并保留 OpenAI 兼容多供应商扩展通道（`web_socket_channel`、`http`、`crypto`、`http_parser`）
+- **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星火 **Spark Lite**（优先原生 WebSocket `wss://spark-api.xf-yun.com/v1.1/chat`，`domain=lite`；亦兼容 OpenAI 风格 HTTP `https://spark-api-open.xf-yun.com/v1/chat/completions`），并保留 OpenAI 兼容多供应商扩展通道（`web_socket_channel`、`http`、`crypto`、`http_parser`）
 - **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`
 - **出卷与配音工具链**：Python 3.12+、`edge-tts`（`en-GB-SoniaNeural` / `en-GB-RyanNeural` 英音男女双音色）+ `ffmpeg`（64kbps 单声道压制）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
 - **CI/CD 与托管**：GitHub Actions、Cloudflare Pages、GitHub Releases

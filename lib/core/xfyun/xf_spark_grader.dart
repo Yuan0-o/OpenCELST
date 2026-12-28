@@ -35,7 +35,7 @@ String stripThinkingTags(String raw) {
       .trim();
 }
 
-/// Parses a grading JSON payload returned by Spark-X2.6-4B or future
+/// Parses a grading JSON payload returned by Spark Lite or future
 /// OpenAI-compatible models, stripping `<think>` blocks and markdown fences.
 SparkGradeResult parseSparkGradeJson(
   String raw, {
@@ -82,7 +82,7 @@ SparkGradeResult parseSparkGradeJson(
 }
 
 /// Builds a unified CELST rubric prompt for open-ended grading across
-/// Spark-X2.6-4B and future OpenAI-compatible models.
+/// Spark Lite and future OpenAI-compatible models.
 String buildCelstOpenRubricPrompt({
   required String taskType,
   required String prompt,
@@ -142,11 +142,14 @@ $taskRule
 ''';
 }
 
-/// Calls iFlytek Xingchen MaaS OpenAI-compatible HTTP endpoint for Spark-X2.6-4B
-/// using an `ak-` API key injected via Secrets (`--dart-define`) or runtime config.
+/// Calls iFlytek Spark Lite OpenAI-compatible HTTP endpoint
+/// (`https://spark-api-open.xf-yun.com/v1`, model `lite`) using an APIPassword
+/// injected via Secrets (`--dart-define`) or runtime config.
+/// Production clients route through the VPS backend (`wss://spark-api.xf-yun.com/v1.1/chat`).
 class XfSparkGrader {
-  static const String defaultBaseUrl = 'https://maas-api.cn-huabei-1.xf-yun.com/v2';
-  static const String defaultModel = 'spark-x2.6-4b';
+  static const String defaultBaseUrl = 'https://spark-api-open.xf-yun.com/v1';
+  static const String defaultModel = 'lite';
+  static const int defaultMaxTokens = 4096;
 
   static const String _envApiKey = String.fromEnvironment('SPARK_API_KEY');
   static const String _envBaseUrl = String.fromEnvironment('SPARK_BASE_URL');
@@ -195,8 +198,7 @@ class XfSparkGrader {
     double temperature = 0.1,
     int maxTokens = 1024,
   }) {
-    final isSpark = model.toLowerCase().contains('spark-x2') ||
-        baseUrl.toLowerCase().contains('xf-yun.com');
+    final isSparkThinking = model.toLowerCase().contains('spark-x2');
     return {
       'model': model,
       'messages': [
@@ -207,7 +209,7 @@ class XfSparkGrader {
       'temperature': temperature,
       'max_tokens': maxTokens,
       'stream': false,
-      if (isSpark) 'enable_thinking': false,
+      if (isSparkThinking) 'enable_thinking': false,
     };
   }
 
@@ -215,12 +217,12 @@ class XfSparkGrader {
     required String prompt,
     String? systemInstruction,
     double temperature = 0.7,
-    int maxTokens = 4096,
+    int maxTokens = defaultMaxTokens,
     Duration timeout = const Duration(seconds: 95),
   }) async {
     if (!isConfigured) {
       throw StateError(
-        '未配置 Spark-X2.6-4B 密钥（请通过 Secrets / --dart-define 注入 SPARK_API_KEY）',
+        '未配置 Spark Lite 密钥（请通过 Secrets / --dart-define 注入 SPARK_API_KEY）',
       );
     }
 
@@ -267,13 +269,13 @@ class XfSparkGrader {
         bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
       }
       if (resp.statusCode != 200) {
-        throw StateError('Spark-X2.6-4B 接口错误 (${resp.statusCode}): $bodyText');
+        throw StateError('Spark Lite 接口错误 (${resp.statusCode}): $bodyText');
       }
 
       var data = jsonDecode(bodyText) as Map<String, dynamic>;
       var choices = data['choices'] as List<dynamic>? ?? const [];
       if (choices.isEmpty) {
-        throw StateError('Spark-X2.6-4B 未返回候选内容');
+        throw StateError('Spark Lite 未返回候选内容');
       }
       var choice0 = choices.first as Map<String, dynamic>;
       var message = choice0['message'] as Map<String, dynamic>?;
@@ -307,7 +309,7 @@ class XfSparkGrader {
       if (stripThinkingTags(content).isEmpty) {
         final finishReason = choice0['finish_reason'];
         throw StateError(
-          'Spark-X2.6-4B 返回内容为空 (finish_reason=$finishReason, reasoning_len=${reasoning.length})',
+          'Spark Lite 返回内容为空 (finish_reason=$finishReason, reasoning_len=${reasoning.length})',
         );
       }
       return content;
@@ -318,7 +320,7 @@ class XfSparkGrader {
     }
   }
 
-  /// Reserved AI assistant chat channel backed by Spark-X2.6-4B.
+  /// Reserved AI assistant chat channel backed by Spark Lite.
   Future<String> chatAssistant({
     required String prompt,
     String? systemInstruction,

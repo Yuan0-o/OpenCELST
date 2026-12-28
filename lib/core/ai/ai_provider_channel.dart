@@ -12,7 +12,7 @@ enum AiCapability {
 
 /// Extensible contract for pluggable LLM providers.
 ///
-/// Today OpenCELST runs on the single iFlytek Spark (`spark-x2.6-4b`) pipeline;
+/// Today OpenCELST runs on the single iFlytek Spark Lite (`lite`) pipeline;
 /// future providers can implement this interface and register via
 /// [AiProviderRegistry] without changing caller flows.
 abstract class AiLlmProvider {
@@ -48,7 +48,7 @@ abstract class AiLlmProvider {
   });
 }
 
-/// Default adapter wrapping [XfSparkGrader] (`spark-x2.6-4b`).
+/// Default adapter wrapping [XfSparkGrader] (`lite`).
 class SparkAiProvider extends AiLlmProvider {
   final XfSparkGrader grader;
   @override
@@ -86,7 +86,7 @@ class SparkAiProvider extends AiLlmProvider {
       prompt: prompt,
       systemInstruction: systemInstruction,
       temperature: temperature,
-      maxTokens: 8192,
+      maxTokens: 4096,
       timeout: timeout,
     );
   }
