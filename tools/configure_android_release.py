@@ -36,6 +36,7 @@ PROGUARD_RULES = """# OpenCELST R8 / ProGuard keep rules
 -keep class com.mr.flutter.plugin.filepicker.** { *; }
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
+-dontwarn com.google.android.play.core.**
 """
 
 
