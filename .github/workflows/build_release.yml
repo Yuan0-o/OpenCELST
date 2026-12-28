@@ -154,7 +154,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          flutter build web --release --no-web-resources-cdn \
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons \
             --base-href="/" \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -292,6 +292,34 @@ jobs:
             Pragma: no-cache
             Expires: 0
 
+          /assets/FontManifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/fonts/MaterialIcons-Regular.otf
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
           /fonts/fallback/*
             Cache-Control: public, max-age=31536000, immutable
 
@@ -342,7 +370,7 @@ jobs:
           HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          flutter build web --release --no-web-resources-cdn \
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons \
             --base-href="/" \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -473,6 +501,34 @@ jobs:
             Expires: 0
 
           /issue/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/FontManifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/fonts/MaterialIcons-Regular.otf
             Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
             Cloudflare-CDN-Cache-Control: no-store
             CDN-Cache-Control: no-store

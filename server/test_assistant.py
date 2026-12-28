@@ -153,28 +153,28 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         self.assertIn("Read clearly & steadily.", content)
         self.assertNotIn("alert(1)", content)
 
-        fake_res = llm_failover.FailoverResult(
-            raw_text="你好呀，我是你的学习小助手。",
-            parsed=None,
-            provider="spark_ws:lite",
+        from server import assistant as server_assistant
+
+        flt = server_assistant.ThinkFilter()
+        vis = flt.feed("你好<thi") + flt.feed("nk>秘密推理</think>世界") + flt.flush()
+        self.assertEqual(vis, "你好世界")
+
+        sys_prompt = server_assistant.build_system_prompt("用户昵称：Alice")
+        self.assertIn("Alice", sys_prompt)
+        self.assertIn("小柯", sys_prompt)
+
+        cleaned = server_assistant.clean_messages([
+            server_assistant.ChatMessage(role="assistant", content="开场白"),
+            server_assistant.ChatMessage(role="user", content="你好"),
+            server_assistant.ChatMessage(role="assistant", content="你好呀"),
+        ])
+        self.assertEqual(len(cleaned), 2)
+        self.assertEqual(cleaned[0]["role"], "user")
+
+        self.assertEqual(
+            server_assistant.extract_actions("好的\n[[open:https://example.com]] [[goto:history]]"),
+            [("open", "https://example.com"), ("goto", "history")],
         )
-        with mock.patch.object(llm_failover, "chat_assistant", new=mock.AsyncMock(return_value=fake_res)) as m:
-            resp = asyncio.run(
-                server_app.assistant_chat(
-                    _FakeRequest(  # type: ignore[arg-type]
-                        payload={
-                            "system_prompt": "custom prompt",
-                            "messages": [{"role": "user", "content": "你好"}],
-                        },
-                        headers=self.headers,
-                    )
-                )
-            )
-            self.assertEqual(resp.status_code, 200)
-            body = json.loads(resp.body.decode("utf-8"))
-            self.assertTrue(body["ok"])
-            self.assertEqual(body["reply"], "你好呀，我是你的学习小助手。")
-            self.assertEqual(m.await_count, 1)
 
 
 if __name__ == "__main__":

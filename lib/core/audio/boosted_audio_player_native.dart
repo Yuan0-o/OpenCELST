@@ -117,7 +117,7 @@ class BoostedAudioPlayer {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    final clamped = rate.clamp(0.5, 2.0);
+    final clamped = rate.clamp(0.5, 2.5);
     if ((clamped - _playbackRate).abs() < 0.001) return;
     if (_segmentTimer != null && !_isPaused) {
       _snapshotSegmentRemaining();

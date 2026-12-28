@@ -151,10 +151,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .asUint8List();
       if (!mounted || opGen != _audioOpGen) return;
       await _player.setVolume(_volume);
+      await _player.setPlaybackRate(1.15);
       if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
-      _fallbackTimer = Timer(const Duration(seconds: 14), () {
+      _fallbackTimer = Timer(const Duration(seconds: 12), () {
         if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
         setState(() {
           _firstSampleCompleted = true;

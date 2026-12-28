@@ -22,6 +22,8 @@ class HistoryTabView extends StatefulWidget {
   final ScrollController? scrollController;
   final VoidCallback? onGoHome;
   final ValueChanged<ExamSection>? onTrainSection;
+  final bool isActive;
+  final int activationSeq;
 
   const HistoryTabView({
     super.key,
@@ -29,6 +31,8 @@ class HistoryTabView extends StatefulWidget {
     this.scrollController,
     this.onGoHome,
     this.onTrainSection,
+    this.isActive = true,
+    this.activationSeq = 0,
   });
 
   @override
@@ -37,6 +41,25 @@ class HistoryTabView extends StatefulWidget {
 
 class _HistoryTabViewState extends State<HistoryTabView> {
   String _filterKey = 'all';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) {
+      unawaited(widget.historyStore.syncFromServer());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant HistoryTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final becameActive = widget.isActive && !oldWidget.isActive;
+    final seqChanged =
+        widget.isActive && widget.activationSeq != oldWidget.activationSeq;
+    if (becameActive || seqChanged) {
+      unawaited(widget.historyStore.syncFromServer());
+    }
+  }
 
   ExamSection? get _activeFilter => switch (_filterKey) {
         'full' => ExamSection.full,
@@ -628,19 +651,23 @@ class _HistoryTabViewState extends State<HistoryTabView> {
               if (widget.onGoHome != null)
                 SizedBox(
                   height: IosSpacing.s44,
-                  child: ElevatedButton.icon(
-                    onPressed: widget.onGoHome,
-                    icon: const Icon(Icons.mic_none_rounded, size: 18),
-                    label: const Text('前往首页模考'),
+                  child: PressableScale(
+                    child: ElevatedButton.icon(
+                      onPressed: widget.onGoHome,
+                      icon: const Icon(Icons.mic_none_rounded, size: 18),
+                      label: const CelstOpticalText('前往首页模考'),
+                    ),
                   ),
                 ),
               if (widget.onTrainSection != null)
                 SizedBox(
                   height: IosSpacing.s44,
-                  child: OutlinedButton.icon(
-                    onPressed: () => widget.onTrainSection!(ExamSection.partA),
-                    icon: const Icon(Icons.layers_rounded, size: 18),
-                    label: const Text('前往板块特训'),
+                  child: PressableScale(
+                    child: ElevatedButton.icon(
+                      onPressed: () => widget.onTrainSection!(ExamSection.partA),
+                      icon: const Icon(Icons.layers_rounded, size: 18),
+                      label: const CelstOpticalText('前往板块特训'),
+                    ),
                   ),
                 ),
             ],
@@ -682,25 +709,11 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                         gradientColors: [p.teal, p.green],
                       ),
                       title: '历史成绩',
-                      subtitle: allEntries.isEmpty
-                          ? '追踪历次模考与特训得分，可视化分析提分趋势'
-                          : '已记录 ${allEntries.length} 次练习 · 最高得分率 ${allStats.bestPercent.round()}%',
-                      trailing: IconButton(
-                        tooltip: '同步云端记录',
-                        onPressed: widget.historyStore.syncing
-                            ? null
-                            : () => unawaited(widget.historyStore.syncFromServer()),
-                        icon: widget.historyStore.syncing
-                            ? SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: p.accent,
-                                ),
-                              )
-                            : Icon(Icons.refresh_rounded, color: p.accent),
-                      ),
+                      subtitle: widget.historyStore.syncing
+                          ? '正在同步云端成绩...'
+                          : (allEntries.isEmpty
+                              ? '追踪历次模考与特训得分，可视化分析提分趋势'
+                              : '已记录 ${allEntries.length} 次练习 · 最高得分率 ${allStats.bestPercent.round()}%'),
                     ),
                     SizedBox(height: desktop ? 14 : 10),
                     if (allEntries.isEmpty)

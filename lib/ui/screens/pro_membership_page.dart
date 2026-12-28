@@ -177,7 +177,7 @@ class ProMembershipPage extends StatelessWidget {
       header: '联系获取兑换码',
       children: [
         CelstGroupedRow(
-          icon: Icons.mail_outline_rounded,
+          icon: Icons.email_rounded,
           iconBg: p.accent,
           title: '邮箱联系',
           subtitle: 'support@opencelst.cv',
@@ -185,7 +185,7 @@ class ProMembershipPage extends StatelessWidget {
           onTap: () => _copyContact(context, '邮箱', 'support@opencelst.cv'),
         ),
         CelstGroupedRow(
-          icon: Icons.chat_bubble_outline_rounded,
+          icon: Icons.chat_rounded,
           iconBg: p.green,
           title: '开发者微信',
           subtitle: '13417147621',
@@ -193,7 +193,7 @@ class ProMembershipPage extends StatelessWidget {
           onTap: () => _copyContact(context, '微信号', '13417147621'),
         ),
         CelstGroupedRow(
-          icon: Icons.chat_bubble_outline_rounded,
+          icon: Icons.forum_rounded,
           iconBg: p.teal,
           title: '开发者微信',
           subtitle: '13417093336',
@@ -385,12 +385,28 @@ class ProMembershipPage extends StatelessWidget {
                                               width: 0.6,
                                             ),
                                           ),
-                                          child: Text(
-                                            'Premium',
-                                            style: IosText.caption1(
-                                              color: p.greenText,
-                                            ).copyWith(
-                                              fontWeight: FontWeight.w700,
+                                          child: Transform.translate(
+                                            offset: const Offset(0, -0.7),
+                                            child: Text(
+                                              'Premium',
+                                              textHeightBehavior:
+                                                  const TextHeightBehavior(
+                                                applyHeightToFirstAscent: false,
+                                                applyHeightToLastDescent: false,
+                                                leadingDistribution:
+                                                    TextLeadingDistribution.even,
+                                              ),
+                                              strutStyle: const StrutStyle(
+                                                fontSize: 12,
+                                                height: 1.0,
+                                                forceStrutHeight: true,
+                                              ),
+                                              style: IosText.caption1(
+                                                color: p.greenText,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w700,
+                                                height: 1.0,
+                                              ),
                                             ),
                                           ),
                                         ),

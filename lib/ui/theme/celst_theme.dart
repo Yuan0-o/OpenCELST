@@ -638,7 +638,7 @@ class CelstColors {
       fontFamily: IosText.fontFamily,
       fontFamilyFallback: IosText.fontFallback,
       fontSize: 15,
-      height: 1.15,
+      height: 1.0,
       leadingDistribution: TextLeadingDistribution.even,
       fontWeight: FontWeight.w600,
       letterSpacing: -0.2,
@@ -728,7 +728,22 @@ class CelstColors {
                     ),
                   ),
                 ),
-                if (child != null) child,
+                if (child != null)
+                  DefaultTextHeightBehavior(
+                    textHeightBehavior: const TextHeightBehavior(
+                      applyHeightToFirstAscent: false,
+                      applyHeightToLastDescent: false,
+                      leadingDistribution: TextLeadingDistribution.even,
+                    ),
+                    child: Center(
+                      widthFactor: 1.0,
+                      heightFactor: 1.0,
+                      child: Transform.translate(
+                        offset: const Offset(0, -0.7),
+                        child: child,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -778,7 +793,21 @@ class CelstColors {
               side: BorderSide(color: spec.border(isDark: p.isDark), width: 0.7),
             ),
           ),
-          child: Center(widthFactor: 1.0, heightFactor: 1.0, child: child),
+          child: DefaultTextHeightBehavior(
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: false,
+              applyHeightToLastDescent: false,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: Transform.translate(
+                offset: const Offset(0, -0.7),
+                child: child,
+              ),
+            ),
+          ),
         );
       },
     );

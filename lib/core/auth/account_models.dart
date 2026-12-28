@@ -281,14 +281,22 @@ class InviteCodeItem {
 
 class InviteSummary {
   final bool emailBound;
+  final String inviteCode;
   final List<InviteCodeItem> codes;
   final int invitedCount;
 
   const InviteSummary({
     this.emailBound = false,
+    this.inviteCode = '',
     this.codes = const [],
     this.invitedCount = 0,
   });
+
+  String get primaryCode {
+    if (inviteCode.trim().isNotEmpty) return inviteCode.trim();
+    if (codes.isNotEmpty) return codes.first.code.trim();
+    return '';
+  }
 
   factory InviteSummary.fromJson(Map<String, dynamic> json) {
     final raw = json['codes'];
@@ -298,8 +306,12 @@ class InviteSummary {
             .map((m) => InviteCodeItem.fromJson(Map<String, dynamic>.from(m)))
             .toList()
         : const <InviteCodeItem>[];
+    final singleCode = (json['invite_code'] ?? '').toString().trim();
     return InviteSummary(
       emailBound: json['email_bound'] == true,
+      inviteCode: singleCode.isNotEmpty
+          ? singleCode
+          : (items.isNotEmpty ? items.first.code : ''),
       codes: items,
       invitedCount: (json['invited_count'] as num?)?.toInt() ??
           items.where((e) => e.used).length,

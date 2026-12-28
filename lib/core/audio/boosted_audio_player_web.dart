@@ -210,7 +210,7 @@ class BoostedAudioPlayer {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    final clamped = rate.clamp(0.5, 2.0);
+    final clamped = rate.clamp(0.5, 2.5);
     if ((clamped - _playbackRate).abs() < 0.001) return;
     if (_usingWebAudio && !_isPaused) {
       final ctx = _sharedCtx;
@@ -439,6 +439,21 @@ class BoostedAudioPlayer {
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
     await stop();
     final gen = _playGen;
+
+    // When playback rate != 1.0 (e.g. official prompts at 1.15x), prefer
+    // audioplayers HTML5 <audio> path first so browsers preserve natural pitch.
+    if ((_playbackRate - 1.0).abs() > 0.01) {
+      try {
+        _isPaused = false;
+        _usingWebAudio = false;
+        await _fallbackPlayer.setVolume(_mappedGain(_volume));
+        await _fallbackPlayer.stop();
+        await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
+        await _fallbackPlayer.setPlaybackRate(_playbackRate);
+        _lastDuration = await _fallbackPlayer.getDuration();
+        return _lastDuration;
+      } catch (_) {}
+    }
 
     final ctx = _ensureContext();
     if (ctx != null) {

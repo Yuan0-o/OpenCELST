@@ -102,6 +102,9 @@ class AssistantCustomLlm {
   static const String _kKey = 'assistant.custom.api_key';
   static const String _kModel = 'assistant.custom.model';
 
+  /// Emits whenever custom LLM settings are saved or reset from any screen.
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   static Future<AssistantCustomLlm> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -127,7 +130,10 @@ class AssistantCustomLlm {
       await prefs.setString(_kUrl, baseUrl.trim());
       await prefs.setString(_kKey, apiKey.trim());
       await prefs.setString(_kModel, model.trim());
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      changes.value++;
+    }
   }
 }
 
@@ -205,7 +211,22 @@ String buildAssistantContext({
       '${_p2(t.hour)}:${_p2(t.minute)}');
   if (user != null) {
     b.writeln('用户昵称：${user.username}');
-    b.writeln('会员状态：${user.isPro ? "Pro 会员" : "普通用户"}');
+    b.writeln('用户 ID：${user.userId}');
+    if (user.hasEmail) {
+      b.writeln('绑定邮箱：${user.email}');
+    }
+    b.writeln('会员状态：${user.isProActive ? "Premium 会员" : "普通用户"}');
+    if (!user.isProActive) {
+      final rem = user.quota.dailyExamRemaining;
+      final limit = user.quota.dailyExamLimit;
+      if (rem != null && limit != null) {
+        b.writeln('今日剩余模考次数：$rem/$limit 次');
+      }
+      final aiRem = user.quota.aiGenRemaining;
+      if (aiRem != null) {
+        b.writeln('剩余 AI 组卷次数：$aiRem 次');
+      }
+    }
     if (user.createdAt > 0) {
       final ms = user.createdAt > 1000000000000
           ? user.createdAt

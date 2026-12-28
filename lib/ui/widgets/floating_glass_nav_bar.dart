@@ -37,7 +37,7 @@ class FloatingNavItem {
 /// iOS 26 Liquid Glass floating bottom navigation bar with a frosted chrome pill,
 /// sliding liquid droplet capsule indicator, and full safe-area clearance.
 ///
-/// Invariant: contains exactly one [BackdropFilter] and one [MouseRegion] per item (5) slots.
+/// Invariant: contains exactly one [BackdropFilter] and one [MouseRegion] per item (4) slots.
 class FloatingGlassNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;

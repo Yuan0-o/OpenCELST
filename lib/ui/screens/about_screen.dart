@@ -404,7 +404,7 @@ class _AboutScreenState extends State<AboutScreen> {
                       CelstGroupedList(
                         children: [
                           CelstGroupedRow(
-                            icon: Icons.verified_outlined,
+                            icon: Icons.verified_rounded,
                             iconBg: p.accent,
                             title: '当前版本',
                             trailing: Text(
@@ -440,7 +440,7 @@ class _AboutScreenState extends State<AboutScreen> {
                     CelstGroupedList(
                       children: [
                         CelstGroupedRow(
-                          icon: Icons.public_rounded,
+                          icon: Icons.language_rounded,
                           iconBg: p.indigo,
                           title: '官方网站',
                           showChevron: true,
@@ -448,7 +448,7 @@ class _AboutScreenState extends State<AboutScreen> {
                               _openOrCopyUrl(_officialSiteUrl, title: '官方网站'),
                         ),
                         CelstGroupedRow(
-                          icon: Icons.history_rounded,
+                          icon: Icons.new_releases_rounded,
                           iconBg: p.teal,
                           title: '更新日志',
                           showChevron: true,
@@ -456,7 +456,7 @@ class _AboutScreenState extends State<AboutScreen> {
                               _openOrCopyUrl(_changelogUrl, title: '更新日志'),
                         ),
                         CelstGroupedRow(
-                          icon: Icons.description_outlined,
+                          icon: Icons.gavel_rounded,
                           iconBg: p.secondaryLabel,
                           title: '开源许可',
                           showChevron: true,

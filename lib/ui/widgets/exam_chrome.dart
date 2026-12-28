@@ -124,18 +124,16 @@ class CelstTopBar extends StatelessWidget {
         ),
         if (badge != null && badge!.isNotEmpty) ...[
           const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: p.fill,
-              borderRadius: BorderRadius.circular(IosRadius.capsule),
-              border: Border.all(color: p.borderSubtle, width: 0.5),
-            ),
-            child: Text(
-              badge!,
-              style: IosText.caption2(color: p.secondaryLabel)
-                  .copyWith(fontWeight: FontWeight.w600),
-            ),
+          CelstPillBadge(
+            label: badge!,
+            color: p.secondaryLabel,
+            backgroundColor: p.fill,
+            borderColor: p.borderSubtle,
+            borderWidth: 0.5,
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            tabular: false,
           ),
         ],
       ],
@@ -240,7 +238,7 @@ class CelstTopBar extends StatelessWidget {
                 color: p.fill,
                 borderRadius: BorderRadius.circular(IosRadius.capsule),
               ),
-              child: Text(
+              child: CelstOpticalText(
                 '${(playbackSpeed ?? 1.0).toStringAsFixed(1)}x',
                 style: TextStyle(
                   color: p.accent,
@@ -431,9 +429,13 @@ class CelstTopBar extends StatelessWidget {
           child: done
               ? Icon(Icons.check_rounded,
                   size: desktop ? 13 : 11, color: Colors.white)
-              : Text(
+              : CelstOpticalText(
                   labels[i],
+                  textAlign: TextAlign.center,
+                  opticalDy: -0.6,
                   style: TextStyle(
+                    fontFamily: IosText.fontFamily,
+                    fontFamilyFallback: IosText.fontFallback,
                     fontSize: desktop ? 11 : 10,
                     fontWeight: FontWeight.w700,
                     color: active ? Colors.white : p.secondaryLabel,

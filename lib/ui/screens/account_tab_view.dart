@@ -249,16 +249,30 @@ class AccountTabView extends StatelessWidget {
                                   width: 0.6,
                                 ),
                               ),
-                              child: Text(
-                                user.isProActive ? '已开通' : '去开通',
-                                style: IosText.caption2(
-                                  color: user.isProActive
-                                      ? p.greenText
-                                      : p.orangeText,
-                                ).copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.0,
-                                  fontFeatures: IosText.tabular,
+                              child: Transform.translate(
+                                offset: const Offset(0, -0.6),
+                                child: Text(
+                                  user.isProActive ? '已开通' : '去开通',
+                                  textHeightBehavior: const TextHeightBehavior(
+                                    applyHeightToFirstAscent: false,
+                                    applyHeightToLastDescent: false,
+                                    leadingDistribution:
+                                        TextLeadingDistribution.even,
+                                  ),
+                                  strutStyle: const StrutStyle(
+                                    fontSize: 11,
+                                    height: 1.0,
+                                    forceStrutHeight: true,
+                                  ),
+                                  style: IosText.caption2(
+                                    color: user.isProActive
+                                        ? p.greenText
+                                        : p.orangeText,
+                                  ).copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.0,
+                                    fontFeatures: IosText.tabular,
+                                  ),
                                 ),
                               ),
                             ),
@@ -273,6 +287,22 @@ class AccountTabView extends StatelessWidget {
                               );
                             },
                           ),
+                          if (user.hasEmail)
+                            CelstGroupedRow(
+                              icon: Icons.confirmation_number_rounded,
+                              iconBg: p.pink,
+                              title: '邀请码',
+                              showChevron: true,
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => InviteCodesPage(
+                                      authController: authController,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                         ],
                       ),
                     ],
@@ -280,7 +310,7 @@ class AccountTabView extends StatelessWidget {
                     CelstGroupedList(
                       children: [
                         CelstGroupedRow(
-                          icon: Icons.verified_user_outlined,
+                          icon: Icons.shield_rounded,
                           iconBg: p.indigo,
                           title: '账号与安全',
                           showChevron: true,
@@ -294,24 +324,8 @@ class AccountTabView extends StatelessWidget {
                             );
                           },
                         ),
-                        if (user != null && user.hasEmail)
-                          CelstGroupedRow(
-                            icon: Icons.card_giftcard_rounded,
-                            iconBg: p.pink,
-                            title: '邀请码',
-                            showChevron: true,
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => InviteCodesPage(
-                                    authController: authController,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
                         CelstGroupedRow(
-                          icon: Icons.settings_outlined,
+                          icon: Icons.settings_rounded,
                           iconBg: p.secondaryLabel,
                           title: '设置',
                           showChevron: true,
@@ -328,8 +342,13 @@ class AccountTabView extends StatelessWidget {
                             );
                           },
                         ),
+                      ],
+                    ),
+                    SizedBox(height: desktop ? 16 : 14),
+                    CelstGroupedList(
+                      children: [
                         CelstGroupedRow(
-                          icon: Icons.forum_outlined,
+                          icon: Icons.support_agent_rounded,
                           iconBg: p.green,
                           title: '反馈与支持',
                           showChevron: true,
@@ -345,7 +364,7 @@ class AccountTabView extends StatelessWidget {
                         ),
                         if (!_isWeb)
                           CelstGroupedRow(
-                            icon: Icons.info_outline_rounded,
+                            icon: Icons.info_rounded,
                             iconBg: p.teal,
                             title: '关于 OpenCELST',
                             trailing: Text(
@@ -378,7 +397,7 @@ class AccountTabView extends StatelessWidget {
                         ),
                         if (user != null)
                           CelstGroupedRow(
-                            icon: Icons.person_remove_outlined,
+                            icon: Icons.person_off_rounded,
                             iconBg: p.red,
                             title: '注销账号',
                             showChevron: true,
@@ -818,21 +837,21 @@ class AccountSecurityPage extends StatelessWidget {
                         child: CelstGroupedList(
                           children: [
                             CelstGroupedRow(
-                              icon: Icons.photo_camera_outlined,
+                              icon: Icons.add_a_photo_rounded,
                               iconBg: p.pink,
                               title: '修改头像',
                               showChevron: true,
                               onTap: () => _openAvatarDialog(context),
                             ),
                             CelstGroupedRow(
-                              icon: Icons.badge_outlined,
+                              icon: Icons.badge_rounded,
                               iconBg: p.teal,
                               title: '修改昵称',
                               showChevron: true,
                               onTap: () => _openChangeNicknameDialog(context),
                             ),
                             CelstGroupedRow(
-                              icon: Icons.mail_outline_rounded,
+                              icon: Icons.alternate_email_rounded,
                               iconBg: p.accent,
                               title: user?.hasEmail == true ? '换绑邮箱' : '绑定邮箱',
                               showChevron: true,
@@ -847,7 +866,7 @@ class AccountSecurityPage extends StatelessWidget {
                                 onTap: () => _openUnbindEmailDialog(context),
                               ),
                             CelstGroupedRow(
-                              icon: Icons.lock_outline_rounded,
+                              icon: Icons.vpn_key_rounded,
                               iconBg: p.indigo,
                               title: '修改密码',
                               showChevron: true,

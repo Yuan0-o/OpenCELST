@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/ai/assistant_service.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/history/exam_history_store.dart';
@@ -58,7 +59,7 @@ class SettingsPage extends StatelessWidget {
                               header: '外观',
                               children: [
                                 CelstGroupedRow(
-                                  icon: Icons.auto_awesome_rounded,
+                                  icon: Icons.palette_rounded,
                                   iconBg: p.accent,
                                   title: '特色主题',
                                   subtitle: (tc.featuredThemeEnabled &&
@@ -88,7 +89,7 @@ class SettingsPage extends StatelessWidget {
                           header: '数据',
                           children: [
                             CelstGroupedRow(
-                              icon: Icons.archive_outlined,
+                              icon: Icons.inventory_2_rounded,
                               iconBg: p.indigo,
                               title: '已归档历史成绩',
                               onTap: () => Navigator.of(context).push(
@@ -103,23 +104,23 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                       ],
-                      if (!isWeb) ...[
-                        CelstGroupedList(
-                          header: '客户端',
-                          children: [
-                            CelstGroupedRow(
-                              icon: Icons.tune_rounded,
-                              iconBg: p.teal,
-                              title: '高级',
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const AdvancedSettingsPage(),
-                                ),
+                      CelstGroupedList(
+                        header: '高级',
+                        children: [
+                          CelstGroupedRow(
+                            icon: Icons.tune_rounded,
+                            iconBg: p.teal,
+                            title: '高级设置',
+                            subtitle: 'AI 助学大模型接口配置',
+                            showChevron: true,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const AdvancedSettingsPage(),
                               ),
                             ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -171,7 +172,7 @@ class ArchivedHistoryPage extends StatelessWidget {
               CelstGroupedList(
                 children: [
                   CelstGroupedRow(
-                    icon: Icons.unarchive_outlined,
+                    icon: Icons.unarchive_rounded,
                     iconBg: p.accent,
                     title: '取消归档',
                     onTap: () {
@@ -180,7 +181,7 @@ class ArchivedHistoryPage extends StatelessWidget {
                     },
                   ),
                   CelstGroupedRow(
-                    icon: Icons.delete_outline_rounded,
+                    icon: Icons.delete_forever_rounded,
                     iconBg: p.red,
                     title: '删除记录',
                     onTap: () {
@@ -296,57 +297,276 @@ class ArchivedHistoryPage extends StatelessWidget {
   }
 }
 
-class AdvancedSettingsPage extends StatelessWidget {
+class AdvancedSettingsPage extends StatefulWidget {
   const AdvancedSettingsPage({super.key});
+
+  @override
+  State<AdvancedSettingsPage> createState() => _AdvancedSettingsPageState();
+}
+
+class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
+  final TextEditingController _baseUrlCtrl = TextEditingController();
+  final TextEditingController _apiKeyCtrl = TextEditingController();
+  final TextEditingController _modelCtrl = TextEditingController();
+
+  bool _useCustom = false;
+  bool _obscureKey = true;
+  bool _loading = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _baseUrlCtrl.dispose();
+    _apiKeyCtrl.dispose();
+    _modelCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final cfg = await AssistantCustomLlm.load();
+    if (!mounted) return;
+    setState(() {
+      _useCustom = cfg.isActive;
+      _baseUrlCtrl.text = cfg.baseUrl;
+      _apiKeyCtrl.text = cfg.apiKey;
+      _modelCtrl.text = cfg.model;
+      _loading = false;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_useCustom) {
+      final url = _baseUrlCtrl.text.trim();
+      if (!url.startsWith('https://')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('自定义接口地址必须以 https:// 开头')),
+        );
+        return;
+      }
+      if (_apiKeyCtrl.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('启用自定义模型前，请填写 API Key')),
+        );
+        return;
+      }
+    }
+    setState(() => _saving = true);
+    final cfg = _useCustom
+        ? AssistantCustomLlm(
+            baseUrl: _baseUrlCtrl.text.trim(),
+            apiKey: _apiKeyCtrl.text.trim(),
+            model: _modelCtrl.text.trim(),
+          )
+        : const AssistantCustomLlm();
+    await cfg.save();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          cfg.isActive
+              ? '已保存自定义模型：${cfg.model.isEmpty ? "默认模型" : cfg.model}'
+              : '已切换为默认 Spark Lite 大模型',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _resetDefault() async {
+    await const AssistantCustomLlm().save();
+    if (!mounted) return;
+    setState(() {
+      _useCustom = false;
+      _baseUrlCtrl.clear();
+      _apiKeyCtrl.clear();
+      _modelCtrl.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已恢复默认内置 Spark Lite 大模型')),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
+    final activeSubtitle = _useCustom
+        ? '自定义 OpenAI 兼容接口'
+        : '当前使用内置 Lite 大模型（默认）';
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Column(
         children: [
-          const AccountSubpageHeader(title: '高级'),
+          const AccountSubpageHeader(title: '高级设置'),
           Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: GlassSurface(
-                  backdrop: false,
-                  shape: CelstShape.squircle(IosRadius.lg),
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: CelstShape.squircleDecoration(
-                          radius: IosRadius.md,
-                          color: p.accentSoft,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            CelstGroupedList(
+                              header: 'AI 助学大模型接口',
+                              footer: '默认走内置 Lite 大模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
+                              children: [
+                                CelstGroupedRow(
+                                  icon: Icons.smart_toy_rounded,
+                                  iconBg: p.indigo,
+                                  title: '使用自定义大模型 API',
+                                  subtitle: activeSubtitle,
+                                  trailing: Switch.adaptive(
+                                    value: _useCustom,
+                                    onChanged: (v) =>
+                                        setState(() => _useCustom = v),
+                                  ),
+                                  onTap: () =>
+                                      setState(() => _useCustom = !_useCustom),
+                                ),
+                              ],
+                            ),
+                            if (_useCustom) ...[
+                              const SizedBox(height: 16),
+                              GlassSurface(
+                                material: GlassMaterial.regular,
+                                backdrop: false,
+                                sheen: false,
+                                elevated: false,
+                                shape: CelstShape.squircle(
+                                  IosRadius.md,
+                                  side: BorderSide(
+                                    color: p.borderSubtle,
+                                    width: 0.6,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text(
+                                      '接口规范说明',
+                                      style: IosText.caption1(
+                                        color: p.secondaryLabel,
+                                      ).copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: CelstShape.squircleDecoration(
+                                        radius: IosRadius.xs,
+                                        color: p.tertiaryFill,
+                                      ),
+                                      child: Text(
+                                        '• 兼容 OpenAI Chat Completions 规范\n'
+                                        '• 请求方式：POST {接口地址}/chat/completions\n'
+                                        '• 鉴权方式：Authorization: Bearer <API Key>\n'
+                                        '• 流式协议：stream: true（SSE 逐段返回）\n'
+                                        '• 安全要求：接口地址须为公网 https:// 地址\n'
+                                        '• 提示词：与内置 Lite 大模型完全一致',
+                                        style: IosText.caption1(
+                                          color: p.secondaryLabel,
+                                        ).copyWith(
+                                          height: 1.5,
+                                          fontFeatures: IosText.tabular,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    TextField(
+                                      controller: _baseUrlCtrl,
+                                      keyboardType: TextInputType.url,
+                                      autocorrect: false,
+                                      style: IosText.subheadline(color: p.label),
+                                      decoration: celstGlassInputDecoration(
+                                        p,
+                                        labelText: '接口地址 (Base URL)',
+                                        hintText: 'https://api.example.com/v1',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _apiKeyCtrl,
+                                      obscureText: _obscureKey,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      style: IosText.subheadline(color: p.label),
+                                      decoration: celstGlassInputDecoration(
+                                        p,
+                                        labelText: 'API Key',
+                                        hintText: 'sk-…',
+                                        suffixIcon: IconButton(
+                                          onPressed: () => setState(
+                                            () => _obscureKey = !_obscureKey,
+                                          ),
+                                          icon: Icon(
+                                            _obscureKey
+                                                ? Icons.visibility_outlined
+                                                : Icons.visibility_off_outlined,
+                                            size: 19,
+                                            color: p.secondaryLabel,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: _modelCtrl,
+                                      autocorrect: false,
+                                      style: IosText.subheadline(color: p.label),
+                                      decoration: celstGlassInputDecoration(
+                                        p,
+                                        labelText: '模型名称 (Model)',
+                                        hintText: '例如 deepseek-chat / gpt-4o-mini',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    SizedBox(
+                                      height: IosSpacing.s44,
+                                      child: GlassButton(
+                                        variant: GlassButtonVariant.filled,
+                                        onPressed: _saving ? null : _save,
+                                        child: CelstOpticalText(
+                                          _saving ? '保存中...' : '保存配置',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else ...[
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                height: IosSpacing.s44,
+                                child: GlassButton(
+                                  variant: GlassButtonVariant.filled,
+                                  onPressed: _saving ? null : _save,
+                                  child: const CelstOpticalText('保存默认配置'),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            Center(
+                              child: GlassButton(
+                                variant: GlassButtonVariant.plain,
+                                onPressed: _resetDefault,
+                                child: const CelstOpticalText('恢复默认 (Lite)'),
+                              ),
+                            ),
+                          ],
                         ),
-                        child: Icon(
-                          Icons.tune_rounded,
-                          size: 26,
-                          color: p.accent,
-                        ),
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '高级选项',
-                        style: IosText.headline(color: p.label),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '后续客户端高级功能将在此集中开放',
-                        textAlign: TextAlign.center,
-                        style: IosText.caption1(color: p.secondaryLabel),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ),
           ),
         ],
       ),
@@ -451,7 +671,7 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                                     shape: CelstShape.squircle(IosRadius.lg),
                                     padding: const EdgeInsets.all(20),
                                     child: Text(
-                                      '绑定邮箱后自动解锁专属邀请码列表',
+                                      '绑定邮箱后自动解锁你的唯一专属邀请码',
                                       textAlign: TextAlign.center,
                                       style: IosText.subheadline(
                                         color: p.secondaryLabel,
@@ -459,36 +679,103 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                                     ),
                                   )
                                 else
-                                  CelstGroupedList(
-                                    header: '已邀请 ${summary.invitedCount} 位',
-                                    children: summary.codes.map((item) {
-                                      return CelstGroupedRow(
-                                        icon: item.used
-                                            ? Icons.check_circle_rounded
-                                            : Icons.card_giftcard_rounded,
-                                        iconBg: item.used ? p.green : p.accent,
-                                        title: item.code,
-                                        subtitle: item.used
-                                            ? (item.usedByUsername ?? '已使用')
-                                            : '可使用',
-                                        showChevron: false,
-                                        trailing: item.used
-                                            ? Text(
-                                                '已用',
-                                                style: IosText.caption1(
-                                                  color: p.secondaryLabel,
+                                  GlassSurface(
+                                    material: GlassMaterial.regular,
+                                    backdrop: false,
+                                    sheen: true,
+                                    shape: CelstShape.squircle(
+                                      IosRadius.lg,
+                                      side: BorderSide(
+                                        color: p.borderSubtle,
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    padding: const EdgeInsets.all(22),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              width: 38,
+                                              height: 38,
+                                              alignment: Alignment.center,
+                                              decoration: CelstShape.squircleDecoration(
+                                                radius: IosRadius.sm,
+                                                color: p.pink.withValues(
+                                                  alpha: p.isDark ? 0.24 : 0.14,
                                                 ),
-                                              )
-                                            : Icon(
-                                                Icons.copy_rounded,
-                                                size: 17,
-                                                color: p.accent,
                                               ),
-                                        onTap: item.used
-                                            ? null
-                                            : () => _copy(item.code),
-                                      );
-                                    }).toList(),
+                                              child: Icon(
+                                                Icons.confirmation_number_rounded,
+                                                size: 20,
+                                                color: p.pink,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    '我的专属邀请码',
+                                                    style: IosText.headline(color: p.label),
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    '已邀请 ${summary.invitedCount} 位好友',
+                                                    style: IosText.caption1(color: p.secondaryLabel)
+                                                        .copyWith(fontFeatures: IosText.tabular),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 18),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                            vertical: 18,
+                                          ),
+                                          alignment: Alignment.center,
+                                          decoration: CelstShape.squircleDecoration(
+                                            radius: IosRadius.md,
+                                            color: p.tertiaryFill,
+                                            side: BorderSide(
+                                              color: p.borderSubtle,
+                                              width: 0.6,
+                                            ),
+                                          ),
+                                          child: SelectableText(
+                                            summary.primaryCode.isNotEmpty
+                                                ? summary.primaryCode
+                                                : '暂无',
+                                            style: IosText.title1(color: p.accent).copyWith(
+                                              letterSpacing: 3.0,
+                                              fontFeatures: IosText.tabular,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 16),
+                                        SizedBox(
+                                          height: IosSpacing.s44,
+                                          child: GlassButton(
+                                            variant: GlassButtonVariant.filled,
+                                            onPressed: summary.primaryCode.isEmpty
+                                                ? null
+                                                : () => _copy(summary.primaryCode),
+                                            child: const CelstOpticalText('复制邀请码'),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          '每位用户仅拥有一个专属唯一邀请码，更多权益规则敬请期待。',
+                                          textAlign: TextAlign.center,
+                                          style: IosText.caption1(color: p.secondaryLabel),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                               ],
                             ),

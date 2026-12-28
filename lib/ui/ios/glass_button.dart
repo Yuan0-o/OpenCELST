@@ -111,7 +111,10 @@ class GlassButton extends StatelessWidget {
         applyHeightToLastDescent: false,
         leadingDistribution: TextLeadingDistribution.even,
       ),
-      child: child,
+      child: Transform.translate(
+        offset: const Offset(0, -0.6),
+        child: child,
+      ),
     );
     final button = switch (variant) {
       GlassButtonVariant.filled => ElevatedButton(

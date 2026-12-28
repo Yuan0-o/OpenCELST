@@ -332,6 +332,183 @@ class _SectionTrainingTabViewState extends State<SectionTrainingTabView> {
   }
 }
 
+/// Compact embedded Section Training cards for HomeScreen, visually isolated
+/// from the Full-Paper Mock Exam area.
+class SectionTrainingEmbeddedSection extends StatelessWidget {
+  final List<OnlinePaperEntry> catalogPapers;
+  final Map<ExamSection, List<OnlinePaperEntry>> sectionAiEntries;
+  final ValueChanged<ExamSection> onOpenSection;
+  final bool desktop;
+
+  const SectionTrainingEmbeddedSection({
+    super.key,
+    required this.catalogPapers,
+    required this.sectionAiEntries,
+    required this.onOpenSection,
+    required this.desktop,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    const sections = [ExamSection.partA, ExamSection.partB, ExamSection.partC];
+
+    Widget buildCard(ExamSection sec) {
+      final meta = _metaForSection(sec, p);
+      final totalCount =
+          catalogPapers.length + (sectionAiEntries[sec]?.length ?? 0);
+      return PressableScale(
+        child: GlassSurface(
+          material: GlassMaterial.regular,
+          shape: CelstShape.squircle(
+            IosRadius.lg,
+            side: BorderSide(color: p.borderSubtle, width: 0.7),
+          ),
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(IosRadius.lg),
+            onTap: () {
+              triggerIosHaptic(selection: true);
+              onOpenSection(sec);
+            },
+            child: Padding(
+              padding: EdgeInsets.all(desktop ? 16 : 14),
+              child: Row(
+                children: [
+                  Container(
+                    width: desktop ? 44 : 42,
+                    height: desktop ? 44 : 42,
+                    alignment: Alignment.center,
+                    decoration: CelstShape.squircleDecoration(
+                      radius: IosRadius.sm,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color.lerp(meta.color, Colors.white, 0.16) ??
+                              meta.color,
+                          meta.color,
+                        ],
+                      ),
+                    ),
+                    child: Icon(
+                      meta.icon,
+                      size: desktop ? 22 : 20,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: IosSpacing.s12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                meta.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: IosText.headline(color: p.label)
+                                    .copyWith(fontSize: 15),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            CelstPillBadge(
+                              label: '$totalCount 题',
+                              color: meta.color.withValues(alpha: 0.14),
+                              textColor: meta.color,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              style: IosText.caption2(color: meta.color)
+                                  .copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: IosText.tabular,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          meta.shortDesc,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.caption1(color: p.secondaryLabel),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: p.tertiaryLabel,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: IosSpacing.s24),
+        Row(
+          children: [
+            Container(
+              width: 3,
+              height: 16,
+              decoration: BoxDecoration(
+                color: p.indigo,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '板块特训',
+                style: IosText.headline(color: p.label),
+              ),
+            ),
+            Text(
+              '独立练习 · 跳过试音直接开始',
+              style: IosText.caption1(color: p.secondaryLabel),
+            ),
+          ],
+        ),
+        const SizedBox(height: IosSpacing.s12),
+        if (desktop)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < sections.length; i++) ...[
+                Expanded(child: buildCard(sections[i])),
+                if (i < sections.length - 1) const SizedBox(width: 12),
+              ],
+            ],
+          )
+        else
+          Column(
+            children: [
+              for (var i = 0; i < sections.length; i++) ...[
+                buildCard(sections[i]),
+                if (i < sections.length - 1) const SizedBox(height: 10),
+              ],
+            ],
+          ),
+      ],
+    );
+  }
+}
+
 /// Second-level detail page for a specific exam section (Part A / Part B / Part C).
 /// Features:
 /// - Equal-width `开始X特训` and `AI 生成 X 专项` buttons (no random button)
@@ -833,7 +1010,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                     ? null
                     : () => _startEntry(selected),
                 icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                label: Text('开始${widget.section.shortLabel}特训'),
+                label: CelstOpticalText('开始${widget.section.shortLabel}特训'),
               ),
             ),
           ),
@@ -848,7 +1025,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                     ? null
                     : _openAiSectionDialog,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                label: Text('AI 生成 ${widget.section.shortLabel} 专项'),
+                label: CelstOpticalText('AI 生成 ${widget.section.shortLabel} 专项'),
               ),
             ),
           ),

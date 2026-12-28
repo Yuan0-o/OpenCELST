@@ -295,7 +295,7 @@ class AuthCoreTests(unittest.TestCase):
                 for required in (
                     headline,
                     "你好，Yuan123abc，",
-                    "只需复制下方临时 6 位数字验证码",
+                    "请在 OpenCELST 验证页面输入下方临时 6 位数字验证码",
                     "694572",
                     "30 分钟",
                     "账号信息",
@@ -390,10 +390,11 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertIn("https://opencelst.cv/mail/noise.png", html_b)
                 self.assertIn("694572", txt)
                 self.assertIn("694572", html_b)
-                self.assertIn("一键复制验证码", html_b)
+                self.assertNotIn("一键复制验证码", html_b)
+                self.assertNotIn("双击数字或点击上方按钮一键复制", html_b)
                 self.assertNotIn("copy.html", html_b)
                 self.assertNotIn("copy.html", txt)
-                self.assertIn("ondblclick=", html_b)
+                self.assertNotIn("ondblclick=", html_b)
                 self.assertNotIn("oc-banner", html_b)
                 self.assertIn('valign="middle"', html_b)
                 self.assertIn(">!</td>", html_b)
@@ -538,7 +539,8 @@ class AuthCoreTests(unittest.TestCase):
             self.assertNotIn("https://opencelst.cv/mail/founder1.jpg", welcome_light)
             self.assertNotIn("https://opencelst.cv/mail/founder2.jpg", welcome_light)
             verify_light = (out_dir / "verification_bind_signup.light.html").read_text(encoding="utf-8")
-            self.assertIn("一键复制验证码", verify_light)
+            self.assertNotIn("一键复制验证码", verify_light)
+            self.assertNotIn("双击数字或点击上方按钮一键复制", verify_light)
             self.assertNotIn("copy.html", verify_light)
             self.assertTrue((out_dir / "verification_change_email.light.html").is_file())
             self.assertTrue((out_dir / "email_changed.light.html").is_file())
@@ -1735,7 +1737,8 @@ class AuthCoreTests(unittest.TestCase):
         s_chg, h_chg, _ = ac.render_verification_email("654321", purpose="change_email")
         self.assertNotEqual(s_reg, s_chg)
         self.assertNotIn("copy.html", h_reg)
-        self.assertIn("一键复制验证码", h_chg)
+        self.assertNotIn("一键复制验证码", h_chg)
+        self.assertNotIn("双击数字或点击上方按钮一键复制", h_chg)
         self.assertIn('valign="middle"', h_chg)
 
         # Captcha proof issue/verify round-trip
@@ -1753,13 +1756,22 @@ class AuthCoreTests(unittest.TestCase):
         self.assertFalse(empty_info["email_bound"])
         self.assertEqual(empty_info["codes"], [])
 
-        # Binding email auto-generates invite codes
+        # Binding email auto-generates exactly 1 unique invite code per user
         bind_code = self.store.create_email_code(email="inviter@example.com", purpose="bind_account", user_id=inviter["user_id"], current_ts=t0 + 1)
         self.store.bind_email(user_id=inviter["user_id"], email="inviter@example.com", code=bind_code, current_ts=t0 + 2)
         info = self.store.list_user_invite_codes(inviter["user_id"])
         self.assertTrue(info["email_bound"])
-        self.assertGreaterEqual(len(info["codes"]), 1)
+        self.assertEqual(len(info["codes"]), 1)
         first_code = info["codes"][0]["code"]
+        self.assertEqual(info["invite_code"], first_code)
+
+        # A second bound user receives a DIFFERENT unique invite code
+        inviter2 = self.store.register_user(username="InviterTwo", password="password1", current_ts=t0 + 3)
+        bind_code2 = self.store.create_email_code(email="inviter-other@example.com", purpose="bind_account", user_id=inviter2["user_id"], current_ts=t0 + 4)
+        self.store.bind_email(user_id=inviter2["user_id"], email="inviter-other@example.com", code=bind_code2, current_ts=t0 + 5)
+        info2 = self.store.list_user_invite_codes(inviter2["user_id"])
+        self.assertEqual(len(info2["codes"]), 1)
+        self.assertNotEqual(first_code, info2["codes"][0]["code"])
 
         # Changing email via change_email purpose also works (after 15-day rebind cooldown)
         chg_code = self.store.create_email_code(email="inviter2@example.com", purpose="change_email", user_id=inviter["user_id"], current_ts=t0 + 16 * 86400)
@@ -1770,21 +1782,34 @@ class AuthCoreTests(unittest.TestCase):
             username="Invitee",
             password="password2",
             invite_code=first_code,
-            current_ts=t0 + 5,
+            current_ts=t0 + 6,
         )
         self.assertTrue(invitee["user_id"])
         after = self.store.list_user_invite_codes(inviter["user_id"])
-        used_item = next(c for c in after["codes"] if c["code"] == first_code)
+        self.assertEqual(len(after["codes"]), 1)
+        self.assertEqual(after["invited_count"], 1)
+        used_item = after["codes"][0]
         self.assertTrue(used_item["used"])
         self.assertEqual(used_item["used_by"], invitee["user_id"])
 
-        # Re-using the same invite code fails
+        # Another new user can also use the owner's single permanent personal invite code
+        invitee2 = self.store.register_user(
+            username="Invitee2",
+            password="password3",
+            invite_code=first_code,
+            current_ts=t0 + 10,
+        )
+        self.assertTrue(invitee2["user_id"])
+        after2 = self.store.list_user_invite_codes(inviter["user_id"])
+        self.assertEqual(after2["invited_count"], 2)
+
+        # Invalid/unknown invite code still fails
         with self.assertRaises(ac.AuthError):
             self.store.register_user(
-                username="Invitee2",
-                password="password3",
-                invite_code=first_code,
-                current_ts=t0 + 10,
+                username="Invitee3",
+                password="password4",
+                invite_code="ZZZZZZZZ",
+                current_ts=t0 + 12,
             )
 
     def test_online_feed_paper_allowed_and_mail_hooks_contracts(self) -> None:

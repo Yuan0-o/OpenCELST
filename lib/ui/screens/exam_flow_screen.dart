@@ -171,8 +171,27 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
+  static const double kOfficialPromptSpeedFactor = 1.15;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
+
+  bool get _isOfficialPromptStage =>
+      _stage == _Stage.examIntro ||
+      _stage == _Stage.aIntro ||
+      _stage == _Stage.aPrepPrompt ||
+      _stage == _Stage.aListenAgainPrompt ||
+      _stage == _Stage.aRecordPrompt ||
+      _stage == _Stage.bIntro ||
+      _stage == _Stage.bAskPrompt ||
+      _stage == _Stage.bAnsPrompt ||
+      _stage == _Stage.bAnsLead ||
+      _stage == _Stage.cIntro ||
+      _stage == _Stage.cRetellPrompt;
+
+  double get _effectivePlayerRate => (_isOfficialPromptStage
+          ? _playbackSpeed * kOfficialPromptSpeedFactor
+          : _playbackSpeed)
+      .clamp(0.5, 2.5);
   bool _waitingForMedia = false;
   bool _videoClockActive = false;
   int _totalMs = 10000;
@@ -381,7 +400,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _lastClockTick = DateTime.now();
       _lastSubtitleTick = DateTime.now();
     });
-    unawaited(_player.setPlaybackRate(clamped));
+    unawaited(_player.setPlaybackRate(_effectivePlayerRate));
   }
 
   void _stopClock() {
@@ -607,10 +626,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     int epoch, {
     required int fallbackMs,
   }) async {
+    final scaledFallbackMs = (fallbackMs / kOfficialPromptSpeedFactor).round();
     setState(() {
       _waitingForMedia = true;
-      _totalMs = fallbackMs;
-      _remainMs = fallbackMs;
+      _totalMs = scaledFallbackMs;
+      _remainMs = scaledFallbackMs;
     });
     try {
       var bytes = _bundledAudioCache[assetPath];
@@ -620,20 +640,23 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       }
       if (!mounted || epoch != _stageEpoch) return;
       await _player.setVolume(_volume);
-      await _player.setPlaybackRate(_playbackSpeed);
+      await _player.setPlaybackRate(
+        (_playbackSpeed * kOfficialPromptSpeedFactor).clamp(0.5, 2.5),
+      );
       if (!mounted || epoch != _stageEpoch) return;
       final dur = await _player.playBytes(bytes, mimeType: 'audio/mpeg');
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused) {
         await _player.pause();
       }
-      final exactMs = (dur != null && dur.inMilliseconds >= 500)
+      final rawMs = (dur != null && dur.inMilliseconds >= 500)
           ? dur.inMilliseconds
           : fallbackMs;
+      final exactMs = (rawMs / kOfficialPromptSpeedFactor).round();
       _startVirtualCountdown(exactMs, graceMs: 1500);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
-      _startVirtualCountdown(fallbackMs);
+      _startVirtualCountdown(scaledFallbackMs);
     }
   }
 

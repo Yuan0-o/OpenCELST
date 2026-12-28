@@ -512,7 +512,18 @@ void main() {
     expect(find.text('首页'), findsOneWidget);
     expect(systemPopCount, 0);
 
-    // From Home, Android back is allowed to exit the app
+    // Non-Home tab -> Back returns to Home without exiting
+    await tester.tap(find.text('历史成绩'));
+    await _pumpFrames(tester);
+    await _sendSystemBack(tester);
+    expect(find.text('进入考试'), findsOneWidget);
+    expect(systemPopCount, 0);
+
+    // From Home, first Back prompts double-back exit, second Back exits
+    await _sendSystemBack(tester);
+    expect(find.text('再按一次退出应用'), findsOneWidget);
+    expect(systemPopCount, 0);
+
     await _sendSystemBack(tester);
     expect(systemPopCount, 1);
   });

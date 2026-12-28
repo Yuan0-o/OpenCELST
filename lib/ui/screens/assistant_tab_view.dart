@@ -89,6 +89,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     super.initState();
     _auth?.addListener(_onAuthChanged);
     widget.historyStore?.addListener(_onHistoryChanged);
+    AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
     unawaited(_loadCustom());
     _onAuthChanged();
   }
@@ -110,6 +111,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   @override
   void dispose() {
+    AssistantCustomLlm.changes.removeListener(_onCustomLlmChanged);
     _auth?.removeListener(_onAuthChanged);
     widget.historyStore?.removeListener(_onHistoryChanged);
     _sub?.cancel();
@@ -128,10 +130,14 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     return _service ??= widget.service ?? AssistantService(a);
   }
 
+  void _onCustomLlmChanged() {
+    unawaited(_loadCustom());
+  }
+
   Future<void> _loadCustom() async {
     final c = await AssistantCustomLlm.load();
     if (!mounted) return;
-    _custom = c;
+    setState(() => _custom = c);
   }
 
   void _onAuthChanged() {
@@ -1207,8 +1213,10 @@ class _QuickChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(IosRadius.capsule),
             border: Border.all(color: palette.accentBorder, width: 0.8),
           ),
-          child: Text(label,
-              style: IosText.subheadline(color: palette.accent)),
+          child: CelstOpticalText(
+            label,
+            style: IosText.subheadline(color: palette.accent),
+          ),
         ),
       ),
     );

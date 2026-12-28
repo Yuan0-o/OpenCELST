@@ -50,7 +50,7 @@ FREE_DAILY_EXAM_LIMIT = 2
 AI_GEN_RUNNING_STALE_SEC = 15 * 60  # 15 分钟超时释放僵死 running 占坑
 REDEEM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _REDEEM_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
-INVITE_CODE_COUNT_DEFAULT = 5
+INVITE_CODE_COUNT_DEFAULT = 1
 _INVITE_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 
 # 常见一次性/临时邮箱域名（防滥注册）
@@ -1373,19 +1373,21 @@ def _email_code_card(
     *,
     label: str = "验证码",
     badge_text: str = "30 分钟内有效",
-    hint: str = "双击数字或点击上方按钮一键复制",
+    hint: str = "",
     animate: bool = True,
     font_size: int = 40,
     letter_spacing: str = "0.14em",
     copy_url: str = "",
-    copy_label: str = "一键复制验证码",
+    copy_label: str = "",
     show_copy_button: bool = False,
 ) -> str:
+    del animate, copy_url, copy_label, show_copy_button
     lt = _EMAIL_TOKENS["light"]
     mono = _EMAIL_TOKENS["font_mono"]
     safe_val = _html.escape(value, quote=True)
     safe_label = _html.escape(label, quote=True)
-    safe_hint = _html.escape(hint, quote=True)
+    clean_hint = str(hint or "").strip()
+    safe_hint = _html.escape(clean_hint, quote=True)
     badge_html = ""
     if badge_text:
         badge_html = (
@@ -1395,41 +1397,11 @@ def _email_code_card(
             f'line-height:1.2;white-space:nowrap;">{_html.escape(badge_text, quote=True)}</span>'
             "</td>"
         )
-    copy_js_snippet = (
-        "(function(btn,txt){"
-        "var done=function(){if(btn){var old=btn.getAttribute('data-label')||btn.textContent;"
-        "btn.setAttribute('data-label',old);btn.textContent='已复制';"
-        "setTimeout(function(){btn.textContent=old;},1800);}};"
-        "if(navigator.clipboard&&navigator.clipboard.writeText){"
-        "navigator.clipboard.writeText(txt).then(done).catch(function(){"
-        "var t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);"
-        "t.select();try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(t);});"
-        "}else{var t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);"
-        "t.select();try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(t);}"
-        "})"
-    )
-    copy_btn_html = ""
-    if show_copy_button:
-        safe_copy_label = _html.escape(copy_label, quote=True)
-        copy_btn_html = (
-            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" '
-            'style="margin:2px auto 12px;border-collapse:separate;">'
-            "<tr>"
-            f'<td align="center" bgcolor="#E5F1FF" class="oc-copy-btn-td" '
-            f'style="background-color:#E5F1FF;border:1px solid {lt["accent_border"]};border-radius:999px;text-align:center;">'
-            f'<button type="button" class="oc-copy-btn" data-code="{safe_val}" '
-            f'onclick="{copy_js_snippet}(this,this.getAttribute(\'data-code\'));return false;" '
-            f'style="display:inline-block;padding:0 22px;font-size:14px;font-weight:600;line-height:44px;min-height:44px;'
-            f'color:{lt["accent"]};background:transparent;border:0;text-decoration:none;border-radius:999px;'
-            f'white-space:nowrap;cursor:pointer;{_EMAIL_LINK_RESET}">'
-            f"{safe_copy_label}</button>"
-            "</td></tr></table>"
-        )
-    dbl_js = (
-        "var r=document.createRange();r.selectNodeContents(this);"
-        "var s=window.getSelection();s.removeAllRanges();s.addRange(r);"
-        "if(navigator.clipboard&&navigator.clipboard.writeText){"
-        "navigator.clipboard.writeText(this.getAttribute('data-code')||'').catch(function(){});}"
+    hint_html = (
+        f'<div class="oc-muted" style="font-size:13px;line-height:1.45;color:{lt["tertiary"]};text-align:center;margin:0;">'
+        f"{safe_hint}</div>"
+        if clean_hint
+        else ""
     )
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" '
@@ -1443,16 +1415,14 @@ def _email_code_card(
         f"{safe_label}</td>"
         f"{badge_html}"
         "</tr></table>"
-        f'<div style="padding:16px 0 12px;text-align:center;-webkit-user-select:all;user-select:all;">'
-        f'<code class="oc-code-value" data-code="{safe_val}" ondblclick="{dbl_js}" '
+        f'<div style="padding:16px 0 {"12px" if clean_hint else "6px"};text-align:center;-webkit-user-select:all;user-select:all;">'
+        f'<code class="oc-code-value" data-code="{safe_val}" '
         f'style="display:inline-block;font-family:{mono};font-size:{font_size}px;'
         f'line-height:1.15;font-weight:700;letter-spacing:{letter_spacing};padding-left:{letter_spacing};'
         f'color:{lt["accent"]};font-variant-numeric:tabular-nums;background:transparent;'
         f'-webkit-user-select:all;user-select:all;cursor:text;">'
         f"{safe_val}</code></div>"
-        f"{copy_btn_html}"
-        f'<div class="oc-muted" style="font-size:13px;line-height:1.45;color:{lt["tertiary"]};text-align:center;margin:0;">'
-        f"{safe_hint}</div>"
+        f"{hint_html}"
         "</td></tr></table>"
     )
 
@@ -1708,7 +1678,7 @@ def render_verification_email(
         preheader = f"{clean_code} 是你的 OpenCELST 解绑邮箱验证码，30 分钟内有效。请勿转发给任何人。"
     else:
         preheader = f"{clean_code} 是你的 OpenCELST 验证码，30 分钟内有效。请勿转发给任何人。"
-    instruction = "只需复制下方临时 6 位数字验证码，并粘贴到 OpenCELST 验证页面即可完成确认。"
+    instruction = "请在 OpenCELST 验证页面输入下方临时 6 位数字验证码即可完成确认。"
     expiry_note = "该验证码将在请求发出后 30 分钟 过期，请勿向他人泄露。"
 
     ts = now_ts() if request_ts is None else int(request_ts)
@@ -1826,12 +1796,11 @@ def render_verification_email(
         clean_code,
         label="验证码",
         badge_text="30 分钟内有效",
-        hint="双击数字或点击上方按钮一键复制",
+        hint="",
         animate=False,
         font_size=40,
         letter_spacing="0.14em",
-        copy_label="一键复制验证码",
-        show_copy_button=bool(_MAIL_OTP_CODE_RE.match(clean_code)),
+        show_copy_button=False,
     )
     rows_table_html = _email_grouped_rows(account_rows)
     btn_primary_html = _email_btn(cta_label, cta_url, variant="primary", full_width=True)
@@ -3318,10 +3287,19 @@ class AccountStore:
         ts = now_ts() if current_ts is None else int(current_ts)
         uid = str(user_id)
         existing_rows = self._conn.execute(
-            "SELECT code FROM invite_codes WHERE owner_user_id = ?",
+            "SELECT code, used_by FROM invite_codes WHERE owner_user_id = ? ORDER BY created_at ASC, code ASC",
             (uid,),
         ).fetchall()
-        need = max(0, int(count) - len(existing_rows))
+        if existing_rows:
+            # 每位用户仅保留唯一一个专属邀请码，清理历史多余未使用码
+            primary_code = str(existing_rows[0]["code"])
+            if len(existing_rows) > 1:
+                self._conn.execute(
+                    "DELETE FROM invite_codes WHERE owner_user_id = ? AND code != ? AND used_by IS NULL",
+                    (uid, primary_code),
+                )
+            return []
+        need = max(1, int(count))
         created: list[str] = []
         for _ in range(need):
             for _attempt in range(16):
@@ -3349,8 +3327,7 @@ class AccountStore:
             if not row or not row["email_lower"]:
                 return []
             created = self._ensure_user_invite_codes_locked(str(user_id), count=count, current_ts=current_ts)
-            if created:
-                self._conn.commit()
+            self._conn.commit()
             return created
 
     def list_user_invite_codes(self, user_id: str) -> dict[str, Any]:
@@ -3361,33 +3338,41 @@ class AccountStore:
                 raise UnauthorizedError()
             email_bound = bool(user["email_lower"])
             if not email_bound:
-                return {"email_bound": False, "codes": [], "invited_count": 0}
-            created = self._ensure_user_invite_codes_locked(uid)
-            if created:
-                self._conn.commit()
-            rows = self._conn.execute(
+                return {"email_bound": False, "invite_code": "", "codes": [], "invited_count": 0}
+            self._ensure_user_invite_codes_locked(uid)
+            self._conn.commit()
+            primary = self._conn.execute(
                 """
                 SELECT ic.code, ic.created_at, ic.used_by, ic.used_at, u.username AS used_by_username
                 FROM invite_codes ic
                 LEFT JOIN users u ON u.user_id = ic.used_by
                 WHERE ic.owner_user_id = ?
-                ORDER BY ic.used_at IS NOT NULL ASC, ic.created_at ASC, ic.code ASC
+                ORDER BY ic.created_at ASC, ic.code ASC
+                LIMIT 1
                 """,
                 (uid,),
-            ).fetchall()
-            codes = [
-                {
-                    "code": str(r["code"]),
-                    "created_at": int(r["created_at"]),
-                    "used": r["used_by"] is not None,
-                    "used_by": str(r["used_by"]) if r["used_by"] else None,
-                    "used_by_username": str(r["used_by_username"]) if r["used_by_username"] else None,
-                    "used_at": int(r["used_at"]) if r["used_at"] is not None else None,
-                }
-                for r in rows
-            ]
-            invited_count = sum(1 for c in codes if c["used"])
-            return {"email_bound": True, "codes": codes, "invited_count": invited_count}
+            ).fetchone()
+            cnt_row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM users WHERE invited_by = ?",
+                (uid,),
+            ).fetchone()
+            invited_count = int(cnt_row["c"]) if cnt_row else 0
+            if not primary:
+                return {"email_bound": True, "invite_code": "", "codes": [], "invited_count": invited_count}
+            entry = {
+                "code": str(primary["code"]),
+                "created_at": int(primary["created_at"]),
+                "used": primary["used_by"] is not None or invited_count > 0,
+                "used_by": str(primary["used_by"]) if primary["used_by"] else None,
+                "used_by_username": str(primary["used_by_username"]) if primary["used_by_username"] else None,
+                "used_at": int(primary["used_at"]) if primary["used_at"] is not None else None,
+            }
+            return {
+                "email_bound": True,
+                "invite_code": str(primary["code"]),
+                "codes": [entry],
+                "invited_count": invited_count,
+            }
 
     def register_user(
         self,
@@ -3418,8 +3403,8 @@ class AccountStore:
                     "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
                     (clean_invite,),
                 ).fetchone()
-                if not inv_row or inv_row["used_by"] is not None:
-                    raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                if not inv_row:
+                    raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
         pw_hash = hash_password(clean_pw)
         with self._lock:
             self._check_register_conflicts_locked(clean_name, clean_email)
@@ -3429,8 +3414,8 @@ class AccountStore:
                     "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
                     (clean_invite,),
                 ).fetchone()
-                if not inv_row or inv_row["used_by"] is not None:
-                    raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                if not inv_row:
+                    raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
                 inviter_uid = str(inv_row["owner_user_id"])
             if clean_email:
                 self._consume_email_code_locked(
@@ -3469,13 +3454,10 @@ class AccountStore:
                     ),
                 )
                 if clean_invite:
-                    cur = self._conn.execute(
-                        "UPDATE invite_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL",
+                    self._conn.execute(
+                        "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
                         (user_id, ts, clean_invite),
                     )
-                    if cur.rowcount != 1:
-                        self._conn.rollback()
-                        raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
                 if clean_email:
                     self._conn.execute(
                         """

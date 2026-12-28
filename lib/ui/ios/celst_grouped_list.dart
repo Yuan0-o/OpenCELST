@@ -132,6 +132,7 @@ class CelstGroupedRow extends StatelessWidget {
       child: Padding(
         padding: padding,
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (leading != null) ...[
               leading!,
@@ -159,13 +160,31 @@ class CelstGroupedRow extends StatelessWidget {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    title,
-                    style: IosText.subheadline(color: p.label)
-                        .copyWith(fontWeight: FontWeight.w600),
-                  ),
+                  (subtitle == null || subtitle!.isEmpty)
+                      ? Transform.translate(
+                          offset: const Offset(0, -0.6),
+                          child: Text(
+                            title,
+                            textHeightBehavior: const TextHeightBehavior(
+                              applyHeightToFirstAscent: false,
+                              applyHeightToLastDescent: false,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
+                            style: IosText.subheadline(color: p.label).copyWith(
+                              fontWeight: FontWeight.w600,
+                              height: 1.1,
+                              leadingDistribution: TextLeadingDistribution.even,
+                            ),
+                          ),
+                        )
+                      : Text(
+                          title,
+                          style: IosText.subheadline(color: p.label)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(

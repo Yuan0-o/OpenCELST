@@ -109,18 +109,16 @@ class AiGenerationProgressView extends StatelessWidget {
           const SizedBox(height: IosSpacing.s8),
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: p.accentSoft,
-                  borderRadius: BorderRadius.circular(IosRadius.capsule),
-                  border: Border.all(color: p.accentBorder, width: 0.6),
-                ),
-                child: Text(
-                  badgeLabel,
-                  style: IosText.caption2(color: p.accentDark)
-                      .copyWith(fontWeight: FontWeight.w600),
-                ),
+              CelstPillBadge(
+                label: badgeLabel,
+                color: p.accentDark,
+                backgroundColor: p.accentSoft,
+                borderColor: p.accentBorder,
+                borderWidth: 0.6,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                tabular: false,
               ),
               const Spacer(),
               Icon(Icons.schedule_rounded, size: 13, color: p.secondaryLabel),

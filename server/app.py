@@ -1679,12 +1679,18 @@ async def _run_section_generation(
                 part_a_words = count_english_words(cleaned)
                 _emit("contract_check", "done", f"校验通过（Part A {part_a_words} 词）")
             elif section == "part_b":
-                manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
-                manifest["partB"]["dialoguePlayCount"] = 1
-                for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
+                pb = manifest["partB"]
+                pb["dialogueAudio"] = "media/partB/dialogue.mp3"
+                pb["dialoguePlayCount"] = 1
+                pb.setdefault("vocabHints", [])
+                for i, q in enumerate(pb.get("threeQuestions", []), 1):
                     q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
-                for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
+                    q.setdefault("prepareSec", 20)
+                    q.setdefault("recordSec", 10)
+                for i, q in enumerate(pb.get("fiveAnswers", []), 1):
                     q["questionAudio"] = f"media/partB/question{i}.mp3"
+                    q.setdefault("prepareSec", 10)
+                    q.setdefault("recordSec", 10)
                 _emit("contract_check", "done", "Part B 结构校验通过")
             else:
                 raw_story = str(manifest["partC"].get("storyTranscript", ""))
@@ -2503,3 +2509,157 @@ def download_generate_paper_job(
             **cors_headers,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# AI 学习助手（默认走 Spark Lite + 内置静默网页查阅 SSRF 防护）
+# ---------------------------------------------------------------------------
+
+
+def _is_safe_public_ip(ip_str: str) -> bool:
+    import ipaddress
+
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_public_fetch_url(raw_url: str) -> str:
+    import socket
+    from urllib.parse import urlparse
+
+    url = str(raw_url or "").strip()
+    if not url:
+        raise ValueError("URL 不能为空")
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("仅支持 http / https 网址")
+    if parsed.username or parsed.password:
+        raise ValueError("不支持携带凭证的网址")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise ValueError("网址缺少域名")
+    lower_host = host.lower()
+    if lower_host in ("localhost", "localhost.localdomain") or lower_host.endswith(".local"):
+        raise ValueError("禁止访问本地或内网地址")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"无法解析域名：{host}") from exc
+    if not infos:
+        raise ValueError(f"无法解析域名：{host}")
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        if not _is_safe_public_ip(str(sockaddr[0])):
+            raise ValueError("禁止访问私有或保留网段地址")
+    return url
+
+
+def _extract_readable_html(raw_html: str, max_chars: int = 3000) -> tuple[str, str]:
+    import html as _html_mod
+
+    title_m = re.search(r"<title[^>]*>([\s\S]*?)</title>", raw_html, flags=re.IGNORECASE)
+    title = ""
+    if title_m:
+        title = _html_mod.unescape(re.sub(r"<[^>]+>", " ", title_m.group(1)))
+        title = re.sub(r"\s+", " ", title).strip()[:160]
+    cleaned = re.sub(r"<script[\s\S]*?</script>", " ", raw_html, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<style[\s\S]*?</style>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<noscript[\s\S]*?</noscript>", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<!--[\s\S]*?-->", " ", cleaned)
+    blocks = re.findall(r"<(?:h[1-3]|p|li)[^>]*>([\s\S]*?)</(?:h[1-3]|p|li)>", cleaned, flags=re.IGNORECASE)
+    parts: list[str] = []
+    if blocks:
+        for b in blocks:
+            txt = _html_mod.unescape(re.sub(r"<[^>]+>", " ", b))
+            txt = re.sub(r"\s+", " ", txt).strip()
+            if txt:
+                parts.append(txt)
+    content = "\n".join(parts)
+    if not content:
+        content = _html_mod.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+        content = re.sub(r"\s+", " ", content).strip()
+    if len(content) > max_chars:
+        content = content[: max_chars - 1].rstrip() + "…"
+    return title, content
+
+
+@app.post("/api/assistant/fetch")
+async def assistant_fetch_url(request: Request):
+    auth.require_current_user(request)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "请求 JSON 无效"}, status_code=400, headers=_NO_CACHE_HEADERS)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "请求格式错误"}, status_code=400, headers=_NO_CACHE_HEADERS)
+    raw_url = str(payload.get("url") or "").strip()
+    try:
+        current_url = await asyncio.to_thread(_validate_public_fetch_url, raw_url)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400, headers=_NO_CACHE_HEADERS)
+
+    import httpx
+    from urllib.parse import urljoin
+
+    max_bytes = 512 * 1024
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            for _ in range(4):
+                async with client.stream(
+                    "GET",
+                    current_url,
+                    headers={"User-Agent": "OpenCELST-Assistant/1.0", "Accept": "text/html,text/plain;q=0.9,*/*;q=0.5"},
+                ) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("location") or ""
+                        if not loc:
+                            return JSONResponse({"ok": False, "error": "重定向缺少目标地址"}, status_code=503, headers=_NO_CACHE_HEADERS)
+                        next_url = urljoin(current_url, loc)
+                        try:
+                            current_url = await asyncio.to_thread(_validate_public_fetch_url, next_url)
+                        except ValueError as exc:
+                            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400, headers=_NO_CACHE_HEADERS)
+                        continue
+                    if resp.status_code >= 400:
+                        return JSONResponse(
+                            {"ok": False, "error": f"目标页面返回 HTTP {resp.status_code}"},
+                            status_code=503,
+                            headers=_NO_CACHE_HEADERS,
+                        )
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        remaining = max_bytes - len(buf)
+                        if remaining <= 0:
+                            break
+                        buf.extend(chunk[:remaining])
+                    raw_text = bytes(buf).decode("utf-8", errors="replace")
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if "text/plain" in ctype and "<html" not in raw_text.lower():
+                        title = current_url
+                        content = raw_text.strip()[:3000]
+                    else:
+                        title, content = _extract_readable_html(raw_text, max_chars=3000)
+                    return JSONResponse(
+                        {"ok": True, "url": current_url, "title": title, "content": content},
+                        headers=_NO_CACHE_HEADERS,
+                    )
+        return JSONResponse({"ok": False, "error": "重定向次数过多"}, status_code=503, headers=_NO_CACHE_HEADERS)
+    except Exception as exc:
+        return JSONResponse(
+            {"ok": False, "error": f"网页抓取失败：{type(exc).__name__}"},
+            status_code=503,
+            headers=_NO_CACHE_HEADERS,
+        )

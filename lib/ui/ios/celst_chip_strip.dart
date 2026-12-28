@@ -180,24 +180,27 @@ class _CelstChipStripState extends State<CelstChipStrip> {
                           )
                         : const BoxDecoration(),
                     child: ChoiceChip(
-                      label: Text(
-                        item.label,
-                        textHeightBehavior: const TextHeightBehavior(
-                          applyHeightToFirstAscent: false,
-                          applyHeightToLastDescent: false,
-                          leadingDistribution: TextLeadingDistribution.even,
-                        ),
-                        strutStyle: StrutStyle(
-                          fontSize: labelStyle.fontSize ?? 13,
-                          height: 1.0,
-                          forceStrutHeight: true,
-                        ),
-                        style: labelStyle.copyWith(
-                          fontWeight: FontWeight.w600,
-                          height: 1.0,
-                          leadingDistribution: TextLeadingDistribution.even,
-                          color: selected ? Colors.white : p.label,
-                          fontFeatures: IosText.tabular,
+                      label: Transform.translate(
+                        offset: const Offset(0, -0.8),
+                        child: Text(
+                          item.label,
+                          textHeightBehavior: const TextHeightBehavior(
+                            applyHeightToFirstAscent: false,
+                            applyHeightToLastDescent: false,
+                            leadingDistribution: TextLeadingDistribution.even,
+                          ),
+                          strutStyle: StrutStyle(
+                            fontSize: labelStyle.fontSize ?? 13,
+                            height: 1.0,
+                            forceStrutHeight: true,
+                          ),
+                          style: labelStyle.copyWith(
+                            fontWeight: FontWeight.w600,
+                            height: 1.0,
+                            leadingDistribution: TextLeadingDistribution.even,
+                            color: selected ? Colors.white : p.label,
+                            fontFeatures: IosText.tabular,
+                          ),
                         ),
                       ),
                       selected: selected,

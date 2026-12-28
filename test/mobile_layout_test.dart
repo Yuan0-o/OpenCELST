@@ -1708,17 +1708,14 @@ void main() {
         find.descendant(of: nav, matching: find.byType(BackdropFilter)),
         findsOneWidget,
       );
-      for (final label in const ['首页', '板块特训', '历史成绩', '账号']) {
+      for (final label in const ['首页', '历史成绩', 'AI助手', '账号']) {
         expect(
           find.descendant(of: nav, matching: find.text(label)),
           findsOneWidget,
         );
       }
 
-      // Switch to 板块特训
-      await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      // Section Training cards are embedded directly inside 首页
       expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
       expect(find.text('Part B · 角色扮演特训'), findsOneWidget);
       expect(find.text('Part C · 故事复述特训'), findsOneWidget);
@@ -1732,6 +1729,12 @@ void main() {
       for (final removed in const ['模考成绩档案', '分项能力趋势', '录音与诊断回放']) {
         expect(find.text(removed), findsNothing);
       }
+
+      // Switch to AI助手
+      await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CelstTopBar), findsNothing);
 
       // Switch to 账号
       await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
@@ -1982,7 +1985,7 @@ void main() {
         ),
       );
       await tester.pump();
-      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+      for (final tabLabel in const ['首页', '历史成绩', 'AI助手', '账号']) {
         await tester.tap(
           find.descendant(
             of: find.byType(FloatingGlassNavBar),
@@ -2134,21 +2137,22 @@ void main() {
         of: nav,
         matching: find.byType(MouseRegion),
       );
-      expect(mouseRegions, findsNWidgets(5), reason: c.label);
+      expect(mouseRegions, findsNWidgets(4), reason: c.label);
       for (final mr in tester.widgetList<MouseRegion>(mouseRegions)) {
         expect(mr.cursor, SystemMouseCursors.click, reason: c.label);
       }
 
       // Switch across all 4 tabs and verify expected view mounts cleanly
-      await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.takeException(), isNull, reason: '${c.label} -> 板块特训');
       expect(find.text('Part A · 模仿朗读特训'), findsOneWidget, reason: c.label);
 
       await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull, reason: '${c.label} -> 历史成绩');
       expect(find.text('暂无练习记录'), findsOneWidget, reason: c.label);
+
+      await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull, reason: '${c.label} -> AI助手');
 
       await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
       await tester.pump(const Duration(milliseconds: 300));
@@ -2232,7 +2236,7 @@ void main() {
       Rect? homeHeroRect;
       Rect? homeLeadingRect;
 
-      for (final tabLabel in const ['首页', '板块特训', '历史成绩', '账号']) {
+      for (final tabLabel in const ['首页', '历史成绩', '账号']) {
         if (tabLabel != '首页') {
           await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
           await tester.pump(const Duration(milliseconds: 250));
@@ -2461,9 +2465,13 @@ void main() {
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
 
-    // 4. Switching to 板块特训 & 账号: no legacy top bar and 减少透明度 is completely gone
+    // 4. Switching to 历史成绩, AI助手 & 账号: no legacy top bar and 减少透明度 is completely gone
     final nav = find.byType(FloatingGlassNavBar);
-    await tester.tap(find.descendant(of: nav, matching: find.text('板块特训')));
+    await tester.tap(find.descendant(of: nav, matching: find.text('历史成绩')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CelstTopBar), findsNothing);
+
+    await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
     await tester.pumpAndSettle();
     expect(find.byType(CelstTopBar), findsNothing);
 

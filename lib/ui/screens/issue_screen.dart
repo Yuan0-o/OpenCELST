@@ -205,6 +205,48 @@ class _IssueScreenState extends State<IssueScreen> {
     }
   }
 
+  Future<void> _confirmDeleteIssue(FeedbackTicketSummary item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('删除工单？', style: IosText.headline(color: p.label)),
+          content: Text(
+            '确认删除工单「${item.title}」（${item.ticket}）？删除后无法恢复。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('删除'),
+              isDestructive: true,
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await widget.authController.deleteIssue(item.ticket);
+      await _loadList();
+      messenger?.showSnackBar(
+        SnackBar(content: Text('已删除工单：${item.ticket}')),
+      );
+    } on AuthApiException catch (e) {
+      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger?.showSnackBar(const SnackBar(content: Text('删除工单失败，请稍后重试')));
+    }
+  }
+
   Future<void> _confirmClearIssues() async {
     if (_tab == _IssueTab.create) {
       setState(() {
@@ -376,32 +418,79 @@ class _IssueScreenState extends State<IssueScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 0, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '共 ${_items.length} 条工单（仅本人与开发者可见）',
+                  style: IosText.footnote(color: p.secondaryLabel),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _confirmClearIssues,
+                style: TextButton.styleFrom(
+                  foregroundColor: p.red,
+                  minimumSize: const Size(44, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                icon: Icon(Icons.delete_sweep_rounded, size: 17, color: p.red),
+                label: CelstOpticalText(
+                  '清空全部',
+                  style: IosText.footnote(color: p.red)
+                      .copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
         CelstGroupedList(
-          header: '共 ${_items.length} 条工单（仅本人与开发者可见）',
           children: _items.map((item) {
             final sc = _statusColor(p, item.status);
-            return CelstGroupedRow(
-              title: item.title,
-              subtitle: '${item.ticket} · ${item.categoryLabel}',
-              onTap: () => _openThread(item.ticket),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: sc.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(IosRadius.capsule),
+            return Dismissible(
+              key: ValueKey('issue-item-${item.ticket}'),
+              direction: DismissDirection.endToStart,
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.only(right: 20),
+                color: p.red,
+                child: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+              confirmDismiss: (_) async {
+                await _confirmDeleteIssue(item);
+                return false;
+              },
+              child: CelstGroupedRow(
+                title: item.title,
+                subtitle: '${item.ticket} · ${item.categoryLabel}',
+                onTap: () => _openThread(item.ticket),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CelstPillBadge(
+                      label: _statusLabel(item.status),
+                      color: sc,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      tabular: false,
                     ),
-                    child: Text(
-                      _statusLabel(item.status),
-                      style: IosText.caption2(color: sc)
-                          .copyWith(fontWeight: FontWeight.w600),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      icon: Icon(Icons.delete_outline_rounded, size: 19, color: p.red),
+                      tooltip: '删除工单',
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => _confirmDeleteIssue(item),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.chevron_right_rounded, color: p.tertiaryLabel, size: 20),
-                ],
+                    Icon(Icons.chevron_right_rounded, color: p.tertiaryLabel, size: 20),
+                  ],
+                ),
               ),
             );
           }).toList(),
@@ -435,25 +524,11 @@ class _IssueScreenState extends State<IssueScreen> {
                 children: _categories.map((entry) {
                   final selected = _category == entry.$1;
                   return ChoiceChip(
-                    label: Text(
+                    label: CelstOpticalText(
                       entry.$2,
-                      textHeightBehavior: const TextHeightBehavior(
-                        applyHeightToFirstAscent: false,
-                        applyHeightToLastDescent: false,
-                        leadingDistribution: TextLeadingDistribution.even,
-                      ),
-                      strutStyle: const StrutStyle(
-                        fontSize: 13,
-                        height: 1.0,
-                        forceStrutHeight: true,
-                      ),
                       style: IosText.footnote(
                         color: selected ? Colors.white : p.label,
-                      ).copyWith(
-                        fontWeight: FontWeight.w600,
-                        height: 1.0,
-                        leadingDistribution: TextLeadingDistribution.even,
-                      ),
+                      ).copyWith(fontWeight: FontWeight.w600),
                     ),
                     labelPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -638,7 +713,55 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
         ),
         centerTitle: true,
         actions: [
-          if (t != null)
+          if (t != null) ...[
+            IconButton(
+              icon: Icon(Icons.delete_outline_rounded, size: 21, color: p.red),
+              tooltip: '删除工单',
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) {
+                    final dp = CelstColors.of(ctx);
+                    return CelstAlertDialog(
+                      title: Text('删除工单？', style: IosText.headline(color: dp.label)),
+                      content: Text(
+                        '确认删除当前工单「${t.title}」？删除后无法恢复。',
+                        textAlign: TextAlign.center,
+                        style: IosText.footnote(color: dp.secondaryLabel),
+                      ),
+                      actions: [
+                        CelstAlertAction(
+                          label: const Text('取消'),
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                        ),
+                        CelstAlertAction(
+                          label: const Text('删除'),
+                          isDestructive: true,
+                          isDefault: true,
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                        ),
+                      ],
+                    );
+                  },
+                );
+                if (ok != true || !context.mounted) return;
+                final messenger = ScaffoldMessenger.maybeOf(context);
+                try {
+                  await widget.authController.deleteIssue(widget.ticket);
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                  messenger?.showSnackBar(
+                    SnackBar(content: Text('已删除工单：${widget.ticket}')),
+                  );
+                } on AuthApiException catch (e) {
+                  messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+                } catch (_) {
+                  messenger?.showSnackBar(
+                    const SnackBar(content: Text('删除工单失败，请稍后重试')),
+                  );
+                }
+              },
+            ),
             IconButton(
               icon: Icon(Icons.ios_share_rounded, size: 20, color: p.accent),
               tooltip: '输出',
@@ -659,6 +782,7 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                 );
               },
             ),
+          ],
           IconButton(
             icon: Icon(Icons.refresh_rounded, color: p.accent),
             onPressed: () => _load(refresh: true),
@@ -714,24 +838,15 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                                                 .copyWith(fontWeight: FontWeight.w600),
                                           ),
                                           const SizedBox(width: 6),
-                                          Container(
-                                            height: 18,
-                                            alignment: Alignment.center,
-                                            padding: const EdgeInsets.symmetric(horizontal: 7),
-                                            decoration: BoxDecoration(
-                                              color: p.accent,
-                                              borderRadius: BorderRadius.circular(IosRadius.capsule),
-                                            ),
-                                            child: Text(
-                                              '官方',
-                                              textAlign: TextAlign.center,
-                                              style: IosText.caption2(color: Colors.white)
-                                                  .copyWith(
-                                                fontSize: 10,
-                                                height: 1.0,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
+                                          CelstPillBadge(
+                                            label: '官方',
+                                            color: Colors.white,
+                                            backgroundColor: p.accent,
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            tabular: false,
+                                            minHeight: 18,
                                           ),
                                         ],
                                       ),

@@ -314,6 +314,21 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
                 onEnterSoundCheck: (cfg) {
+                  // Always collapse pushed subpages (e.g. SectionTrainingDetailPage)
+                  // so the exam screen is never hidden underneath them.
+                  _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+                  if (cfg.section.isSectionTraining) {
+                    // Section training skips SoundCheck and enters directly.
+                    _activeConfig = cfg;
+                    unawaited(
+                      _consumeExamStartOrPrompt(cfg.paper).then((ok) {
+                        if (ok && mounted) {
+                          setState(() => _route = _AppRoute.exam);
+                        }
+                      }),
+                    );
+                    return;
+                  }
                   setState(() {
                     _activeConfig = cfg;
                     _route = _AppRoute.soundCheck;

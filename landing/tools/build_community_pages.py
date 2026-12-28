@@ -2386,11 +2386,23 @@ function removeTicket(ticket){
   var next = before.filter(function(x){ return x && x.ticket !== ticket; });
   if (next.length === before.length) return { removed:false, remaining:next };
   saveTickets(next);
+  try {
+    fetch('https://api.opencelst.cv/api/community/feedback/' + encodeURIComponent(ticket), {
+      method: 'DELETE',
+      credentials: 'include'
+    }).catch(function(){});
+  } catch (e) {}
   return { removed:true, remaining:next };
 }
 function clearTickets(){
   var n = loadTickets().length;
   try { localStorage.removeItem(STORE); } catch (e) { saveTickets([]); }
+  try {
+    fetch('https://api.opencelst.cv/api/community/feedback', {
+      method: 'DELETE',
+      credentials: 'include'
+    }).catch(function(){});
+  } catch (e) {}
   return n;
 }
 function findKey(ticket){ var x = loadTickets().filter(function(t){ return t.ticket === ticket; })[0]; return x ? x.key : ''; }

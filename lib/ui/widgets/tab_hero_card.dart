@@ -479,41 +479,19 @@ class CelstTabHeroCard extends StatelessWidget {
                         ),
                         if (badgeText != null && badgeText.isNotEmpty) ...[
                           const SizedBox(width: 6),
-                          Container(
-                            alignment: Alignment.center,
+                          CelstPillBadge(
+                            label: badgeText,
+                            color: p.accentDark,
+                            backgroundColor: p.accentSoft,
+                            borderColor: p.accentBorder,
+                            borderWidth: 0.6,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 3,
                             ),
-                            decoration: BoxDecoration(
-                              color: p.accentSoft,
-                              borderRadius:
-                                  BorderRadius.circular(IosRadius.capsule),
-                              border: Border.all(
-                                color: p.accentBorder,
-                                width: 0.6,
-                              ),
-                            ),
-                            child: Text(
-                              badgeText,
-                              textAlign: TextAlign.center,
-                              textHeightBehavior: const TextHeightBehavior(
-                                applyHeightToFirstAscent: false,
-                                applyHeightToLastDescent: false,
-                                leadingDistribution: TextLeadingDistribution.even,
-                              ),
-                              strutStyle: const StrutStyle(
-                                fontSize: 11,
-                                height: 1.0,
-                                forceStrutHeight: true,
-                              ),
-                              style: IosText.caption2(color: p.accentDark)
-                                  .copyWith(
-                                fontWeight: FontWeight.w600,
-                                height: 1.0,
-                                leadingDistribution: TextLeadingDistribution.even,
-                              ),
-                            ),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            tabular: false,
                           ),
                         ],
                       ],

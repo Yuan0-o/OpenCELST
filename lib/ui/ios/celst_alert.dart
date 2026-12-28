@@ -313,21 +313,24 @@ class CelstAlertDialog extends StatelessWidget {
                             applyHeightToLastDescent: false,
                             leadingDistribution: TextLeadingDistribution.even,
                           ),
-                          child: DefaultTextStyle.merge(
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: IosText.subheadline(color: fg).copyWith(
-                              fontWeight: (isPrimaryFill ||
-                                      isDangerFill ||
-                                      isDangerTint)
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              height: 1.15,
-                              leadingDistribution:
-                                  TextLeadingDistribution.even,
+                          child: Transform.translate(
+                            offset: const Offset(0, -0.7),
+                            child: DefaultTextStyle.merge(
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: IosText.subheadline(color: fg).copyWith(
+                                fontWeight: (isPrimaryFill ||
+                                        isDangerFill ||
+                                        isDangerTint)
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                height: 1.0,
+                                leadingDistribution:
+                                    TextLeadingDistribution.even,
+                              ),
+                              child: action.label,
                             ),
-                            child: action.label,
                           ),
                         ),
                       ),
