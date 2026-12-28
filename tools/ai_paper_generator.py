@@ -660,11 +660,16 @@ def _resolve_cli_xf_ws_entries(source):
     import base64
 
     entries = []
-    app_id = str(source.get("XF_APP_ID", "") or "").strip()
-    api_key = str(source.get("XF_API_KEY", "") or "").strip()
-    api_secret = str(source.get("XF_API_SECRET", "") or "").strip()
-    if app_id and api_key and api_secret:
-        entries.append((app_id, api_key, api_secret))
+    xf_app_ids = []
+    for k in ("XF_APP_ID", "XF_APPID"):
+        v = str(source.get(k, "") or "").strip()
+        if v and v not in xf_app_ids:
+            xf_app_ids.append(v)
+    api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
+    api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    if xf_app_ids and api_key and api_secret:
+        for aid in xf_app_ids:
+            entries.append((aid, api_key, api_secret))
 
     raw_b64 = re.sub(r"\s+", "", str(source.get("XF_KEY_POOL_B64", "") or ""))
     if raw_b64:
@@ -682,13 +687,18 @@ def _resolve_cli_xf_ws_entries(source):
         except Exception:
             pass
 
-    spark_key = str(source.get("SPARK_API_KEY", "") or "").strip()
-    spark_sec = str(source.get("SPARK_API_SECRET", "") or "").strip()
-    spark_app = str(source.get("SPARK_APP_ID", "") or "").strip()
+    spark_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
+    spark_sec = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
+    spark_app_ids = []
+    for k in ("SPARK_APP_ID", "SPARK_APPID"):
+        v = str(source.get(k, "") or "").strip()
+        if v and v not in spark_app_ids:
+            spark_app_ids.append(v)
     if spark_key and spark_sec:
-        eff_app = spark_app or app_id or (entries[0][0] if entries else "")
-        if eff_app:
-            entries.insert(0, (eff_app, spark_key, spark_sec))
+        eff_apps = list(spark_app_ids) or list(xf_app_ids) or ([entries[0][0]] if entries else [])
+        for eff_app in reversed(eff_apps):
+            if eff_app:
+                entries.insert(0, (eff_app, spark_key, spark_sec))
 
     deduped = []
     seen = set()

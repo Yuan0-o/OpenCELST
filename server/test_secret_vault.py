@@ -215,6 +215,58 @@ class SecretVaultStorageTests(unittest.TestCase):
                 ):
                     self.assertNotIn(excluded, os.environ)
 
+    def test_runtime_aliases_canonicalized_and_mirrored_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            target = tmp_path / "secrets.env"
+            target.write_text(
+                "\n".join([
+                    "XF_APPID=87067154",
+                    "XF_APIKEY=alias_xf_key",
+                    "XF_APISECRET=alias_xf_sec",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            # load_runtime_env mirrors alias -> canonical when canonical is absent
+            with mock.patch.dict(os.environ, {}, clear=True):
+                loaded = sv.load_runtime_env(target)
+                self.assertIn("XF_APP_ID", loaded)
+                self.assertEqual(os.environ.get("XF_APP_ID"), "87067154")
+                self.assertEqual(os.environ.get("XF_API_KEY"), "alias_xf_key")
+                self.assertEqual(os.environ.get("XF_API_SECRET"), "alias_xf_sec")
+
+            # reorganize_vault_file canonicalizes aliases into section [3]
+            sv.reorganize_vault_file(target)
+            parsed = sv.parse_env_file(target)
+            self.assertEqual(parsed.get("XF_APP_ID"), "87067154")
+            self.assertEqual(parsed.get("XF_API_KEY"), "alias_xf_key")
+            self.assertEqual(parsed.get("XF_API_SECRET"), "alias_xf_sec")
+            self.assertNotIn("XF_APPID", parsed)
+
+            # Distinct canonical + alias values are both preserved so neither credential is lost
+            target_both = tmp_path / "secrets_both.env"
+            target_both.write_text(
+                "\n".join([
+                    "XF_APP_ID=old_app_id",
+                    "XF_APPID=87067154",
+                    "SPARK_APP_ID=same_spark",
+                    "SPARK_APPID=same_spark",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            sv.reorganize_vault_file(target_both)
+            parsed_both = sv.parse_env_file(target_both)
+            self.assertEqual(parsed_both.get("XF_APP_ID"), "old_app_id")
+            self.assertEqual(parsed_both.get("XF_APPID"), "87067154")
+            self.assertEqual(parsed_both.get("SPARK_APP_ID"), "same_spark")
+            self.assertNotIn("SPARK_APPID", parsed_both)
+
+            # Both canonical and alias remain blocked from CI vault responses
+            for k in ("XF_APP_ID", "XF_APPID", "SPARK_APP_ID", "SPARK_APPID"):
+                self.assertTrue(sv._is_denied_output_key(k), f"{k} should be denied in CI vault output")
+
 
 @unittest.skipUnless(HAS_CRYPTO_JWT and HAS_FASTAPI, "Requires PyJWT[crypto] and FastAPI")
 class SecretVaultApiSecurityTests(unittest.TestCase):

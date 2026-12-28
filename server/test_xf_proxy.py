@@ -105,6 +105,34 @@ class XfProxyUnitTests(unittest.TestCase):
             "XF_API_SECRET": "sA",
         })
         self.assertEqual([c.app_id for c in both_dup], ["appA", "appB"])
+
+        # No-underscore XF_APPID / XF_APIKEY / XF_APISECRET aliases work alone and ahead of pool
+        alias_only = xp.resolve_xf_credentials({
+            "XF_APPID": "87067154",
+            "XF_APIKEY": "aliasKey",
+            "XF_APISECRET": "aliasSec",
+        })
+        self.assertEqual(len(alias_only), 1)
+        self.assertEqual(alias_only[0].app_id, "87067154")
+        self.assertEqual(alias_only[0].api_key, "aliasKey")
+        self.assertEqual(alias_only[0].api_secret, "aliasSec")
+
+        alias_with_pool = xp.resolve_xf_credentials({
+            "XF_KEY_POOL_B64": arr_b64,
+            "XF_APPID": "87067154",
+            "XF_API_KEY": "aliasKey",
+            "XF_API_SECRET": "aliasSec",
+        })
+        self.assertEqual([c.app_id for c in alias_with_pool], ["87067154", "appA", "appB"])
+        self.assertEqual(alias_with_pool[0].name, "default")
+
+        both_distinct_apps = xp.resolve_xf_credentials({
+            "XF_APP_ID": "canonApp",
+            "XF_APPID": "87067154",
+            "XF_API_KEY": "sharedKey",
+            "XF_API_SECRET": "sharedSec",
+        })
+        self.assertEqual([c.app_id for c in both_distinct_apps], ["canonApp", "87067154"])
         self.assertEqual(xp.resolve_xf_credentials({}), [])
 
     def test_build_xf_signed_url_matches_dart_hmac_vector(self) -> None:

@@ -112,6 +112,16 @@ _RUNTIME_DENY_EXACT = frozenset({
     "MAIL_REPLY_TO",
 })
 
+# Non-canonical runtime env var aliases aligned to canonical names in section [3].
+_RUNTIME_KEY_ALIASES: dict[str, str] = {
+    "XF_APPID": "XF_APP_ID",
+    "XF_APIKEY": "XF_API_KEY",
+    "XF_APISECRET": "XF_API_SECRET",
+    "SPARK_APPID": "SPARK_APP_ID",
+    "SPARK_APIKEY": "SPARK_API_KEY",
+    "SPARK_APISECRET": "SPARK_API_SECRET",
+}
+
 # Mapping from legacy GitHub Secret / bootstrap env names -> canonical vault key names.
 _BOOTSTRAP_KEY_MAP: dict[str, str] = {
     "OPENCELST_VAULT_KEY": "VAULT_API_KEY",
@@ -477,6 +487,11 @@ def load_runtime_env(vault_path: Optional[Path] = None) -> list[str]:
         if current is None or current == "":
             os.environ[key] = val
             loaded.append(key)
+    for alias, canonical in _RUNTIME_KEY_ALIASES.items():
+        alias_val = os.environ.get(alias, "").strip()
+        if alias_val and os.environ.get(canonical, "").strip() == "":
+            os.environ[canonical] = alias_val
+            loaded.append(canonical)
     return loaded
 
 
@@ -545,6 +560,17 @@ def reorganize_vault_file(
         _ingest(parse_env_file(src_path), is_bootstrap=False)
     if bootstrap_updates:
         _ingest(bootstrap_updates, is_bootstrap=True)
+
+    # Canonicalize known runtime key aliases (e.g. XF_APPID -> XF_APP_ID) without losing distinct values.
+    for alias, canonical in _RUNTIME_KEY_ALIASES.items():
+        alias_val = merged.get(alias, "").strip()
+        if not alias_val:
+            continue
+        canon_val = merged.get(canonical, "").strip()
+        if not canon_val:
+            merged[canonical] = merged.pop(alias)
+        elif canon_val == alias_val:
+            merged.pop(alias)
 
     # Ensure defaults for non-secret config & missing cryptographic peppers.
     defaults = {

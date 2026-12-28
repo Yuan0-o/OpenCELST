@@ -632,13 +632,23 @@ xf_creds = xf_proxy.resolve_xf_credentials(env)
 chain = llm_failover.resolve_provider_chain(env, order_env_key="LLM_GENERATION_ORDER")
 diag = {
     "has_SPARK_APP_ID": bool(str(env.get("SPARK_APP_ID", "") or "").strip()),
+    "has_SPARK_APPID": bool(str(env.get("SPARK_APPID", "") or "").strip()),
     "has_SPARK_API_KEY": bool(spark_key_clean),
     "spark_key_is_ak": spark_key_clean.lower().startswith("ak-"),
     "has_SPARK_API_SECRET": bool(str(env.get("SPARK_API_SECRET", "") or "").strip()),
     "has_SPARK_API_PASSWORD": bool(str(env.get("SPARK_API_PASSWORD", "") or "").strip()),
     "has_XF_APP_ID": bool(str(env.get("XF_APP_ID", "") or "").strip()),
+    "has_XF_APPID": bool(str(env.get("XF_APPID", "") or "").strip()),
+    "has_XF_API_KEY": bool(str(env.get("XF_API_KEY", "") or "").strip()),
+    "has_XF_API_SECRET": bool(str(env.get("XF_API_SECRET", "") or "").strip()),
     "has_XF_KEY_POOL_B64": bool(str(env.get("XF_KEY_POOL_B64", "") or "").strip()),
     "has_LLM_API_KEY": bool(str(env.get("LLM_API_KEY", "") or "").strip()),
+    "xf_spark_env_keys": sorted(
+        k
+        for k, v in env.items()
+        if (k.startswith("XF_") or k.startswith("SPARK_") or k.startswith("IFLYTEK_"))
+        and str(v or "").strip()
+    ),
     "spark_protocol": str(env.get("SPARK_PROTOCOL", "") or "").strip().lower(),
     "spark_ws_domain": str(env.get("SPARK_WS_DOMAIN", "") or "").strip(),
     "spark_model": str(env.get("SPARK_MODEL", "") or "").strip(),
@@ -653,6 +663,7 @@ diag = {
                 "kind": s.kind,
                 "model": s.model,
                 "host": _netloc(s.base_url),
+                "has_app_id": bool(s.app_id),
             }
             for s in grp
         ]

@@ -753,18 +753,27 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
         ws_domain = DEFAULT_SPARK_MODEL
     ws_max_tokens = min(max(1, int(raw_max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
 
-    spark_api_key = str(source.get("SPARK_API_KEY", "") or "").strip()
-    spark_api_secret = str(source.get("SPARK_API_SECRET", "") or "").strip()
-    spark_app_id = str(source.get("SPARK_APP_ID", "") or "").strip()
+    spark_api_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
+    spark_api_secret = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
+    spark_app_ids: list[str] = []
+    for k in ("SPARK_APP_ID", "SPARK_APPID"):
+        v = str(source.get(k, "") or "").strip()
+        if v and v not in spark_app_ids:
+            spark_app_ids.append(v)
 
     ws_entries: list[tuple[str, str, str]] = []
     if spark_api_key and spark_api_secret:
-        effective_app_id = (
-            spark_app_id
-            or str(source.get("XF_APP_ID", "") or "").strip()
-            or (str(xf_creds[0].app_id).strip() if xf_creds else "")
-        )
-        if effective_app_id:
+        effective_app_ids = list(spark_app_ids)
+        if not effective_app_ids:
+            for k in ("XF_APP_ID", "XF_APPID"):
+                v = str(source.get(k, "") or "").strip()
+                if v and v not in effective_app_ids:
+                    effective_app_ids.append(v)
+        if not effective_app_ids and xf_creds:
+            first_aid = str(xf_creds[0].app_id).strip()
+            if first_aid:
+                effective_app_ids.append(first_aid)
+        for effective_app_id in effective_app_ids:
             ws_entries.append((effective_app_id, spark_api_key, spark_api_secret))
 
     for cred in xf_creds:

@@ -543,6 +543,90 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertEqual(specs[1].base_url, "https://spark-api-open.xf-yun.com/v1")
         self.assertEqual(specs[1].model, "lite")
 
+    def test_resolve_and_failover_with_no_underscore_appid_aliases(self) -> None:
+        import base64
+
+        pool_b64 = base64.b64encode(
+            json.dumps([
+                {"name": "OldPool", "appId": "oldPoolApp", "apiKey": "oldPoolKey", "apiSecret": "oldPoolSec"},
+            ]).encode("utf-8")
+        ).decode("ascii")
+
+        # XF_APPID/XF_API_KEY/XF_API_SECRET resolves ahead of XF_KEY_POOL_B64
+        env_xf_alias = {
+            "XF_APPID": "87067154",
+            "XF_API_KEY": "aliasKey",
+            "XF_API_SECRET": "aliasSec",
+            "XF_KEY_POOL_B64": pool_b64,
+        }
+        specs = lf.resolve_spark_providers(env_xf_alias)
+        self.assertEqual([s.kind for s in specs], ["spark_ws", "spark_ws"])
+        self.assertEqual([s.app_id for s in specs], ["87067154", "oldPoolApp"])
+
+        # SPARK_APPID/SPARK_API_KEY/SPARK_API_SECRET also resolves to spark_ws
+        env_spark_alias = {
+            "SPARK_APPID": "sparkAliasApp",
+            "SPARK_APIKEY": "sparkAliasKey",
+            "SPARK_APISECRET": "sparkAliasSec",
+        }
+        spark_specs = lf.resolve_spark_providers(env_spark_alias)
+        self.assertEqual(len(spark_specs), 1)
+        self.assertEqual(spark_specs[0].kind, "spark_ws")
+        self.assertEqual(spark_specs[0].app_id, "sparkAliasApp")
+
+        # Failover when one WS credential returns 11200 and the XF_APPID credential succeeds
+        seen_apps: list[str] = []
+
+        class _SelectiveWS:
+            def __init__(self) -> None:
+                self._app_id = ""
+                self._frames: list[str] = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def send(self, msg: str) -> None:
+                payload = json.loads(msg)
+                self._app_id = payload["header"]["app_id"]
+                seen_apps.append(self._app_id)
+                if self._app_id == "oldPoolApp":
+                    self._frames = [json.dumps({"header": {"code": 11200, "message": "AppIdNoAuthError"}})]
+                else:
+                    self._frames = [
+                        json.dumps({"header": {"code": 0, "status": 2}, "payload": {"choices": {"status": 2, "text": [{"content": '{"ok": true, "via": "xf_appid"}'}]}}})
+                    ]
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self) -> str:
+                if not self._frames:
+                    raise StopAsyncIteration
+                return self._frames.pop(0)
+
+        env_distinct = {
+            "XF_APP_ID": "oldPoolApp",
+            "XF_APPID": "87067154",
+            "XF_API_KEY": "sharedKey",
+            "XF_API_SECRET": "sharedSec",
+        }
+        lf.reset_provider_caches()
+        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=lambda _u, **_kw: _SelectiveWS())}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=_parse_json_obj,
+                    env=env_distinct,
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(res.parsed, {"ok": True, "via": "xf_appid"})
+        self.assertIn("87067154", seen_apps)
+
     def test_call_spark_ws_retries_general_domain_on_11200(self) -> None:
         spec = lf.ProviderSpec(
             name="spark:lite",

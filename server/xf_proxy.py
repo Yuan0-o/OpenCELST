@@ -79,9 +79,9 @@ def _pick_first(obj: Mapping[str, Any], keys: Sequence[str]) -> str:
 
 
 def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCredential]:
-    """Resolve iFlytek credentials from XF_APP_ID/XF_API_KEY/XF_API_SECRET and XF_KEY_POOL_B64.
+    """Resolve iFlytek credentials from XF_APP_ID/XF_APPID, XF_API_KEY/XF_APIKEY, XF_API_SECRET/XF_APISECRET and XF_KEY_POOL_B64.
 
-    When both single-env credentials (XF_APP_ID/XF_API_KEY/XF_API_SECRET) and
+    When both single-env credentials (XF_APP_ID/XF_APPID + XF_API_KEY + XF_API_SECRET) and
     XF_KEY_POOL_B64 are configured, the explicit single-env credential is
     prepended ahead of pool entries and deduplicated by (app_id, api_key, api_secret)
     so a newly configured app becomes primary while older pool entries remain failover.
@@ -117,18 +117,23 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
             pass
 
     ordered: list[XfCredential] = []
-    app_id = str(source.get("XF_APP_ID", "") or "").strip()
-    api_key = str(source.get("XF_API_KEY", "") or "").strip()
-    api_secret = str(source.get("XF_API_SECRET", "") or "").strip()
-    if app_id and api_key and api_secret:
-        ordered.append(
-            XfCredential(
-                name="default",
-                app_id=app_id,
-                api_key=api_key,
-                api_secret=api_secret,
+    app_ids: list[str] = []
+    for k in ("XF_APP_ID", "XF_APPID"):
+        v = str(source.get(k, "") or "").strip()
+        if v and v not in app_ids:
+            app_ids.append(v)
+    api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
+    api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    if app_ids and api_key and api_secret:
+        for aid in app_ids:
+            ordered.append(
+                XfCredential(
+                    name="default",
+                    app_id=aid,
+                    api_key=api_key,
+                    api_secret=api_secret,
+                )
             )
-        )
     ordered.extend(pool_creds)
 
     out: list[XfCredential] = []
@@ -192,7 +197,7 @@ class XfKeyPoolRotator:
     ) -> XfCredential:
         if not creds:
             raise NoXfCredentialsError(
-                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET）"
+                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID(XF_APPID)/XF_API_KEY/XF_API_SECRET）"
             )
         if self._rust is not None:
             idx = self._rust.next_available_index([c.app_id for c in creds], now)
@@ -249,7 +254,7 @@ class XfKeyPoolRotator:
     ) -> Any:
         if not creds:
             raise NoXfCredentialsError(
-                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET）"
+                "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID(XF_APPID)/XF_API_KEY/XF_API_SECRET）"
             )
         max_attempts = max(1, len(creds))
         last_err: Optional[Exception] = None

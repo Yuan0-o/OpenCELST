@@ -143,6 +143,18 @@ class CliFailoverTest(unittest.TestCase):
         self.assertEqual(providers[0]["name"], "spark:lite")
         self.assertEqual(providers[0]["app_id"], "cliApp")
 
+    def test_cli_supports_no_underscore_xf_appid_alias(self):
+        env = {
+            "XF_APPID": "87067154",
+            "XF_API_KEY": "cliAliasKey",
+            "XF_API_SECRET": "cliAliasSec",
+        }
+        providers = apg.resolve_cli_providers(env)
+        self.assertEqual(len(providers), 1)
+        self.assertEqual(providers[0]["kind"], "spark_ws")
+        self.assertEqual(providers[0]["name"], "spark:lite")
+        self.assertEqual(providers[0]["app_id"], "87067154")
+
     def test_spark_429_falls_back_to_extensible_openai_provider(self):
         env = {
             "SPARK_API_KEY": "ak-spark-3k",
