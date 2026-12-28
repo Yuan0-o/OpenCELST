@@ -520,10 +520,10 @@ void main() {
   group('Chrome UI and reader download manager', () {
     testWidgets('omnibox navigates, downloads binary links, deduplicates, and opens sheets',
         (tester) async {
-      final tmpDir = await Directory.systemTemp.createTemp('oc-browser-test-');
-      addTearDown(() async {
+      final tmpDir = Directory.systemTemp.createTempSync('oc-browser-test-');
+      addTearDown(() {
         if (tmpDir.existsSync()) {
-          await tmpDir.delete(recursive: true);
+          tmpDir.deleteSync(recursive: true);
         }
       });
 
@@ -585,17 +585,18 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
       Future<void> waitForFile(String path) async {
         final f = File(path);
-        await tester.runAsync(() async {
-          for (var i = 0; i < 60; i++) {
-            if (f.existsSync() && f.lengthSync() > 0) return;
-            await Future<void>.delayed(const Duration(milliseconds: 25));
-          }
-        });
-        await tester.pump();
+        for (var i = 0; i < 40; i++) {
+          if (f.existsSync() && f.lengthSync() > 0) break;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
         await tester.pump(const Duration(milliseconds: 120));
       }
 
