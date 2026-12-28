@@ -426,6 +426,8 @@ class CommunityContractTests(unittest.TestCase):
         self.assertNotIn("generate_with_failover", src)
         self.assertIn("core.effective_release_time", src)
         self.assertNotIn('.get("published_at")', src)
+        self.assertIn("_record_path(t).unlink", src)
+        self.assertNotIn("_feedback_path(", src)
 
     def test_app_mounts_community_router(self):
         app_src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")

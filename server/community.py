@@ -986,7 +986,7 @@ async def delete_my_feedback_ticket(
     t = str(rec.get("ticket") or ticket).strip()
     _thread_cache.pop(t, None)
     try:
-        _feedback_path(t).unlink(missing_ok=True)
+        _record_path(t).unlink(missing_ok=True)
     except OSError:
         return _err("删除失败，请稍后重试", 500)
     return _json({"ok": True, "ticket": t}, cache="private, no-store")

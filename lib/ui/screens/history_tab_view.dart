@@ -658,7 +658,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
     return AnimatedBuilder(
       animation: widget.historyStore,
       builder: (context, _) {
-        final allEntries = widget.historyStore.entries;
+        final allEntries = widget.historyStore.activeEntries;
         final filtered = widget.historyStore.filteredBy(_activeFilter);
         final allStats = HistorySummaryStats.compute(allEntries);
         final filteredStats = HistorySummaryStats.compute(filtered);

@@ -1,3 +1,4 @@
+import asyncio
 import datetime as dt
 import tempfile
 import unittest
@@ -84,6 +85,80 @@ class OnlineFeedTests(unittest.TestCase):
         self.assertIn("2026-12-29T08:00:00+08:00", r2)
         with mock.patch.dict("os.environ", {"COVERR_API_KEY": "c1"}):
             self.assertEqual(part_a_video.resolve_coverr_keys(), ["c1"])
+
+    def test_build_one_online_feed_paper_does_not_deadlock_and_passes_prefetched(self) -> None:
+        import json
+        import zipfile
+        try:
+            from server import app as server_app
+        except ImportError:
+            self.skipTest("fastapi runtime unavailable")
+
+        with tempfile.TemporaryDirectory() as td:
+            mgr = online_feed.OnlineFeedManager(Path(td), max_cards=20)
+            captured: dict[str, object] = {}
+            fake_clips = {
+                "theme": "ocean",
+                "clips": [
+                    {
+                        "source": "vimeo",
+                        "asset_id": "vm-42",
+                        "url": "https://player.vimeo.com/video/42",
+                        "poster_url": "https://i.vimeocdn.com/42.jpg",
+                        "title": "Ocean",
+                    }
+                ],
+            }
+            fake_zip = Path(td) / "src.zip"
+            with zipfile.ZipFile(fake_zip, "w") as zf:
+                zf.writestr(
+                    "manifest.json",
+                    json.dumps(
+                        {
+                            "title": "Ocean Paper",
+                            "partA": {
+                                "videoSource": {
+                                    "clips": [
+                                        {
+                                            "provider": "vimeo",
+                                            "assetId": "vm-42",
+                                            "url": "https://player.vimeo.com/video/42",
+                                            "posterUrl": "https://i.vimeocdn.com/42.jpg",
+                                        }
+                                    ]
+                                }
+                            },
+                        }
+                    ),
+                )
+
+            async def _fake_prefetch(**_kw):
+                return fake_clips
+
+            async def _fake_run(**kw):
+                # Re-acquire semaphore just like real _run_paper_generation does;
+                # would deadlock immediately if caller still held GEN_SEMAPHORE.
+                async with server_app.GEN_SEMAPHORE:
+                    captured.update(kw)
+                    return fake_zip, {"X-Paper-Title": "Ocean Paper"}
+
+            with (
+                mock.patch.object(server_app, "GEN_SEMAPHORE", asyncio.Semaphore(1)),
+                mock.patch.object(server_app, "FEED_MANAGER", mgr),
+                mock.patch.object(server_app.part_a_video, "prefetch_random_part_a_clips", side_effect=_fake_prefetch),
+                mock.patch.object(server_app.llm_failover, "resolve_providers", return_value=[object()]),
+                mock.patch.object(server_app, "_run_paper_generation", side_effect=_fake_run),
+            ):
+                result = asyncio.run(
+                    asyncio.wait_for(
+                        server_app._build_one_online_feed_paper("2026122815", set(), set()),
+                        timeout=3.0,
+                    )
+                )
+
+            self.assertIsNotNone(result)
+            self.assertIs(captured.get("prefetched_override"), fake_clips)
+            self.assertEqual(result["entry"]["sourceProvider"], "vimeo")
 
 
 if __name__ == "__main__":

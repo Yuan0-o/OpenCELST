@@ -797,7 +797,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openAiGenerateDialog() async {
     if (_enforcePro && !_currentUser!.canGenerateAiPaper) {
-      await _promptUpgrade('非 Pro 账号仅支持 1 次 AI 生成模拟卷，升级 Pro 即可无限次 AI 生卷。');
+      await _promptUpgrade('非 Premium 账号仅支持 1 次 AI 生成模拟卷，升级 OpenCELST Premium 即可无限次 AI 生卷。');
       return;
     }
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);

@@ -536,6 +536,8 @@ class AccountSecurityPage extends StatelessWidget {
                           info = null;
                         });
                         try {
+                          final hadEmail =
+                              authController.user?.hasEmail ?? false;
                           await authController.bindEmail(
                             email: emailCtrl.text.trim(),
                             code: codeCtrl.text.trim(),
@@ -543,7 +545,11 @@ class AccountSecurityPage extends StatelessWidget {
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('邮箱绑定成功，已发送欢迎邮件')),
+                              SnackBar(
+                                content: Text(
+                                  hadEmail ? '邮箱换绑成功，已发送变更提示邮件' : '邮箱绑定成功',
+                                ),
+                              ),
                             );
                           }
                         } on AuthApiException catch (e) {

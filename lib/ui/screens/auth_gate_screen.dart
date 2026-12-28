@@ -571,7 +571,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
-    final isAtRootLogin = _mode == _AuthMode.login && !_requireLoginHvGate;
+    final isAtRootLogin = _mode == _AuthMode.login;
     return PopScope(
       canPop: isAtRootLogin,
       onPopInvokedWithResult: (didPop, _) {

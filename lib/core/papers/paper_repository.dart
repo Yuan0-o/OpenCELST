@@ -565,7 +565,21 @@ class PaperRepository {
       }
       paper = importFromZipBytes(resp.bodyBytes, fileName: entry.url);
     }
-    await GlyphGuard.ensurePaper(paper);
-    return paper;
+    CelstPaper finalPaper = paper;
+    final trimmedSourceLabel = entry.sourceLabel?.trim();
+    if (entry.category == 'online_feed' ||
+        (trimmedSourceLabel != null && trimmedSourceLabel.isNotEmpty)) {
+      finalPaper = finalPaper.copyWith(
+        sourceType: entry.category == 'online_feed'
+            ? 'online_feed'
+            : finalPaper.sourceType,
+        sourceLabel:
+            (trimmedSourceLabel != null && trimmedSourceLabel.isNotEmpty)
+                ? trimmedSourceLabel
+                : finalPaper.sourceLabel,
+      );
+    }
+    await GlyphGuard.ensurePaper(finalPaper);
+    return finalPaper;
   }
 }

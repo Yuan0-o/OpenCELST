@@ -297,7 +297,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 220),
         switchInCurve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
-        switchOutCurve: const Interval(0.55, 1.0, curve: Curves.easeInCubic),
+        switchOutCurve: const Interval(0.0, 0.45, curve: Curves.easeOutCubic),
         transitionBuilder: (child, anim) {
           return FadeTransition(opacity: anim, child: child);
         },

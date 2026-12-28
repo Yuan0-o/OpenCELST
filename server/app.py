@@ -124,75 +124,78 @@ async def _build_one_online_feed_paper(
 ) -> Optional[dict[str, Any]]:
     if GEN_SEMAPHORE.locked():
         return None
-    async with GEN_SEMAPHORE:
-        clips_res = await part_a_video.prefetch_random_part_a_clips(target_duration_sec=60.0)
-        clips = clips_res.get("clips") or []
-        if not clips:
+    clips_res = await part_a_video.prefetch_random_part_a_clips(target_duration_sec=60.0)
+    clips = clips_res.get("clips") or []
+    if not clips:
+        return None
+    primary_clip = clips[0]
+    provider = str(primary_clip.get("source") or primary_clip.get("provider") or "coverr").lower()
+    asset_id = str(primary_clip.get("asset_id") or "")
+    clip_url = str(primary_clip.get("url") or "")
+    vkeys = [k for k in (f"{provider}:{asset_id}" if asset_id else "", clip_url) if k]
+    if any(k.lower() in used_video_keys for k in vkeys):
+        return None
+    topic_name = str(clips_res.get("theme") or primary_clip.get("title") or "daily life").strip()
+    if topic_name.lower() in used_topics:
+        topic_name = f"{topic_name} {slot[-2:]}"
+    # Skip heavy LLM/TTS if no LLM key configured in dev/test
+    if not llm_failover.resolve_providers():
+        return None
+    paper_id = f"online-{slot}-{len(used_video_keys) + 1:02d}"
+    out_zip = FEED_MANAGER.zips_dir / f"{paper_id}.zip"
+    try:
+        src_zip, meta_headers = await _run_paper_generation(
+            paper_id=paper_id,
+            difficulty="standard",
+            topic=topic_name,
+            section="full",
+            prefetched_override=clips_res,
+        )
+        if src_zip and Path(src_zip).is_file() and Path(src_zip) != out_zip:
+            shutil.copy2(src_zip, out_zip)
+        if not out_zip.is_file():
             return None
-        primary_clip = clips[0]
-        provider = str(primary_clip.get("source") or primary_clip.get("provider") or "coverr").lower()
-        asset_id = str(primary_clip.get("asset_id") or "")
-        clip_url = str(primary_clip.get("url") or "")
-        vkeys = [k for k in (f"{provider}:{asset_id}" if asset_id else "", clip_url) if k]
-        if any(k.lower() in used_video_keys for k in vkeys):
-            return None
-        topic_name = str(clips_res.get("theme") or primary_clip.get("title") or "daily life").strip()
-        if topic_name.lower() in used_topics:
-            topic_name = f"{topic_name} {slot[-2:]}"
-        # Skip heavy LLM/TTS if no LLM key configured in dev/test
-        if not llm_failover.resolve_providers():
-            return None
-        paper_id = f"online-{slot}-{len(used_video_keys) + 1:02d}"
-        out_zip = FEED_MANAGER.zips_dir / f"{paper_id}.zip"
+        # Read title & primary source directly from generated manifest.json inside ZIP
+        title_val = str(meta_headers.get("X-Paper-Title") or topic_name)
         try:
-            src_zip, meta_headers = await _run_paper_generation(
-                paper_id=paper_id,
-                difficulty="standard",
-                topic=topic_name,
-                section="full",
-            )
-            if src_zip and Path(src_zip).is_file() and Path(src_zip) != out_zip:
-                shutil.copy2(src_zip, out_zip)
-            if not out_zip.is_file():
-                return None
-            # Read title & primary source directly from generated manifest.json inside ZIP
-            title_val = str(meta_headers.get("X-Paper-Title") or topic_name)
-            try:
-                with zipfile.ZipFile(out_zip, "r") as zf:
-                    m = json.loads(zf.read("manifest.json").decode("utf-8"))
-                    if isinstance(m, dict):
-                        title_val = str(m.get("title") or title_val)
-                        clips_m = ((m.get("partA") or {}).get("videoSource") or {}).get("clips") or []
-                        if clips_m and isinstance(clips_m[0], dict):
-                            provider = str(clips_m[0].get("provider") or provider).lower()
-                            aid = str(clips_m[0].get("assetId") or asset_id)
-                            url_m = str(clips_m[0].get("url") or clip_url)
-                            vkeys = [k for k in (f"{provider}:{aid}" if aid else "", url_m) if k]
-                            poster_val = str(clips_m[0].get("posterUrl") or primary_clip.get("poster_url") or "")
-                        else:
-                            poster_val = str(primary_clip.get("poster_url") or "")
+            with zipfile.ZipFile(out_zip, "r") as zf:
+                m = json.loads(zf.read("manifest.json").decode("utf-8"))
+                if isinstance(m, dict):
+                    title_val = str(m.get("title") or title_val)
+                    clips_m = ((m.get("partA") or {}).get("videoSource") or {}).get("clips") or []
+                    if clips_m and isinstance(clips_m[0], dict):
+                        provider = str(clips_m[0].get("provider") or provider).lower()
+                        aid = str(clips_m[0].get("assetId") or asset_id)
+                        url_m = str(clips_m[0].get("url") or clip_url)
+                        vkeys = [k for k in (f"{provider}:{aid}" if aid else "", url_m) if k]
+                        poster_val = str(clips_m[0].get("posterUrl") or primary_clip.get("poster_url") or "")
                     else:
                         poster_val = str(primary_clip.get("poster_url") or "")
-            except Exception:
-                poster_val = str(primary_clip.get("poster_url") or "")
-            entry = {
-                "id": paper_id,
-                "title": title_val,
-                "topic": topic_name,
-                "category": "online_feed",
-                "sourceProvider": provider,
-                "sourceLabel": online_feed.SOURCE_LABELS.get(provider, provider.title()),
-                "posterUrl": poster_val,
-                "filename": out_zip.name,
-                "url": f"/api/papers/online-feed/{out_zip.name}",
-                "hourSlot": slot,
-                "hasPartAVideo": True,
-                "isRealExam": False,
-                "createdAt": datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
-            }
-            return {"entry": entry, "video_keys": vkeys, "topic_key": topic_name}
+                else:
+                    poster_val = str(primary_clip.get("poster_url") or "")
         except Exception:
+            poster_val = str(primary_clip.get("poster_url") or "")
+        if any(k.lower() in used_video_keys for k in vkeys):
+            out_zip.unlink(missing_ok=True)
             return None
+        entry = {
+            "id": paper_id,
+            "title": title_val,
+            "topic": topic_name,
+            "category": "online_feed",
+            "sourceProvider": provider,
+            "sourceLabel": online_feed.SOURCE_LABELS.get(provider, provider.title()),
+            "posterUrl": poster_val,
+            "filename": out_zip.name,
+            "url": f"/api/papers/online-feed/{out_zip.name}",
+            "hourSlot": slot,
+            "hasPartAVideo": True,
+            "isRealExam": False,
+            "createdAt": datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+        }
+        return {"entry": entry, "video_keys": vkeys, "topic_key": topic_name}
+    except Exception:
+        return None
 
 
 @asynccontextmanager
@@ -1612,6 +1615,7 @@ async def _run_paper_generation(
     section: str = "full",
     on_step=None,
     is_cancelled: Optional[Callable[[], bool]] = None,
+    prefetched_override: Optional[dict[str, Any]] = None,
 ) -> tuple[Path, dict[str, str]]:
     if section in ("part_a", "part_b", "part_c"):
         return await _run_section_generation(
@@ -1647,10 +1651,13 @@ async def _run_paper_generation(
         try:
             current_step = "video_clips"
             _emit(current_step, "running", "正在筛选 Part A 约一分钟高清视频素材...")
-            prefetched = await part_a_video.prefetch_random_part_a_clips(
-                target_duration_sec=60.0,
-                on_progress=lambda frac, msg: _emit_prog("video_clips", frac, msg),
-            )
+            if prefetched_override is not None:
+                prefetched = prefetched_override
+            else:
+                prefetched = await part_a_video.prefetch_random_part_a_clips(
+                    target_duration_sec=60.0,
+                    on_progress=lambda frac, msg: _emit_prog("video_clips", frac, msg),
+                )
             _check_cancelled()
             valid_clips = [
                 c for c in (prefetched.get("clips") or [])

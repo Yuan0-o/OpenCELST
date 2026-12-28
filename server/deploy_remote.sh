@@ -273,7 +273,9 @@ sv = data.get("secret_vault") or {}
 assert sv.get("enabled") is True, f"secret_vault not enabled: {sv!r}"
 providers = data.get("providers") or []
 assert any("spark" in str(p).lower() for p in providers), f"spark provider missing: {providers!r}"
-print(f"[vault health OK] enabled={sv.get(\"enabled\")} oidc_required={sv.get(\"oidc_required\")} providers={providers}")
+en = sv.get("enabled")
+oidc = sv.get("oidc_required")
+print(f"[vault health OK] enabled={en} oidc_required={oidc} providers={providers}")
 '
     if [ -f "$REPO_DIR/server/.env" ]; then
       run_priv rm -f "$REPO_DIR/server/.env"
