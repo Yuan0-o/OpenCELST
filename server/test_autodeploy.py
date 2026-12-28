@@ -830,7 +830,7 @@ server {{
         self.assertIn("feedback_sync_ready", deploy_sh)
         self.assertIn("FEEDBACK_GH_TOKEN", wf)
         self.assertIn("GH_WEBHOOK_SECRET", wf)
-        self.assertIn("--secrets-file", wf)
+        self.assertTrue("--bootstrap-vault" in wf or "--secrets-file" in wf)
         self.assertIn("feedback_sync_ready", wf)
         self.assertIn("feedback_pending_count", wf)
 

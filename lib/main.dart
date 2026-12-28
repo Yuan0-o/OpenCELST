@@ -100,6 +100,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     },
     backendBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
     backendTokenProvider: () => _aiPaperService.config.apiToken,
+    authTokenProvider: () => _authController.activeToken,
   );
 
   _AppRoute _route = _AppRoute.home;

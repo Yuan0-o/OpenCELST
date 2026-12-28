@@ -419,7 +419,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         )
         dl_segment = ast.get_source_segment(src, dl_fn) or ""
         self.assertIn("token: Optional[str] = Query(default=None)", dl_segment)
-        self.assertIn("_check_token(x_access_token or token)", dl_segment)
+        self.assertIn("_check_token(x_access_token or token, request=request)", dl_segment)
         self.assertIn("content-disposition", dl_segment)
         self.assertIn("Access-Control-Allow-Origin", dl_segment)
 

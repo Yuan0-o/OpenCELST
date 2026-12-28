@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../ai/ai_provider_channel.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
 import '../audio/pcm_wav_utils.dart';
+import '../auth/auth_http_client.dart';
 import '../auth/xf_key_pool.dart';
 import '../fonts/glyph_guard.dart';
 import '../models/celst_paper.dart';
@@ -32,6 +34,7 @@ class CelstEvaluator {
   final List<AiLlmProvider> Function()? extraGradingProviders;
   final String Function()? backendBaseUrlProvider;
   final String Function()? backendTokenProvider;
+  final String? Function()? authTokenProvider;
   final http.Client? httpClient;
   final XfIseClient _ise = XfIseClient();
   final XfIatClient _iat = XfIatClient();
@@ -44,6 +47,7 @@ class CelstEvaluator {
     this.extraGradingProviders,
     this.backendBaseUrlProvider,
     this.backendTokenProvider,
+    this.authTokenProvider,
     this.httpClient,
   });
 
@@ -163,6 +167,12 @@ class CelstEvaluator {
           const String.fromEnvironment('AI_API_TOKEN'))
       .trim();
 
+  String? get _activeAuthToken {
+    if (kIsWeb) return null;
+    final tok = authTokenProvider?.call()?.trim();
+    return (tok != null && tok.isNotEmpty) ? tok : null;
+  }
+
   Future<Map<String, dynamic>> _postBackendJson(
     String path,
     Map<String, dynamic> body, {
@@ -170,9 +180,10 @@ class CelstEvaluator {
   }) async {
     final base = _backendBaseUrl;
     final token = _backendToken;
+    final authTok = _activeAuthToken;
     final uri = Uri.parse('$base$path');
     final ownedClient = httpClient == null;
-    final client = httpClient ?? http.Client();
+    final client = httpClient ?? createAuthHttpClient();
     try {
       final resp = await client
           .post(
@@ -180,6 +191,7 @@ class CelstEvaluator {
             headers: {
               'Content-Type': 'application/json',
               if (token.isNotEmpty) 'X-Access-Token': token,
+              if (authTok != null) 'Authorization': 'Bearer $authTok',
             },
             body: jsonEncode(body),
           )
@@ -409,10 +421,11 @@ class CelstEvaluator {
     final backendBase = _backendBaseUrl;
     if (backendBase.isNotEmpty) {
       final token = _backendToken;
+      final authTok = _activeAuthToken;
       try {
         final uri = Uri.parse('$backendBase/api/grade-open');
         final ownedClient = httpClient == null;
-        final client = httpClient ?? http.Client();
+        final client = httpClient ?? createAuthHttpClient();
         try {
           final resp = await client
               .post(
@@ -420,6 +433,7 @@ class CelstEvaluator {
                 headers: {
                   'Content-Type': 'application/json',
                   if (token.isNotEmpty) 'X-Access-Token': token,
+                  if (authTok != null) 'Authorization': 'Bearer $authTok',
                 },
                 body: jsonEncode({
                   'task_type': taskType,

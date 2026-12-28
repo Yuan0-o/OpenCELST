@@ -10,6 +10,7 @@ set -euo pipefail
 BUNDLE_DIR=""
 BUILD_NUMBER=""
 SECRETS_FILE=""
+BOOTSTRAP_VAULT_FILE=""
 API_SERVICE="${VPS_API_SERVICE:-opencelst-api}"
 
 while [ $# -gt 0 ]; do
@@ -24,6 +25,10 @@ while [ $# -gt 0 ]; do
       ;;
     --secrets-file)
       SECRETS_FILE="$2"
+      shift 2
+      ;;
+    --bootstrap-vault)
+      BOOTSTRAP_VAULT_FILE="$2"
       shift 2
       ;;
     *)
@@ -121,7 +126,35 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
   fi
 
   HAS_FEEDBACK_GH_TOKEN=0
-  if [ -n "$SECRETS_FILE" ] && [ -s "$SECRETS_FILE" ]; then
+  VAULT_TARGET="/etc/opencelst/secrets.env"
+  if [ -n "$BOOTSTRAP_VAULT_FILE" ] && [ -s "$BOOTSTRAP_VAULT_FILE" ]; then
+    echo "Bootstrapping unified VPS secret vault at ${VAULT_TARGET} (values redacted) ..."
+    PY_VAULT_BIN="$REPO_DIR/server/.venv/bin/python3"
+    if [ ! -x "$PY_VAULT_BIN" ]; then
+      PY_VAULT_BIN="python3"
+    fi
+    VAULT_SUMMARY="$(cd "$REPO_DIR" && run_priv "$PY_VAULT_BIN" -m server.secret_vault \
+      --reorganize \
+      --target "$VAULT_TARGET" \
+      --legacy-env "$REPO_DIR/server/.env" \
+      --bootstrap-file "$BOOTSTRAP_VAULT_FILE")"
+    echo "Vault reorganize summary: ${VAULT_SUMMARY}"
+    SVC_USER="$(systemctl show -p User --value "$API_SERVICE" 2>/dev/null || true)"
+    if [ -n "$SVC_USER" ] && [ "$SVC_USER" != "root" ]; then
+      run_priv chown -R "${SVC_USER}" /etc/opencelst
+    fi
+    run_priv chmod 700 /etc/opencelst
+    run_priv chmod 600 "$VAULT_TARGET"
+    if echo "$VAULT_SUMMARY" | grep -q '"vault_key_configured": true'; then
+      echo "Vault key configured at ${VAULT_TARGET}."
+    else
+      echo "ERROR: Vault master key missing or too short after bootstrap!" >&2
+      exit 1
+    fi
+    if run_priv grep -q '^GH_TOKEN=.' "$VAULT_TARGET" 2>/dev/null; then
+      HAS_FEEDBACK_GH_TOKEN=1
+    fi
+  elif [ -n "$SECRETS_FILE" ] && [ -s "$SECRETS_FILE" ]; then
     echo "Syncing deploy-managed feedback env keys into server/.env (values redacted) ..."
     SYNC_OUT="$(run_priv python3 - "$REPO_DIR/server/.env" "$REPO_DIR/server/.env.example" "$SECRETS_FILE" <<'PY'
 import os, re, secrets, sys
@@ -229,6 +262,23 @@ PY
   if [ "$HEALTH_OK" -ne 1 ]; then
     echo "ERROR: Backend /health did not return status=ok within 20s" >&2
     exit 1
+  fi
+
+  if [ -n "$BOOTSTRAP_VAULT_FILE" ] && [ -s "$BOOTSTRAP_VAULT_FILE" ]; then
+    echo "Verifying unified secret vault is active on /health ..."
+    echo "$BODY" | head -n -1 | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+sv = data.get("secret_vault") or {}
+assert sv.get("enabled") is True, f"secret_vault not enabled: {sv!r}"
+providers = data.get("providers") or []
+assert any("spark" in str(p).lower() for p in providers), f"spark provider missing: {providers!r}"
+print(f"[vault health OK] enabled={sv.get(\"enabled\")} oidc_required={sv.get(\"oidc_required\")} providers={providers}")
+'
+    if [ -f "$REPO_DIR/server/.env" ]; then
+      run_priv rm -f "$REPO_DIR/server/.env"
+      echo "Removed legacy $REPO_DIR/server/.env after verified migration to /etc/opencelst/secrets.env."
+    fi
   fi
 
   if [ "$HAS_FEEDBACK_GH_TOKEN" -eq 1 ]; then

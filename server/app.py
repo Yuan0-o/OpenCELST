@@ -15,6 +15,7 @@
 import asyncio
 import base64
 import datetime
+import hmac
 import json
 import os
 import random
@@ -31,7 +32,6 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import httpx
-from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -42,8 +42,9 @@ TOOLS_DIR = ROOT_DIR / "tools"
 GENERATED_DIR = Path(__file__).resolve().parent / "generated_papers"
 GENERATED_DIR.mkdir(parents=True, exist_ok=True)
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
-load_dotenv(ROOT_DIR / ".env")
+from server import secret_vault  # noqa: E402
+
+secret_vault.load_runtime_env()
 
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
@@ -66,7 +67,15 @@ async def _lifespan(_app: FastAPI):
         await community.stop_background_sync()
 
 
-app = FastAPI(title="OpenCELST AI Paper Generator API", version="0.0.1", lifespan=_lifespan)
+_ENABLE_DOCS = os.environ.get("OPENCELST_ENABLE_DOCS", "").strip() == "1"
+app = FastAPI(
+    title="OpenCELST AI Paper Generator API",
+    version="0.0.1",
+    lifespan=_lifespan,
+    docs_url="/docs" if _ENABLE_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_DOCS else None,
+)
 
 _ALLOWED_ORIGIN_REGEX = re.compile(
     r"^https://([a-z0-9-]+\.)?opencelst\.cv$|^http://(localhost|127\.0\.0\.1)(:\d+)?$"
@@ -116,6 +125,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 
 app.include_router(auth.router)
 app.include_router(community.router)
+app.include_router(secret_vault.router)
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
 MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "2")))
@@ -270,9 +280,14 @@ def _parse_grade_payload(raw: str, full_score: float, key_points: list[str]) -> 
     }
 
 
-def _check_token(x_access_token: Optional[str]) -> None:
+def _check_token(
+    x_access_token: Optional[str],
+    request: Optional[Request] = None,
+) -> None:
+    if request is not None and auth.get_current_user(request) is not None:
+        return
     expected = os.environ.get("ACCESS_TOKEN", "").strip()
-    if expected and (x_access_token or "").strip() != expected:
+    if expected and not hmac.compare_digest((x_access_token or "").strip(), expected):
         raise HTTPException(status_code=401, detail="访问口令无效或缺失（X-Access-Token）")
 
 
@@ -669,6 +684,7 @@ async def health():
         "assistant_strategy": llm_failover.describe_assistant_strategy(),
         "auth": auth.auth_health_status(),
         "community": await community.feedback_health_status(),
+        "secret_vault": secret_vault.vault_health_status(),
     }
 
 
@@ -777,9 +793,10 @@ def _decode_xf_pcm(pcm_b64: str) -> bytes:
 @app.post("/api/xf/ise")
 async def xf_ise_proxy(
     req: XfIseRequest,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     category = (req.category or "read_chapter").strip() or "read_chapter"
     if category not in ("read_chapter", "read_sentence", "read_word"):
         raise HTTPException(status_code=400, detail=f"不支持的评测题型: {category}")
@@ -803,9 +820,10 @@ async def xf_ise_proxy(
 @app.post("/api/xf/iat")
 async def xf_iat_proxy(
     req: XfIatRequest,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     pcm_bytes = _decode_xf_pcm(req.pcm_b64)
     if not pcm_bytes:
         return JSONResponse({"transcript": ""})
@@ -822,9 +840,10 @@ async def xf_iat_proxy(
 @app.post("/api/grade-open")
 async def grade_open(
     req: GradeOpenRequest,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     if not re.search(r"[A-Za-z0-9]", req.student_transcript or ""):
         return JSONResponse({
             "score": 0.0,
@@ -1752,7 +1771,7 @@ async def generate_paper(
     request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     user = auth.require_current_user(request)
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
@@ -1936,7 +1955,7 @@ async def create_generate_paper_job(
     request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     user = auth.require_current_user(request)
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
@@ -2026,7 +2045,7 @@ async def cancel_generate_paper_job_by_ref(
     x_access_token: Optional[str] = Header(default=None),
 ):
     req = await _parse_cancel_request_body(request)
-    _check_token((x_access_token or req.access_token or token))
+    _check_token((x_access_token or req.access_token or token), request=request)
     raw_job_id = (req.job_id or "").strip()
     if raw_job_id:
         snapshot = _cancel_job_id(raw_job_id)
@@ -2051,9 +2070,10 @@ async def cancel_generate_paper_job_by_ref(
 @app.get("/api/generate-paper/jobs/{job_id}")
 async def get_generate_paper_job(
     job_id: str,
+    request: Request,
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token)
+    _check_token(x_access_token, request=request)
     _reap_stale_jobs()
     PAPER_JOBS.touch_job(job_id)
     snapshot = PAPER_JOBS.get_job(job_id)
@@ -2070,7 +2090,7 @@ async def cancel_generate_paper_job(
     x_access_token: Optional[str] = Header(default=None),
 ):
     req = await _parse_cancel_request_body(request)
-    _check_token((x_access_token or req.access_token or token))
+    _check_token((x_access_token or req.access_token or token), request=request)
     snapshot = _cancel_job_id(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -2097,7 +2117,7 @@ def download_generate_paper_job(
     token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
-    _check_token(x_access_token or token)
+    _check_token(x_access_token or token, request=request)
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")

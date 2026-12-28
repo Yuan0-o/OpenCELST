@@ -1430,6 +1430,15 @@ jobs:
           VPS_ISSUE_ROOT: ${{ secrets.VPS_ISSUE_ROOT }}
           VPS_CHANGELOG_ROOT: ${{ secrets.VPS_CHANGELOG_ROOT }}
           VPS_LICENSE_ROOT: ${{ secrets.VPS_LICENSE_ROOT }}
+          OPENCELST_VAULT_KEY: ${{ secrets.OPENCELST_VAULT_KEY }}
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
           FEEDBACK_GH_TOKEN: ${{ secrets.FEEDBACK_GH_TOKEN }}
           GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
           FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
@@ -1470,6 +1479,34 @@ jobs:
           done
 
           {
+            [ -n "${OPENCELST_VAULT_KEY:-}" ] && printf 'OPENCELST_VAULT_KEY=%s\n' "$OPENCELST_VAULT_KEY"
+            [ -n "${OPENCELST_RESOURCES_TOKEN:-}" ] && printf 'OPENCELST_RESOURCES_TOKEN=%s\n' "$OPENCELST_RESOURCES_TOKEN"
+            [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$ANDROID_KEYSTORE_BASE64"
+            [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            [ -n "${ANDROID_KEY_ALIAS:-}" ] && printf 'ANDROID_KEY_ALIAS=%s\n' "$ANDROID_KEY_ALIAS"
+            [ -n "${ANDROID_KEY_PASSWORD:-}" ] && printf 'ANDROID_KEY_PASSWORD=%s\n' "$ANDROID_KEY_PASSWORD"
+            [ -n "${VPS_HOST:-}" ] && printf 'VPS_HOST=%s\n' "$VPS_HOST"
+            [ -n "${VPS_USER:-}" ] && printf 'VPS_USER=%s\n' "$VPS_USER"
+            [ -n "${VPS_PORT:-}" ] && printf 'VPS_PORT=%s\n' "$VPS_PORT"
+            if [ -n "${VPS_SSH_KEY:-}" ]; then
+              VPS_SSH_KEY_B64="$(printf '%s\n' "$VPS_SSH_KEY" | base64 | tr -d '\r\n')"
+              printf 'CI_VPS_SSH_KEY_B64=%s\n' "$VPS_SSH_KEY_B64"
+            fi
+            if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+              VPS_KH_B64="$(printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" | base64 | tr -d '\r\n')"
+              printf 'CI_VPS_SSH_KNOWN_HOSTS_B64=%s\n' "$VPS_KH_B64"
+            fi
+            [ -n "${VPS_APP_REPO_DIR:-}" ] && printf 'VPS_APP_REPO_DIR=%s\n' "$VPS_APP_REPO_DIR"
+            [ -n "${VPS_API_SERVICE:-}" ] && printf 'VPS_API_SERVICE=%s\n' "$VPS_API_SERVICE"
+            [ -n "${VPS_APP_WEB_ROOT:-}" ] && printf 'VPS_APP_WEB_ROOT=%s\n' "$VPS_APP_WEB_ROOT"
+            [ -n "${VPS_LANDING_ROOT:-}" ] && printf 'VPS_LANDING_ROOT=%s\n' "$VPS_LANDING_ROOT"
+            [ -n "${VPS_DOWNLOAD_ROOT:-}" ] && printf 'VPS_DOWNLOAD_ROOT=%s\n' "$VPS_DOWNLOAD_ROOT"
+            [ -n "${VPS_ISSUE_ROOT:-}" ] && printf 'VPS_ISSUE_ROOT=%s\n' "$VPS_ISSUE_ROOT"
+            [ -n "${VPS_CHANGELOG_ROOT:-}" ] && printf 'VPS_CHANGELOG_ROOT=%s\n' "$VPS_CHANGELOG_ROOT"
+            [ -n "${VPS_LICENSE_ROOT:-}" ] && printf 'VPS_LICENSE_ROOT=%s\n' "$VPS_LICENSE_ROOT"
+            [ -n "${CF_API_TOKEN:-}" ] && printf 'CF_API_TOKEN=%s\n' "$CF_API_TOKEN"
+            [ -n "${CF_ACCOUNT_ID:-}" ] && printf 'CF_ACCOUNT_ID=%s\n' "$CF_ACCOUNT_ID"
+            [ -n "${CF_ZONE_ID:-}" ] && printf 'CF_ZONE_ID=%s\n' "$CF_ZONE_ID"
             [ -n "${FEEDBACK_GH_TOKEN:-}" ] && printf 'FEEDBACK_GH_TOKEN=%s\n' "$FEEDBACK_GH_TOKEN"
             [ -n "${GH_WEBHOOK_SECRET:-}" ] && printf 'GH_WEBHOOK_SECRET=%s\n' "$GH_WEBHOOK_SECRET"
             [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
@@ -1486,9 +1523,9 @@ jobs:
              rm -rf ${REMOTE_DIR}; \
              mkdir -p ${REMOTE_DIR}; \
              umask 077; \
-             cat > ${REMOTE_DIR}/.deploy_secrets.env; \
+             cat > ${REMOTE_DIR}/.bootstrap_vault.env; \
              tar -xzf ${REMOTE_ARCHIVE} -C ${REMOTE_DIR}; \
-             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER} --secrets-file ${REMOTE_DIR}/.deploy_secrets.env"
+             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER} --bootstrap-vault ${REMOTE_DIR}/.bootstrap_vault.env"
       - name: Cleanup local SSH key
         if: always()
         run: rm -rf ~/.ssh/id_deploy ~/.ssh/known_hosts
@@ -1577,6 +1614,27 @@ jobs:
           assert st == 200, f"api health status={st}"
           health_data = json.loads(body)
           assert health_data.get("status") == "ok", f"api health body={body!r}"
+          sv_status = health_data.get("secret_vault") or {}
+          assert sv_status.get("enabled") is True, f"secret_vault not enabled: {sv_status!r}"
+          assert sv_status.get("oidc_required") is True, f"secret_vault oidc_required not True: {sv_status!r}"
+          try:
+              req_probe = urllib.request.Request(
+                  "https://api.opencelst.cv/api/internal/v1/00000000000000000000000000000000/secrets",
+                  data=b'{"scope":"resources"}',
+                  headers={"Content-Type": "application/json", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+                  method="POST",
+              )
+              urllib.request.urlopen(req_probe, timeout=10)
+              raise AssertionError("Expected 404 from bogus vault route")
+          except urllib.error.HTTPError as he:
+              assert he.code == 404, f"Expected 404 from bogus vault route, got {he.code}"
+          for hidden_doc in ("https://api.opencelst.cv/docs", "https://api.opencelst.cv/openapi.json"):
+              try:
+                  fetch(hidden_doc)
+                  raise AssertionError(f"Expected 404 from {hidden_doc}")
+              except urllib.error.HTTPError as he:
+                  assert he.code == 404, f"Expected 404 from {hidden_doc}, got {he.code}"
+          print("[vault API gate OK] secret_vault enabled+oidc_required, bogus route=404, docs/openapi=404")
           gen_strategy = str(health_data.get("generation_strategy", ""))
           assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
           auth_status = health_data.get("auth") or {}
