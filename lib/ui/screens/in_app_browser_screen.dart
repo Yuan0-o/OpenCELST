@@ -1031,16 +1031,23 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     final canToggleDesktop = _useWebView && _webCtrl?.setDesktopMode != null;
     showCelstSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) {
         final p = CelstColors.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(
-            IosSpacing.s16,
-            0,
-            IosSpacing.s16,
-            IosSpacing.s20,
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
           ),
-          child: CelstGroupedList(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                IosSpacing.s16,
+                0,
+                IosSpacing.s16,
+                IosSpacing.s20,
+              ),
+              child: CelstGroupedList(
             dividerIndent: 58,
             children: [
               CelstGroupedRow(
@@ -1105,6 +1112,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                 },
               ),
             ],
+          ),
+            ),
           ),
         );
       },
