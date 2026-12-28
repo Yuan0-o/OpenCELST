@@ -969,6 +969,7 @@ async def list_llm_models():
     """Return available base models for Advanced Settings (contains no secrets)."""
     return JSONResponse(
         {
+            "ok": True,
             "status": "ok",
             "models": llm_failover.list_available_models(),
         },

@@ -56,17 +56,30 @@ def proxy():
     return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
 
 
+_EDGE_VOICE_FALLBACKS = {
+    "en-US-AndrewNeural": ("en-US-AndrewNeural", "en-US-AndrewNeural", "en-US-AriaNeural", "en-US-GuyNeural"),
+    "en-US-AriaNeural": ("en-US-AriaNeural", "en-US-AriaNeural", "en-US-AndrewNeural", "en-US-JennyNeural"),
+    "en-GB-SoniaNeural": ("en-GB-SoniaNeural", "en-GB-SoniaNeural", "en-GB-LibbyNeural", "en-US-AriaNeural"),
+    "en-GB-RyanNeural": ("en-GB-RyanNeural", "en-GB-RyanNeural", "en-GB-ThomasNeural", "en-US-AndrewNeural"),
+}
+_EDGE_RETRY_BACKOFFS = (0.8, 1.5, 2.5)
+
+
 async def synth(text, voice, out_path, rate=RATE, timeout=30.0):
+    attempts = _EDGE_VOICE_FALLBACKS.get(voice, (voice, voice, voice))
     last_err = None
-    for attempt in range(3):
+    for idx, candidate_voice in enumerate(attempts):
         try:
-            communicate = edge_tts.Communicate(text, voice, rate=rate, proxy=proxy())
+            communicate = edge_tts.Communicate(text, candidate_voice, rate=rate, proxy=proxy())
             await asyncio.wait_for(communicate.save(out_path), timeout=timeout)
+            if not os.path.isfile(out_path) or os.path.getsize(out_path) <= 0:
+                raise RuntimeError("edge-tts produced empty audio")
             return
         except Exception as exc:
             last_err = exc
-            if attempt < 2:
-                await asyncio.sleep(0.8)
+            if idx < len(attempts) - 1:
+                delay = _EDGE_RETRY_BACKOFFS[min(idx, len(_EDGE_RETRY_BACKOFFS) - 1)]
+                await asyncio.sleep(delay)
     raise last_err
 
 

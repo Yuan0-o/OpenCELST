@@ -934,6 +934,39 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                     )
                 )
 
+        # Verify close-1006 on primary voice falls back cleanly to en-US-AriaNeural
+        tried_voices: list[str] = []
+
+        class _FallbackCommunicate:
+            def __init__(self, _text, voice, **_kwargs):
+                self.voice = voice
+                tried_voices.append(voice)
+
+            async def save(self, path):
+                if self.voice == "en-US-AndrewNeural":
+                    raise RuntimeError("close code 1006, received: turn.start")
+                Path(path).write_bytes(b"ID3fallback")
+
+        with (
+            mock.patch.dict(sys.modules, {"edge_tts": types.SimpleNamespace(Communicate=_FallbackCommunicate)}),
+            mock.patch("asyncio.sleep", new=mock.AsyncMock()),
+            tempfile.TemporaryDirectory() as td,
+        ):
+            out_mp3 = Path(td) / "fb.mp3"
+            asyncio.run(
+                part_a_video._synth_edge_tts(
+                    "Fallback check.",
+                    out_mp3,
+                    "en-US-AndrewNeural",
+                    timeout=5.0,
+                )
+            )
+            self.assertEqual(out_mp3.read_bytes(), b"ID3fallback")
+            self.assertEqual(
+                tried_voices,
+                ["en-US-AndrewNeural", "en-US-AndrewNeural", "en-US-AriaNeural"],
+            )
+
         # Verify build_part_a_audio_and_playlist synthesizes concurrently and creates only one gap.wav
         in_flight = 0
         max_in_flight = 0

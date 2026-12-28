@@ -1731,7 +1731,7 @@ jobs:
           st_models, _hdr_models, body_models = fetch("https://api.opencelst.cv/api/llm/models")
           assert st_models == 200, f"llm models status={st_models}"
           models_data = json.loads(body_models)
-          assert models_data.get("ok") is True, f"llm models ok!=True: {models_data!r}"
+          assert models_data.get("ok") is True or models_data.get("status") == "ok", f"llm models not ok: {models_data!r}"
           model_ids = {str(m.get("id") or "") for m in (models_data.get("models") or [])}
           assert {"spark", "spark_lite"}.issubset(model_ids), f"missing expected model ids: {model_ids!r}"
           print(f"[llm models API OK] ids={sorted(model_ids)}")

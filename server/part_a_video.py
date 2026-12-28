@@ -970,6 +970,15 @@ async def _probe_duration_async(path: Path) -> float:
     return max(0.1, float(out.decode("utf-8", "replace").strip()))
 
 
+_EDGE_VOICE_FALLBACKS: dict[str, tuple[str, ...]] = {
+    "en-US-AndrewNeural": ("en-US-AndrewNeural", "en-US-AndrewNeural", "en-US-AriaNeural", "en-US-GuyNeural"),
+    "en-US-AriaNeural": ("en-US-AriaNeural", "en-US-AriaNeural", "en-US-AndrewNeural", "en-US-JennyNeural"),
+    "en-GB-SoniaNeural": ("en-GB-SoniaNeural", "en-GB-SoniaNeural", "en-GB-LibbyNeural", "en-US-AriaNeural"),
+    "en-GB-RyanNeural": ("en-GB-RyanNeural", "en-GB-RyanNeural", "en-GB-ThomasNeural", "en-US-AndrewNeural"),
+}
+_EDGE_RETRY_BACKOFFS: tuple[float, ...] = (0.8, 1.5, 2.5)
+
+
 async def _synth_edge_tts(
     sentence: str,
     out_mp3: Path,
@@ -980,20 +989,24 @@ async def _synth_edge_tts(
     import edge_tts
 
     proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
+    attempts = _EDGE_VOICE_FALLBACKS.get(voice, (voice, voice, voice))
     last_err: Optional[Exception] = None
-    for attempt in range(3):
+    for idx, candidate_voice in enumerate(attempts):
         try:
             await asyncio.wait_for(
                 edge_tts.Communicate(
-                    sentence, voice, rate=PARTA_VOICE_RATE, proxy=proxy
+                    sentence, candidate_voice, rate=PARTA_VOICE_RATE, proxy=proxy
                 ).save(str(out_mp3)),
                 timeout=timeout,
             )
+            if not out_mp3.is_file() or out_mp3.stat().st_size <= 0:
+                raise RuntimeError("edge-tts produced empty audio")
             return
         except Exception as exc:
             last_err = exc
-            if attempt < 2:
-                await asyncio.sleep(0.8)
+            if idx < len(attempts) - 1:
+                delay = _EDGE_RETRY_BACKOFFS[min(idx, len(_EDGE_RETRY_BACKOFFS) - 1)]
+                await asyncio.sleep(delay)
     assert last_err is not None
     raise last_err
 
