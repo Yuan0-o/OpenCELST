@@ -71,7 +71,6 @@ class ThemeController extends ChangeNotifier {
       }
 
       if (kIsWeb) {
-        if (notified) notifyListeners();
         return;
       }
 

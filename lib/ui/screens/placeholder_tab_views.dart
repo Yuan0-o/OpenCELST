@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
-import '../theme/ios_tokens.dart';
-import '../theme/squircle.dart';
 import '../widgets/tab_hero_card.dart';
 import 'account_tab_view.dart';
 
