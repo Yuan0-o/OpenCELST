@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -149,6 +150,34 @@ class TestBuildLinuxAppImage(unittest.TestCase):
             self.assertEqual(builder._detect_version(root, " 1.2.3 "), "1.2.3")
             self.assertEqual(builder._detect_build_number(root, None), 1)
             self.assertEqual(builder._detect_build_number(root, 42), 42)
+
+    def test_pack_appimage_uses_default_compressor_without_xz(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-pack-test-") as tmp:
+            appdir = Path(tmp) / "OpenCELST.AppDir"
+            appdir.mkdir()
+            output = Path(tmp) / "OpenCELST-x86_64.AppImage"
+            fake_tool = Path(tmp) / "appimagetool"
+            fake_tool.write_bytes(b"#!/bin/sh\n")
+            fake_tool.chmod(0o755)
+
+            recorded_cmds: list[list[str]] = []
+
+            def fake_run(cmd, env=None, check=False, stdout=None, stderr=None):
+                recorded_cmds.append([str(part) for part in cmd])
+                output.write_bytes(b"\x7fELF" + b"\x00" * 16)
+                return mock.Mock(returncode=0)
+
+            with (
+                mock.patch.object(builder.shutil, "which", return_value=None),
+                mock.patch.object(builder.subprocess, "run", side_effect=fake_run),
+            ):
+                result = builder.pack_appimage(appdir, output, str(fake_tool))
+
+            self.assertEqual(result, output)
+            self.assertEqual(len(recorded_cmds), 1)
+            self.assertEqual(recorded_cmds[0], [str(fake_tool), "--no-appstream", str(appdir), str(output)])
+            self.assertNotIn("--comp", recorded_cmds[0])
+            self.assertNotIn("xz", recorded_cmds[0])
 
 
 if __name__ == "__main__":

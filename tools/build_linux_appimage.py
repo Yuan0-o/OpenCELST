@@ -820,14 +820,9 @@ def pack_appimage(appdir: Path, output: Path, appimagetool_arg: str | None) -> P
             if so_file.is_file() and not so_file.is_symlink():
                 subprocess.run([strip_bin, "--strip-unneeded", str(so_file)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    cmd = [str(tool), "--no-appstream", "--comp", "xz", str(appdir), str(output)]
+    cmd = [str(tool), "--no-appstream", str(appdir), str(output)]
     print(f"[pack] Running: {' '.join(cmd)}")
     proc = subprocess.run(cmd, env=env, check=False)
-    if proc.returncode != 0:
-        # Fallback without --comp xz if older appimagetool rejects flag
-        cmd = [str(tool), "--no-appstream", str(appdir), str(output)]
-        print(f"[pack] Retrying without --comp xz: {' '.join(cmd)}")
-        proc = subprocess.run(cmd, env=env, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"appimagetool failed with exit code {proc.returncode}")
     if not output.is_file():
