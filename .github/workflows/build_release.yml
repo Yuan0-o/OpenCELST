@@ -18,6 +18,11 @@ on:
         required: false
         default: ''
         type: string
+      skip_apple:
+        description: 'Skip iOS/macOS build (use only during GitHub hosted macOS runner outage to still deploy VPS/Web/API)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -1091,6 +1096,7 @@ jobs:
   build-apple:
     name: 6. Build iOS IPA & macOS DMG
     needs: lint-and-test
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_apple) }}
     runs-on: macos-latest
     timeout-minutes: 35
     concurrency:
@@ -1374,8 +1380,10 @@ jobs:
       needs.build-android-apk.result == 'success' &&
       needs.build-windows-exe.result == 'success' &&
       needs.build-linux-appimage.result == 'success' &&
-      (needs.build-apple.result == 'success' || needs.build-apple.result == 'cancelled') &&
-      (needs.publish-release.result == 'success' || (needs.build-apple.result == 'cancelled' && needs.publish-release.result == 'skipped'))
+      (
+        (needs.build-apple.result == 'success' && needs.publish-release.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-apple.result == 'skipped' && needs.publish-release.result == 'skipped')
+      )
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     concurrency:
