@@ -1091,7 +1091,7 @@ jobs:
   build-apple:
     name: 6. Build iOS IPA & macOS DMG
     needs: lint-and-test
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     concurrency:
       group: ci-apple-${{ github.ref }}
@@ -1367,6 +1367,15 @@ jobs:
   deploy-vps:
     name: 8. Auto-Deploy to VPS (App + API + Sites)
     needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-apple, publish-release]
+    if: >-
+      always() &&
+      needs.lint-and-test.result == 'success' &&
+      needs.build-web-and-deploy.result == 'success' &&
+      needs.build-android-apk.result == 'success' &&
+      needs.build-windows-exe.result == 'success' &&
+      needs.build-linux-appimage.result == 'success' &&
+      (needs.build-apple.result == 'success' || needs.build-apple.result == 'cancelled') &&
+      (needs.publish-release.result == 'success' || (needs.build-apple.result == 'cancelled' && needs.publish-release.result == 'skipped'))
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     concurrency:
