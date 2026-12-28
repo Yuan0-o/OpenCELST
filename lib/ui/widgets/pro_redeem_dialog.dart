@@ -256,7 +256,7 @@ Future<bool> showProRedeemDialog(
                 TextField(
                   controller: codeCtrl,
                   enabled: !submitting,
-                  textCapitalization: TextCapitalization.characters,
+                  textCapitalization: TextCapitalization.none,
                   autocorrect: false,
                   enableSuggestions: false,
                   style: IosText.subheadline(color: p.label).copyWith(
@@ -267,7 +267,7 @@ Future<bool> showProRedeemDialog(
                   decoration: celstGlassInputDecoration(
                     p,
                     labelText: 'Premium 兑换码',
-                    hintText: 'PRO-XXXX-XXXX-XXXX',
+                    hintText: 'Premium-XXXX-XXXX-XXXX',
                   ),
                 ),
                 if (errorText != null) ...[
@@ -293,7 +293,7 @@ Future<bool> showProRedeemDialog(
                 onPressed: submitting
                     ? null
                     : () async {
-                        final rawCode = codeCtrl.text.trim().toUpperCase();
+                        final rawCode = codeCtrl.text.trim();
                         if (rawCode.isEmpty) {
                           setLocal(() => errorText = '请输入 Premium 兑换码');
                           return;

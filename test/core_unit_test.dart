@@ -2966,7 +2966,7 @@ Welcome to CELST.
       final client = MockClient((req) async {
         if (req.method == 'POST' && req.url.path == '/api/account/pro/redeem') {
           final body = jsonDecode(req.body) as Map<String, dynamic>;
-          expect(body['code'], 'PRO-ABCD-EFGH-JKLM');
+          expect(body['code'], 'Premium-ABCD-EFGH-JKLM');
           return http.Response(
             jsonEncode({
               'ok': true,
@@ -3016,7 +3016,7 @@ Welcome to CELST.
       );
       addTearDown(auth.dispose);
 
-      final res = await auth.redeemProCode('PRO-ABCD-EFGH-JKLM');
+      final res = await auth.redeemProCode('Premium-ABCD-EFGH-JKLM');
       expect(res.durationDays, 30);
       expect(auth.user?.isProActive, isTrue);
       expect(auth.user?.proStatus, 'active');

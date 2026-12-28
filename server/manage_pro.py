@@ -4,7 +4,7 @@
 用法示例：
   python3 server/manage_pro.py generate --days 30 --count 5 --note "内测赠送"
   python3 server/manage_pro.py list-codes --status unused
-  python3 server/manage_pro.py revoke-code PRO-XXXX-XXXX-XXXX
+  python3 server/manage_pro.py revoke-code Premium-XXXX-XXXX-XXXX
   python3 server/manage_pro.py grant --user Alice --days 30
   python3 server/manage_pro.py grant --user Alice --permanent
   python3 server/manage_pro.py grant --user Alice --clear

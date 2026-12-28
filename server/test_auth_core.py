@@ -972,7 +972,8 @@ class AuthCoreTests(unittest.TestCase):
         u2 = self.store.register_user(username="Bob", password="password1", current_ts=t0)
 
         c1, c2, c3 = self.store.create_redeem_codes(count=3, duration_days=30, note="test", current_ts=t0)
-        self.assertRegex(c1["code"], r"^PRO-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        self.assertRegex(c1["code"], r"^Premium-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        self.assertRegex(c1["code_hint"], r"^Premium-[A-Z2-9]{4}-\*\*\*\*-[A-Z2-9]{4}$")
 
         # 支持小写与去连字符输入
         messy_c1 = c1["code"].lower().replace("-", " ")
@@ -1008,9 +1009,99 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(info3["pro_expires_at"], t_after_exp + 7 * 86400)
         self.assertTrue(self.store.public_user_dict(row3, current_ts=t_after_exp)["is_pro"])
 
-        # 无效兑换码拒绝
-        with self.assertRaises(ac.AuthError):
+        # 无效兑换码与旧版 PRO 码拒绝
+        with self.assertRaises(ac.AuthError) as ctx_invalid:
+            self.store.redeem_pro_code(user_id=u2["user_id"], code="Premium-0000-0000-0000", current_ts=t_after_exp)
+        self.assertIn("兑换码无效", str(ctx_invalid.exception))
+        with self.assertRaises(ac.AuthError) as ctx_legacy:
             self.store.redeem_pro_code(user_id=u2["user_id"], code="PRO-0000-0000-0000", current_ts=t_after_exp)
+        self.assertIn("旧版 PRO 兑换码已作废", str(ctx_legacy.exception))
+
+    def test_legacy_pro_codes_auto_revoked_on_migration_and_rejected(self) -> None:
+        self.assertEqual(ac.make_code_hint("Premium-ABCD-EFGH-JKLM"), "Premium-ABCD-****-JKLM")
+        self.assertEqual(ac.make_code_hint("PRO-ABCD-EFGH-JKLM"), "PRO-ABCD-****-JKLM")
+
+        t0 = 1_760_000_000
+        with tempfile.TemporaryDirectory() as td:
+            mig_db = Path(td) / "legacy_pro.db"
+            s1 = ac.AccountStore(mig_db, secret="mig-test")
+            u_hist = s1.register_user(username="HistPro", password="password1", current_ts=t0)
+            u_new = s1.register_user(username="NewUser", password="password1", current_ts=t0)
+
+            legacy_unused = "PRO-AAAA-BBBB-CCCC"
+            legacy_used = "PRO-DDDD-EEEE-FFFF"
+            legacy_unused_hash = ac.hash_redeem_code(ac.normalize_redeem_code(legacy_unused))
+            legacy_used_hash = ac.hash_redeem_code(ac.normalize_redeem_code(legacy_used))
+            hist_exp = t0 + 30 * 86400
+
+            with s1._lock:
+                s1._conn.execute(
+                    """
+                    INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (legacy_unused_hash, ac.make_code_hint(legacy_unused), 30, "legacy unused", t0),
+                )
+                s1._conn.execute(
+                    """
+                    INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at, redeemed_by, redeemed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (legacy_used_hash, ac.make_code_hint(legacy_used), 30, "legacy used", t0, u_hist["user_id"], t0 + 5),
+                )
+                s1._conn.execute(
+                    "UPDATE users SET pro_expires_at = ?, updated_at = ? WHERE user_id = ?",
+                    (hist_exp, t0 + 5, u_hist["user_id"]),
+                )
+                s1._conn.commit()
+
+            new_codes = s1.create_redeem_codes(count=3, duration_days=15, note="new batch", current_ts=t0 + 10)
+            s1.close()
+
+            # 模拟部署重启：重新初始化 AccountStore 会幂等作废未使用的旧版 PRO- 码
+            s2 = ac.AccountStore(mig_db, secret="mig-test")
+            try:
+                revoked_rows = s2.list_redeem_codes(status="revoked")
+                self.assertEqual(len(revoked_rows), 1)
+                self.assertEqual(revoked_rows[0]["code_hint"], "PRO-AAAA-****-CCCC")
+
+                # 未使用的旧版 PRO 码被拒绝并提示使用新版 Premium- 开头兑换码
+                with self.assertRaises(ac.AuthError) as ctx_rev:
+                    s2.redeem_pro_code(user_id=u_new["user_id"], code=legacy_unused, current_ts=t0 + 20)
+                self.assertEqual(ctx_rev.exception.status_code, 400)
+                self.assertIn("旧版 PRO", str(ctx_rev.exception))
+                self.assertIn("Premium-", str(ctx_rev.exception))
+
+                # 已兑换的旧版 PRO 码保持 redeemed 状态，老用户权益不受影响，再次兑换仍返回 409
+                redeemed_rows = s2.list_redeem_codes(status="redeemed")
+                self.assertEqual(len(redeemed_rows), 1)
+                self.assertEqual(redeemed_rows[0]["code_hint"], "PRO-DDDD-****-FFFF")
+                self.assertIsNone(redeemed_rows[0]["revoked_at"])
+                hist_pub = s2.public_user_dict(s2.get_user_row(u_hist["user_id"]), current_ts=t0 + 20)
+                self.assertTrue(hist_pub["is_pro"])
+                self.assertEqual(hist_pub["pro_expires_at"], hist_exp)
+                with self.assertRaises(ac.ConflictError) as ctx_used:
+                    s2.redeem_pro_code(user_id=u_new["user_id"], code=legacy_used, current_ts=t0 + 20)
+                self.assertEqual(str(ctx_used.exception), "该兑换码已被使用")
+
+                # 新版 Premium- 兑换码不受影响，且兼容全大写/小写无连字符输入
+                unused_rows = s2.list_redeem_codes(status="unused")
+                self.assertEqual(len(unused_rows), 3)
+                variants = [
+                    new_codes[0]["code"],
+                    new_codes[1]["code"].upper(),
+                    new_codes[2]["code"].lower().replace("-", ""),
+                ]
+                for idx, variant in enumerate(variants):
+                    row_ok, info_ok = s2.redeem_pro_code(
+                        user_id=u_new["user_id"],
+                        code=variant,
+                        current_ts=t0 + 30 + idx,
+                    )
+                    self.assertEqual(info_ok["duration_days"], 15)
+                    self.assertTrue(s2.public_user_dict(row_ok, current_ts=t0 + 30 + idx)["is_pro"])
+            finally:
+                s2.close()
 
     def test_free_ai_generation_quota_and_stale_release(self) -> None:
         t0 = 1_760_000_000
@@ -1110,7 +1201,7 @@ class AuthCoreTests(unittest.TestCase):
                 rc = manage_pro.main(["--db", str(cli_db), "generate", "--days", "15", "--count", "2", "--note", "batch1"])
             self.assertEqual(rc, 0)
             out = buf.getvalue()
-            codes = re.findall(r"PRO-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", out)
+            codes = re.findall(r"Premium-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", out)
             self.assertEqual(len(codes), 2)
 
             buf = io.StringIO()

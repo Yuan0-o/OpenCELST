@@ -48,6 +48,8 @@ FREE_REAL_PAPER_IDS: frozenset[str] = frozenset({"2026-A", "2026-B"})
 FREE_AI_GEN_LIMIT = 1
 FREE_DAILY_EXAM_LIMIT = 2
 AI_GEN_RUNNING_STALE_SEC = 15 * 60  # 15 分钟超时释放僵死 running 占坑
+REDEEM_CODE_PREFIX = "Premium"
+LEGACY_PRO_CODE_REVOKED_MSG = "旧版 PRO 兑换码已作废，请使用新版 Premium- 开头兑换码"
 REDEEM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _REDEEM_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 INVITE_CODE_COUNT_DEFAULT = 1
@@ -262,7 +264,7 @@ def normalize_invite_code(raw: Any) -> str:
 
 def generate_redeem_code() -> str:
     chars = "".join(secrets.choice(REDEEM_CODE_ALPHABET) for _ in range(12))
-    return f"PRO-{chars[0:4]}-{chars[4:8]}-{chars[8:12]}"
+    return f"{REDEEM_CODE_PREFIX}-{chars[0:4]}-{chars[4:8]}-{chars[8:12]}"
 
 
 def hash_redeem_code(normalized_code: str) -> str:
@@ -271,6 +273,8 @@ def hash_redeem_code(normalized_code: str) -> str:
 
 def make_code_hint(formatted_code: str) -> str:
     cleaned = _REDEEM_CODE_CLEAN_RE.sub("", str(formatted_code or "").upper())
+    if cleaned.startswith("PREMIUM") and len(cleaned) == 19:
+        return f"Premium-{cleaned[7:11]}-****-{cleaned[15:19]}"
     if cleaned.startswith("PRO") and len(cleaned) == 15:
         return f"PRO-{cleaned[3:7]}-****-{cleaned[11:15]}"
     if len(cleaned) >= 8:
@@ -2880,6 +2884,8 @@ class AccountStore:
                     f"UPDATE users SET pro_permanent = 1 WHERE username IN ({placeholders}) AND pro_permanent != 1",
                     tuple(PERMANENT_PRO_USERNAMES),
                 )
+            # 幂等作废所有未使用的旧版 PRO- 兑换码（保留已兑换历史记录与用户权益）
+            self._revoke_legacy_pro_codes_locked(now_ts())
             self._conn.commit()
 
     def _migrate_users_username_case_sensitive_locked(self) -> None:
@@ -4005,6 +4011,26 @@ class AccountStore:
 
     # ---- Pro 兑换码与权益配额 ----
 
+    def _revoke_legacy_pro_codes_locked(self, ts: int) -> int:
+        cur = self._conn.execute(
+            """
+            UPDATE pro_redeem_codes
+            SET revoked_at = ?
+            WHERE redeemed_at IS NULL
+              AND revoked_at IS NULL
+              AND UPPER(code_hint) LIKE 'PRO-%'
+            """,
+            (int(ts),),
+        )
+        return int(cur.rowcount or 0)
+
+    def revoke_legacy_pro_codes(self, *, current_ts: Optional[int] = None) -> int:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            count = self._revoke_legacy_pro_codes_locked(ts)
+            self._conn.commit()
+            return count
+
     def create_redeem_codes(
         self,
         *,
@@ -4171,12 +4197,16 @@ class AccountStore:
                 "SELECT * FROM pro_redeem_codes WHERE code_hash = ?",
                 (code_h,),
             ).fetchone()
+            if code_row is not None and code_row["redeemed_at"] is not None:
+                raise ConflictError("该兑换码已被使用")
+            if norm.startswith("PRO") or (
+                code_row is not None and str(code_row["code_hint"] or "").upper().startswith("PRO-")
+            ):
+                raise AuthError(LEGACY_PRO_CODE_REVOKED_MSG, status_code=400)
             if not code_row:
                 raise AuthError("兑换码无效，请核对后重试", status_code=400)
             if code_row["revoked_at"] is not None:
                 raise AuthError("该兑换码已失效", status_code=400)
-            if code_row["redeemed_at"] is not None:
-                raise ConflictError("该兑换码已被使用")
             cur = self._conn.execute(
                 """
                 UPDATE pro_redeem_codes

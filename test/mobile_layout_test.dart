@@ -2994,7 +2994,7 @@ void main() {
     await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
     await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'PRO-TEST-CODE-1234');
+    await tester.enterText(find.byType(TextField).first, 'Premium-TEST-CODE-1234');
     await tester.tap(find.text('立即兑换'));
     await tester.pumpAndSettle();
     expect(find.text('感谢你的支持'), findsOneWidget);
