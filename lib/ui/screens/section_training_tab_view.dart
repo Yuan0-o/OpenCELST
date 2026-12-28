@@ -731,7 +731,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 _generating = false;
                                 _aiProgress = (prev ??
                                         AiGenerationProgress.initial(
-                                          engineLabel: 'AI 出题',
+                                          engineLabel:
+                                              svc.config.hasBackendServer
+                                                  ? '云端实时进度'
+                                                  : 'AI 出题',
                                         ))
                                     .copyWith(
                                   failed: true,
@@ -739,7 +742,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                   errorMessage: errMsg,
                                   elapsedSec: elapsedSec,
                                 );
-                                _statusMessage = '专项生成失败，请稍后重试';
+                                _statusMessage = '专项生成失败：$errMsg';
                               });
                               if (ctx.mounted) setDlg(() {});
                             } finally {

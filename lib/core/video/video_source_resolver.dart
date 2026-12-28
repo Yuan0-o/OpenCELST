@@ -67,9 +67,13 @@ class ResolvedVideoStream {
 /// - **YouTube**: returns compliant `youtube-nocookie.com` IFrame API embed URL (never cached).
 /// - **DirectUrl**: passes through URL and reuses `ClientVideoCache`.
 class VideoSourceResolver {
-  static const String defaultBackendBaseUrl = String.fromEnvironment(
+  static const String _envBackendBaseUrl = String.fromEnvironment(
     'AI_API_BASE_URL',
   );
+  static String get defaultBackendBaseUrl {
+    final env = _envBackendBaseUrl.trim();
+    return env.isNotEmpty ? env : 'https://api.opencelst.cv';
+  }
   static const String bilibiliReferer = 'https://www.bilibili.com/';
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '

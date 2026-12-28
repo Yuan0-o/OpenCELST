@@ -741,7 +741,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _generatingPaper = false;
                                 _aiProgress = (prev ??
                                         AiGenerationProgress.initial(
-                                          engineLabel: 'AI 出卷',
+                                          engineLabel:
+                                              svc.config.hasBackendServer
+                                                  ? '云端实时进度'
+                                                  : 'AI 出卷',
                                         ))
                                     .copyWith(
                                   failed: true,
@@ -749,7 +752,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   errorMessage: errMsg,
                                   elapsedSec: elapsedSec,
                                 );
-                                _statusMessage = '生成失败，请稍后重试';
+                                _statusMessage = '生成失败：$errMsg';
                               });
                               if (ctx.mounted) setDlg(() {});
                             } finally {

@@ -361,8 +361,16 @@ class AiGenerationCancelToken {
 /// 2) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
 /// 3) Optional extensible OpenAI-compatible / custom [AiLlmProvider] channel
 class AiPaperService {
+  static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
   static const String _envBaseUrl = String.fromEnvironment('AI_API_BASE_URL');
   static const String _envToken = String.fromEnvironment('AI_API_TOKEN');
+
+  /// Runtime fallback so `--dart-define=AI_API_BASE_URL=""` (empty GitHub Secret)
+  /// still routes to [defaultApiBaseUrl] instead of disabling the backend.
+  static String get resolvedDefaultApiBaseUrl {
+    final env = _envBaseUrl.trim();
+    return env.isNotEmpty ? env : defaultApiBaseUrl;
+  }
 
   static const String _prefsKey = 'opencelst_ai_paper_cfg_v1';
   static const String _clientIdPrefsKey = 'opencelst_ai_client_id_v1';
@@ -379,7 +387,7 @@ class AiPaperService {
   String? Function()? _authTokenProvider;
   String? _cachedClientId;
   AiPaperConfig _config = AiPaperConfig(
-    apiBaseUrl: _envBaseUrl.trim(),
+    apiBaseUrl: resolvedDefaultApiBaseUrl,
     apiToken: _envToken.trim(),
     llmBaseUrl: OpenAiCompatClient.envBaseUrl,
     llmApiKey: OpenAiCompatClient.envApiKey,
@@ -515,13 +523,21 @@ class AiPaperService {
       final obj = jsonDecode(raw) as Map<String, dynamic>;
       String pick(String key, String fallback) =>
           obj.containsKey(key) ? ((obj[key] as String?) ?? fallback).trim() : fallback.trim();
+      final rawApiBaseUrl = pick('apiBaseUrl', resolvedDefaultApiBaseUrl);
+      final loadedSpark = pick('sparkApiKey', XfSparkGrader.envApiKey);
+      final loadedLlmBase = pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl);
+      final loadedLlmKey = pick('llmApiKey', OpenAiCompatClient.envApiKey);
+      final hasLocalEngine = loadedSpark.isNotEmpty ||
+          (loadedLlmBase.isNotEmpty && loadedLlmKey.isNotEmpty);
       _config = AiPaperConfig(
-        apiBaseUrl: pick('apiBaseUrl', _envBaseUrl),
+        apiBaseUrl: (rawApiBaseUrl.isEmpty && !hasLocalEngine)
+            ? resolvedDefaultApiBaseUrl
+            : rawApiBaseUrl,
         apiToken: pick('apiToken', _envToken),
-        llmBaseUrl: pick('llmBaseUrl', OpenAiCompatClient.envBaseUrl),
-        llmApiKey: pick('llmApiKey', OpenAiCompatClient.envApiKey),
+        llmBaseUrl: loadedLlmBase,
+        llmApiKey: loadedLlmKey,
         llmModel: pick('llmModel', OpenAiCompatClient.envModel),
-        sparkApiKey: pick('sparkApiKey', XfSparkGrader.envApiKey),
+        sparkApiKey: loadedSpark,
         sparkBaseUrl: pick('sparkBaseUrl', XfSparkGrader.envBaseUrl),
         sparkModel: pick('sparkModel', XfSparkGrader.envModel),
         azureSpeechKey: pick('azureSpeechKey', AzureTtsClient.envKey),
@@ -990,7 +1006,7 @@ class AiPaperService {
 
     cancelToken?.throwIfCancelled();
     if (errors.isEmpty) {
-      const msg = 'AI 出卷服务暂不可用，请稍后重试';
+      const msg = '未配置出卷后端地址（AI_API_BASE_URL）及任何本地 AI 模型，无法发起出卷请求';
       onProgress?.call(
         AiGenerationProgress(
           progress: 0.05,
@@ -1006,7 +1022,9 @@ class AiPaperService {
       );
       throw StateError(msg);
     }
-    final summary = '所有出卷引擎均失败：${errors.join("；")}';
+    final summary = errors.length == 1
+        ? errors.first
+        : '所有出卷引擎均失败：${errors.join("；")}';
     onProgress?.call(_buildFailureProgress(lastEmittedProgress, summary));
     throw StateError(summary);
   }
@@ -1070,8 +1088,51 @@ class AiPaperService {
     );
   }
 
+  static String _extractBackendErrorMessage(
+    int statusCode,
+    Uint8List bodyBytes,
+  ) {
+    final raw = utf8.decode(bodyBytes, allowMalformed: true).trim();
+    if (raw.isEmpty) {
+      return 'HTTP $statusCode（服务端未返回错误详情）';
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final key in const ['error', 'detail', 'message']) {
+          final val = decoded[key]?.toString().trim() ?? '';
+          if (val.isNotEmpty) {
+            return 'HTTP $statusCode: $val';
+          }
+        }
+      }
+    } catch (_) {}
+    final lower = raw.toLowerCase();
+    if (lower.contains('<!doctype') ||
+        lower.contains('<html') ||
+        lower.contains('<title>')) {
+      final titleMatch = RegExp(
+        r'<title[^>]*>([\s\S]*?)</title>',
+        caseSensitive: false,
+      ).firstMatch(raw);
+      final title = titleMatch?.group(1)?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+      if (title.isNotEmpty) {
+        return 'HTTP $statusCode（上游网关错误：$title）';
+      }
+      return 'HTTP $statusCode（上游网关返回非 JSON 错误页）';
+    }
+    final collapsed = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final clipped = collapsed.length > 240
+        ? '${collapsed.substring(0, 237)}...'
+        : collapsed;
+    return 'HTTP $statusCode: $clipped';
+  }
+
   String _sanitizeError(Object error, String secret) {
-    var msg = error.toString();
+    var msg = error
+        .toString()
+        .replaceFirst(RegExp(r'^Bad state:\s*'), '')
+        .replaceFirst(RegExp(r'^Exception:\s*'), '');
     final trimmed = secret.trim();
     if (trimmed.isNotEmpty) {
       msg = msg.replaceAll(trimmed, '***');
@@ -1515,8 +1576,11 @@ class AiPaperService {
                 continue;
               }
             }
-            final msg = utf8.decode(statusResp.bodyBytes, allowMalformed: true);
-            throw StateError('HTTP ${statusResp.statusCode}: $msg');
+            final msg = _extractBackendErrorMessage(
+              statusResp.statusCode,
+              statusResp.bodyBytes,
+            );
+            throw StateError(msg);
           }
           consecutiveTransientErrors = 0;
           final statusJson = jsonDecode(
@@ -1714,9 +1778,11 @@ class AiPaperService {
                 if (lastBadResp.statusCode == 200) {
                   throw StateError('下载题包内容损坏（非有效 ZIP 文件）');
                 }
-                final msg =
-                    utf8.decode(lastBadResp.bodyBytes, allowMalformed: true);
-                throw StateError('下载题包失败 HTTP ${lastBadResp.statusCode}: $msg');
+                final msg = _extractBackendErrorMessage(
+                  lastBadResp.statusCode,
+                  lastBadResp.bodyBytes,
+                );
+                throw StateError('下载题包失败 $msg');
               }
               throw StateError('下载题包失败：未收到有效响应');
             }
@@ -1749,8 +1815,11 @@ class AiPaperService {
         _throwProOrAuthException(createResp);
       }
       if (createResp.statusCode != 404 && createResp.statusCode != 405) {
-        final msg = utf8.decode(createResp.bodyBytes, allowMalformed: true);
-        throw StateError('HTTP ${createResp.statusCode}: $msg');
+        final msg = _extractBackendErrorMessage(
+          createResp.statusCode,
+          createResp.bodyBytes,
+        );
+        throw StateError(msg);
       }
 
       // Legacy VPS fallback (POST /api/generate-paper with estimated monotonic progress).
@@ -1813,8 +1882,11 @@ class AiPaperService {
           _throwProOrAuthException(resp);
         }
         if (resp.statusCode != 200) {
-          final msg = utf8.decode(resp.bodyBytes, allowMalformed: true);
-          throw StateError('HTTP ${resp.statusCode}: $msg');
+          final msg = _extractBackendErrorMessage(
+            resp.statusCode,
+            resp.bodyBytes,
+          );
+          throw StateError(msg);
         }
         final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
         cancelToken?.throwIfCancelled();

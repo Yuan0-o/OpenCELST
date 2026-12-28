@@ -27,6 +27,7 @@ import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
+import 'package:opencelst/core/video/video_source_resolver.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
@@ -3610,6 +3611,133 @@ Welcome to CELST.
               .having((e) => e.code, 'code', 'pro_required_ai_gen'),
         ),
       );
+    });
+
+    test('AiPaperService defaults to api.opencelst.cv and VideoSourceResolver shares default', () async {
+      SharedPreferences.setMockInitialValues({});
+      Uri? capturedUri;
+      final client = MockClient((req) async {
+        capturedUri = req.url;
+        return http.Response(
+          jsonEncode({'detail': '服务器当前出卷任务较忙，请稍后重试'}),
+          503,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      expect(svc.config.apiBaseUrl, 'https://api.opencelst.cv');
+      expect(svc.config.hasBackendServer, isTrue);
+      expect(svc.hasAnyEngine, isTrue);
+      expect(VideoSourceResolver.defaultBackendBaseUrl, 'https://api.opencelst.cv');
+
+      final events = <AiGenerationProgress>[];
+      await expectLater(
+        () => svc.generatePaper(onProgress: events.add),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('HTTP 503: 服务器当前出卷任务较忙，请稍后重试'),
+              isNot(contains('Bad state:')),
+              isNot(contains('所有出卷引擎均失败')),
+            ),
+          ),
+        ),
+      );
+      expect(
+        capturedUri.toString(),
+        'https://api.opencelst.cv/api/generate-paper/jobs',
+      );
+      expect(events, isNotEmpty);
+      expect(events.last.failed, isTrue);
+      expect(events.last.engineLabel, '云端实时进度');
+      expect(events.last.engineLabel, isNot('未配置引擎'));
+    });
+
+    test('AiPaperService loadConfig recovers empty apiBaseUrl without local engines', () async {
+      SharedPreferences.setMockInitialValues({
+        'opencelst_ai_paper_cfg_v1': jsonEncode({'apiBaseUrl': ''}),
+      });
+      final recovered = AiPaperService(XfKeyPool());
+      await recovered.loadConfig();
+      expect(recovered.config.apiBaseUrl, 'https://api.opencelst.cv');
+      expect(recovered.config.hasBackendServer, isTrue);
+
+      SharedPreferences.setMockInitialValues({
+        'opencelst_ai_paper_cfg_v1': jsonEncode({
+          'apiBaseUrl': '',
+          'sparkApiKey': 'ak-local-only',
+        }),
+      });
+      final localOnly = AiPaperService(XfKeyPool());
+      await localOnly.loadConfig();
+      expect(localOnly.config.apiBaseUrl, isEmpty);
+      expect(localOnly.config.hasSpark, isTrue);
+    });
+
+    test('AiPaperService reports truthful error when explicitly unconfigured', () async {
+      SharedPreferences.setMockInitialValues({});
+      final svc = AiPaperService(XfKeyPool());
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: ''));
+      final events = <AiGenerationProgress>[];
+      await expectLater(
+        () => svc.generatePaper(onProgress: events.add),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('AI_API_BASE_URL'),
+              isNot(contains('暂不可用')),
+            ),
+          ),
+        ),
+      );
+      expect(events, isNotEmpty);
+      expect(events.last.failed, isTrue);
+      expect(events.last.engineLabel, '未配置引擎');
+      expect(events.last.errorMessage, contains('AI_API_BASE_URL'));
+      expect(events.last.errorMessage, isNot(contains('暂不可用')));
+    });
+
+    test('AiPaperService summarizes HTML gateway errors without raw markup', () async {
+      SharedPreferences.setMockInitialValues({});
+      final client = MockClient((req) async {
+        return http.Response(
+          '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>',
+          502,
+          headers: const {'content-type': 'text/html; charset=utf-8'},
+        );
+      });
+      final svc = AiPaperService(
+        XfKeyPool(),
+        httpClient: client,
+        pollInterval: Duration.zero,
+      );
+      final events = <AiGenerationProgress>[];
+      await expectLater(
+        () => svc.generatePaper(onProgress: events.add),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('HTTP 502'),
+              contains('502 Bad Gateway'),
+              isNot(contains('<html')),
+              isNot(contains('Bad state:')),
+            ),
+          ),
+        ),
+      );
+      expect(events.last.failed, isTrue);
+      expect(events.last.engineLabel, '云端实时进度');
     });
   });
 
