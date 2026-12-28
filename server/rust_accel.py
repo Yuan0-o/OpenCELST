@@ -96,11 +96,18 @@ def rust_health_info() -> dict[str, Any]:
             "modules": [],
         }
     try:
-        return {
+        info: dict[str, Any] = {
             "enabled": True,
             "version": str(RUST.version()),
             "modules": list(RUST.enabled_modules()),
         }
+        build_fn = getattr(RUST, "build_info", None)
+        if callable(build_fn):
+            info["build"] = dict(build_fn())
+        stats_fn = getattr(RUST, "telemetry_snapshot", None)
+        if callable(stats_fn):
+            info["stats"] = dict(stats_fn())
+        return info
     except Exception:
         return {
             "enabled": False,

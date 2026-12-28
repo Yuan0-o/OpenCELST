@@ -20,6 +20,20 @@ import time
 from collections import deque
 from typing import Any, Iterable, Mapping, Optional
 
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
 SHANGHAI_TZ = _dt.timezone(_dt.timedelta(hours=8))
 
 # ---------------------------------------------------------------------------
@@ -45,6 +59,18 @@ CATEGORY_LABELS = {
 
 def parse_conventional(message: str) -> Optional[dict]:
     """解析 Conventional Commits 首行；不符合格式返回 None。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "parse_conventional"):
+        res = rs.parse_conventional(str(message or ""))
+        if res is None:
+            return None
+        c_type, scopes, breaking, subject = res
+        return {
+            "type": str(c_type),
+            "scopes": list(scopes),
+            "breaking": bool(breaking),
+            "subject": str(subject),
+        }
     first = (message or "").strip().splitlines()[0].strip() if (message or "").strip() else ""
     if not first or _MERGE_RE.match(first) or _REVERT_RE.match(first):
         return None
@@ -62,6 +88,18 @@ def parse_conventional(message: str) -> Optional[dict]:
 
 def classify_commit(message: str) -> Optional[dict]:
     """返回 {category, scopes, subject}；对用户不可见的提交返回 None。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "classify_commit"):
+        res = rs.classify_commit(str(message or ""))
+        if res is None:
+            return None
+        cat, scopes, subject, breaking = res
+        return {
+            "category": str(cat),
+            "scopes": list(scopes),
+            "subject": str(subject),
+            "breaking": bool(breaking),
+        }
     cc = parse_conventional(message)
     if cc is None:
         return None
@@ -454,6 +492,9 @@ _URL_COUNT_RE = re.compile(r"https?://", re.I)
 
 def extract_ticket_ids(text: str) -> list[str]:
     """从文本中提取去重保序的工单号列表。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "extract_ticket_ids"):
+        return list(rs.extract_ticket_ids(str(text or "")))
     seen: set[str] = set()
     out: list[str] = []
     for m in _TICKET_FIND_RE.findall(str(text or "")):
@@ -519,10 +560,16 @@ def new_access_key() -> str:
 
 
 def hash_access_key(key: str, pepper: str = "") -> str:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "hash_access_key"):
+        return str(rs.hash_access_key(str(key or ""), str(pepper or "")))
     return hashlib.sha256((pepper + "|" + (key or "")).encode("utf-8")).hexdigest()
 
 
 def verify_access_key(key: str, stored_hash: str, pepper: str = "") -> bool:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "verify_access_key"):
+        return bool(rs.verify_access_key(str(key or ""), str(stored_hash or ""), str(pepper or "")))
     if not key or not stored_hash:
         return False
     return hmac.compare_digest(hash_access_key(key, pepper), stored_hash)
@@ -584,6 +631,9 @@ def is_probably_bot(payload: dict, *, min_elapsed_ms: int = 3000) -> bool:
 
 def neutralize_markdown(text: str) -> str:
     """防止 @提及无关用户、#数字 误关联、HTML 注入；保留换行。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "neutralize_markdown"):
+        return str(rs.neutralize_markdown(str(text or "")))
     s = (text or "").replace("<", "&lt;").replace(">", "&gt;")
     s = re.sub(r"@(?=[A-Za-z0-9-])", "@\u200b", s)
     s = re.sub(r"(?<![&\w])#(?=\d)", "#\u200b", s)
@@ -691,9 +741,17 @@ class SlidingWindowLimiter:
         self.limit = limit
         self.window = window_sec
         self._hits: dict[str, deque] = {}
+        rs = _get_rust()
+        self._rust = (
+            rs.RustSlidingWindowLimiter(int(limit), float(window_sec))
+            if (rs is not None and hasattr(rs, "RustSlidingWindowLimiter"))
+            else None
+        )
 
     def hit(self, key: str, now: Optional[float] = None) -> bool:
         """记录一次；超限返回 False（不计入）。"""
+        if self._rust is not None:
+            return bool(self._rust.hit(key, now))
         t = time.monotonic() if now is None else now
         q = self._hits.setdefault(key, deque())
         while q and t - q[0] >= self.window:
@@ -709,10 +767,16 @@ class SlidingWindowLimiter:
 
 
 def hash_ip(ip: str, pepper: str = "") -> str:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "hash_community_ip"):
+        return str(rs.hash_community_ip(str(ip or ""), str(pepper or "")))
     return hashlib.sha256(("ip|" + pepper + "|" + (ip or "")).encode()).hexdigest()[:24]
 
 
 def verify_github_signature(secret: str, body: bytes, header: str) -> bool:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "verify_github_signature"):
+        return bool(rs.verify_github_signature(str(secret or ""), bytes(body), str(header or "")))
     if not secret or not header or not header.startswith("sha256="):
         return False
     mac = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
@@ -739,6 +803,16 @@ def summarize_user_agent(ua: str, hints: Mapping[str, str] | None = None) -> str
     ``Windows NT 10.0``），因此优先采用 ``Sec-CH-UA-Platform-Version``，没有时对冻结值
     不再给出具体版本，避免把 Android 17 误报成 Android 10。
     """
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "summarize_user_agent"):
+        return str(
+            rs.summarize_user_agent(
+                str(ua or ""),
+                _ch_value(hints, "sec-ch-ua-platform"),
+                _ch_value(hints, "sec-ch-ua-platform-version"),
+                _ch_value(hints, "sec-ch-ua-model"),
+            )
+        )
     ua = ua or ""
     plat = _ch_value(hints, "sec-ch-ua-platform")
     pv = _major(_ch_value(hints, "sec-ch-ua-platform-version"))

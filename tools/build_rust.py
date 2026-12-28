@@ -70,7 +70,13 @@ def _run_bench() -> None:
     from server import rust_accel
     rust_accel.reload_rust_native()
     from server import auth_core as py_auth
+    from server import auth_security as py_sec
+    from server import llm_failover as py_llm
+    from server import mail_router as py_mail
+    from server import video_resolver as py_vid
     from server import xf_proxy as py_xf
+    import ai_paper_generator as py_apg
+    import apply_brand_icons as py_abi
     import check_font_coverage as py_cov
 
     # Prepare benchmark inputs
@@ -181,6 +187,23 @@ def _run_bench() -> None:
             for _ in range(50):
                 py_vp.validate(str(sample_zip))
 
+        py_risk = py_sec.AuthRiskEngine()
+        risk_hdrs = {
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/605",
+            "CF-IPASN": "14061",
+            "X-Forwarded-For": "1.1.1.1, 8.8.8.8, 9.9.9.9",
+        }
+        risk_hdr_pairs = list(risk_hdrs.items())
+        wbi_params = {"bvid": "BV1xx411c7mD", "cid": "123456", "qn": "64"}
+        wbi_pairs = list(wbi_params.items())
+        dirty_err = "HTTP 401 Bearer secret-tok-12345 key=abcdef&token=xyz sk-1234567890 AIzaSy1234567890"
+        raw_llm_json = '<think>planning...</think>```json\n{"partA": {"text": "He said "hello" loudly."}, "ok": true}\n```'
+        brand_src_img = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        for _y in range(96, 416):
+            for _x in range(96, 416):
+                brand_src_img.putpixel((_x, _y), (10, 120, 240, 255))
+        brand_src_bytes = brand_src_img.tobytes()
+
         py_results = {
             "decode_pcm_b64 (120s, 5.1MB b64)": timed(py_b64_decode),
             "split_pcm_by_silence (120s, 3.84MB)": timed(py_split),
@@ -190,6 +213,13 @@ def _run_bench() -> None:
             "SlidingWindowLimiter (100k hits)": timed(py_limiter, rounds=2),
             "validate_pack (50x zip)": timed(py_validate, rounds=2),
             "check_font_coverage (repo)": timed(py_font, rounds=2),
+            "captcha_png (20x 156x52)": timed(lambda: [py_sec.render_graphic_captcha_png("K7M4", dark=False) for _ in range(20)], rounds=2),
+            "risk_evaluate (500x)": timed(lambda: [py_risk.evaluate("198.51.100.42", "h1", risk_hdrs, now=100.0, env={}) for _ in range(500)], rounds=2),
+            "wbi_sign_params (1000x)": timed(lambda: [py_vid.sign_wbi_params(wbi_params, "7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45", 1766900000) for _ in range(1000)], rounds=2),
+            "extract_json (200x think+repair)": timed(lambda: [py_apg.extract_json(raw_llm_json) for _ in range(200)], rounds=2),
+            "sanitize_error (1000x)": timed(lambda: [py_llm.sanitize_error_text(dirty_err, ("custom",)) for _ in range(1000)], rounds=2),
+            "mail_classify_failure (2000x)": timed(lambda: [py_mail.classify_http_failure(429, "daily quota exceeded", {}, now=1766900000.0) for _ in range(2000)], rounds=2),
+            "brand_fit_centered (5x 512->256)": timed(lambda: [py_abi.fit_centered(brand_src_img, 256, 0.8) for _ in range(5)], rounds=2),
         }
 
         # Enable Rust
@@ -199,6 +229,7 @@ def _run_bench() -> None:
         R = rust_accel.RUST
 
         rs_lim = R.RustSlidingWindowLimiter(1000, 60.0)
+        rs_risk = R.RustAuthRiskEngine(12000)
 
         def rs_limiter():
             rs_lim.clear()
@@ -214,6 +245,13 @@ def _run_bench() -> None:
             "SlidingWindowLimiter (100k hits)": timed(rs_limiter, rounds=2),
             "validate_pack (50x zip)": timed(lambda: R.validate_zip_packs_parallel([str(sample_zip)] * 50), rounds=2),
             "check_font_coverage (repo)": timed(lambda: R.verify_font_coverage(str(ROOT_DIR)), rounds=2),
+            "captcha_png (20x 156x52)": timed(lambda: [R.render_graphic_captcha_png("K7M4", False, 156, 52) for _ in range(20)], rounds=2),
+            "risk_evaluate (500x)": timed(lambda: [rs_risk.evaluate("198.51.100.42", "h1", risk_hdr_pairs, "login", "", "", 100.0, [], None) for _ in range(500)], rounds=2),
+            "wbi_sign_params (1000x)": timed(lambda: [R.sign_wbi_params(wbi_pairs, "7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45", 1766900000) for _ in range(1000)], rounds=2),
+            "extract_json (200x think+repair)": timed(lambda: [R.extract_json_str(raw_llm_json) for _ in range(200)], rounds=2),
+            "sanitize_error (1000x)": timed(lambda: [R.sanitize_error_text(dirty_err, ["custom"], 300, True) for _ in range(1000)], rounds=2),
+            "mail_classify_failure (2000x)": timed(lambda: [R.classify_http_failure(429, "daily quota exceeded", "", 120, 300, 1800, 1766900000.0) for _ in range(2000)], rounds=2),
+            "brand_fit_centered (5x 512->256)": timed(lambda: [R.fit_centered_rgba(brand_src_bytes, 512, 512, 256, 0.8, (0, 0, 0, 0), True) for _ in range(5)], rounds=2),
         }
 
         print("\n=== OpenCELST Python vs Rust Benchmark (best-of-N) ===")

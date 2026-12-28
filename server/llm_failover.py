@@ -214,12 +214,19 @@ class KeyRotator:
         self.cooldown_sec = cooldown_sec
         self._cursor = 0
         self._cooldown_until: dict[str, float] = {}
+        rs = _get_rust()
+        self._rust = rs.RustKeyRotator(float(cooldown_sec)) if (rs is not None and hasattr(rs, "RustKeyRotator")) else None
 
     def reset(self) -> None:
+        if self._rust is not None:
+            self._rust.reset()
         self._cursor = 0
         self._cooldown_until.clear()
 
     def mark_quota_cooldown(self, api_key: str, *, now: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.mark_cooldown(str(api_key or ""), None, now)
+            return
         key = (api_key or "").strip()
         if not key:
             return
@@ -227,6 +234,8 @@ class KeyRotator:
         self._cooldown_until[key] = current + self.cooldown_sec
 
     def is_cooling_down(self, api_key: str, *, now: Optional[float] = None) -> bool:
+        if self._rust is not None:
+            return bool(self._rust.is_cooling_down(str(api_key or ""), now))
         key = (api_key or "").strip()
         if not key:
             return False
@@ -237,6 +246,8 @@ class KeyRotator:
         return current < until
 
     def ordered_keys(self, keys: Sequence[str], *, now: Optional[float] = None) -> list[str]:
+        if self._rust is not None:
+            return list(self._rust.ordered_keys([str(k) for k in keys], now))
         if not keys:
             return []
         current = time.monotonic() if now is None else now
@@ -247,6 +258,19 @@ class KeyRotator:
         rotated = active[start:] + active[:start]
         self._cursor = (self._cursor + 1) % max(len(keys), 1)
         return rotated
+
+
+def _get_rust():
+    try:
+        from server import rust_accel as _ra
+    except Exception:
+        try:
+            import rust_accel as _ra  # type: ignore
+        except Exception:
+            return None
+    if getattr(_ra, "HAS_RUST_NATIVE", False):
+        return _ra.RUST
+    return None
 
 
 _PROVIDER_ROTATORS: dict[str, KeyRotator] = {}
@@ -305,6 +329,9 @@ def _is_model_cooling_down(provider_id: str, model: str) -> bool:
 
 def is_quota_error(status_code: Optional[int], body_text: str) -> bool:
     """判断错误是否属于额度耗尽 / 频率限制（429 / RESOURCE_EXHAUSTED / quota 等）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "is_quota_error"):
+        return bool(rs.is_quota_error(status_code, str(body_text or "")))
     if status_code == 429:
         return True
     lower = (body_text or "").lower()
@@ -317,6 +344,10 @@ def is_model_api_off_error(
     headers: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """判断错误是否属于供应商全局关停（model_api_off / switched-off）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "is_model_api_off_error"):
+        hdr_pairs = [(str(k), str(v or "")) for k, v in (headers or {}).items()] if headers else []
+        return bool(rs.is_model_api_off_error(status_code, str(body_text or ""), hdr_pairs))
     del status_code
     if headers:
         for k, v in headers.items():
@@ -328,6 +359,9 @@ def is_model_api_off_error(
 
 def is_model_unavailable_error(status_code: Optional[int], body_text: str) -> bool:
     """判断错误是否属于单个模型不可用/需付费/已下线（可继续尝试同供应商其他模型）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "is_model_unavailable_error"):
+        return bool(rs.is_model_unavailable_error(status_code, str(body_text or "")))
     if status_code in (402, 404):
         return True
     lower = (body_text or "").lower()
@@ -336,6 +370,9 @@ def is_model_unavailable_error(status_code: Optional[int], body_text: str) -> bo
 
 def sanitize_error_text(text: str, secrets: Sequence[str] = ()) -> str:
     """移除错误文本中的密钥、Bearer Token、已知前缀凭证与 URL 查询参数凭证并截断。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "sanitize_error_text"):
+        return str(rs.sanitize_error_text(str(text or ""), [str(s) for s in secrets if s], 300, True))
     out = str(text or "")
     for secret in secrets:
         if secret:
@@ -398,6 +435,9 @@ def normalize_bearer_token(raw: str) -> str:
 
 def strip_thinking_tags(text: str) -> str:
     """去除 Spark-X2.6 等推理模型可能输出的 <think>...</think> 思考块（含未闭合尾部）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "strip_thinking_tags"):
+        return str(rs.strip_thinking_tags(str(text or "")))
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
     cleaned = re.sub(r"<think>[\s\S]*?(?=\{|$)", "", cleaned, flags=re.IGNORECASE)
     return cleaned

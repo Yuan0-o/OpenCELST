@@ -314,11 +314,28 @@ def ensure_font_preloads(index_html: str, web_dir: Path) -> str:
     return new_html
 
 
+def _get_rust_hasher():
+    try:
+        _root = str(Path(__file__).resolve().parent.parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        from server import rust_accel as _ra
+    except Exception:
+        return None
+    if getattr(_ra, "HAS_RUST_NATIVE", False):
+        return _ra.RUST
+    return None
+
+
 def compute_web_token(web_dir: Path, build_number: int) -> str:
     main_js = web_dir / "main.dart.js"
     if not main_js.is_file():
         raise FileNotFoundError(f"Missing Web main bundle: {main_js}")
-    digest = hashlib.sha256(main_js.read_bytes()).hexdigest()[:8]
+    rs = _get_rust_hasher()
+    if rs is not None and hasattr(rs, "compute_sha256_file_hex"):
+        digest = str(rs.compute_sha256_file_hex(str(main_js)))[:8]
+    else:
+        digest = hashlib.sha256(main_js.read_bytes()).hexdigest()[:8]
     return f"b{build_number}-{digest}"
 
 

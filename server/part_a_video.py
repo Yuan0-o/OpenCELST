@@ -212,6 +212,19 @@ def _resolve_stock_provider_order(env: Optional[Mapping[str, str]] = None) -> li
     return picked or list(DEFAULT_STOCK_PROVIDER_ORDER)
 
 
+def _get_rust_rotator():
+    try:
+        from server import rust_accel as _ra
+    except Exception:
+        try:
+            import rust_accel as _ra  # type: ignore
+        except Exception:
+            return None
+    if getattr(_ra, "HAS_RUST_NATIVE", False):
+        return _ra.RUST
+    return None
+
+
 class CoverrKeyRotator:
     """多 Key 轮询与限流/鉴权失败冷却器（兼容 Coverr / Pexels / Pixabay）。"""
 
@@ -219,8 +232,12 @@ class CoverrKeyRotator:
         self.cooldown_sec = cooldown_sec
         self._cursor = 0
         self._cooldown_until: dict[str, float] = {}
+        rs = _get_rust_rotator()
+        self._rust = rs.RustKeyRotator(float(cooldown_sec)) if (rs is not None and hasattr(rs, "RustKeyRotator")) else None
 
     def reset(self) -> None:
+        if self._rust is not None:
+            self._rust.reset()
         self._cursor = 0
         self._cooldown_until.clear()
 
@@ -234,6 +251,9 @@ class CoverrKeyRotator:
         key = _normalize_api_key(api_key)
         if not key:
             return
+        if self._rust is not None:
+            self._rust.mark_cooldown(key, None if cooldown_sec is None else float(cooldown_sec), now)
+            return
         current = time.monotonic() if now is None else now
         dur = self.cooldown_sec if cooldown_sec is None else max(1.0, float(cooldown_sec))
         self._cooldown_until[key] = current + dur
@@ -242,6 +262,8 @@ class CoverrKeyRotator:
         key = _normalize_api_key(api_key)
         if not key:
             return False
+        if self._rust is not None:
+            return bool(self._rust.is_cooling_down(key, now))
         until = self._cooldown_until.get(key)
         if until is None:
             return False
@@ -249,6 +271,8 @@ class CoverrKeyRotator:
         return current < until
 
     def ordered_keys(self, keys: Sequence[str], *, now: Optional[float] = None) -> list[str]:
+        if self._rust is not None:
+            return list(self._rust.ordered_keys([str(k) for k in keys], now))
         if not keys:
             return []
         current = time.monotonic() if now is None else now

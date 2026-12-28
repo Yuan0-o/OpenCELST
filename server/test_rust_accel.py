@@ -85,11 +85,29 @@ class RustAccelParityTests(unittest.TestCase):
     def test_rust_native_loaded_with_all_modules(self) -> None:
         info = rust_accel.rust_health_info()
         self.assertTrue(info["enabled"])
-        self.assertTrue(info["version"])
+        self.assertEqual(info["version"], "0.2.0")
         self.assertEqual(
             set(info["modules"]),
-            {"pcm", "crypto", "avatar", "rate_limit", "pack", "fonts"},
+            {
+                "pcm",
+                "crypto",
+                "avatar",
+                "rate_limit",
+                "pack",
+                "fonts",
+                "captcha",
+                "risk",
+                "signing",
+                "text_ops",
+                "cache",
+                "mail",
+                "brand",
+                "metrics",
+            },
         )
+        self.assertIn("build", info)
+        self.assertIn("stats", info)
+        self.assertIn("captcha", info["stats"])
 
     def test_pcm_decode_rms_split_and_frames(self) -> None:
         R = rust_accel.RUST
@@ -294,6 +312,185 @@ class RustAccelParityTests(unittest.TestCase):
         self.assertEqual(rs_bmp, len(py_bitmap))
         if py_cmaps is not None:
             self.assertEqual(rs_total, len(py_cmaps))
+
+    def test_captcha_slider_and_risk_parity(self) -> None:
+        import datetime as _dt
+        from server import auth_core, auth_security
+
+        R = rust_accel.RUST
+        t0 = 1_760_000_000
+        cap = auth_security.issue_graphic_captcha("sec", dark=True, current_ts=t0)
+        raw_png = base64.b64decode(cap["image_b64"])
+        self.assertTrue(raw_png.startswith(b"\x89PNG\r\n\x1a\n"))
+        w, h = struct.unpack(">II", raw_png[16:24])
+        self.assertEqual((w, h), (156, 52))
+
+        code = "M9P2"
+        ans = auth_security._hmac_hex("sec", f"cap-ans:{t0}:abcd1234:{code}", 24)
+        sig = auth_security._hmac_hex("sec", f"cap-tok:{t0}.abcd1234.{ans}", 24)
+        tok = f"cap.{t0}.abcd1234.{ans}.{sig}"
+        guard = auth_core.ChallengeReplayGuard()
+        self.assertEqual(
+            auth_security.verify_graphic_captcha("sec", tok, "m9p2", replay_guard=guard, current_ts=t0 + 5),
+            (True, ""),
+        )
+        ok_dup, err_dup = auth_security.verify_graphic_captcha(
+            "sec", tok, "M9P2", replay_guard=guard, current_ts=t0 + 6
+        )
+        self.assertFalse(ok_dup)
+        self.assertIn("已使用", err_dup)
+
+        # Slider parity
+        ch = auth_security.issue_human_challenge("hv", "ip1", purpose="register", current_ts=t0)
+        trail = [[round(i * 45.0, 1), round(ch["target_ratio"] * (i / 10.0), 4)] for i in range(11)]
+        g_ch = auth_core.ChallengeReplayGuard()
+        g_tok = auth_core.ChallengeReplayGuard()
+        ok_s, err_s, hv_pass = auth_security.verify_human_slider(
+            "hv",
+            "ip1",
+            ch["hv_token"],
+            position=ch["target_ratio"],
+            duration_ms=450,
+            trail=trail,
+            challenge_replay_guard=g_ch,
+            current_ts=t0 + 2,
+        )
+        self.assertTrue(ok_s, err_s)
+        self.assertTrue(
+            auth_security.verify_human_token(
+                "hv", "ip1", hv_pass or "", expected_purpose="register", replay_guard=g_tok, current_ts=t0 + 3
+            )
+        )
+        self.assertFalse(
+            auth_security.verify_human_token(
+                "hv", "ip1", hv_pass or "", expected_purpose="register", replay_guard=g_tok, current_ts=t0 + 4
+            )
+        )
+
+        # Risk engine IPv4/IPv6 + behavior
+        eng = auth_security.AuthRiskEngine()
+        ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/605"
+        r1 = eng.evaluate(
+            "2001:db8::10",
+            "ip6",
+            {"User-Agent": ua},
+            env={"AUTH_RISK_IP_BLOCKLIST": "2001:db8::/32"},
+            now=100.0,
+        )
+        self.assertTrue(r1.is_risk_ip)
+        self.assertIn("ip_blocklist", r1.reasons)
+        self.assertEqual(r1.level, "high")
+
+        eng.record_login_failure("ipf", "Alice", now=100.0)
+        eng.record_login_failure("ipf", "alice", now=110.0)
+        r2 = eng.evaluate("8.8.8.8", "ipf", {"User-Agent": ua}, account_key="ALICE", env={}, now=120.0)
+        self.assertTrue(r2.is_behavioral_anomaly)
+        self.assertIn("login_failures", r2.reasons)
+
+        # Verify MD5 & exact XF/WBI signing parity
+        import email.utils, hashlib, hmac as _hmac, urllib.parse
+        from server import video_resolver, xf_proxy
+
+        self.assertEqual(R.md5_hex(b"abc"), hashlib.md5(b"abc").hexdigest())
+        dt = _dt.datetime(2026, 12, 28, 5, 30, 0, tzinfo=_dt.timezone.utc)
+        ts = int(dt.timestamp())
+        date_str = email.utils.format_datetime(dt, usegmt=True)
+        sig_origin = f"host: ise-api.xfyun.cn\ndate: {date_str}\nGET /v2/open-ise HTTP/1.1"
+        sig_b64 = base64.b64encode(_hmac.new(b"sec123", sig_origin.encode(), hashlib.sha256).digest()).decode()
+        auth_b64 = base64.b64encode(
+            f'api_key="key123", algorithm="hmac-sha256", headers="host date request-line", signature="{sig_b64}"'.encode()
+        ).decode()
+        expected_url = "wss://ise-api.xfyun.cn/v2/open-ise?" + urllib.parse.urlencode(
+            {"authorization": auth_b64, "date": date_str, "host": "ise-api.xfyun.cn"}
+        )
+        self.assertEqual(
+            xf_proxy.build_xf_signed_url("ise-api.xfyun.cn", "/v2/open-ise", "key123", "sec123", now_utc=dt),
+            expected_url,
+        )
+
+        # WBI signing exact match
+        img_k = "7cd084941338484aae1ad9425b84077c"
+        sub_k = "4932caff0ff746eab6f01bf08b70ac45"
+        mixin = "".join((img_k + sub_k)[i] for i in video_resolver.MIXIN_KEY_ENC_TAB)[:32]
+        py_signed = {"bvid": "BV1xx411c7mD", "note": "a b", "wts": ts}
+        py_signed = {k: "".join(c for c in str(v) if c not in "!'()*") for k, v in sorted(py_signed.items())}
+        py_signed["w_rid"] = hashlib.md5((urllib.parse.urlencode(py_signed) + mixin).encode()).hexdigest()
+        rs_signed = video_resolver.sign_wbi_params({"bvid": "BV1xx411c7mD", "note": "a!'()* b"}, img_k, sub_k, ts)
+        self.assertEqual(rs_signed, py_signed)
+
+    def test_text_ops_cache_mail_and_brand_parity(self) -> None:
+        import ai_paper_generator, apply_brand_icons, stamp_web_bundle
+        from PIL import Image
+        from server import community_core, llm_failover, mail_router, paper_job_store, video_resolver
+
+        R = rust_accel.RUST
+        # text_ops
+        dirty = "err Bearer mytok key=abc&token=def sk-1234567890 AIzaSy1234567890 customsec"
+        clean = llm_failover.sanitize_error_text(dirty, ("customsec",))
+        for leak in ("mytok", "abc", "def", "sk-1234567890", "AIzaSy1234567890", "customsec"):
+            self.assertNotIn(leak, clean)
+        parsed = ai_paper_generator.extract_json('<think>x</think>```json\n{"a": "say "hi" ok", "n": 2}\n```')
+        self.assertEqual(parsed["n"], 2)
+        self.assertEqual(community_core.classify_commit("feat(papers): add 2026-D")["category"], "papers")
+        self.assertIsNone(community_core.classify_commit("chore(ci): noop"))
+        self.assertEqual(community_core.extract_ticket_ids("OC-ABCD2345 OC-ABCD2345"), ["OC-ABCD2345"])
+        self.assertEqual(community_core.neutralize_markdown("@bob #9 gh-4 <i>"), "@\u200bbob #\u200b9 gh\u200b-4 &lt;i&gt;")
+        self.assertEqual(
+            community_core.summarize_user_agent(
+                "Mozilla/5.0 (Linux; Android 10; K) Chrome/131.0.0.0",
+                {"sec-ch-ua-platform": '"Android"', "sec-ch-ua-platform-version": '"16.0.0"'},
+            ),
+            "Android 16 · Chrome 131",
+        )
+        self.assertEqual(
+            paper_job_store._compute_progress(
+                [{"key": "video_clips", "status": "done", "progress": 1.0}], "running", 0, "full"
+            ),
+            15,
+        )
+
+        # TTLCache & KeyRotator
+        cache = video_resolver.TTLCache(max_size=2, default_ttl_sec=60.0)
+        cache.set("k1", {"v": 1})
+        cache.set("k2", {"v": 2})
+        self.assertEqual(cache.get("k1"), {"v": 1})
+        cache.set("k3", {"v": 3})
+        self.assertIsNone(cache.get("k2"))
+        self.assertEqual(cache.get("k3"), {"v": 3})
+
+        rot = llm_failover.KeyRotator(cooldown_sec=30.0)
+        self.assertEqual(rot.ordered_keys(["a", "b", "c"], now=1.0), ["a", "b", "c"])
+        rot.mark_quota_cooldown("b", now=2.0)
+        self.assertTrue(rot.is_cooling_down("b", now=10.0))
+        self.assertNotIn("b", rot.ordered_keys(["a", "b", "c"], now=10.0))
+
+        # Mail UTC & classify
+        self.assertEqual(mail_router.classify_http_failure(429, "monthly limit exceeded", {}, now=1766900000.0)[0], "quota_monthly")
+        self.assertEqual(mail_router.classify_http_failure(402, "no credits", {}, now=1766900000.0)[0], "quota_daily")
+        k_rl, u_rl = mail_router.classify_http_failure(429, "too many requests", {"Retry-After": "40"}, now=1766900000.0)
+        self.assertEqual((k_rl, u_rl), ("rate_limit", 1766900040.0))
+        self.assertEqual(mail_router.classify_http_failure(401, "invalid api key", {}, now=1766900000.0)[0], "auth")
+
+        # Brand image ops & streaming SHA-256
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for y in range(16, 48):
+            for x in range(16, 48):
+                img.putpixel((x, y), (0, 122, 255, 255))
+        sil = apply_brand_icons.build_monochrome_silhouette(img)
+        self.assertEqual(sil.size, (32, 32))
+        fitted = apply_brand_icons.fit_centered(img, 128, 0.75)
+        self.assertEqual(fitted.size, (128, 128))
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "main.dart.js"
+            f.write_bytes(b"abc")
+            self.assertEqual(
+                stamp_web_bundle.compute_web_token(Path(td), 9),
+                "b9-ba7816bf",
+            )
+            self.assertEqual(
+                R.compute_sha256_file_hex(str(f)),
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
 
 
 if __name__ == "__main__":

@@ -29,6 +29,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
 
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
 # ---------------------------------------------------------------------------
 # 通用协议与常量
 # ---------------------------------------------------------------------------
@@ -293,6 +307,9 @@ def _draw_segment(
 
 def generate_captcha_code(length: int = GRAPHIC_CAPTCHA_LENGTH) -> str:
     """生成 4 位无歧义大写字母+数字验证码（保证至少 1 个字母和 1 个数字）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "generate_captcha_code"):
+        return str(rs.generate_captcha_code(length))
     rng = secrets.SystemRandom()
     if length < 2:
         return "".join(secrets.choice(GRAPHIC_CAPTCHA_ALPHABET) for _ in range(max(1, length)))
@@ -310,7 +327,10 @@ def render_graphic_captcha_png(
     width: int = 156,
     height: int = 52,
 ) -> bytes:
-    """渲染抗 OCR 又清晰可读的 4 位图形数字字母验证码 PNG（纯 stdlib）。"""
+    """渲染抗 OCR 又清晰可读的 4 位图形数字字母验证码 PNG（优先 Rust SDF，纯 stdlib 回退）。"""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "render_graphic_captcha_png"):
+        return bytes(rs.render_graphic_captcha_png(str(code or ""), bool(dark), int(width), int(height)))
     text = (code or "").strip().upper()
     rng = secrets.SystemRandom()
     buf = bytearray(width * height * 3)
@@ -453,6 +473,17 @@ def issue_graphic_captcha(
     dark: bool = False,
     current_ts: Optional[int] = None,
 ) -> dict[str, Any]:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "issue_graphic_captcha"):
+        ts_arg = None if current_ts is None else int(current_ts)
+        token, b64, exp, length = rs.issue_graphic_captcha(secret or "", bool(dark), ts_arg)
+        return {
+            "captcha_token": str(token),
+            "image_b64": str(b64),
+            "image_data_url": f"data:image/png;base64,{b64}",
+            "expires_in": int(exp),
+            "length": int(length),
+        }
     ts = _now_ts() if current_ts is None else int(current_ts)
     code = generate_captcha_code(GRAPHIC_CAPTCHA_LENGTH)
     rand = secrets.token_hex(8)
@@ -478,6 +509,18 @@ def verify_graphic_captcha(
     replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
 ) -> tuple[bool, str]:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "verify_graphic_captcha"):
+        rs_guard = getattr(replay_guard, "_rust", None) if replay_guard is not None else None
+        if replay_guard is None or rs_guard is not None:
+            ok, err = rs.verify_graphic_captcha(
+                secret or "",
+                str(token or ""),
+                str(user_input or ""),
+                None if current_ts is None else int(current_ts),
+                rs_guard,
+            )
+            return bool(ok), str(err)
     tok = str(token or "").strip()
     parts = tok.split(".")
     if len(parts) != 5 or parts[0] != "cap":
@@ -525,6 +568,20 @@ def issue_human_challenge(
     purpose: str = "login",
     current_ts: Optional[int] = None,
 ) -> dict[str, Any]:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "issue_human_challenge"):
+        ts_arg = None if current_ts is None else int(current_ts)
+        token, target_ratio, tolerance, min_ms, expires_in, norm_purpose = rs.issue_human_challenge(
+            secret or "", str(ip_hash or ""), str(purpose or "login"), ts_arg
+        )
+        return {
+            "hv_token": str(token),
+            "target_ratio": float(target_ratio),
+            "tolerance": float(tolerance),
+            "min_ms": int(min_ms),
+            "expires_in": int(expires_in),
+            "purpose": str(norm_purpose),
+        }
     ts = _now_ts() if current_ts is None else int(current_ts)
     norm_purpose = _normalize_purpose(purpose)
     target_milli = secrets.randbelow(281) + 580  # [0.580, 0.860]
@@ -567,6 +624,35 @@ def verify_human_slider(
     challenge_replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
 ) -> tuple[bool, str, Optional[str]]:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "verify_human_slider"):
+        rs_guard = getattr(challenge_replay_guard, "_rust", None) if challenge_replay_guard is not None else None
+        if challenge_replay_guard is None or rs_guard is not None:
+            can_use_rs = isinstance(trail, list)
+            parsed_trail: list[tuple[float, float]] = []
+            if can_use_rs:
+                try:
+                    pos_f = float(position)
+                    dur_i = int(duration_ms)
+                    for item in trail[:512]:
+                        if not isinstance(item, (list, tuple)) or len(item) != 2:
+                            can_use_rs = False
+                            break
+                        parsed_trail.append((float(item[0]), float(item[1])))
+                except (TypeError, ValueError):
+                    can_use_rs = False
+            if can_use_rs:
+                ok, err, human_tok = rs.verify_human_slider(
+                    secret or "",
+                    str(ip_hash or ""),
+                    str(hv_token or ""),
+                    pos_f,
+                    dur_i,
+                    parsed_trail,
+                    None if current_ts is None else int(current_ts),
+                    rs_guard,
+                )
+                return bool(ok), str(err), (None if human_tok is None else str(human_tok))
     tok = str(hv_token or "").strip()
     parts = tok.split(".")
     if len(parts) != 6 or parts[0] != "hvch":
@@ -647,6 +733,20 @@ def verify_human_token(
     replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
 ) -> bool:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "verify_human_token"):
+        rs_guard = getattr(replay_guard, "_rust", None) if replay_guard is not None else None
+        if replay_guard is None or rs_guard is not None:
+            return bool(
+                rs.verify_human_token(
+                    secret or "",
+                    str(ip_hash or ""),
+                    str(human_token or ""),
+                    str(expected_purpose or "login"),
+                    None if current_ts is None else int(current_ts),
+                    rs_guard,
+                )
+            )
     tok = str(human_token or "").strip()
     parts = tok.split(".")
     if len(parts) != 5 or parts[0] != "hvpass":
@@ -813,8 +913,12 @@ class AuthRiskEngine:
         self._auth_velocity_ip: dict[str, deque[float]] = {}
         self._reset_fail_ip: dict[str, deque[float]] = {}
         self._cidr_cache: dict[str, tuple[float, list[ipaddress.IPv4Network | ipaddress.IPv6Network]]] = {}
+        rs = _get_rust()
+        self._rust = rs.RustAuthRiskEngine(int(max_keys)) if (rs is not None and hasattr(rs, "RustAuthRiskEngine")) else None
 
     def clear(self) -> None:
+        if self._rust is not None:
+            self._rust.clear()
         with self._lock:
             self._logout_ip.clear()
             self._logout_user.clear()
@@ -853,6 +957,9 @@ class AuthRiskEngine:
         return len(self._prune_dq(store, key, window, t))
 
     def record_logout(self, ip_hash: str, user_id: str = "", now: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.record_logout(ip_hash, user_id, now)
+            return
         t = time.monotonic() if now is None else now
         with self._lock:
             self._push_event(self._logout_ip, ip_hash, 600.0, t)
@@ -860,6 +967,9 @@ class AuthRiskEngine:
                 self._push_event(self._logout_user, user_id, 600.0, t)
 
     def record_login_failure(self, ip_hash: str, account_key: str = "", now: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.record_login_failure(ip_hash, account_key, now)
+            return
         t = time.monotonic() if now is None else now
         with self._lock:
             self._push_event(self._login_fail_ip, ip_hash, 900.0, t)
@@ -875,6 +985,9 @@ class AuthRiskEngine:
         account_key: str = "",
         now: Optional[float] = None,
     ) -> None:
+        if self._rust is not None:
+            self._rust.record_login_success(ip_hash, user_id, bool(verified_human), account_key, now)
+            return
         t = time.monotonic() if now is None else now
         with self._lock:
             if ip_hash and user_id:
@@ -897,11 +1010,17 @@ class AuthRiskEngine:
                     self._login_fail_acct.pop(account_key.lower(), None)
 
     def record_auth_velocity(self, ip_hash: str, now: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.record_auth_velocity(ip_hash, now)
+            return
         t = time.monotonic() if now is None else now
         with self._lock:
             self._push_event(self._auth_velocity_ip, ip_hash, 300.0, t)
 
     def record_reset_failure(self, ip_hash: str, now: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.record_reset_failure(ip_hash, now)
+            return
         t = time.monotonic() if now is None else now
         with self._lock:
             self._push_event(self._reset_fail_ip, ip_hash, 900.0, t)
@@ -946,6 +1065,40 @@ class AuthRiskEngine:
         external_risk: Optional[bool] = None,
     ) -> RiskAssessment:
         cfg = os.environ if env is None else env
+        if self._rust is not None:
+            hdr_pairs = [(str(k), str(v or "")) for k, v in (headers or {}).items()]
+            env_pairs = [
+                (k, str(cfg.get(k, "") or ""))
+                for k in (
+                    "AUTH_RISK_IP_ALLOWLIST",
+                    "AUTH_RISK_IP_BLOCKLIST",
+                    "AUTH_RISK_ASN_LIST",
+                    "AUTH_RISK_CIDR_FILE",
+                    "AUTH_ANOMALY_LOGOUT_IP_LIMIT",
+                    "AUTH_ANOMALY_LOGOUT_USER_LIMIT",
+                    "AUTH_RISK_SCORE_THRESHOLD",
+                )
+            ]
+            score, level, req_hv, reasons, is_risk_ip, is_beh, summary = self._rust.evaluate(
+                str(ip or ""),
+                str(ip_hash or ""),
+                hdr_pairs,
+                str(scene or "login"),
+                str(user_id or ""),
+                str(account_key or ""),
+                now,
+                env_pairs,
+                external_risk,
+            )
+            return RiskAssessment(
+                score=int(score),
+                level=str(level),
+                require_human_verify=bool(req_hv),
+                reasons=tuple(str(r) for r in reasons),
+                is_risk_ip=bool(is_risk_ip),
+                is_behavioral_anomaly=bool(is_beh),
+                summary=str(summary),
+            )
         t = time.monotonic() if now is None else now
         reasons: list[str] = []
         score = 0

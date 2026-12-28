@@ -19,6 +19,20 @@ from typing import Any, Optional
 
 from server import part_a_video
 
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
 BVID_RE = re.compile(r"^BV[0-9A-Za-z]{10}$")
 YOUTUBE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
 
@@ -43,8 +57,16 @@ class TTLCache:
         self._max_size = max_size
         self._default_ttl = default_ttl_sec
         self._store: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        rs = _get_rust()
+        self._rust = (
+            rs.RustTTLCache(int(max_size), float(default_ttl_sec))
+            if (rs is not None and hasattr(rs, "RustTTLCache"))
+            else None
+        )
 
     def get(self, key: str) -> Any:
+        if self._rust is not None:
+            return self._rust.get(key, time.monotonic())
         now = time.monotonic()
         item = self._store.get(key)
         if item is None:
@@ -57,6 +79,9 @@ class TTLCache:
         return value
 
     def set(self, key: str, value: Any, ttl_sec: Optional[float] = None) -> None:
+        if self._rust is not None:
+            self._rust.set(key, value, None if ttl_sec is None else float(ttl_sec), time.monotonic())
+            return
         ttl = self._default_ttl if ttl_sec is None else max(1.0, float(ttl_sec))
         self._store[key] = (time.monotonic() + ttl, value)
         self._store.move_to_end(key)
@@ -64,6 +89,8 @@ class TTLCache:
             self._store.popitem(last=False)
 
     def clear(self) -> None:
+        if self._rust is not None:
+            self._rust.clear()
         self._store.clear()
 
 
@@ -72,6 +99,9 @@ _wbi_key_cache = TTLCache(max_size=4, default_ttl_sec=1800.0)
 
 
 def validate_bvid(bvid: str) -> str:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "validate_bvid"):
+        return str(rs.validate_bvid(str(bvid or "")))
     cleaned = (bvid or "").strip()
     if not BVID_RE.match(cleaned):
         raise ValueError(f"非法 B站 bvid: {bvid!r}")
@@ -79,6 +109,9 @@ def validate_bvid(bvid: str) -> str:
 
 
 def validate_youtube_id(video_id: str) -> str:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "validate_youtube_id"):
+        return str(rs.validate_youtube_id(str(video_id or "")))
     cleaned = (video_id or "").strip()
     if not YOUTUBE_ID_RE.match(cleaned):
         raise ValueError(f"非法 YouTube video_id: {video_id!r}")
@@ -101,13 +134,21 @@ def extract_deadline_iso(url: str, fallback_ttl_sec: int = 5400) -> str:
 
 
 def get_mixin_key(orig: str) -> str:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "get_mixin_key"):
+        return str(rs.get_mixin_key(str(orig or "")))
     return "".join(orig[i] for i in MIXIN_KEY_ENC_TAB if i < len(orig))[:32]
 
 
 def sign_wbi_params(params: dict[str, Any], img_key: str, sub_key: str, wts: Optional[int] = None) -> dict[str, Any]:
     """按 B站 WBI 规范计算 wts 与 w_rid 签名参数。"""
-    mixin_key = get_mixin_key(img_key + sub_key)
     curr_time = int(time.time()) if wts is None else int(wts)
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "sign_wbi_params"):
+        pairs = [(str(k), str(v)) for k, v in params.items()]
+        signed_pairs = rs.sign_wbi_params(pairs, str(img_key or ""), str(sub_key or ""), curr_time)
+        return {str(k): str(v) for k, v in signed_pairs}
+    mixin_key = get_mixin_key(img_key + sub_key)
     signed: dict[str, Any] = {k: v for k, v in params.items()}
     signed["wts"] = curr_time
     signed = dict(sorted(signed.items()))
@@ -388,6 +429,8 @@ async def resolve_stock_clips(
             (p == "pexels" and part_a_video.resolve_pexels_keys())
             or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
             or (p == "coverr" and part_a_video.resolve_coverr_keys())
+            or (p == "vimeo" and part_a_video.resolve_vimeo_tokens())
+            or (p == "europeana" and part_a_video.resolve_europeana_keys())
         )
     ]
 

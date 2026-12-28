@@ -33,6 +33,12 @@ except Exception:
     except Exception:
         _rust_accel = None  # type: ignore
 
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
 BYTES_PER_SEC_16K_MONO = 32000  # 16000 Hz * 2 bytes/sample * 1 channel
 FRAME_CHUNK_BYTES = 3840  # 120ms @ 16kHz/16-bit/mono
 
@@ -124,6 +130,15 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
 
 def sanitize_xf_error(text: str, creds: Sequence[XfCredential] = ()) -> str:
     """Redact credential secrets/keys/app_ids from error messages."""
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "sanitize_error_text"):
+        secrets = [
+            sec
+            for cred in creds
+            for sec in (cred.api_secret, cred.api_key, cred.app_id)
+            if sec
+        ]
+        return str(rs.sanitize_error_text(str(text or ""), secrets, 300, True))
     out = str(text or "")
     for cred in creds:
         for secret in (cred.api_secret, cred.api_key, cred.app_id):
@@ -147,8 +162,12 @@ class XfKeyPoolRotator:
     def __init__(self) -> None:
         self._cursor = 0
         self._cooldown_until: dict[str, float] = {}
+        rs = _get_rust()
+        self._rust = rs.RustXfKeyRotator() if (rs is not None and hasattr(rs, "RustXfKeyRotator")) else None
 
     def reset(self) -> None:
+        if self._rust is not None:
+            self._rust.reset()
         self._cursor = 0
         self._cooldown_until.clear()
 
@@ -162,6 +181,10 @@ class XfKeyPoolRotator:
             raise NoXfCredentialsError(
                 "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET）"
             )
+        if self._rust is not None:
+            idx = self._rust.next_available_index([c.app_id for c in creds], now)
+            if idx is not None:
+                return creds[int(idx)]
         current = time.monotonic() if now is None else now
         n = len(creds)
         for offset in range(n):
@@ -183,6 +206,11 @@ class XfKeyPoolRotator:
         now_utc: Optional[datetime.datetime] = None,
     ) -> bool:
         """Record error cooldown; returns True when caller should fail over to next key."""
+        if self._rust is not None:
+            dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            return bool(self._rust.mark_error(cred.app_id, code, now, int(dt.timestamp())))
         current = time.monotonic() if now is None else now
         marked = False
         if code == 11200:
@@ -245,6 +273,9 @@ def build_xf_signed_url(
     dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "build_xf_signed_url"):
+        return str(rs.build_xf_signed_url(host, path, api_key, api_secret, int(dt.timestamp())))
     date_str = email.utils.format_datetime(dt, usegmt=True)
     signature_origin = f"host: {host}\ndate: {date_str}\nGET {path} HTTP/1.1"
     digest = hmac.new(
@@ -266,12 +297,6 @@ def build_xf_signed_url(
         }
     )
     return f"wss://{host}{path}?{query}"
-
-
-def _get_rust():
-    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
-        return _rust_accel.RUST
-    return None
 
 
 def format_english_ise_text(category: str, raw_text: str) -> str:

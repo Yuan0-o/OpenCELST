@@ -24,6 +24,20 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
+try:
     import httpx  # type: ignore
 except ImportError:  # pragma: no cover - pure stdlib CI environment
     httpx = None  # type: ignore
@@ -193,12 +207,18 @@ def _utc_month_key(ts: float) -> str:
 
 
 def next_utc_day_ts(now: float) -> float:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "next_utc_day_ts"):
+        return float(rs.next_utc_day_ts(float(now)))
     dt = _utc_dt(now)
     tomorrow = _dt.datetime(dt.year, dt.month, dt.day, tzinfo=_dt.timezone.utc) + _dt.timedelta(days=1)
     return tomorrow.timestamp()
 
 
 def next_utc_month_ts(now: float) -> float:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "next_utc_month_ts"):
+        return float(rs.next_utc_month_ts(float(now)))
     dt = _utc_dt(now)
     if dt.month == 12:
         nxt = _dt.datetime(dt.year + 1, 1, 1, tzinfo=_dt.timezone.utc)
@@ -237,10 +257,28 @@ def classify_http_failure(
     kind 取值：quota_monthly | quota_daily | rate_limit | auth | transient
     """
     ts = time.time() if now is None else float(now)
-    body = (body_text or "").lower()
     err_cd = max(1, _get_int_env("MAIL_ERROR_COOLDOWN_SEC", DEFAULT_ERROR_COOLDOWN_SEC, env))
     rate_cd = max(1, _get_int_env("MAIL_RATE_LIMIT_COOLDOWN_SEC", DEFAULT_RATE_LIMIT_COOLDOWN_SEC, env))
     auth_cd = max(1, _get_int_env("MAIL_AUTH_COOLDOWN_SEC", DEFAULT_AUTH_COOLDOWN_SEC, env))
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "classify_http_failure"):
+        retry_raw = ""
+        if headers:
+            for k, v in headers.items():
+                if str(k).lower() == "retry-after":
+                    retry_raw = str(v or "").strip()
+                    break
+        kind, until_ts = rs.classify_http_failure(
+            int(status_code),
+            str(body_text or ""),
+            retry_raw,
+            err_cd,
+            rate_cd,
+            auth_cd,
+            ts,
+        )
+        return str(kind), float(until_ts)
+    body = (body_text or "").lower()
 
     # 1. 月额度耗尽
     if status_code in (400, 402, 429):

@@ -164,7 +164,23 @@ def is_model_unavailable_error(status_code, message):
     return any(pat in lower for pat in _MODEL_UNAVAILABLE_PATTERNS)
 
 
+def _get_rust_text():
+    try:
+        _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        from server import rust_accel as _ra
+    except Exception:
+        return None
+    if getattr(_ra, "HAS_RUST_NATIVE", False):
+        return _ra.RUST
+    return None
+
+
 def sanitize_error(text, secrets=()):
+    rs = _get_rust_text()
+    if rs is not None and hasattr(rs, "sanitize_error_text"):
+        return str(rs.sanitize_error_text(str(text or ""), [str(s) for s in secrets if s], 300, True))
     out = str(text or "")
     for secret in secrets:
         if secret:
@@ -185,6 +201,9 @@ def sanitize_error(text, secrets=()):
 
 
 def strip_thinking_tags(text):
+    rs = _get_rust_text()
+    if rs is not None and hasattr(rs, "strip_thinking_tags"):
+        return str(rs.strip_thinking_tags(str(text or "")))
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(text or ""), flags=re.IGNORECASE)
     cleaned = re.sub(r"<think>[\s\S]*?(?=\{|$)", "", cleaned, flags=re.IGNORECASE)
     return cleaned
@@ -788,6 +807,13 @@ def _repair_unescaped_quotes(text):
 
 
 def extract_json(text):
+    rs = _get_rust_text()
+    if rs is not None and hasattr(rs, "extract_json_str"):
+        try:
+            cleaned_json = str(rs.extract_json_str(str(text or "")))
+            return json.loads(cleaned_json, strict=False)
+        except Exception:
+            pass
     text = strip_thinking_tags(text).strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)

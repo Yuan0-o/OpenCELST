@@ -13,6 +13,20 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
 PAPER_JOB_STEPS: tuple[tuple[str, str, int], ...] = (
     ("video_clips", "抓取 Part A 视频素材", 15),
     ("llm_script", "AI 命制全卷剧本", 35),
@@ -67,6 +81,9 @@ def sanitize_error_text(text: Any, max_len: int = 800) -> str:
     msg = str(text or "").strip()
     if not msg:
         return "未知错误"
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "sanitize_error_text"):
+        return str(rs.sanitize_error_text(msg, [], int(max_len), False))
     for pattern, repl in _SECRET_PATTERNS:
         msg = pattern.sub(repl, msg)
     if len(msg) > max_len:
@@ -84,6 +101,13 @@ def _compute_progress(
     prev: int,
     section: str = "full",
 ) -> int:
+    rs = _get_rust()
+    if rs is not None and hasattr(rs, "compute_job_progress"):
+        step_tuples = [
+            (str(s["key"]), str(s["status"]), float(s.get("progress", 0.0)))
+            for s in steps
+        ]
+        return int(rs.compute_job_progress(step_tuples, str(status), int(prev), str(section)))
     if status == "succeeded":
         return 100
     defs = _step_defs_for_section(section)

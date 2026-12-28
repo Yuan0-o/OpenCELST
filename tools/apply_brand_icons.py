@@ -109,8 +109,30 @@ def _is_near_white(r: int, g: int, b: int) -> bool:
     return mn >= 240 and (mx - mn) <= 20
 
 
+def _get_rust_brand():
+    try:
+        import sys as _sys
+        _root = str(Path(__file__).resolve().parent.parent)
+        if _root not in _sys.path:
+            _sys.path.insert(0, _root)
+        from server import rust_accel as _ra
+    except Exception:
+        return None
+    if getattr(_ra, "HAS_RUST_NATIVE", False):
+        return _ra.RUST
+    return None
+
+
 def extract_transparent_logo(source_path: Path, target_size: int = 1024) -> Image.Image:
     """Flood-fill exterior near-white background to alpha=0, keeping interior white opaque."""
+    rs = _get_rust_brand()
+    if rs is not None and hasattr(rs, "extract_transparent_logo_rgba"):
+        try:
+            rgba_bytes, w, h, ext_ratio = rs.extract_transparent_logo_rgba(str(source_path), int(target_size))
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        print(f"[brand] Exterior flood-fill ratio: {ext_ratio:.3f} (rust-simd)")
+        return Image.frombytes("RGBA", (int(w), int(h)), bytes(rgba_bytes))
     rgb = Image.open(source_path).convert("RGB")
     w, h = rgb.size
     src = rgb.load()
@@ -246,6 +268,19 @@ def fit_centered(
     bg_rgba: tuple[int, int, int, int] = (0, 0, 0, 0),
     trim: bool = True,
 ) -> Image.Image:
+    rs = _get_rust_brand()
+    if rs is not None and hasattr(rs, "fit_centered_rgba"):
+        rgba_src = src.convert("RGBA")
+        out_bytes = rs.fit_centered_rgba(
+            rgba_src.tobytes(),
+            rgba_src.width,
+            rgba_src.height,
+            int(canvas_size),
+            float(fill_ratio),
+            tuple(int(c) for c in bg_rgba),
+            bool(trim),
+        )
+        return Image.frombytes("RGBA", (int(canvas_size), int(canvas_size)), bytes(out_bytes))
     work = trim_transparent(src) if trim else src.convert("RGBA")
     max_dim = max(1, int(round(canvas_size * fill_ratio)))
     scale = min(max_dim / work.width, max_dim / work.height)
@@ -261,6 +296,13 @@ def fit_centered(
 
 def build_monochrome_silhouette(src_rgba: Image.Image) -> Image.Image:
     """Create a white silhouette of colored ink strokes (headphones + bubble + waveform E)."""
+    rs = _get_rust_brand()
+    if rs is not None and hasattr(rs, "build_monochrome_silhouette_rgba"):
+        rgba_src = src_rgba.convert("RGBA")
+        out_bytes, w, h = rs.build_monochrome_silhouette_rgba(
+            rgba_src.tobytes(), rgba_src.width, rgba_src.height
+        )
+        return Image.frombytes("RGBA", (int(w), int(h)), bytes(out_bytes))
     work = trim_transparent(src_rgba).convert("RGBA")
     out = Image.new("RGBA", work.size, (255, 255, 255, 0))
     sp = work.load()
