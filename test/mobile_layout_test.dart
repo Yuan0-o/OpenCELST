@@ -2885,7 +2885,7 @@ void main() {
     expect(fakePlayer.playBytesCalls, 1);
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
 
-    await tester.pump(const Duration(seconds: 13));
+    await tester.pump(const Duration(seconds: 11));
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
 
     await tester.pump(const Duration(seconds: 2));

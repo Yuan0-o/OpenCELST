@@ -327,6 +327,7 @@ class AssistantService {
       }
 
       var buffer = '';
+      var done = false;
       await for (final chunk in resp.stream.transform(utf8.decoder)) {
         buffer += chunk.replaceAll('\r\n', '\n');
         int idx;
@@ -348,9 +349,14 @@ class AssistantService {
             if (err != null && err.isNotEmpty) throw AssistantException(err);
             final delta = ev['delta']?.toString();
             if (delta != null && delta.isNotEmpty) yield delta;
-            if (ev['done'] == true) return;
+            if (ev['done'] == true) {
+              done = true;
+              break;
+            }
           }
+          if (done) break;
         }
+        if (done) break;
       }
     } on AssistantException {
       rethrow;

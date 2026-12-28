@@ -265,11 +265,19 @@ class _AssistantTabViewState extends State<AssistantTabView> {
       onError: (Object e) {
         _streamError = e is AssistantException ? e.message : '网络异常，请重试';
         _streamDone = true;
-        _startReveal();
+        if (_pending.isEmpty && _streaming) {
+          _finish();
+        } else {
+          _startReveal();
+        }
       },
       onDone: () {
         _streamDone = true;
-        _startReveal();
+        if (_pending.isEmpty && _streaming) {
+          _finish();
+        } else {
+          _startReveal();
+        }
       },
       cancelOnError: true,
     );
@@ -307,6 +315,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
           last.copyWith(content: last.content + piece);
     });
     _scheduleScroll();
+    if (_pending.isEmpty && _streamDone) {
+      _finish();
+    }
   }
 
   void _finish() {
