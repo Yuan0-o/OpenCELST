@@ -29,7 +29,7 @@ import threading
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
