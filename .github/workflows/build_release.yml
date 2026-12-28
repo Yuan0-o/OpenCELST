@@ -1091,7 +1091,7 @@ jobs:
   build-apple:
     name: 6. Build iOS IPA & macOS DMG
     needs: lint-and-test
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 35
     concurrency:
       group: ci-apple-${{ github.ref }}
