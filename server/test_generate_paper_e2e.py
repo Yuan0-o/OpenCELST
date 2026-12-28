@@ -904,6 +904,48 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         self.assertIn("88", seen_prompts_a[1])
         self.assertIn("偏短", seen_prompts_a[0])
 
+    def test_adjust_part_a_appends_extra_sentence_when_rewrites_fall_short(self) -> None:
+        import asyncio
+        import re
+        import types
+        from server import part_a_video
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+
+        calls: list[str] = []
+
+        async def fake_gen(topic, paper_id, difficulty, override_prompt=None, system_text=None, parse_fn=None):
+            prompt = str(override_prompt or "")
+            calls.append(prompt)
+            if "extraSentence" in prompt:
+                raw = json.dumps({"extraSentence": "Students smile proudly as warm sunlight fills the quiet room"})
+            else:
+                raw = json.dumps({"text": " ".join(["word"] * 92)})
+            return types.SimpleNamespace(parsed=parse_fn(raw))
+
+        ns: dict = {
+            "asyncio": asyncio,
+            "re": re,
+            "apg": apg,
+            "part_a_video": part_a_video,
+            "_format_clip_descriptions": lambda pref: "clip desc",
+            "_generate_with_failover": fake_gen,
+        }
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in (
+                "count_english_words",
+                "_adjust_part_a_text_length",
+            ):
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+
+        out = asyncio.run(ns["_adjust_part_a_text_length"](" ".join(["word"] * 92), {}, "t", "p1", "standard"))
+        wc = ns["count_english_words"](out)
+        self.assertTrue(94 <= wc <= 115, f"expected 94..115, got {wc}")
+        self.assertEqual(len(calls), 4)
+        self.assertIn("extraSentence", calls[3])
+        self.assertTrue(out.endswith("."))
+
     def test_part_a_synth_timeout_and_parallel_single_gap_wav(self) -> None:
         import asyncio
         import types

@@ -823,6 +823,69 @@ async def _adjust_part_a_text_length(
             raise
         except Exception:
             continue
+
+    # Fallback when full rewrites still miss 94~115 slightly (small LLMs often miscount by a few words).
+    best_wc = count_english_words(best)
+    if best_wc > 115:
+        sents = part_a_video.split_sentences(best)
+        while len(sents) > 2:
+            trimmed = " ".join(sents[:-1]).strip()
+            t_wc = count_english_words(trimmed)
+            if 94 <= t_wc <= 115:
+                return trimmed
+            if t_wc < 94:
+                break
+            sents = sents[:-1]
+        best_wc = count_english_words(best)
+
+    if best_wc < 94:
+        def _parse_extra_sentence(raw_text: str) -> str:
+            obj = apg.extract_json(raw_text)
+            cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(obj.get("extraSentence", "")))).strip()
+            if not cleaned:
+                raise ValueError("改写结果缺少 extraSentence")
+            if cleaned[-1] not in ".!?":
+                cleaned += "."
+            return cleaned
+
+        for _ in range(2):
+            cur_wc = count_english_words(best)
+            need_min = max(1, 94 - cur_wc)
+            need_max = max(need_min, 115 - cur_wc)
+            target_n = min(need_max, max(need_min, 104 - cur_wc))
+            append_prompt = (
+                f"下面英语朗读短文目前为 {cur_wc} 词，略短于 94~115 词要求。"
+                f"请严格只写 1 句自然衔接的结尾英文句子（词数必须在 {need_min}~{need_max} 词之间，目标约 {target_n} 词），"
+                f"内容需与原稿和视频画面一致，严禁出现括号或方括号。"
+                f"只输出 JSON：{{\"extraSentence\": \"...\"}}。\n\n"
+                f"视频素材：\n{clip_desc}\n\n原稿：{best}"
+            )
+            try:
+                gen_kwargs = {"model": model} if model else {}
+                res = await _generate_with_failover(
+                    topic,
+                    paper_id,
+                    difficulty,
+                    override_prompt=append_prompt,
+                    system_text="You are an expert English editor. Output only valid JSON with key \"extraSentence\".",
+                    parse_fn=_parse_extra_sentence,
+                    **gen_kwargs,
+                )
+                extra = res.parsed
+                if not extra:
+                    continue
+                candidate = f"{best.rstrip()} {extra}".strip()
+                cand_dist = _distance(count_english_words(candidate))
+                if cand_dist == 0:
+                    return candidate
+                if cand_dist < best_dist:
+                    best = candidate
+                    best_dist = cand_dist
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                continue
+
     return best
 
 
