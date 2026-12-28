@@ -887,6 +887,33 @@ server {{
             self.assertNotIn("AUTH_SECRET", proc2.stdout)
             self.assertIn(f"AUTH_SECRET={first_secret}", env_path.read_text(encoding="utf-8"))
 
+            # Existing BREVO_API_KEY in VPS .env must be preserved when absent from secrets_path,
+            # and incoming MAILJET_API_KEY / MAILJET_API_SECRET must be upserted without printing values.
+            env_path.write_text(
+                updated + "BREVO_API_KEY=bv_existing_keep_me\n",
+                encoding="utf-8",
+            )
+            secrets_path.write_text(
+                "MAILJET_API_KEY=mj_dummy_key_val\nMAILJET_API_SECRET=mj_dummy_secret_val\n",
+                encoding="utf-8",
+            )
+            proc3 = subprocess.run(
+                [sys.executable, "-", str(env_path), str(example_path), str(secrets_path)],
+                input=script,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertNotIn("mj_dummy_key_val", proc3.stdout + proc3.stderr)
+            self.assertNotIn("mj_dummy_secret_val", proc3.stdout + proc3.stderr)
+            self.assertNotIn("BREVO_API_KEY", proc3.stdout)
+            self.assertIn("MAILJET_API_KEY", proc3.stdout)
+            self.assertIn("MAILJET_API_SECRET", proc3.stdout)
+            updated3 = env_path.read_text(encoding="utf-8")
+            self.assertIn("BREVO_API_KEY=bv_existing_keep_me", updated3)
+            self.assertIn("MAILJET_API_KEY=mj_dummy_key_val", updated3)
+            self.assertIn("MAILJET_API_SECRET=mj_dummy_secret_val", updated3)
+
     def test_issue_gate_login_signup_and_in_app_issue_contracts(self) -> None:
         landing_dir = ROOT_DIR / "landing"
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")

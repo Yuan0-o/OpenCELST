@@ -1434,6 +1434,9 @@ jobs:
           GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
           FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
+          MAILJET_API_SECRET: ${{ secrets.MAILJET_API_SECRET }}
           TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
           TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
         run: |
@@ -1471,6 +1474,9 @@ jobs:
             [ -n "${GH_WEBHOOK_SECRET:-}" ] && printf 'GH_WEBHOOK_SECRET=%s\n' "$GH_WEBHOOK_SECRET"
             [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
             [ -n "${RESEND_API_KEY:-}" ] && printf 'RESEND_API_KEY=%s\n' "$RESEND_API_KEY"
+            [ -n "${BREVO_API_KEY:-}" ] && printf 'BREVO_API_KEY=%s\n' "$BREVO_API_KEY"
+            [ -n "${MAILJET_API_KEY:-}" ] && printf 'MAILJET_API_KEY=%s\n' "$MAILJET_API_KEY"
+            [ -n "${MAILJET_API_SECRET:-}" ] && printf 'MAILJET_API_SECRET=%s\n' "$MAILJET_API_SECRET"
             [ -n "${TURNSTILE_SITE_KEY:-}" ] && printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY"
             [ -n "${TURNSTILE_SECRET:-}" ] && printf 'TURNSTILE_SECRET=%s\n' "$TURNSTILE_SECRET"
             true

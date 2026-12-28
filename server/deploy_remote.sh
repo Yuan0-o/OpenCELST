@@ -171,7 +171,7 @@ if not existing.get("AUTH_COOKIE_DOMAIN"):
     updates["AUTH_COOKIE_DOMAIN"] = ".opencelst.cv"
 if not existing.get("MAIL_FROM"):
     updates["MAIL_FROM"] = "OpenCELST Support <support@opencelst.cv>"
-for opt_key in ("RESEND_API_KEY", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
+for opt_key in ("RESEND_API_KEY", "BREVO_API_KEY", "MAILJET_API_KEY", "MAILJET_API_SECRET", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
     if incoming.get(opt_key):
         updates[opt_key] = incoming[opt_key]
 

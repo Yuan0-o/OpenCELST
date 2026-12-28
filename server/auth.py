@@ -4,16 +4,14 @@
 * Web：跨子域 HttpOnly; Secure; SameSite=Lax; Domain=.opencelst.cv Cookie `oc_session` + 存在标识 `oc_auth_hint=1`
 * 原生客户端（Android/iOS/Windows/macOS/Linux）：Authorization: Bearer <token>
 * 单账号唯一在线：登录/注册会吊销传入的旧 Cookie 会话与目标账号的全部历史会话
-* 邮件发送：优先 Resend HTTP API（support@opencelst.cv），备选 SMTP
+* 邮件发送：三通道轮换（Resend + Brevo + Mailjet，统一 发件人 support@opencelst.cv，用户无感知），可选 SMTP 兜底
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
-import smtplib
 import sqlite3
-from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Optional
 
@@ -23,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from server import auth_core as core
 from server import auth_security as sec
+from server import mail_router
 
 log = logging.getLogger("opencelst.auth")
 
@@ -110,9 +109,7 @@ def reset_security_state_for_tests() -> None:
 
 
 def mail_configured() -> bool:
-    if _env("RESEND_API_KEY"):
-        return True
-    return bool(_env("SMTP_HOST") and _env("SMTP_USER") and _env("SMTP_PASS"))
+    return mail_router.mail_configured()
 
 
 def auth_health_status() -> dict[str, Any]:
@@ -135,6 +132,8 @@ def auth_health_status() -> dict[str, Any]:
         "rust_native": bool(core.HAS_RUST_NATIVE),
         "pillow_enabled": bool(core.HAS_PILLOW),
         "mail_configured": mail_configured(),
+        "mail_providers": mail_router.configured_providers(),
+        "mail_rotation": mail_router.mail_health_status(),
         "turnstile": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
         "human_verify_enabled": True,
         "graphic_captcha_enabled": True,
@@ -399,78 +398,12 @@ async def verify_human_payload(
 
 
 # ---------------------------------------------------------------------------
-# 邮件发送（Resend HTTP API 优先，SMTP 备选）
+# 邮件发送（Resend + Brevo + Mailjet 三通道轮换，可选 SMTP 兜底）
 # ---------------------------------------------------------------------------
 
 
-def _send_smtp_sync(to_email: str, subject: str, html_body: str, text_body: str) -> None:
-    host = _env("SMTP_HOST")
-    port = int(_env("SMTP_PORT", "587"))
-    user = _env("SMTP_USER")
-    password = _env("SMTP_PASS")
-    mail_from = _env("MAIL_FROM", "OpenCELST Support <support@opencelst.cv>")
-    use_ssl = _env("SMTP_SSL", "0") == "1" or port == 465
-
-    msg = EmailMessage()
-    msg["From"] = mail_from
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    msg["Reply-To"] = "support@opencelst.cv"
-    msg.set_content(text_body)
-    msg.add_alternative(html_body, subtype="html")
-
-    if use_ssl:
-        with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
-            smtp.login(user, password)
-            smtp.send_message(msg)
-    else:
-        with smtplib.SMTP(host, port, timeout=15) as smtp:
-            smtp.starttls()
-            smtp.login(user, password)
-            smtp.send_message(msg)
-
-
 async def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
-    resend_key = _env("RESEND_API_KEY")
-    mail_from = _env("MAIL_FROM", "OpenCELST Support <support@opencelst.cv>")
-    if resend_key:
-        try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                r = await client.post(
-                    "https://api.resend.com/emails",
-                    headers={
-                        "Authorization": f"Bearer {resend_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "from": mail_from,
-                        "to": [to_email],
-                        "reply_to": "support@opencelst.cv",
-                        "subject": subject,
-                        "html": html_body,
-                        "text": text_body,
-                    },
-                )
-            if r.status_code < 300:
-                log.info("email sent via resend (status=%s)", r.status_code)
-                return True
-            log.warning("resend email failed (status=%s)", r.status_code)
-            return False
-        except Exception as exc:  # noqa: BLE001
-            log.warning("resend email error: %s", type(exc).__name__)
-            return False
-
-    if _env("SMTP_HOST") and _env("SMTP_USER") and _env("SMTP_PASS"):
-        try:
-            await asyncio.to_thread(_send_smtp_sync, to_email, subject, html_body, text_body)
-            log.info("email sent via smtp")
-            return True
-        except Exception as exc:  # noqa: BLE001
-            log.warning("smtp email error: %s", type(exc).__name__)
-            return False
-
-    log.warning("mail provider not configured (RESEND_API_KEY / SMTP_* missing)")
-    return False
+    return await mail_router.send_email(to_email, subject, html_body, text_body)
 
 
 _bg_mail_tasks: set[asyncio.Task] = set()
@@ -677,7 +610,7 @@ async def send_email_code(request: Request):
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
     if not mail_configured():
-        return _err("邮件发送服务尚未配置，请联系管理员在服务器配置 RESEND_API_KEY", 503)
+        return _err("邮件发送服务尚未配置，请联系管理员配置邮件发送通道", 503)
 
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
