@@ -41,10 +41,10 @@ nano server/.env
 
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
 - **阶段性最终规则**：
-  - 当前默认单链路：AI 出题、开放题评分与预留 AI 助手均仅走 **讯飞星火 Spark Lite (`lite`)**（已移除不稳定的 Gemini 与 CoArena 通道）。
+  - 当前默认主链路：AI 出题、开放题评分与 AI 助手默认走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（12-31 冻结前使用），并保留 **Spark Lite (`lite`)** WS/HTTP 作为备选兜底（已移除不稳定的 Gemini 与 CoArena 通道）。
   - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞。
-- 推荐配置（原生 WebSocket `wss://spark-api.xf-yun.com/v1.1/chat`，与语音评测/听写复用同一应用）：`XF_APP_ID` / `XF_API_KEY` / `XF_API_SECRET`（或 `XF_KEY_POOL_B64`；亦可独立配置 `SPARK_APP_ID` / `SPARK_API_KEY` / `SPARK_API_SECRET`）。
-- 兼容 HTTP 配置：`SPARK_API_PASSWORD=...`（默认 `SPARK_BASE_URL=https://spark-api-open.xf-yun.com/v1`、`SPARK_MODEL=lite`；密钥仅留 VPS secrets / `.env`，严禁明文提交）
+- 主链路 HTTP 配置：`SPARK_API_KEY=ak-...`（默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=spark-x2.6-4b`；密钥仅留 VPS secrets / `.env`，严禁明文提交）
+- 备选 Spark Lite 配置：HTTP `SPARK_API_PASSWORD=...`（`https://spark-api-open.xf-yun.com/v1`、`lite`）或原生 WebSocket `wss://spark-api.xf-yun.com/v1.1/chat`（`XF_APP_ID` / `XF_API_KEY` / `XF_API_SECRET` 或 `XF_KEY_POOL_B64`，亦可独立配置 `SPARK_APP_ID` / `SPARK_API_KEY` / `SPARK_API_SECRET`）。
 - `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用）
 - （可选，未来扩展多供应商）`LLM_BASE_URL` + `LLM_API_KEY` + `LLM_MODEL`、`LLM_EXTRA_PROVIDERS=deepseek,qwen` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`（支持 `<ID>_CAPABILITIES` 与 `<ID>_WEIGHT`），或 `LLM_PROVIDERS_JSON=[...]`；可通过 `LLM_GENERATION_ORDER`（单 AI 出卷）、`LLM_GRADING_ORDER` + `LLM_GRADING_ENSEMBLE=true` + `LLM_GRADING_WEIGHTS`（多 AI 加权评分）、`LLM_ASSISTANT_ORDER`（预留 AI 助手）独立配置，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测。
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
@@ -79,7 +79,7 @@ sudo systemctl restart opencelst-api
 
 1. 浏览器打开 **`https://api.opencelst.cv/health`**，看到类似下面内容就彻底成功了：
    ```json
-   {"status":"ok","providers":["spark (lite)"],"generation_strategy":"spark(lite)","grading_strategy":"spark(lite)","assistant_strategy":"spark(lite)","ffmpeg":true,"part_a_voice":"edge_tts (en-US-AndrewNeural)","part_a_voice_presets":{"male":"en-US-AndrewNeural","female":"en-US-AriaNeural"},"stock_video_source":"wikimedia_free","generated_papers":0,"auth_required":false}
+   {"status":"ok","providers":["spark (spark-x2.6-4b)"],"generation_strategy":"spark(spark-x2.6-4b)","grading_strategy":"spark(spark-x2.6-4b)","assistant_strategy":"spark(spark-x2.6-4b)","ffmpeg":true,"part_a_voice":"edge_tts (en-US-AndrewNeural)","part_a_voice_presets":{"male":"en-US-AndrewNeural","female":"en-US-AriaNeural"},"stock_video_source":"wikimedia_free","generated_papers":0,"auth_required":false}
    ```
 2. 接入前端（永久内嵌给三端，用户开箱即用）：
    - 进 GitHub 仓库 **Settings → Secrets → Actions**，新增 `AI_API_BASE_URL` = `https://api.opencelst.cv`（以及可选 `AI_API_TOKEN`），重跑一次 Actions，网页 / APK / EXE 全部自动启用带 Part A 纪录片视频与统一旁白的 AI 出卷！

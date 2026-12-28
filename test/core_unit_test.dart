@@ -1250,19 +1250,19 @@ Woman：Got it, thanks.
       }
     });
 
-    test('XfSparkGrader uses Spark Lite OpenAI-compatible HTTP endpoint and strips think tags', () async {
+    test('XfSparkGrader uses Spark-X2.6-4B Xingchen MaaS HTTP endpoint and strips think tags', () async {
       final defaultGrader = XfSparkGrader();
-      expect(defaultGrader.baseUrl, 'https://spark-api-open.xf-yun.com/v1');
-      expect(defaultGrader.model, 'lite');
+      expect(defaultGrader.baseUrl, 'https://maas-api.cn-huabei-1.xf-yun.com/v2');
+      expect(defaultGrader.model, 'spark-x2.6-4b');
       expect(
         defaultGrader.buildEndpointUri().toString(),
-        'https://spark-api-open.xf-yun.com/v1/chat/completions',
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
       );
 
       final payload = defaultGrader.buildRequestPayload(prompt: 'grade me');
-      expect(payload['model'], 'lite');
+      expect(payload['model'], 'spark-x2.6-4b');
       expect(payload['stream'], isFalse);
-      expect(payload.containsKey('enable_thinking'), isFalse);
+      expect(payload['enable_thinking'], isFalse);
 
       late http.Request capturedReq;
       final mockClient = MockClient((req) async {
@@ -1284,7 +1284,7 @@ Woman：Got it, thanks.
       });
 
       final grader = XfSparkGrader(
-        apiKey: 'pwd-test-key',
+        apiKey: 'ak-test-key',
         httpClient: mockClient,
       );
       expect(grader.isConfigured, isTrue);
@@ -1299,28 +1299,29 @@ Woman：Got it, thanks.
 
       expect(
         capturedReq.url.toString(),
-        'https://spark-api-open.xf-yun.com/v1/chat/completions',
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
       );
-      expect(capturedReq.headers['Authorization'], 'Bearer pwd-test-key');
+      expect(capturedReq.headers['Authorization'], 'Bearer ak-test-key');
       final sentBody = jsonDecode(capturedReq.body) as Map<String, dynamic>;
-      expect(sentBody['model'], 'lite');
+      expect(sentBody['model'], 'spark-x2.6-4b');
       expect(sentBody['stream'], isFalse);
+      expect(sentBody['enable_thinking'], isFalse);
       expect(result.score, 18.5);
       expect(result.keyPointsHit, const ['k1']);
       expect(result.keyPointsMissed, const ['k2']);
       expect(result.feedback, '语法较好');
     });
 
-    test('AiPaperConfig and AiPaperService recognize Spark Lite configuration', () async {
-      const cfg = AiPaperConfig(sparkApiKey: 'pwd-test-key');
+    test('AiPaperConfig and AiPaperService recognize Spark-X2.6-4B configuration', () async {
+      const cfg = AiPaperConfig(sparkApiKey: 'ak-test-key');
       expect(cfg.hasSpark, isTrue);
-      expect(cfg.effectiveSparkBaseUrl, 'https://spark-api-open.xf-yun.com/v1');
-      expect(cfg.effectiveSparkModel, 'lite');
+      expect(cfg.effectiveSparkBaseUrl, 'https://maas-api.cn-huabei-1.xf-yun.com/v2');
+      expect(cfg.effectiveSparkModel, 'spark-x2.6-4b');
 
       final svc = AiPaperService(XfKeyPool());
       await svc.saveConfig(cfg);
       expect(svc.hasAnyEngine, isTrue);
-      expect(svc.activeEngineSummary, contains('lite'));
+      expect(svc.activeEngineSummary, contains('spark-x2.6-4b'));
     });
 
     test('AiProviderRegistry routes paperGeneration, openGrading, and assistant capabilities', () {
@@ -1365,7 +1366,7 @@ Woman：Got it, thanks.
     });
 
     test('CelstEvaluator uses backend proxy -> Spark -> extensible OpenAI-compat channel', () async {
-      // 1) Both Spark and optional OpenAI-compat configured -> Spark Lite wins.
+      // 1) Both Spark and optional OpenAI-compat configured -> Spark-X2.6-4B wins.
       var openAiCalls = 0;
       late http.Request sparkReq;
       final sparkOk = MockClient((req) async {
@@ -1412,11 +1413,12 @@ Woman：Got it, thanks.
       );
       expect(
         sparkReq.url.toString(),
-        'https://spark-api-open.xf-yun.com/v1/chat/completions',
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
       );
       expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
       final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
-      expect(sparkBody['model'], 'lite');
+      expect(sparkBody['model'], 'spark-x2.6-4b');
+      expect(sparkBody['enable_thinking'], isFalse);
       expect(sparkRes.score, 1.5);
       expect(sparkRes.keyPointsHit, const ['idea']);
       expect(sparkRes.keyPointsMissed, const ['tense']);
@@ -1484,7 +1486,7 @@ Woman：Got it, thanks.
             'hit': ['k1'],
             'missed': ['k2'],
             'feedback': '后端代理判分',
-            'provider': 'spark:lite',
+            'provider': 'spark:spark-x2.6-4b',
           }),
           200,
           headers: const {'content-type': 'application/json; charset=utf-8'},
@@ -1521,7 +1523,7 @@ Woman：Got it, thanks.
       expect(backendRes.feedback, '后端代理判分');
     });
 
-    test('AiPaperService uses Spark Lite single pipeline and supports extensible providers', () async {
+    test('AiPaperService uses Spark-X2.6-4B single pipeline and supports extensible providers', () async {
       final paperJson = jsonEncode({
         'id': 'paper-fixture-1',
         'title': 'AI 模拟卷 · 测试主题',
@@ -1571,7 +1573,7 @@ Woman：Got it, thanks.
 
       const cfg = AiPaperConfig(sparkApiKey: 'ak-test-key');
 
-      // 1) Spark configured alongside extra provider -> Spark Lite wins (max_tokens: 4096).
+      // 1) Spark configured alongside extra provider -> Spark-X2.6-4B wins (max_tokens: 8192).
       var extraCalls = 0;
       late http.Request sparkReq;
       final sparkOk = MockClient((req) async {
@@ -1613,12 +1615,13 @@ Woman：Got it, thanks.
       final sparkPaper = await sparkFirstSvc.generatePaper(topic: '测试主题');
       expect(
         sparkReq.url.toString(),
-        'https://spark-api-open.xf-yun.com/v1/chat/completions',
+        'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions',
       );
       expect(sparkReq.headers['Authorization'], 'Bearer ak-test-key');
       final sparkBody = jsonDecode(sparkReq.body) as Map<String, dynamic>;
-      expect(sparkBody['model'], 'lite');
-      expect(sparkBody['max_tokens'], 4096);
+      expect(sparkBody['model'], 'spark-x2.6-4b');
+      expect(sparkBody['max_tokens'], 8192);
+      expect(sparkBody['enable_thinking'], isFalse);
       expect(sparkPaper.partB.threeQuestions.length, 3);
       expect(sparkPaper.partB.fiveAnswers.length, 5);
       expect(sparkPaper.partC.storyTranscript, contains('Tom visited'));
@@ -1775,7 +1778,7 @@ Woman：Got it, thanks.
               'hit': ['two years'],
               'missed': [],
               'feedback': '代理评分通过',
-              'provider': 'spark:lite',
+              'provider': 'spark:spark-x2.6-4b',
             }),
             200,
             headers: const {'content-type': 'application/json; charset=utf-8'},

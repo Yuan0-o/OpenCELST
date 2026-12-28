@@ -1269,7 +1269,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             async def _fake_gen(topic, paper_id, difficulty, prefetched=None, override_prompt=None, system_text=None, parse_fn=None, on_progress=None):
                 for sec_key, val in section_payloads.items():
                     if system_text == ns["_SECTION_SYSTEM_PROMPTS"][sec_key]:
-                        return types.SimpleNamespace(provider="spark (lite)", parsed=val)
+                        return types.SimpleNamespace(provider="spark (spark-x2.6-4b)", parsed=val)
                 raise AssertionError("unexpected system prompt")
 
             fake_part_a_video = types.SimpleNamespace(

@@ -80,10 +80,10 @@ class CliFailoverTest(unittest.TestCase):
         env = {
             "GEMINI_API_KEY": "gem-ignored-secret",
             "COARENA_API_KEY": "legacy-coa-ignored",
-            "SPARK_API_KEY": "Bearer pwd-cli-spark-primary",
+            "SPARK_API_KEY": "Bearer ak-cli-spark-primary",
         }
         providers = apg.resolve_cli_providers(env)
-        self.assertEqual([p["name"] for p in providers], ["spark:lite"])
+        self.assertEqual([p["name"] for p in providers], ["spark:spark-x2.6-4b"])
 
         seen = []
 
@@ -116,32 +116,44 @@ class CliFailoverTest(unittest.TestCase):
         with mock.patch.object(apg.urllib.request, "urlopen", side_effect=fake_urlopen):
             parsed, provider = apg.generate_with_failover("校园环保", "t1", env=env)
 
-        self.assertEqual(provider, "spark:lite")
+        self.assertEqual(provider, "spark:spark-x2.6-4b")
         self.assertEqual(parsed["manifest"]["id"], "t1")
         self.assertEqual(len(seen), 1)
         spark_url, spark_headers, spark_body = seen[0]
-        self.assertEqual(spark_url, "https://spark-api-open.xf-yun.com/v1/chat/completions")
-        self.assertEqual(spark_headers.get("Authorization"), "Bearer pwd-cli-spark-primary")
+        self.assertEqual(spark_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+        self.assertEqual(spark_headers.get("Authorization"), "Bearer ak-cli-spark-primary")
         body_obj = json.loads(spark_body.decode("utf-8"))
-        self.assertEqual(body_obj["model"], "lite")
-        self.assertEqual(body_obj["max_tokens"], 4096)
+        self.assertEqual(body_obj["model"], "spark-x2.6-4b")
+        self.assertEqual(body_obj["max_tokens"], 8192)
         self.assertIs(body_obj["stream"], False)
-        self.assertNotIn("enable_thinking", body_obj)
+        self.assertIs(body_obj["enable_thinking"], False)
 
-    def test_cli_prefers_spark_ws_and_ignores_stale_maas(self):
+    def test_cli_prioritizes_spark_x26_with_ws_lite_fallback(self):
         env = {
             "XF_APP_ID": "cliApp",
             "XF_API_KEY": "cliKey",
             "XF_API_SECRET": "cliSec",
-            "SPARK_API_KEY": "ak-old-maas",
+            "SPARK_API_KEY": "ak-vps-maas",
             "SPARK_BASE_URL": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
             "SPARK_MODEL": "spark-x2.6-4b",
         }
         providers = apg.resolve_cli_providers(env)
-        self.assertEqual(len(providers), 1)
-        self.assertEqual(providers[0]["kind"], "spark_ws")
-        self.assertEqual(providers[0]["name"], "spark:lite")
-        self.assertEqual(providers[0]["app_id"], "cliApp")
+        self.assertEqual(len(providers), 2)
+        self.assertEqual(providers[0]["kind"], "spark")
+        self.assertEqual(providers[0]["name"], "spark#1:spark-x2.6-4b")
+        self.assertEqual(providers[0]["base_url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2")
+        self.assertEqual(providers[1]["kind"], "spark_ws")
+        self.assertEqual(providers[1]["name"], "spark#2:lite")
+        self.assertEqual(providers[1]["app_id"], "cliApp")
+
+        ws_only = apg.resolve_cli_providers({
+            "XF_APP_ID": "cliApp",
+            "XF_API_KEY": "cliKey",
+            "XF_API_SECRET": "cliSec",
+        })
+        self.assertEqual(len(ws_only), 1)
+        self.assertEqual(ws_only[0]["kind"], "spark_ws")
+        self.assertEqual(ws_only[0]["name"], "spark:lite")
 
     def test_cli_supports_no_underscore_xf_appid_alias(self):
         env = {
@@ -290,7 +302,7 @@ class CliFailoverTest(unittest.TestCase):
         providers = apg.resolve_cli_providers(env)
         self.assertEqual(
             [p["name"] for p in providers],
-            ["openrouter:openai/gpt-5-mini", "spark:lite"],
+            ["openrouter:openai/gpt-5-mini", "spark:spark-x2.6-4b"],
         )
 
         class _Resp:

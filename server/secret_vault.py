@@ -240,7 +240,7 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        "[3] AI & Speech Services (Spark Lite + iFlytek ISE/IAT proxy; Gemini purged)",
+        "[3] AI & Speech Services (Spark-X2.6-4B primary + Spark Lite fallback + iFlytek ISE/IAT proxy; Gemini purged)",
         (
             "SPARK_APP_ID",
             "SPARK_API_KEY",

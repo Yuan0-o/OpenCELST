@@ -973,7 +973,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                 Text('高级设置', style: IosText.title3(color: p.label)),
                 const SizedBox(height: IosSpacing.s8),
                 Text(
-                  '默认使用内置 Lite 大模型，无需任何配置。'
+                  '默认使用内置 Spark-X2.6-4B 大模型，无需任何配置。'
                   '你也可以接入自己的大模型：接口需兼容 OpenAI Chat Completions '
                   '规范（POST {接口地址}/chat/completions，支持流式 SSE，'
                   '必须为 https 地址）。内置提示词与默认模型完全一致，仅替换模型。'

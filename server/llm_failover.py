@@ -2,9 +2,10 @@
 """OpenCELST 后端大模型调度器（纯标准库 + 延迟导入 httpx/websockets）。
 
 当前默认运行模式：
-  - 讯飞星火 Spark Lite (lite) 单链路（出卷、评分、预留 AI 助手均默认走 Spark Lite）。
-  - 优先使用原生 WebSocket（wss://spark-api.xf-yun.com/v1.1/chat，复用 XF_APP_ID/XF_API_KEY/XF_API_SECRET 或 XF_KEY_POOL_B64，亦支持 SPARK_APP_ID/SPARK_API_KEY/SPARK_API_SECRET）。
-  - 同时兼容 Spark Lite OpenAI 风格 HTTP 接口（https://spark-api-open.xf-yun.com/v1，使用 SPARK_API_PASSWORD / SPARK_API_KEY）。
+  - 讯飞星火 Spark-X2.6-4B (spark-x2.6-4b，星辰 MaaS HTTP https://maas-api.cn-huabei-1.xf-yun.com/v2) 为主链路，
+    并保留 Spark Lite (wss://spark-api.xf-yun.com/v1.1/chat 与 https://spark-api-open.xf-yun.com/v1) 作为备选兜底（供 12-31 切换/冻结）。
+  - 优先使用 HTTP Spark-X2.6-4B（SPARK_API_KEY），失败时自动回退 Spark Lite HTTP（SPARK_API_PASSWORD）或原生 WebSocket
+    （XF_APP_ID/XF_API_KEY/XF_API_SECRET 或 XF_KEY_POOL_B64，亦支持 SPARK_APP_ID/SPARK_API_KEY/SPARK_API_SECRET）。
   - 已彻底移除不稳定的 Gemini 与 CoArena 通道；旧环境变量 GEMINI_* / COARENA_* 会被忽略。
 
 为未来多 AI 接入预留的扩展通道（零改代码通过环境变量/JSON 扩展）：
@@ -32,10 +33,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 DEFAULT_LLM_MODEL = "deepseek-chat"
-DEFAULT_SPARK_BASE_URL = "https://spark-api-open.xf-yun.com/v1"
+DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
+DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
+DEFAULT_SPARK_MAX_TOKENS = 8192
+DEFAULT_SPARK_LITE_BASE_URL = "https://spark-api-open.xf-yun.com/v1"
 DEFAULT_SPARK_WS_URL = "wss://spark-api.xf-yun.com/v1.1/chat"
-DEFAULT_SPARK_MODEL = "lite"
-DEFAULT_SPARK_MAX_TOKENS = 4096
+DEFAULT_SPARK_WS_DOMAIN = "lite"
+DEFAULT_SPARK_WS_MAX_TOKENS = 4096
 LEGACY_SPARK_MAAS_HOST = "maas-api.cn-huabei-1.xf-yun.com"
 
 DEFAULT_MODEL_DISCOVERY_TTL_SEC = 300.0
@@ -139,7 +143,7 @@ BUILTIN_OPENAI_PRESETS: dict[str, OpenAICompatPreset] = {
         display_prefix="spark",
         auto_discover_models=False,
         lowercase_retry=True,
-        disable_thinking=False,
+        disable_thinking=True,
     ),
     "openai": OpenAICompatPreset(
         provider_id="openai",
@@ -776,25 +780,24 @@ def _extract_ws_error_detail(exc: BaseException, secrets: Sequence[str]) -> str:
 
 
 def resolve_spark_provider(env: Optional[Mapping[str, str]] = None) -> Optional[ProviderSpec]:
-    """解析讯飞星火 Spark Lite 提供方（优先原生 WebSocket，兼容 HTTP；返回首个条目）。"""
+    """解析讯飞星火提供方（默认 Spark-X2.6-4B HTTP 优先，Spark Lite HTTP/WS 兜底；返回首个条目）。"""
     specs = resolve_spark_providers(env)
     return specs[0] if specs else None
 
 
 def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
-    """解析全部讯飞星火 Spark Lite 提供方条目（WS APPID/APIKey/APISecret 优先，兼容 HTTP）。"""
+    """解析全部讯飞星火提供方条目（默认 Spark-X2.6-4B HTTP 优先，Spark Lite HTTP/WS 兜底）。"""
     source = os.environ if env is None else env
     protocol = str(source.get("SPARK_PROTOCOL", "") or "").strip().lower()
     capabilities = _parse_capabilities(source.get("SPARK_CAPABILITIES", ""))
     weight = _parse_weight(source.get("SPARK_WEIGHT", ""), default=1.0)
     raw_model = str(source.get("SPARK_MODEL", "") or "").strip()
     raw_base_url = str(source.get("SPARK_BASE_URL", "") or "").strip()
-    allow_legacy_maas = _parse_bool(source.get("SPARK_ALLOW_LEGACY_MAAS", ""), default=False)
     raw_max_tokens = _parse_max_tokens(source.get("SPARK_MAX_TOKENS", ""), default=DEFAULT_SPARK_MAX_TOKENS)
 
     xf_creds = _resolve_xf_creds_safe(source)
 
-    # 1) Spark Lite native WebSocket specs (wss://spark-api.xf-yun.com/v1.1/chat)
+    # 1) Spark Lite native WebSocket specs (wss://spark-api.xf-yun.com/v1.1/chat) — fallback for Dec 31 cutover
     ws_url = str(source.get("SPARK_WS_URL", "") or "").strip() or DEFAULT_SPARK_WS_URL
     ws_domain_env = str(source.get("SPARK_WS_DOMAIN", "") or "").strip()
     if ws_domain_env:
@@ -802,8 +805,8 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
     elif raw_model and not raw_model.lower().startswith("spark-x2"):
         ws_domain = raw_model
     else:
-        ws_domain = DEFAULT_SPARK_MODEL
-    ws_max_tokens = min(max(1, int(raw_max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
+        ws_domain = DEFAULT_SPARK_WS_DOMAIN
+    ws_max_tokens = min(max(1, int(raw_max_tokens or DEFAULT_SPARK_WS_MAX_TOKENS)), DEFAULT_SPARK_WS_MAX_TOKENS)
 
     spark_api_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
     spark_api_secret = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
@@ -866,15 +869,8 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
             )
         )
 
-    # 2) Spark Lite OpenAI-compatible HTTP specs (https://spark-api-open.xf-yun.com/v1)
+    # 2) HTTP specs: Spark-X2.6-4B (Xingchen MaaS) primary + Spark Lite HTTP password fallback
     http_key_candidates: list[str] = []
-    spark_pwd = str(source.get("SPARK_API_PASSWORD", "") or "").strip()
-    if spark_pwd:
-        http_key_candidates.append(spark_pwd)
-    for xf_k_name in ("XF_API_KEY", "XF_APIKEY", "XF_API_SECRET", "XF_APISECRET"):
-        xf_v = str(source.get(xf_k_name, "") or "").strip()
-        if ":" in xf_v:
-            http_key_candidates.append(xf_v)
     if not spark_api_secret:
         if spark_api_key:
             http_key_candidates.append(spark_api_key)
@@ -890,32 +886,45 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
         if multi_raw:
             http_key_candidates.extend(piece.strip() for piece in re.split(r"[\s,;]+", multi_raw) if piece.strip())
 
-    http_keys = _dedupe_str_tokens(http_key_candidates)
+    spark_pwd = normalize_bearer_token(str(source.get("SPARK_API_PASSWORD", "") or ""))
+    if spark_pwd:
+        http_key_candidates.append(spark_pwd)
+    for xf_k_name in ("XF_API_KEY", "XF_APIKEY", "XF_API_SECRET", "XF_APISECRET"):
+        xf_v = str(source.get(xf_k_name, "") or "").strip()
+        if ":" in xf_v:
+            http_key_candidates.append(xf_v)
 
-    if ws_specs and not allow_legacy_maas:
-        http_keys = [k for k in http_keys if not k.lower().startswith("ak-")]
+    http_keys = _dedupe_str_tokens(http_key_candidates)
 
     http_specs: list[ProviderSpec] = []
     if http_keys:
         candidate_models = _parse_csv_list(source.get("SPARK_MODELS", ""))
         raw_enable_thinking = str(source.get("SPARK_ENABLE_THINKING", "") or "").strip()
         for key in http_keys:
-            is_legacy_ak = key.lower().startswith("ak-")
-            if raw_base_url:
-                if LEGACY_SPARK_MAAS_HOST in raw_base_url.lower() and not is_legacy_ak:
-                    eff_base_url = DEFAULT_SPARK_BASE_URL
-                else:
+            is_spark_lite_pwd = (
+                (bool(spark_pwd) and key == spark_pwd and not key.lower().startswith("ak-"))
+                or (":" in key and not key.lower().startswith("ak-"))
+            )
+            if is_spark_lite_pwd:
+                if raw_base_url and LEGACY_SPARK_MAAS_HOST not in raw_base_url.lower():
                     eff_base_url = raw_base_url
+                else:
+                    eff_base_url = DEFAULT_SPARK_LITE_BASE_URL
+                if raw_model and not raw_model.lower().startswith("spark-x2"):
+                    eff_model = raw_model
+                else:
+                    eff_model = DEFAULT_SPARK_WS_DOMAIN
+                eff_max_tokens = raw_max_tokens
+                if eff_model.lower() == "lite" and (eff_max_tokens is None or eff_max_tokens > DEFAULT_SPARK_WS_MAX_TOKENS):
+                    eff_max_tokens = DEFAULT_SPARK_WS_MAX_TOKENS
             else:
-                eff_base_url = DEFAULT_SPARK_BASE_URL
-
-            eff_model = raw_model or (candidate_models[0] if candidate_models else DEFAULT_SPARK_MODEL)
-            if eff_model.lower().startswith("spark-x2") and "spark-api-open.xf-yun.com" in eff_base_url.lower():
-                eff_model = DEFAULT_SPARK_MODEL
-
-            eff_max_tokens = raw_max_tokens
-            if eff_model.lower() == "lite" and (eff_max_tokens is None or eff_max_tokens > DEFAULT_SPARK_MAX_TOKENS):
-                eff_max_tokens = DEFAULT_SPARK_MAX_TOKENS
+                eff_base_url = raw_base_url or DEFAULT_SPARK_BASE_URL
+                eff_model = raw_model or (candidate_models[0] if candidate_models else DEFAULT_SPARK_MODEL)
+                if eff_model.lower().startswith("spark-x2") and "spark-api-open.xf-yun.com" in eff_base_url.lower():
+                    eff_model = DEFAULT_SPARK_WS_DOMAIN
+                eff_max_tokens = raw_max_tokens
+                if eff_model.lower() == "lite" and (eff_max_tokens is None or eff_max_tokens > DEFAULT_SPARK_WS_MAX_TOKENS):
+                    eff_max_tokens = DEFAULT_SPARK_WS_MAX_TOKENS
 
             default_disable_thinking = eff_model.lower().startswith("spark-x2")
             if raw_enable_thinking:
@@ -952,7 +961,7 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
     elif protocol == "http":
         combined = http_specs
     else:
-        combined = ws_specs + http_specs
+        combined = http_specs + ws_specs
 
     single = len(combined) == 1
     out: list[ProviderSpec] = []
@@ -1233,7 +1242,7 @@ def _compact_group_label(group: Sequence[ProviderSpec]) -> str:
 
 
 def describe_generation_strategy(env: Optional[Mapping[str, str]] = None) -> str:
-    """生成供 /health 展示的出卷策略字符串（当前默认：spark(lite)）。"""
+    """生成供 /health 展示的出卷策略字符串（当前默认：spark(spark-x2.6-4b)）。"""
     chain = resolve_generation_chain(env)
     if not chain:
         return "none"
@@ -1498,9 +1507,9 @@ async def call_spark_ws(
         )
 
     ws_url = (spec.base_url or DEFAULT_SPARK_WS_URL).strip()
-    domain = (spec.model or DEFAULT_SPARK_MODEL).strip() or DEFAULT_SPARK_MODEL
+    domain = (spec.model or DEFAULT_SPARK_WS_DOMAIN).strip() or DEFAULT_SPARK_WS_DOMAIN
     if domain.lower().startswith("spark-x2"):
-        domain = DEFAULT_SPARK_MODEL
+        domain = DEFAULT_SPARK_WS_DOMAIN
     sys_s = str(system_text or "").strip()
     usr_s = str(prompt_text or "").strip()
     ws_messages: list[dict[str, str]] = []
@@ -1519,7 +1528,7 @@ async def call_spark_ws(
         combined_prompt = f"{sys_s}\n\n{usr_s}" if (sys_s and usr_s) else (usr_s or sys_s)
         ws_messages = [{"role": "user", "content": combined_prompt}]
     temp = max(0.05, min(1.0, float(temperature)))
-    max_tok = min(max(1, int(spec.max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
+    max_tok = min(max(1, int(spec.max_tokens or DEFAULT_SPARK_WS_MAX_TOKENS)), DEFAULT_SPARK_WS_MAX_TOKENS)
 
     async def _attempt(
         cur_domain: str,
@@ -1956,7 +1965,7 @@ async def _try_openai_compat_group(
     cache_key = f"{pid}:{_models_endpoint_url(first.base_url)}"
     if is_ws_only:
         if not candidate_models:
-            candidate_models = [DEFAULT_SPARK_MODEL]
+            candidate_models = [DEFAULT_SPARK_WS_DOMAIN]
     elif not candidate_models or (first.model.lower() == "auto" and first.auto_discover_models):
         disc = await discover_openai_models(first, timeout=min(15.0, timeout))
         if disc.get("switched_off"):
@@ -1996,7 +2005,10 @@ async def _try_openai_compat_group(
         model_unavailable_hit = False
         for key in list(attempt_keys):
             base_spec = key_to_spec[key]
-            call_spec = _spec_with_model(base_spec, model_id)
+            if base_spec.kind == "spark_ws" and model_id.lower().startswith("spark-x2"):
+                call_spec = base_spec
+            else:
+                call_spec = _spec_with_model(base_spec, model_id)
             parse_retried = False
             try_next_key = False
             while True:
@@ -2120,7 +2132,7 @@ async def generate_with_failover(
     rotator: Optional[KeyRotator] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
 ) -> FailoverResult:
-    """出卷通道（单 AI 执行）：默认仅使用讯飞星火 Spark Lite (lite)；如未来配置更多出卷供应商则按优先级回退。"""
+    """出卷通道（单 AI 执行）：默认使用讯飞星火 Spark-X2.6-4B（备选 Spark Lite）；如未来配置更多出卷供应商则按优先级回退。"""
     del keyframes_b64, rotator
     source = os.environ if env is None else env
     chain = resolve_generation_chain(source)
@@ -2313,7 +2325,7 @@ async def grade_open_weighted(
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[KeyRotator] = None,
 ) -> WeightedGradeResult:
-    """开放题评分通道：默认单 AI（星火 Spark Lite）；开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
+    """开放题评分通道：默认单 AI（星火 Spark-X2.6-4B，备选 Spark Lite）；开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
     del rotator
     source = os.environ if env is None else env
     chain = resolve_grading_chain(source)

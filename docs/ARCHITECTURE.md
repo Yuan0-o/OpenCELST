@@ -10,7 +10,7 @@
 - **项目定位**：对标**广东高考英语听说考试（CELST）**全真机考流程（卷面 60 分 = Part A 模仿朗读 20 分 + Part B 角色扮演三问五答 16 分 + Part C 故事复述 24 分，按 `总分 ÷ 3` 四舍五入折算高考 20 分），兼顾日常单词/句子跟读纠音。不是玩具，是真能刷卷、回放对比、断网不丢题的实用工具。
 - **多账号内嵌密钥池（GitHub Secrets + 自动轮换故障转移）**：
   - 源码仓库 **0 明文密钥**；你和朋友每人注册一份讯飞免费额度，汇总成 JSON 数组转 Base64 存入 **GitHub Secret (`XF_KEY_POOL_B64`)**，构建时通过 `--dart-define=XF_KEY_POOL_B64=...` 编译进客户端。
-  - **语音与判分通道分离**：语音评测（ISE）、语音听写（IAT）与 **Spark Lite** 均优先走讯飞 WebSocket (`wss://`) 协议，共用 `{ name, appId, apiKey, apiSecret }`（服务端优先使用 `XF_APP_ID/XF_API_KEY/XF_API_SECRET` 或 `XF_KEY_POOL_B64`，兼容 `SPARK_APP_ID/SPARK_API_KEY/SPARK_API_SECRET` 与 OpenAI 风格 HTTP `https://spark-api-open.xf-yun.com/v1`，零明文提交）。
+  - **语音与判分通道分离**：语音评测（ISE）与语音听写（IAT）走讯飞 WebSocket (`wss://`) 协议，共用 `{ name, appId, apiKey, apiSecret }`；开放题判分与 AI 出卷当前默认使用讯飞星辰 MaaS **Spark-X2.6-4B** OpenAI 兼容 HTTP 接口（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，通过 VPS secrets / `server/.env` 注入 `SPARK_API_KEY`，零明文提交），同时保留 **Spark Lite**（`wss://spark-api.xf-yun.com/v1.1/chat` / `https://spark-api-open.xf-yun.com/v1`）作为备选兜底（供 12-31 冻结切换）。
   - **无感自动切换**：启动时随机均衡分配起始账号（把多人同时刷题的免费并发路数翻 N 倍）；当任一账号返回 `11200`（总额度用尽/过期）或 `11201`（当日额度用尽）或并发超限时，`XfKeyPool` 自动标记拉黑/冷却该账号，**在 100ms 内切到下一个朋友的账号并把内存刚录好的音频自动重推，界面零报错直接出分**。
 - **低配电脑零重型编译器路线（Web 优先调试 + 云端自动出三端包）**：
   - 本地电脑**不装 Visual Studio C++（10GB+）、不装 Android Studio / Gradle**！

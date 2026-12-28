@@ -2,7 +2,7 @@
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
 阶段性最终规则：
-  1. 当前仅启用讯飞星火 Spark Lite (lite) 单链路（已移除不稳定的 Gemini 与 CoArena）；
+  1. 当前默认使用讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 为主链路，保留 Spark Lite (lite) 为备选兜底（已移除不稳定的 Gemini 与 CoArena）；
      同时保留可扩展多供应商注册与分能力通道（出卷单 AI、评分支持未来多 AI 加权集成、预留 AI 助手）
   2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
@@ -435,8 +435,8 @@ def _check_token(
         raise HTTPException(status_code=401, detail="访问口令无效或缺失（X-Access-Token）")
 
 
-DEFAULT_SPARK_BASE_URL = "https://spark-api-open.xf-yun.com/v1"
-DEFAULT_SPARK_MODEL = "lite"
+DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
+DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 
 
 def _spark_config() -> tuple[str, str, str]:
@@ -2512,7 +2512,7 @@ def download_generate_paper_job(
 
 
 # ---------------------------------------------------------------------------
-# AI 学习助手（默认走 Spark Lite + 内置静默网页查阅 SSRF 防护）
+# AI 学习助手（默认走 Spark-X2.6-4B，备选 Spark Lite + 内置静默网页查阅 SSRF 防护）
 # ---------------------------------------------------------------------------
 
 

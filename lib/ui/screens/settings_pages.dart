@@ -372,7 +372,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
         content: Text(
           cfg.isActive
               ? '已保存自定义模型：${cfg.model.isEmpty ? "默认模型" : cfg.model}'
-              : '已切换为默认 Spark Lite 大模型',
+              : '已切换为默认 Spark-X2.6-4B 大模型',
         ),
       ),
     );
@@ -388,7 +388,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _modelCtrl.clear();
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已恢复默认内置 Spark Lite 大模型')),
+      const SnackBar(content: Text('已恢复默认内置 Spark-X2.6-4B 大模型')),
     );
   }
 
@@ -397,7 +397,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     final p = CelstColors.of(context);
     final activeSubtitle = _useCustom
         ? '自定义 OpenAI 兼容接口'
-        : '当前使用内置 Lite 大模型（默认）';
+        : '当前使用内置 Spark-X2.6-4B 大模型（默认）';
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Column(
@@ -417,7 +417,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                           children: [
                             CelstGroupedList(
                               header: 'AI 助学大模型接口',
-                              footer: '默认走内置 Lite 大模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
+                              footer: '默认走内置 Spark-X2.6-4B 大模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
                               children: [
                                 CelstGroupedRow(
                                   icon: Icons.smart_toy_rounded,
@@ -472,7 +472,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         '• 鉴权方式：Authorization: Bearer <API Key>\n'
                                         '• 流式协议：stream: true（SSE 逐段返回）\n'
                                         '• 安全要求：接口地址须为公网 https:// 地址\n'
-                                        '• 提示词：与内置 Lite 大模型完全一致',
+                                        '• 提示词：与内置 Spark-X2.6-4B 大模型完全一致',
                                         style: IosText.caption1(
                                           color: p.secondaryLabel,
                                         ).copyWith(

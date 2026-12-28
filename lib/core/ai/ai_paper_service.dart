@@ -404,7 +404,7 @@ class AiGenerationCancelToken {
 
 /// Unified one-click AI paper generator (single-AI execution) supporting:
 /// 1) Los Angeles VPS backend (`api.opencelst.cv`) returning full .zip with 11 real edge-tts MP3s
-/// 2) Embedded iFlytek Spark Lite HTTP API (`SPARK_API_KEY`)
+/// 2) Embedded iFlytek Xingchen MaaS Spark-X2.6-4B HTTP API (`SPARK_API_KEY`)
 /// 3) Optional extensible OpenAI-compatible / custom [AiLlmProvider] channel
 class AiPaperService {
   static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
@@ -769,7 +769,7 @@ class AiPaperService {
       };
 
   /// One-click generation with random topic & automatic fallback:
-  /// Backend (random video-first Part A + real MP3s) -> Spark Lite single pipeline -> optional extensible OpenAI-compatible provider.
+  /// Backend (random video-first Part A + real MP3s) -> Spark-X2.6-4B single pipeline -> optional extensible OpenAI-compatible provider.
   Future<CelstPaper> generatePaper({
     String topic = '',
     ExamDifficulty difficulty = ExamDifficulty.standard,
@@ -905,7 +905,7 @@ class AiPaperService {
       }
     }
 
-    // 2. Embedded Spark Lite HTTP single pipeline (default local fallback)
+    // 2. Embedded Spark-X2.6-4B HTTP single pipeline (default local fallback)
     if (_config.hasSpark) {
       cancelToken?.throwIfCancelled();
       final sparkName = '星火 ${_config.effectiveSparkModel}';
@@ -926,7 +926,7 @@ class AiPaperService {
           systemInstruction: systemPrompt,
           prompt: promptText,
           temperature: 0.6,
-          maxTokens: 4096,
+          maxTokens: 8192,
           timeout: const Duration(seconds: 95),
         );
         cancelToken?.throwIfCancelled();

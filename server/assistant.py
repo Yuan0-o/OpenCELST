@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """/api/assistant/* —— OpenCELST「AI 学习助手」流式对话后端。
 
-* 默认走服务器配置的 assistant 通道（默认 Spark Lite，可由 LLM_ASSISTANT_ORDER 切换），
+* 默认走服务器配置的 assistant 通道（默认 Spark-X2.6-4B，备选 Spark Lite，可由 LLM_ASSISTANT_ORDER 切换），
   OpenAI 兼容供应商做真流式（SSE），星火 WebSocket 等非 OpenAI 供应商回退为整段返回后切片输出。
 * 用户可在「高级设置」里填写自己的 OpenAI 兼容接口（地址 / Key / 模型），由服务端代理转发
   （解决 Web 端 CORS），**内置提示词保持一致**。自定义地址仅允许 https 且禁止内网/本机地址（防 SSRF）。
@@ -189,6 +189,7 @@ async def _stream_openai_compat(
     extra_headers: tuple[tuple[str, str], ...] = (),
     max_tokens: Optional[int] = None,
     temperature: float = 0.7,
+    disable_thinking: bool = False,
 ) -> AsyncIterator[str]:
     import httpx
 
@@ -200,6 +201,8 @@ async def _stream_openai_compat(
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    if disable_thinking:
+        payload["enable_thinking"] = False
     headers = {
         "Authorization": f"Bearer {llm_failover.normalize_bearer_token(api_key)}",
         "Content-Type": "application/json",
@@ -209,32 +212,37 @@ async def _stream_openai_compat(
     flt = ThinkFilter()
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream("POST", url, json=payload, headers=headers) as resp:
-            if resp.status_code >= 400:
-                body = (await resp.aread()).decode("utf-8", "replace")
-                raise RuntimeError(
-                    llm_failover.sanitize_error_text(f"模型接口错误 ({resp.status_code}): {body[:200]}", (api_key,))
-                )
-            async for line in resp.aiter_lines():
-                s = (line or "").strip()
-                if not s.startswith("data:"):
+        for attempt in range(2):
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                if resp.status_code in (400, 422) and attempt == 0 and "enable_thinking" in payload:
+                    payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
                     continue
-                raw = s[5:].strip()
-                if not raw or raw == "[DONE]":
-                    continue
-                try:
-                    ev = json.loads(raw)
-                except Exception:
-                    continue
-                choices = ev.get("choices") or []
-                if not choices:
-                    continue
-                delta = (choices[0] or {}).get("delta") or {}
-                piece = str(delta.get("content") or "")
-                if piece:
-                    vis = flt.feed(piece)
-                    if vis:
-                        yield vis
+                if resp.status_code >= 400:
+                    body = (await resp.aread()).decode("utf-8", "replace")
+                    raise RuntimeError(
+                        llm_failover.sanitize_error_text(f"模型接口错误 ({resp.status_code}): {body[:200]}", (api_key,))
+                    )
+                async for line in resp.aiter_lines():
+                    s = (line or "").strip()
+                    if not s.startswith("data:"):
+                        continue
+                    raw = s[5:].strip()
+                    if not raw or raw == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(raw)
+                    except Exception:
+                        continue
+                    choices = ev.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = (choices[0] or {}).get("delta") or {}
+                    piece = str(delta.get("content") or "")
+                    if piece:
+                        vis = flt.feed(piece)
+                        if vis:
+                            yield vis
+                break
     tail = flt.flush()
     if tail:
         yield tail
@@ -274,6 +282,7 @@ async def _stream_default(system_text: str, messages: list[dict[str, str]]) -> A
                     messages=messages,
                     extra_headers=spec.extra_headers,
                     max_tokens=spec.max_tokens,
+                    disable_thinking=spec.disable_thinking,
                 ):
                     started = True
                     yield piece
