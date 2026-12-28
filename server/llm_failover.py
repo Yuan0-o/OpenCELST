@@ -723,6 +723,58 @@ def _dedupe_str_tokens(items: Sequence[str]) -> list[str]:
     return out
 
 
+_XF_HEX32_LOWER_RE = re.compile(r"^[0-9a-f]{32}$")
+_XF_B64_32_RE = re.compile(r"^[A-Za-z0-9+/=]{32}$")
+
+
+def _normalize_xf_key_pair_safe(api_key: str, api_secret: str) -> tuple[str, str, bool]:
+    try:
+        from server import xf_proxy as _xp  # type: ignore
+    except ImportError:
+        try:
+            import xf_proxy as _xp  # type: ignore
+        except Exception:
+            _xp = None  # type: ignore
+    if _xp is not None and hasattr(_xp, "normalize_xf_key_pair"):
+        return _xp.normalize_xf_key_pair(api_key, api_secret)
+    k = (api_key or "").strip()
+    s = (api_secret or "").strip()
+    if (
+        len(k) == 32
+        and len(s) == 32
+        and _XF_HEX32_LOWER_RE.fullmatch(s)
+        and not _XF_HEX32_LOWER_RE.fullmatch(k)
+        and _XF_B64_32_RE.fullmatch(k)
+    ):
+        return s, k, True
+    return k, s, False
+
+
+def _is_ws_http_401(exc: BaseException) -> bool:
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) == 401:
+        return True
+    if getattr(exc, "status_code", None) == 401:
+        return True
+    msg = str(exc)
+    return "HTTP 401" in msg or "status code 401" in msg.lower()
+
+
+def _extract_ws_error_detail(exc: BaseException, secrets: Sequence[str]) -> str:
+    base = str(exc).strip() or type(exc).__name__
+    resp = getattr(exc, "response", None)
+    body = getattr(resp, "body", None)
+    if body:
+        if isinstance(body, (bytes, bytearray)):
+            body_text = body.decode("utf-8", "replace")
+        else:
+            body_text = str(body)
+        body_text = re.sub(r"\s+", " ", body_text).strip()
+        if body_text:
+            base = f"{base} ({body_text[:200]})"
+    return sanitize_error_text(base, secrets)
+
+
 def resolve_spark_provider(env: Optional[Mapping[str, str]] = None) -> Optional[ProviderSpec]:
     """解析讯飞星火 Spark Lite 提供方（优先原生 WebSocket，兼容 HTTP；返回首个条目）。"""
     specs = resolve_spark_providers(env)
@@ -763,6 +815,9 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
 
     ws_entries: list[tuple[str, str, str]] = []
     if spark_api_key and spark_api_secret:
+        norm_spark_key, norm_spark_secret, _ = _normalize_xf_key_pair_safe(
+            spark_api_key, spark_api_secret
+        )
         effective_app_ids = list(spark_app_ids)
         if not effective_app_ids:
             for k in ("XF_APP_ID", "XF_APPID"):
@@ -774,7 +829,7 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
             if first_aid:
                 effective_app_ids.append(first_aid)
         for effective_app_id in effective_app_ids:
-            ws_entries.append((effective_app_id, spark_api_key, spark_api_secret))
+            ws_entries.append((effective_app_id, norm_spark_key, norm_spark_secret))
 
     for cred in xf_creds:
         aid = str(getattr(cred, "app_id", "") or "").strip()
@@ -816,6 +871,10 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
     spark_pwd = str(source.get("SPARK_API_PASSWORD", "") or "").strip()
     if spark_pwd:
         http_key_candidates.append(spark_pwd)
+    for xf_k_name in ("XF_API_KEY", "XF_APIKEY", "XF_API_SECRET", "XF_APISECRET"):
+        xf_v = str(source.get(xf_k_name, "") or "").strip()
+        if ":" in xf_v:
+            http_key_candidates.append(xf_v)
     if not spark_api_secret:
         if spark_api_key:
             http_key_candidates.append(spark_api_key)
@@ -1462,8 +1521,13 @@ async def call_spark_ws(
     temp = max(0.05, min(1.0, float(temperature)))
     max_tok = min(max(1, int(spec.max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
 
-    async def _attempt(cur_domain: str, cur_max_tokens: int) -> str:
-        signed_url = _build_signed_ws_url_safe(ws_url, spec.api_key, spec.api_secret)
+    async def _attempt(
+        cur_domain: str,
+        cur_max_tokens: int,
+        cur_api_key: str,
+        cur_api_secret: str,
+    ) -> str:
+        signed_url = _build_signed_ws_url_safe(ws_url, cur_api_key, cur_api_secret)
         req_payload = {
             "header": {
                 "app_id": spec.app_id,
@@ -1541,19 +1605,44 @@ async def call_spark_ws(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            clean = sanitize_error_text(str(exc).strip() or type(exc).__name__, secrets)
+            is_401 = _is_ws_http_401(exc)
+            clean = _extract_ws_error_detail(exc, secrets)
             raise ProviderCallError(
                 f"Spark WS 连接失败: {clean}",
                 provider=spec.name,
-                status_code=502,
+                status_code=401 if is_401 else 502,
             ) from exc
+
+    active_key = spec.api_key
+    active_secret = spec.api_secret
+
+    async def _attempt_with_key_fallback(cur_domain: str, cur_max_tokens: int) -> str:
+        nonlocal active_key, active_secret
+        try:
+            return await _attempt(cur_domain, cur_max_tokens, active_key, active_secret)
+        except ProviderCallError as exc:
+            if exc.status_code == 401 and active_key != active_secret:
+                swapped_key, swapped_secret = active_secret, active_key
+                try:
+                    out = await _attempt(cur_domain, cur_max_tokens, swapped_key, swapped_secret)
+                    active_key, active_secret = swapped_key, swapped_secret
+                    return out
+                except ProviderCallError as exc2:
+                    raise ProviderCallError(
+                        f"{exc} (swapped key/secret retry: {exc2})",
+                        provider=spec.name,
+                        status_code=401 if exc2.status_code == 401 else exc2.status_code,
+                        is_quota=exc.is_quota or exc2.is_quota,
+                        error_code=exc2.error_code or exc.error_code,
+                    ) from exc2
+            raise
 
     async def _attempt_with_token_fallback(cur_domain: str) -> str:
         try:
-            return await _attempt(cur_domain, max_tok)
+            return await _attempt_with_key_fallback(cur_domain, max_tok)
         except ProviderCallError as exc:
             if exc.error_code in ("10003", "10005") and max_tok > 2048:
-                return await _attempt(cur_domain, 2048)
+                return await _attempt_with_key_fallback(cur_domain, 2048)
             raise
 
     try:

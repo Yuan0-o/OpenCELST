@@ -498,8 +498,10 @@ class _StatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(IosRadius.capsule),
         border: Border.all(color: border, width: 0.6),
       ),
-      child: Text(
+      child: CelstOpticalText(
         label,
+        textAlign: TextAlign.center,
+        maxLines: 1,
         style: IosText.caption2(color: fg).copyWith(
           fontWeight: FontWeight.w600,
           fontFeatures: IosText.tabular,

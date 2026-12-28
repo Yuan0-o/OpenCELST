@@ -763,6 +763,121 @@ class LlmFailoverTests(unittest.TestCase):
             self.assertGreaterEqual(ws_calls, 1)
             self.assertEqual(len(http_calls), 1)
 
+    def test_call_spark_ws_retries_swapped_key_secret_on_http_401_and_reports_body(self) -> None:
+        import base64
+        from urllib.parse import parse_qs, urlparse
+
+        seen_api_keys: list[str] = []
+
+        class _InvalidStatus(Exception):
+            def __init__(self, msg: str, status_code: int, body: bytes) -> None:
+                super().__init__(msg)
+                self.response = types.SimpleNamespace(status_code=status_code, body=body)
+
+        class _OkWS:
+            def __init__(self) -> None:
+                self._frames = [
+                    json.dumps({
+                        "header": {"code": 0, "status": 2},
+                        "payload": {"choices": {"status": 2, "text": [{"content": '{"ok": true}'}]}},
+                    })
+                ]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def send(self, _msg: str) -> None:
+                return None
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self) -> str:
+                if not self._frames:
+                    raise StopAsyncIteration
+                return self._frames.pop(0)
+
+        def _extract_auth_api_key(url: str) -> str:
+            auth_b64 = parse_qs(urlparse(url).query)["authorization"][0]
+            decoded = base64.b64decode(auth_b64).decode("utf-8")
+            marker = 'api_key="'
+            start = decoded.index(marker) + len(marker)
+            end = decoded.index('"', start)
+            return decoded[start:end]
+
+        spec = lf.ProviderSpec(
+            name="spark:lite",
+            display="spark (lite)",
+            kind="spark_ws",
+            api_key="wrongKeyFirst",
+            model="lite",
+            base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+            provider_id="spark",
+            app_id="testAppId",
+            api_secret="rightKeySecond",
+        )
+
+        # Case 1: first attempt gets HTTP 401, swapped retry succeeds
+        def fake_connect_recover(url, **_kwargs):
+            ak = _extract_auth_api_key(url)
+            seen_api_keys.append(ak)
+            if ak == "wrongKeyFirst":
+                raise _InvalidStatus(
+                    "server rejected WebSocket connection: HTTP 401",
+                    401,
+                    b'{"message":"HMAC signature does not match"}',
+                )
+            return _OkWS()
+
+        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=fake_connect_recover)}):
+            out = asyncio.run(
+                lf.call_spark_ws(
+                    spec,
+                    prompt_text="hi",
+                    system_text="sys",
+                    timeout=10.0,
+                )
+            )
+        self.assertEqual(out, '{"ok": true}')
+        self.assertEqual(seen_api_keys, ["wrongKeyFirst", "rightKeySecond"])
+
+        # Case 2: both attempts get HTTP 401 -> status_code=401 and sanitized response body preserved
+        def fake_connect_both_401(_url, **_kwargs):
+            raise _InvalidStatus(
+                "server rejected WebSocket connection: HTTP 401",
+                401,
+                b'{"message":"HMAC signature cannot be verified wrongKeyFirst rightKeySecond"}',
+            )
+
+        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=fake_connect_both_401)}):
+            with self.assertRaises(lf.ProviderCallError) as ctx:
+                asyncio.run(
+                    lf.call_spark_ws(
+                        spec,
+                        prompt_text="hi",
+                        system_text="sys",
+                        timeout=10.0,
+                    )
+                )
+        err = ctx.exception
+        self.assertEqual(err.status_code, 401)
+        self.assertIn("swapped key/secret retry", str(err))
+        self.assertIn("HMAC signature cannot be verified", str(err))
+        self.assertNotIn("wrongKeyFirst", str(err))
+        self.assertNotIn("rightKeySecond", str(err))
+
+        # Colon-bearing XF_API_KEY is also offered as an HTTP fallback candidate
+        env_colon = {
+            "XF_APP_ID": "testAppId",
+            "XF_API_KEY": "part1:part2",
+            "XF_API_SECRET": "secOnly",
+        }
+        specs_colon = lf.resolve_spark_providers(env_colon)
+        self.assertTrue(any(s.kind == "openai_compat" and s.api_key == "part1:part2" for s in specs_colon))
+
 
 if __name__ == "__main__":
     unittest.main()

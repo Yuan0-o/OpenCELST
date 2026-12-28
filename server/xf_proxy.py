@@ -78,6 +78,32 @@ def _pick_first(obj: Mapping[str, Any], keys: Sequence[str]) -> str:
     return ""
 
 
+_HEX32_LOWER_RE = re.compile(r"^[0-9a-f]{32}$")
+_B64_32_RE = re.compile(r"^[A-Za-z0-9+/=]{32}$")
+
+
+def _looks_like_swapped_xf_key_pair(api_key: str, api_secret: str) -> bool:
+    """Detect real iFlytek APIKey (32-char lowercase hex) / APISecret (32-char Base64) pasted swapped."""
+    k = (api_key or "").strip()
+    s = (api_secret or "").strip()
+    if len(k) != 32 or len(s) != 32:
+        return False
+    return bool(
+        _HEX32_LOWER_RE.fullmatch(s)
+        and not _HEX32_LOWER_RE.fullmatch(k)
+        and _B64_32_RE.fullmatch(k)
+    )
+
+
+def normalize_xf_key_pair(api_key: str, api_secret: str) -> tuple[str, str, bool]:
+    """Return (normalized_api_key, normalized_api_secret, was_swapped)."""
+    k = (api_key or "").strip()
+    s = (api_secret or "").strip()
+    if _looks_like_swapped_xf_key_pair(k, s):
+        return s, k, True
+    return k, s, False
+
+
 def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCredential]:
     """Resolve iFlytek credentials from XF_APP_ID/XF_APPID, XF_API_KEY/XF_APIKEY, XF_API_SECRET/XF_APISECRET and XF_KEY_POOL_B64.
 
@@ -104,11 +130,14 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
             for idx, item in enumerate(items, 1):
                 if not isinstance(item, dict):
                     continue
+                raw_k = _pick_first(item, ("apiKey", "apikey", "api_key"))
+                raw_s = _pick_first(item, ("apiSecret", "apisecret", "api_secret"))
+                norm_k, norm_s, _ = normalize_xf_key_pair(raw_k, raw_s)
                 cred = XfCredential(
                     name=_pick_first(item, ("name",)) or f"Key{idx}",
                     app_id=_pick_first(item, ("appId", "appid", "app_id")),
-                    api_key=_pick_first(item, ("apiKey", "apikey", "api_key")),
-                    api_secret=_pick_first(item, ("apiSecret", "apisecret", "api_secret")),
+                    api_key=norm_k,
+                    api_secret=norm_s,
                 )
                 if cred.is_valid:
                     pool_creds.append(cred)
@@ -122,8 +151,9 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
         v = str(source.get(k, "") or "").strip()
         if v and v not in app_ids:
             app_ids.append(v)
-    api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
-    api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    raw_api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
+    raw_api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    api_key, api_secret, _ = normalize_xf_key_pair(raw_api_key, raw_api_secret)
     if app_ids and api_key and api_secret:
         for aid in app_ids:
             ordered.append(

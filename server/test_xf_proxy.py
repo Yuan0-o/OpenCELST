@@ -135,6 +135,51 @@ class XfProxyUnitTests(unittest.TestCase):
         self.assertEqual([c.app_id for c in both_distinct_apps], ["canonApp", "87067154"])
         self.assertEqual(xp.resolve_xf_credentials({}), [])
 
+    def test_resolve_xf_credentials_auto_swaps_swapped_hex_and_b64_pair(self) -> None:
+        real_key = "a1b2c3d4e5f60718293a4b5c6d7e8f90"  # 32-char lowercase hex APIKey
+        real_secret = "YjM4Y2FhN2QxOWZkNDg2OWI4ZTFlMmI="  # 32-char Base64 APISecret
+
+        # Swapped single-env -> auto-corrected
+        swapped = xp.resolve_xf_credentials({
+            "XF_APP_ID": "swapApp",
+            "XF_API_KEY": real_secret,
+            "XF_API_SECRET": real_key,
+        })
+        self.assertEqual(len(swapped), 1)
+        self.assertEqual(swapped[0].api_key, real_key)
+        self.assertEqual(swapped[0].api_secret, real_secret)
+        self.assertEqual(xp.normalize_xf_key_pair(real_secret, real_key), (real_key, real_secret, True))
+
+        # Swapped inside pool JSON -> auto-corrected
+        pool_b64 = base64.b64encode(
+            json.dumps([
+                {"name": "PoolSwap", "appId": "poolApp", "apiKey": real_secret, "apiSecret": real_key},
+            ]).encode("utf-8")
+        ).decode("ascii")
+        swapped_pool = xp.resolve_xf_credentials({"XF_KEY_POOL_B64": pool_b64})
+        self.assertEqual(swapped_pool[0].api_key, real_key)
+        self.assertEqual(swapped_pool[0].api_secret, real_secret)
+
+        # Already correct order -> untouched
+        normal = xp.resolve_xf_credentials({
+            "XF_APP_ID": "okApp",
+            "XF_API_KEY": real_key,
+            "XF_API_SECRET": real_secret,
+        })
+        self.assertEqual(normal[0].api_key, real_key)
+        self.assertEqual(normal[0].api_secret, real_secret)
+        self.assertEqual(xp.normalize_xf_key_pair(real_key, real_secret), (real_key, real_secret, False))
+
+        # Arbitrary short strings -> never swapped
+        short = xp.resolve_xf_credentials({
+            "XF_APP_ID": "shortApp",
+            "XF_API_KEY": "SecretShort",
+            "XF_API_SECRET": "keyshort",
+        })
+        self.assertEqual(short[0].api_key, "SecretShort")
+        self.assertEqual(short[0].api_secret, "keyshort")
+        self.assertEqual(xp.normalize_xf_key_pair("SecretShort", "keyshort"), ("SecretShort", "keyshort", False))
+
     def test_build_xf_signed_url_matches_dart_hmac_vector(self) -> None:
         url = xp.build_xf_signed_url(
             "ise-api.xfyun.cn",

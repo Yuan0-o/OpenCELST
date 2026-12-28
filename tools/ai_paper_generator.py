@@ -579,6 +579,49 @@ def _build_spark_ws_signed_url(ws_url, api_key, api_secret):
     return f"wss://{host}{path}?{query}"
 
 
+_XF_HEX32_LOWER_RE = re.compile(r"^[0-9a-f]{32}$")
+_XF_B64_32_RE = re.compile(r"^[A-Za-z0-9+/=]{32}$")
+
+
+def _normalize_cli_xf_key_pair(api_key, api_secret):
+    k = str(api_key or "").strip()
+    s = str(api_secret or "").strip()
+    if (
+        len(k) == 32
+        and len(s) == 32
+        and _XF_HEX32_LOWER_RE.fullmatch(s)
+        and not _XF_HEX32_LOWER_RE.fullmatch(k)
+        and _XF_B64_32_RE.fullmatch(k)
+    ):
+        return s, k
+    return k, s
+
+
+def _is_cli_ws_http_401(exc):
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) == 401:
+        return True
+    if getattr(exc, "status_code", None) == 401:
+        return True
+    msg = str(exc)
+    return "HTTP 401" in msg or "status code 401" in msg.lower()
+
+
+def _format_cli_ws_error_detail(exc, secrets=()):
+    base = str(exc).strip() or type(exc).__name__
+    resp = getattr(exc, "response", None)
+    body = getattr(resp, "body", None)
+    if body:
+        body_text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body)
+        body_text = re.sub(r"\s+", " ", body_text).strip()
+        if body_text:
+            base = f"{base} ({body_text[:200]})"
+    for sec in secrets:
+        if sec:
+            base = base.replace(sec, "***")
+    return base
+
+
 def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper_id, max_tokens=DEFAULT_SPARK_MAX_TOKENS, timeout=180):
     """Call Spark Lite v1.1 native WebSocket API synchronously (merges system+user into user role)."""
     import asyncio
@@ -591,9 +634,11 @@ def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper
         eff_domain = DEFAULT_SPARK_MODEL
     eff_ws_url = ws_url or DEFAULT_SPARK_WS_URL
     eff_max_tokens = min(max(1, int(max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
+    secrets = tuple(s for s in (api_key, api_secret, app_id) if s)
+    active_key, active_secret = _normalize_cli_xf_key_pair(api_key, api_secret)
 
-    async def _run(cur_domain, cur_max_tokens):
-        signed_url = _build_spark_ws_signed_url(eff_ws_url, api_key, api_secret)
+    async def _run(cur_domain, cur_max_tokens, cur_key, cur_secret):
+        signed_url = _build_spark_ws_signed_url(eff_ws_url, cur_key, cur_secret)
         req_payload = {
             "header": {"app_id": app_id, "uid": "opencelst"},
             "parameter": {
@@ -627,12 +672,31 @@ def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper
                     break
         return strip_thinking_tags("".join(chunks)).strip()
 
+    async def _run_with_key_fallback(cur_domain, cur_max_tokens):
+        nonlocal active_key, active_secret
+        try:
+            return await asyncio.wait_for(_run(cur_domain, cur_max_tokens, active_key, active_secret), timeout=timeout)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            if _is_cli_ws_http_401(exc) and active_key != active_secret:
+                swapped_key, swapped_secret = active_secret, active_key
+                try:
+                    out = await asyncio.wait_for(_run(cur_domain, cur_max_tokens, swapped_key, swapped_secret), timeout=timeout)
+                    active_key, active_secret = swapped_key, swapped_secret
+                    return out
+                except Exception as exc2:
+                    d1 = _format_cli_ws_error_detail(exc, secrets)
+                    d2 = _format_cli_ws_error_detail(exc2, secrets)
+                    raise RuntimeError(f"Spark WS HTTP 401: {d1} (swapped key/secret retry: {d2})") from exc2
+            raise
+
     async def _run_with_token_fallback(cur_domain):
         try:
-            return await asyncio.wait_for(_run(cur_domain, eff_max_tokens), timeout=timeout)
+            return await _run_with_key_fallback(cur_domain, eff_max_tokens)
         except RuntimeError as exc:
             if eff_max_tokens > 2048 and ("(10003)" in str(exc) or "(10005)" in str(exc)):
-                return await asyncio.wait_for(_run(cur_domain, 2048), timeout=timeout)
+                return await _run_with_key_fallback(cur_domain, 2048)
             raise
 
     async def _with_retry():
@@ -665,8 +729,9 @@ def _resolve_cli_xf_ws_entries(source):
         v = str(source.get(k, "") or "").strip()
         if v and v not in xf_app_ids:
             xf_app_ids.append(v)
-    api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
-    api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    raw_api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
+    raw_api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
+    api_key, api_secret = _normalize_cli_xf_key_pair(raw_api_key, raw_api_secret)
     if xf_app_ids and api_key and api_secret:
         for aid in xf_app_ids:
             entries.append((aid, api_key, api_secret))
@@ -680,15 +745,17 @@ def _resolve_cli_xf_ws_entries(source):
                 if not isinstance(item, dict):
                     continue
                 aid = str(item.get("appId") or item.get("appid") or item.get("app_id") or "").strip()
-                akey = str(item.get("apiKey") or item.get("apikey") or item.get("api_key") or "").strip()
-                asec = str(item.get("apiSecret") or item.get("apisecret") or item.get("api_secret") or "").strip()
+                raw_k = str(item.get("apiKey") or item.get("apikey") or item.get("api_key") or "").strip()
+                raw_s = str(item.get("apiSecret") or item.get("apisecret") or item.get("api_secret") or "").strip()
+                akey, asec = _normalize_cli_xf_key_pair(raw_k, raw_s)
                 if aid and akey and asec:
                     entries.append((aid, akey, asec))
         except Exception:
             pass
 
-    spark_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
-    spark_sec = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
+    raw_spark_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
+    raw_spark_sec = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
+    spark_key, spark_sec = _normalize_cli_xf_key_pair(raw_spark_key, raw_spark_sec)
     spark_app_ids = []
     for k in ("SPARK_APP_ID", "SPARK_APPID"):
         v = str(source.get(k, "") or "").strip()

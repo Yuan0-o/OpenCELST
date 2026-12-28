@@ -626,6 +626,13 @@ def _netloc(raw_url: str) -> str:
         return ""
 
 env = os.environ
+import re as _re
+def _is_hex32(val: str) -> bool:
+    return bool(_re.fullmatch(r"[0-9a-f]{32}", val or ""))
+
+raw_xf_key = str(env.get("XF_API_KEY") or env.get("XF_APIKEY") or "").strip()
+raw_xf_secret = str(env.get("XF_API_SECRET") or env.get("XF_APISECRET") or "").strip()
+_, _, raw_xf_pair_auto_swapped = xf_proxy.normalize_xf_key_pair(raw_xf_key, raw_xf_secret)
 spark_key = str(env.get("SPARK_API_KEY", "") or "").strip()
 spark_key_clean = llm_failover.normalize_bearer_token(spark_key)
 xf_creds = xf_proxy.resolve_xf_credentials(env)
@@ -639,8 +646,27 @@ diag = {
     "has_SPARK_API_PASSWORD": bool(str(env.get("SPARK_API_PASSWORD", "") or "").strip()),
     "has_XF_APP_ID": bool(str(env.get("XF_APP_ID", "") or "").strip()),
     "has_XF_APPID": bool(str(env.get("XF_APPID", "") or "").strip()),
-    "has_XF_API_KEY": bool(str(env.get("XF_API_KEY", "") or "").strip()),
-    "has_XF_API_SECRET": bool(str(env.get("XF_API_SECRET", "") or "").strip()),
+    "has_XF_API_KEY": bool(raw_xf_key),
+    "has_XF_API_SECRET": bool(raw_xf_secret),
+    "raw_xf_key_len": len(raw_xf_key),
+    "raw_xf_key_is_hex32": _is_hex32(raw_xf_key),
+    "raw_xf_key_has_colon": ":" in raw_xf_key,
+    "raw_xf_key_has_space": any(ch.isspace() for ch in raw_xf_key),
+    "raw_xf_secret_len": len(raw_xf_secret),
+    "raw_xf_secret_is_hex32": _is_hex32(raw_xf_secret),
+    "raw_xf_secret_has_colon": ":" in raw_xf_secret,
+    "raw_xf_secret_has_space": any(ch.isspace() for ch in raw_xf_secret),
+    "raw_xf_pair_auto_swapped": raw_xf_pair_auto_swapped,
+    "xf_cred_shapes": [
+        {
+            "app_id_len": len(c.app_id),
+            "key_len": len(c.api_key),
+            "key_is_hex32": _is_hex32(c.api_key),
+            "secret_len": len(c.api_secret),
+            "secret_is_hex32": _is_hex32(c.api_secret),
+        }
+        for c in xf_creds
+    ],
     "has_XF_KEY_POOL_B64": bool(str(env.get("XF_KEY_POOL_B64", "") or "").strip()),
     "has_LLM_API_KEY": bool(str(env.get("LLM_API_KEY", "") or "").strip()),
     "xf_spark_env_keys": sorted(
