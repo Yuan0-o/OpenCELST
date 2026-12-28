@@ -3525,14 +3525,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('安全人机验证'), findsOneWidget);
     expect(find.text('检测到短时间内多次退出登录，请先完成人机验证'), findsOneWidget);
-    expect(find.byType(AlertDialog), findsOneWidget);
-
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(find.text('安全人机验证'), findsNothing);
-    expect(find.byKey(const ValueKey('graphic-captcha-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('human-verify-slider')), findsOneWidget);
+    expect(find.byKey(const ValueKey('graphic-captcha-field')), findsNothing);
 
     await tester.tap(find.text('注册'));
     await tester.pumpAndSettle();

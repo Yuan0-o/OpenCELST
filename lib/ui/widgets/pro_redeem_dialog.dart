@@ -179,9 +179,13 @@ Future<bool> showProRedeemDialog(
                   size: 22,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  isRenew ? '续费 OpenCELST Premium' : '开通 OpenCELST Premium',
-                  style: IosText.headline(color: p.label),
+                Flexible(
+                  child: Text(
+                    isRenew ? '续费 OpenCELST Premium' : '开通 OpenCELST Premium',
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    style: IosText.headline(color: p.label),
+                  ),
                 ),
               ],
             ),
