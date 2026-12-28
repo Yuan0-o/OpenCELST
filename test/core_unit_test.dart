@@ -3775,6 +3775,139 @@ Welcome to CELST.
       expect(paper.partA.text, contains('Morning light'));
     });
 
+    test('AiGenerationProgress.initial returns section-scoped steps', () {
+      final pA = AiGenerationProgress.initial(section: ExamSection.partA);
+      expect(pA.steps.length, 5);
+      expect(pA.steps.any((s) => s.label.contains('全卷')), isFalse);
+      expect(pA.steps.any((s) => s.label.contains('Part B/C')), isFalse);
+
+      final pB = AiGenerationProgress.initial(section: ExamSection.partB);
+      expect(pB.steps.length, 4);
+      expect(pB.steps.any((s) => s.label.contains('Part A')), isFalse);
+      expect(pB.steps.any((s) => s.label.contains('Part C')), isFalse);
+
+      final pC = AiGenerationProgress.initial(section: ExamSection.partC);
+      expect(pC.steps.length, 4);
+      expect(pC.steps.any((s) => s.label.contains('Part A')), isFalse);
+      expect(pC.steps.any((s) => s.label.contains('Part B')), isFalse);
+    });
+
+    test('AiPaperService.generatePaper scopes request and progress to requested section', () async {
+      SharedPreferences.setMockInitialValues({});
+      String? postedSection;
+      final failClient = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          postedSection = body['section']?.toString();
+          return http.Response(
+            jsonEncode({'error': 'boom'}),
+            500,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final failSvc = AiPaperService(
+        XfKeyPool(),
+        httpClient: failClient,
+        pollInterval: Duration.zero,
+      );
+      await failSvc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+      final failEvents = <AiGenerationProgress>[];
+      await expectLater(
+        () => failSvc.generatePaper(
+          section: ExamSection.partA,
+          onProgress: failEvents.add,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(postedSection, 'part_a');
+      expect(failEvents, isNotEmpty);
+      expect(failEvents.last.failed, isTrue);
+      expect(failEvents.last.steps.length, 5);
+      expect(failEvents.last.steps.any((s) => s.label.contains('全卷')), isFalse);
+      expect(failEvents.last.steps.any((s) => s.label.contains('Part B/C')), isFalse);
+
+      final archive = Archive();
+      final manifestBytes = utf8.encode(jsonEncode({
+        'section': 'part_a',
+        'id': 'sec-a-srv',
+        'title': 'Part A 模仿朗读 · 海岸',
+        'partA': {
+          'title': 'Part A',
+          'fullScore': 20,
+          'modelAudio': 'media/partA/audio.mp3',
+          'text': 'Morning light shines gently over the quiet mountain lake.',
+        },
+      }));
+      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+      final audioBytes = Uint8List.fromList(List.filled(2048, 9));
+      archive.addFile(ArchiveFile('media/partA/audio.mp3', audioBytes.length, audioBytes));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+      final okClient = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-sec-a',
+              'section': 'part_a',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '完成',
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 高清视频片段', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制 Part A 朗读短文', 'status': 'done', 'detail': ''},
+                {'key': 'contract_check', 'label': '校验短文结构与词数', 'status': 'done', 'detail': ''},
+                {'key': 'part_a_audio', 'label': '合成 Part A 朗读与字幕时间轴', 'status': 'done', 'detail': ''},
+                {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'done', 'detail': ''},
+              ],
+            }),
+            202,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-sec-a') {
+          return http.Response(
+            jsonEncode({
+              'job_id': 'job-sec-a',
+              'section': 'part_a',
+              'status': 'succeeded',
+              'progress': 100,
+              'current_step': 'zip_verify',
+              'message': '完成',
+              'steps': [
+                {'key': 'video_clips', 'label': '抓取 Part A 高清视频片段', 'status': 'done', 'detail': ''},
+                {'key': 'llm_script', 'label': 'AI 命制 Part A 朗读短文', 'status': 'done', 'detail': ''},
+                {'key': 'contract_check', 'label': '校验短文结构与词数', 'status': 'done', 'detail': ''},
+                {'key': 'part_a_audio', 'label': '合成 Part A 朗读与字幕时间轴', 'status': 'done', 'detail': ''},
+                {'key': 'zip_verify', 'label': '封装校验标准 .zip 题包', 'status': 'done', 'detail': ''},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/generate-paper/jobs/job-sec-a/download') {
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {'content-type': 'application/zip'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final okSvc = AiPaperService(
+        XfKeyPool(),
+        httpClient: okClient,
+        pollInterval: Duration.zero,
+      );
+      await okSvc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+      final paper = await okSvc.generatePaper(section: ExamSection.partA);
+      expect(paper.section, 'part_a');
+      expect(paper.id, 'sec-a-srv');
+    });
+
     test('AuthController.apiBaseUrl normalizes trailing slashes, /api suffix, and invalid URLs', () {
       var current = 'https://api.opencelst.cv///';
       final auth = AuthController(apiBaseUrlProvider: () => current);

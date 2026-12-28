@@ -516,6 +516,10 @@ def get_optional_user(request: Request) -> Optional[dict[str, Any]]:
     return get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
 
 
+def get_current_user(request: Request) -> Optional[dict[str, Any]]:
+    return get_optional_user(request)
+
+
 def require_current_user(request: Request) -> dict[str, Any]:
     user = get_optional_user(request)
     if not user:

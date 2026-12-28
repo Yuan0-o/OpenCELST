@@ -102,13 +102,16 @@ class AzureTtsClient {
     return resp.bodyBytes;
   }
 
-  /// Synthesizes all 11 standard CELST audio tracks in memory for a paper.
+  /// Synthesizes audio tracks in memory for a paper (scoped to `paper.section`).
   Future<Map<String, Uint8List>> synthesizePaperAudio(
     CelstPaper paper, {
     List<Map<String, String>>? dialogueLines,
     void Function(String)? onStatus,
   }) async {
     final out = <String, Uint8List>{};
+    final includeA = paper.section == 'full' || paper.section == 'part_a';
+    final includeB = paper.section == 'full' || paper.section == 'part_b';
+    final includeC = paper.section == 'full' || paper.section == 'part_c';
 
     Future<void> addSingle(
       String key,
@@ -125,66 +128,72 @@ class AzureTtsClient {
       out[key] = bytes;
     }
 
-    await addSingle(
-      paper.partA.modelAudio.trim().isNotEmpty
-          ? paper.partA.modelAudio.trim()
-          : 'media/partA/audio.mp3',
-      paper.partA.text,
-      voice: voiceFemale,
-      label: '正在合成 Part A 配音...',
-    );
-
-    final dialogueKey = paper.partB.dialogueAudio.trim().isNotEmpty
-        ? paper.partB.dialogueAudio.trim()
-        : 'media/partB/dialogue.mp3';
-    if (dialogueLines != null && dialogueLines.isNotEmpty) {
-      onStatus?.call('正在合成 Part B 对话配音...');
-      out[dialogueKey] = await synthesizeSsml(
-        buildDialogueSsml(dialogueLines),
-      );
-    } else if ((paper.partB.dialogueTranscript ?? '').trim().isNotEmpty) {
+    if (includeA) {
       await addSingle(
-        dialogueKey,
-        paper.partB.dialogueTranscript!,
-        voice: voiceMale,
-        label: '正在合成 Part B 对话配音...',
+        paper.partA.modelAudio.trim().isNotEmpty
+            ? paper.partA.modelAudio.trim()
+            : 'media/partA/audio.mp3',
+        paper.partA.text,
+        voice: voiceFemale,
+        label: '正在合成 Part A 配音...',
       );
     }
 
-    for (var i = 0; i < paper.partB.threeQuestions.length; i++) {
-      final q = paper.partB.threeQuestions[i];
-      final key = q.computerReplyAudio.trim().isNotEmpty
-          ? q.computerReplyAudio.trim()
-          : 'media/partB/reply${i + 1}.mp3';
-      await addSingle(
-        key,
-        q.computerReplyTranscript,
-        voice: voiceMale,
-        label: '正在合成三问电脑回答 (${i + 1}/${paper.partB.threeQuestions.length})...',
-      );
+    if (includeB) {
+      final dialogueKey = paper.partB.dialogueAudio.trim().isNotEmpty
+          ? paper.partB.dialogueAudio.trim()
+          : 'media/partB/dialogue.mp3';
+      if (dialogueLines != null && dialogueLines.isNotEmpty) {
+        onStatus?.call('正在合成 Part B 对话配音...');
+        out[dialogueKey] = await synthesizeSsml(
+          buildDialogueSsml(dialogueLines),
+        );
+      } else if ((paper.partB.dialogueTranscript ?? '').trim().isNotEmpty) {
+        await addSingle(
+          dialogueKey,
+          paper.partB.dialogueTranscript!,
+          voice: voiceMale,
+          label: '正在合成 Part B 对话配音...',
+        );
+      }
+
+      for (var i = 0; i < paper.partB.threeQuestions.length; i++) {
+        final q = paper.partB.threeQuestions[i];
+        final key = q.computerReplyAudio.trim().isNotEmpty
+            ? q.computerReplyAudio.trim()
+            : 'media/partB/reply${i + 1}.mp3';
+        await addSingle(
+          key,
+          q.computerReplyTranscript,
+          voice: voiceMale,
+          label: '正在合成三问电脑回答 (${i + 1}/${paper.partB.threeQuestions.length})...',
+        );
+      }
+
+      for (var i = 0; i < paper.partB.fiveAnswers.length; i++) {
+        final q = paper.partB.fiveAnswers[i];
+        final key = q.questionAudio.trim().isNotEmpty
+            ? q.questionAudio.trim()
+            : 'media/partB/question${i + 1}.mp3';
+        await addSingle(
+          key,
+          q.questionEn,
+          voice: voiceMale,
+          label: '正在合成五答提问 (${i + 1}/${paper.partB.fiveAnswers.length})...',
+        );
+      }
     }
 
-    for (var i = 0; i < paper.partB.fiveAnswers.length; i++) {
-      final q = paper.partB.fiveAnswers[i];
-      final key = q.questionAudio.trim().isNotEmpty
-          ? q.questionAudio.trim()
-          : 'media/partB/question${i + 1}.mp3';
+    if (includeC) {
       await addSingle(
-        key,
-        q.questionEn,
-        voice: voiceMale,
-        label: '正在合成五答提问 (${i + 1}/${paper.partB.fiveAnswers.length})...',
+        paper.partC.storyAudio.trim().isNotEmpty
+            ? paper.partC.storyAudio.trim()
+            : 'media/partC/story.mp3',
+        paper.partC.storyTranscript ?? '',
+        voice: voiceFemale,
+        label: '正在合成 Part C 故事配音...',
       );
     }
-
-    await addSingle(
-      paper.partC.storyAudio.trim().isNotEmpty
-          ? paper.partC.storyAudio.trim()
-          : 'media/partC/story.mp3',
-      paper.partC.storyTranscript ?? '',
-      voice: voiceFemale,
-      label: '正在合成 Part C 故事配音...',
-    );
 
     return out;
   }

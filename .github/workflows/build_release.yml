@@ -1679,6 +1679,20 @@ jobs:
               except urllib.error.HTTPError as he:
                   assert he.code == 401, f"Expected 401 from {protected_url}, got {he.code}"
           print("[auth gate API OK] /api/auth/me and /api/community/feedback both return 401 unauthenticated")
+          req_gen_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/generate-paper/jobs",
+              data=b'{"difficulty":"standard","section":"part_a"}',
+              headers={"Content-Type": "application/json", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req_gen_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/generate-paper/jobs, got 200")
+          except urllib.error.HTTPError as he:
+              body_gen = he.read().decode("utf-8", errors="replace")
+              assert "get_current_user" not in body_gen, f"Stale get_current_user error: {body_gen!r}"
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/generate-paper/jobs, got {he.code}: {body_gen!r}"
+          print("[ai-gen auth gate OK] POST /api/generate-paper/jobs returns 401 unauthenticated")
           comm = health_data.get("community") or {}
           print(f"[community status] {json.dumps(comm, ensure_ascii=False)}")
           if comm.get("feedback_auth_configured"):

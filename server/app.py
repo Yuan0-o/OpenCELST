@@ -428,7 +428,7 @@ def _check_token(
     x_access_token: Optional[str],
     request: Optional[Request] = None,
 ) -> None:
-    if request is not None and auth.get_current_user(request) is not None:
+    if request is not None and auth.get_optional_user(request) is not None:
         return
     expected = os.environ.get("ACCESS_TOKEN", "").strip()
     if expected and not hmac.compare_digest((x_access_token or "").strip(), expected):
@@ -521,15 +521,113 @@ def _parse_dialogue_lines_from_transcript(transcript: str) -> list[dict]:
     return lines
 
 
+def _sanitize_dialogue_lines(raw_lines: Any, transcript: str = "") -> list[dict]:
+    """规范化 dialogueLines 为 [{'speaker': 'M'|'F', 'text': '...'}]，必要时从 transcript 提取兜底。"""
+    lines: list[dict] = []
+    if isinstance(raw_lines, list):
+        for item in raw_lines:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            raw_sp = str(item.get("speaker") or "F").strip().lower()
+            speaker = "M" if raw_sp in ("m", "man", "male", "boy") else "F"
+            lines.append({"speaker": speaker, "text": text})
+    if not lines and transcript:
+        lines = _parse_dialogue_lines_from_transcript(transcript)
+    return lines
+
+
+def _pick_alias(d: dict, canonical: str, aliases: tuple[str, ...]) -> None:
+    if canonical not in d or d[canonical] is None:
+        for alt in aliases:
+            if alt in d and d[alt] is not None:
+                d[canonical] = d[alt]
+                break
+
+
+def _normalize_str_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _normalize_part_b(part_b: dict) -> None:
+    _pick_alias(part_b, "scenarioZh", ("scenario_zh",))
+    _pick_alias(part_b, "vocabHints", ("vocab_hints",))
+    _pick_alias(part_b, "dialogueAudio", ("dialogue_audio",))
+    _pick_alias(part_b, "dialoguePlayCount", ("dialogue_play_count",))
+    _pick_alias(part_b, "dialogueTranscript", ("dialogue_transcript",))
+    _pick_alias(part_b, "dialogueLines", ("dialogue_lines", "DialogueLines"))
+    _pick_alias(part_b, "threeQuestions", ("three_questions", "ThreeQuestions"))
+    _pick_alias(part_b, "fiveAnswers", ("five_answers", "FiveAnswers"))
+    part_b.setdefault("title", "Part B Role Play（角色扮演）")
+    part_b.setdefault("fullScore", 16)
+    part_b["scenarioZh"] = str(part_b.get("scenarioZh") or "").strip()
+    if not isinstance(part_b.get("vocabHints"), list):
+        part_b["vocabHints"] = []
+    three_q = part_b.get("threeQuestions")
+    if isinstance(three_q, list):
+        for q in three_q:
+            if isinstance(q, dict):
+                _pick_alias(q, "promptZh", ("prompt_zh",))
+                _pick_alias(q, "computerReplyTranscript", ("computer_reply_transcript",))
+                _pick_alias(q, "computerReplyAudio", ("computer_reply_audio",))
+                _pick_alias(q, "keyPoints", ("key_points",))
+                _pick_alias(q, "prepareSec", ("prepare_sec",))
+                _pick_alias(q, "recordSec", ("record_sec",))
+                q.setdefault("prepareSec", 20)
+                q.setdefault("recordSec", 10)
+                if not isinstance(q.get("keyPoints"), list):
+                    q["keyPoints"] = []
+                if not isinstance(q.get("references"), list):
+                    q["references"] = []
+    five_a = part_b.get("fiveAnswers")
+    if isinstance(five_a, list):
+        for q in five_a:
+            if isinstance(q, dict):
+                _pick_alias(q, "questionEn", ("question_en",))
+                _pick_alias(q, "questionAudio", ("question_audio",))
+                _pick_alias(q, "keyPoints", ("key_points",))
+                _pick_alias(q, "prepareSec", ("prepare_sec",))
+                _pick_alias(q, "recordSec", ("record_sec",))
+                q.setdefault("prepareSec", 10)
+                q.setdefault("recordSec", 10)
+                if not isinstance(q.get("keyPoints"), list):
+                    q["keyPoints"] = []
+                if not isinstance(q.get("references"), list):
+                    q["references"] = []
+
+
+def _normalize_part_c(part_c: dict) -> None:
+    _pick_alias(part_c, "storyTranscript", ("story_transcript",))
+    _pick_alias(part_c, "storyHintZh", ("story_hint_zh",))
+    _pick_alias(part_c, "storyAudio", ("story_audio",))
+    _pick_alias(part_c, "keyPoints", ("key_points",))
+    _pick_alias(part_c, "sampleAnswer", ("sample_answer",))
+    _pick_alias(part_c, "playCount", ("play_count",))
+    _pick_alias(part_c, "prepareSec", ("prepare_sec",))
+    _pick_alias(part_c, "recordSec", ("record_sec",))
+    part_c.setdefault("title", "Part C Retelling（故事复述）")
+    part_c.setdefault("fullScore", 24)
+    part_c.setdefault("storyAudio", "media/partC/story.mp3")
+    part_c.setdefault("playCount", 2)
+    part_c.setdefault("prepareSec", 60)
+    part_c.setdefault("recordSec", 120)
+    part_c.setdefault("sampleAnswer", "")
+    part_c["storyHintZh"] = str(part_c.get("storyHintZh") or "").strip()
+    part_c["storyTranscript"] = str(part_c.get("storyTranscript") or "").strip()
+    part_c["keyPoints"] = _normalize_str_list(part_c.get("keyPoints"))
+
+
 def _parse_paper_response(raw: str) -> tuple[dict, list]:
     """解析并校验大模型返回的试卷结构（兼容顶层 partA/B/C 与常见蛇形键名，词数留给后续自动改写环节修正）。"""
-    def _pick_alias(d: dict, canonical: str, aliases: tuple[str, ...]) -> None:
-        if canonical not in d or d[canonical] is None:
-            for alt in aliases:
-                if alt in d and d[alt] is not None:
-                    d[canonical] = d[alt]
-                    break
-
     parsed = apg.extract_json(raw)
     if not isinstance(parsed, dict):
         raise ValueError("返回内容不是 JSON 对象")
@@ -562,46 +660,40 @@ def _parse_paper_response(raw: str) -> tuple[dict, list]:
     if not isinstance(part_a, dict) or not isinstance(part_b, dict) or not isinstance(part_c, dict):
         raise ValueError("manifest 缺少 partA/partB/partC 对象")
 
-    _pick_alias(part_b, "dialogueTranscript", ("dialogue_transcript",))
-    _pick_alias(part_b, "dialogueLines", ("dialogue_lines", "DialogueLines"))
-    _pick_alias(part_b, "threeQuestions", ("three_questions", "ThreeQuestions"))
-    _pick_alias(part_b, "fiveAnswers", ("five_answers", "FiveAnswers"))
-    _pick_alias(part_c, "storyTranscript", ("story_transcript",))
-    _pick_alias(part_c, "storyHintZh", ("story_hint_zh",))
+    _normalize_part_b(part_b)
+    _normalize_part_c(part_c)
 
-    if not isinstance(dialogue_lines, list) or not dialogue_lines:
-        nested_lines = manifest.get("dialogueLines") or part_b.get("dialogueLines")
-        if isinstance(nested_lines, list) and nested_lines:
-            dialogue_lines = nested_lines
-        else:
-            dialogue_lines = _parse_dialogue_lines_from_transcript(
-                str(part_b.get("dialogueTranscript") or "")
-            )
-    if not isinstance(dialogue_lines, list) or not dialogue_lines:
+    raw_dialogue_lines = dialogue_lines or manifest.get("dialogueLines") or part_b.get("dialogueLines")
+    dialogue_lines = _sanitize_dialogue_lines(
+        raw_dialogue_lines,
+        str(part_b.get("dialogueTranscript") or ""),
+    )
+    if not dialogue_lines:
         raise ValueError("缺少有效的 dialogueLines 数组")
     if not str(part_a.get("text") or "").strip():
         raise ValueError("partA.text 为空")
+    if not str(part_b.get("scenarioZh") or "").strip():
+        raise ValueError("partB.scenarioZh 为空")
     three_q = part_b.get("threeQuestions") or []
     five_a = part_b.get("fiveAnswers") or []
     if len(three_q) != 3:
         raise ValueError("partB.threeQuestions 必须正好 3 题")
     for idx, q in enumerate(three_q, 1):
-        if isinstance(q, dict):
-            _pick_alias(q, "promptZh", ("prompt_zh",))
-            _pick_alias(q, "computerReplyTranscript", ("computer_reply_transcript",))
         if not isinstance(q, dict) or not str(q.get("promptZh") or "").strip() or not str(q.get("computerReplyTranscript") or "").strip():
             raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
     if len(five_a) != 5:
         raise ValueError("partB.fiveAnswers 必须正好 5 题")
     for idx, q in enumerate(five_a, 1):
-        if isinstance(q, dict):
-            _pick_alias(q, "questionEn", ("question_en",))
         if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
             raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")
+    if not str(part_c.get("storyHintZh") or "").strip():
+        raise ValueError("partC.storyHintZh 为空")
     if not str(part_c.get("storyTranscript") or "").strip():
         raise ValueError("partC.storyTranscript 为空")
     if len(part_c.get("keywords") or []) != 5:
         raise ValueError("partC.keywords 必须正好 5 个")
+    if not part_c.get("keyPoints"):
+        raise ValueError("partC.keyPoints 不能为空")
     return manifest, dialogue_lines
 
 
@@ -1230,6 +1322,7 @@ def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Pa
                 index = []
         entry = {
             "id": paper_id,
+            "section": str(manifest.get("section") or "full"),
             "title": manifest["title"],
             "url": f"papers/{paper_id}.zip",
             "topic": topic,
@@ -1358,34 +1451,115 @@ def _parse_section_response(raw: str, section: str) -> tuple[dict, list]:
     parsed = apg.extract_json(raw)
     if not isinstance(parsed, dict):
         raise ValueError("返回内容不是 JSON 对象")
+    manifest_obj = parsed.get("manifest") if isinstance(parsed.get("manifest"), dict) else None
+    source = manifest_obj if manifest_obj is not None else parsed
+
     if section == "part_a":
-        pa = parsed.get("partA") or parsed.get("PartA") or parsed.get("part_a") or (parsed if "text" in parsed else None)
+        pa = (
+            source.get("partA")
+            or source.get("PartA")
+            or source.get("part_a")
+            or source.get("part_A")
+            or parsed.get("partA")
+            or parsed.get("PartA")
+            or parsed.get("part_a")
+            or parsed.get("part_A")
+            or (source if "text" in source else None)
+            or (parsed if "text" in parsed else None)
+        )
         if not isinstance(pa, dict) or not str(pa.get("text") or "").strip():
             raise ValueError("partA.text 为空")
+        pa = dict(pa)
+        pa.setdefault("title", "Part A Reading Aloud（模仿朗读）")
+        pa.setdefault("fullScore", 20)
+        pa.setdefault("modelAudio", "media/partA/audio.mp3")
+        pa.setdefault("speakerHint", "British English · 约 135 词/分钟")
+        pa.setdefault("prepareSec", 60)
+        pa.setdefault("recordSec", 58)
         return {"partA": pa}, []
+
     if section == "part_b":
-        pb = parsed.get("partB") or parsed.get("PartB") or parsed.get("part_b") or (parsed if "threeQuestions" in parsed else None)
+        pb = (
+            source.get("partB")
+            or source.get("PartB")
+            or source.get("part_b")
+            or source.get("part_B")
+            or parsed.get("partB")
+            or parsed.get("PartB")
+            or parsed.get("part_b")
+            or parsed.get("part_B")
+            or (source if ("threeQuestions" in source or "three_questions" in source) else None)
+            or (parsed if ("threeQuestions" in parsed or "three_questions" in parsed) else None)
+        )
         if not isinstance(pb, dict):
             raise ValueError("缺少 partB 对象")
+        pb = dict(pb)
+        _normalize_part_b(pb)
+        if not str(pb.get("scenarioZh") or "").strip():
+            raise ValueError("partB.scenarioZh 为空")
         three_q = pb.get("threeQuestions") or []
         five_a = pb.get("fiveAnswers") or []
         if len(three_q) != 3:
             raise ValueError("partB.threeQuestions 必须正好 3 题")
+        for idx, q in enumerate(three_q, 1):
+            if (
+                not isinstance(q, dict)
+                or not str(q.get("promptZh") or "").strip()
+                or not str(q.get("computerReplyTranscript") or "").strip()
+            ):
+                raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
         if len(five_a) != 5:
             raise ValueError("partB.fiveAnswers 必须正好 5 题")
-        dl = parsed.get("dialogueLines") or pb.get("dialogueLines")
-        if not isinstance(dl, list) or not dl:
-            dl = _parse_dialogue_lines_from_transcript(str(pb.get("dialogueTranscript") or ""))
-        if not isinstance(dl, list) or not dl:
+        for idx, q in enumerate(five_a, 1):
+            if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
+                raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")
+        raw_dl = (
+            parsed.get("dialogueLines")
+            or parsed.get("dialogue_lines")
+            or parsed.get("DialogueLines")
+            or (manifest_obj.get("dialogueLines") if manifest_obj else None)
+            or (manifest_obj.get("dialogue_lines") if manifest_obj else None)
+            or pb.get("dialogueLines")
+        )
+        dl = _sanitize_dialogue_lines(raw_dl, str(pb.get("dialogueTranscript") or ""))
+        if not dl:
             raise ValueError("缺少有效的 dialogueLines 数组")
         return {"partB": pb}, dl
+
     if section == "part_c":
-        pc = parsed.get("partC") or parsed.get("PartC") or parsed.get("part_c") or (parsed if "storyTranscript" in parsed else None)
-        if not isinstance(pc, dict) or not str(pc.get("storyTranscript") or "").strip():
+        pc = (
+            source.get("partC")
+            or source.get("PartC")
+            or source.get("part_c")
+            or source.get("part_C")
+            or parsed.get("partC")
+            or parsed.get("PartC")
+            or parsed.get("part_c")
+            or parsed.get("part_C")
+            or (source if ("storyTranscript" in source or "story_transcript" in source) else None)
+            or (parsed if ("storyTranscript" in parsed or "story_transcript" in parsed) else None)
+        )
+        if not isinstance(pc, dict):
+            raise ValueError("缺少 partC 对象")
+        pc = dict(pc)
+        _normalize_part_c(pc)
+        if not str(pc.get("storyHintZh") or "").strip():
+            raise ValueError("partC.storyHintZh 为空")
+        if not str(pc.get("storyTranscript") or "").strip():
             raise ValueError("partC.storyTranscript 为空")
-        if len(pc.get("keywords") or []) != 5:
+        kws = pc.get("keywords") or []
+        if not isinstance(kws, list) or len(kws) != 5:
             raise ValueError("partC.keywords 必须正好 5 个")
+        norm_kws: list[dict] = []
+        for idx, kw in enumerate(kws, 1):
+            if not isinstance(kw, dict) or not str(kw.get("en") or "").strip():
+                raise ValueError(f"partC.keywords[{idx}] 缺少 en 字段")
+            norm_kws.append({"en": str(kw.get("en")).strip(), "zh": str(kw.get("zh") or "").strip()})
+        pc["keywords"] = norm_kws
+        if not pc.get("keyPoints"):
+            raise ValueError("partC.keyPoints 不能为空")
         return {"partC": pc}, []
+
     return _parse_paper_response(raw)
 
 

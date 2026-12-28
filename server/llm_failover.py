@@ -1409,6 +1409,7 @@ async def call_spark_ws(
     *,
     prompt_text: str,
     system_text: str = "",
+    messages: Optional[Sequence[Mapping[str, str]]] = None,
     temperature: float = 0.5,
     timeout: float = 90.0,
     on_progress: Optional[Callable[[float, str], None]] = None,
@@ -1437,7 +1438,21 @@ async def call_spark_ws(
         domain = DEFAULT_SPARK_MODEL
     sys_s = str(system_text or "").strip()
     usr_s = str(prompt_text or "").strip()
-    combined_prompt = f"{sys_s}\n\n{usr_s}" if (sys_s and usr_s) else (usr_s or sys_s)
+    ws_messages: list[dict[str, str]] = []
+    if messages:
+        for idx, m in enumerate(messages):
+            role = str(m.get("role") or "user").strip().lower()
+            content = str(m.get("content") or "").strip()
+            if role not in ("user", "assistant") or not content:
+                continue
+            if idx == 0 and role == "user" and sys_s:
+                content = f"{sys_s}\n\n{content}"
+            ws_messages.append({"role": role, "content": content})
+        if ws_messages and ws_messages[0]["role"] != "user" and sys_s:
+            ws_messages.insert(0, {"role": "user", "content": sys_s})
+    if not ws_messages:
+        combined_prompt = f"{sys_s}\n\n{usr_s}" if (sys_s and usr_s) else (usr_s or sys_s)
+        ws_messages = [{"role": "user", "content": combined_prompt}]
     temp = max(0.05, min(1.0, float(temperature)))
     max_tok = min(max(1, int(spec.max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
 
@@ -1458,9 +1473,7 @@ async def call_spark_ws(
             },
             "payload": {
                 "message": {
-                    "text": [
-                        {"role": "user", "content": combined_prompt},
-                    ],
+                    "text": ws_messages,
                 },
             },
         }
@@ -1552,6 +1565,7 @@ async def call_openai_compat(
     *,
     prompt_text: str,
     system_text: str,
+    messages: Optional[Sequence[Mapping[str, str]]] = None,
     temperature: float = 0.7,
     timeout: float = 90.0,
     json_mode: bool = True,
@@ -1562,6 +1576,7 @@ async def call_openai_compat(
             spec,
             prompt_text=prompt_text,
             system_text=system_text,
+            messages=messages,
             temperature=temperature,
             timeout=timeout,
             on_progress=on_progress,
@@ -1572,12 +1587,20 @@ async def call_openai_compat(
     url = spec.base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
+    api_messages: list[dict[str, str]] = []
+    if system_text:
+        api_messages.append({"role": "system", "content": system_text})
+    if messages:
+        for m in messages:
+            role = str(m.get("role") or "user").strip().lower()
+            content = str(m.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                api_messages.append({"role": role, "content": content})
+    if len(api_messages) == (1 if system_text else 0):
+        api_messages.append({"role": "user", "content": prompt_text})
     payload: dict[str, Any] = {
         "model": spec.model,
-        "messages": [
-            {"role": "system", "content": system_text},
-            {"role": "user", "content": prompt_text},
-        ],
+        "messages": api_messages,
         "temperature": temperature,
         "stream": False,
     }
@@ -1780,6 +1803,7 @@ async def _try_openai_compat_group(
     specs: Sequence[ProviderSpec],
     prompt_text: str,
     system_text: str,
+    messages: Optional[Sequence[Mapping[str, str]]] = None,
     parse_fn: Optional[Callable[[str], Any]],
     temperature: float,
     all_secrets: Sequence[str],
@@ -1863,7 +1887,7 @@ async def _try_openai_compat_group(
                 attempt_temp = min(temperature, 0.3) if parse_retried else temperature
                 attempt_prompt = (
                     prompt_text
-                    + "\n注意：必须输出包含 manifest.partA、manifest.partB、manifest.partC 和 dialogueLines 的完整合法 JSON 对象。"
+                    + "\n注意：必须严格按照系统提示词要求的 JSON 结构输出一个完整合法的 JSON 对象，不要包含 Markdown 代码块或多余说明。"
                     if (parse_retried and json_mode)
                     else prompt_text
                 )
@@ -1872,6 +1896,7 @@ async def _try_openai_compat_group(
                         call_spec,
                         prompt_text=attempt_prompt,
                         system_text=system_text,
+                        messages=messages,
                         temperature=attempt_temp,
                         timeout=timeout,
                         json_mode=json_mode,
@@ -2041,6 +2066,7 @@ async def chat_assistant(
     *,
     prompt_text: str,
     system_text: str = "你是 OpenCELST 广东高考英语听说学习助手，回答简洁、准确、友好。",
+    messages: Optional[Sequence[Mapping[str, str]]] = None,
     temperature: float = 0.7,
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
@@ -2066,6 +2092,7 @@ async def chat_assistant(
             specs=group,
             prompt_text=prompt_text,
             system_text=system_text,
+            messages=messages,
             parse_fn=None,
             temperature=temperature,
             all_secrets=all_secrets,

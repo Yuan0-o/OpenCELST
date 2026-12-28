@@ -580,17 +580,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                 self.assertNotIn("video/partA.mp4", zchk.namelist())
 
     def test_parse_paper_response_derives_dialogue_lines_from_transcript(self) -> None:
-        import re
-
-        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
-        tree = ast.parse(src, filename="server/app.py")
-        ns = {"re": re, "apg": apg}
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and node.name in (
-                "_parse_dialogue_lines_from_transcript",
-                "_parse_paper_response",
-            ):
-                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+        ns = self._load_app_parse_helpers()
 
         parse_paper = ns["_parse_paper_response"]
         manifest = json.loads(_build_valid_llm_payload("derive-lines"))["manifest"]
@@ -613,6 +603,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             "title": "AI 模拟卷 · 别名测试",
             "part_a": bad_manifest["partA"],
             "part_b": {
+                "scenario_zh": bad_manifest["partB"]["scenarioZh"],
                 "dialogue_transcript": bad_manifest["partB"]["dialogueTranscript"],
                 "three_questions": [
                     {
@@ -632,6 +623,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                 "story_transcript": bad_manifest["partC"]["storyTranscript"],
                 "story_hint_zh": bad_manifest["partC"]["storyHintZh"],
                 "keywords": bad_manifest["partC"]["keywords"],
+                "key_points": bad_manifest["partC"]["keyPoints"],
             },
         }
         norm_manifest, norm_lines = parse_paper(json.dumps(root_alias_payload, ensure_ascii=False))
@@ -1019,6 +1011,346 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             assert done is not None
             self.assertEqual(done["progress"], 100)
             self.assertEqual(done["status"], "succeeded")
+
+    def test_server_auth_attribute_references_exist(self) -> None:
+        """Static AST check: every auth.<attr> used in app/community/assistant must exist in server/auth.py."""
+        auth_src = (ROOT_DIR / "server" / "auth.py").read_text(encoding="utf-8")
+        auth_tree = ast.parse(auth_src, filename="server/auth.py")
+        defined: set[str] = set()
+        for node in auth_tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    defined.add(alias.asname or alias.name.split(".")[0])
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        defined.add(t.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                defined.add(node.target.id)
+
+        for rel in ("server/app.py", "server/community.py", "server/assistant.py"):
+            path = ROOT_DIR / rel
+            if not path.exists():
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "auth"
+                ):
+                    self.assertIn(
+                        node.attr,
+                        defined,
+                        f"{rel}:{node.lineno} references missing auth.{node.attr}",
+                    )
+
+    def test_check_token_uses_get_optional_user(self) -> None:
+        import hmac
+        import os
+        import types
+        from unittest import mock
+
+        class _FakeHTTPException(Exception):
+            def __init__(self, status_code: int, detail: str = "") -> None:
+                super().__init__(detail)
+                self.status_code = status_code
+                self.detail = detail
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+        fake_auth = types.SimpleNamespace(get_optional_user=lambda _req: None)
+        ns: dict = {
+            "Optional": __import__("typing").Optional,
+            "Request": object,
+            "auth": fake_auth,
+            "os": os,
+            "hmac": hmac,
+            "HTTPException": _FakeHTTPException,
+        }
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == "_check_token":
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+        check_token = ns["_check_token"]
+
+        with mock.patch.dict(os.environ, {"ACCESS_TOKEN": "srv-secret"}, clear=False):
+            with self.assertRaises(_FakeHTTPException) as ctx:
+                check_token(None, request=object())
+            self.assertEqual(ctx.exception.status_code, 401)
+            # Valid static token passes
+            check_token("srv-secret", request=object())
+            # Authenticated user session bypasses static token
+            fake_auth.get_optional_user = lambda _req: {"user_id": "u1"}
+            check_token(None, request=object())
+
+    def _load_app_parse_helpers(self) -> dict:
+        import re
+        from typing import Any
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+        wanted = {
+            "_parse_dialogue_lines_from_transcript",
+            "_sanitize_dialogue_lines",
+            "_pick_alias",
+            "_normalize_str_list",
+            "_normalize_part_b",
+            "_normalize_part_c",
+            "_parse_paper_response",
+            "_parse_section_response",
+        }
+        ns: dict = {"re": re, "apg": apg, "Any": Any}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted:
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+        return ns
+
+    def test_parse_section_and_paper_responses_aliases_and_validation(self) -> None:
+        ns = self._load_app_parse_helpers()
+        parse_sec = ns["_parse_section_response"]
+        parse_full = ns["_parse_paper_response"]
+
+        # part_a wrapped in manifest
+        sec_a, dl_a = parse_sec(
+            json.dumps({"manifest": {"part_a": {"text": PART_A_TEXT}}}),
+            "part_a",
+        )
+        self.assertIn("partA", sec_a)
+        self.assertEqual(sec_a["partA"]["modelAudio"], "media/partA/audio.mp3")
+        self.assertEqual(dl_a, [])
+
+        # part_b with snake_case aliases
+        pb_raw = {
+            "manifest": {
+                "part_b": {
+                    "scenario_zh": "角色：Mary。任务：与Tom对话。",
+                    "dialogue_transcript": "M: Hi Mary.\nW: Hello Tom.",
+                    "three_questions": [
+                        {"prompt_zh": f"问题{i}", "computer_reply_transcript": f"Reply {i}."}
+                        for i in range(1, 4)
+                    ],
+                    "five_answers": [
+                        {"question_en": f"Question {i}?"}
+                        for i in range(1, 6)
+                    ],
+                }
+            }
+        }
+        sec_b, dl_b = parse_sec(json.dumps(pb_raw), "part_b")
+        self.assertEqual(len(sec_b["partB"]["threeQuestions"]), 3)
+        self.assertEqual(len(sec_b["partB"]["fiveAnswers"]), 5)
+        self.assertEqual(len(dl_b), 2)
+
+        # part_b missing scenarioZh must raise ValueError so failover retries
+        bad_pb = json.loads(json.dumps(pb_raw))
+        bad_pb["manifest"]["part_b"]["scenario_zh"] = "   "
+        with self.assertRaises(ValueError):
+            parse_sec(json.dumps(bad_pb), "part_b")
+
+        # part_b missing questionEn must raise ValueError
+        bad_pb2 = json.loads(json.dumps(pb_raw))
+        bad_pb2["manifest"]["part_b"]["five_answers"][2]["question_en"] = ""
+        with self.assertRaises(ValueError):
+            parse_sec(json.dumps(bad_pb2), "part_b")
+
+        # part_c with snake_case aliases
+        pc_raw = {
+            "part_c": {
+                "story_hint_zh": "梗概：Tom 参加植树。",
+                "story_transcript": PART_C_TEXT,
+                "keywords": [{"en": f"k{i}", "zh": f"词{i}"} for i in range(1, 6)],
+                "key_points": ["Point 1", "Point 2"],
+            }
+        }
+        sec_c, dl_c = parse_sec(json.dumps(pc_raw), "part_c")
+        self.assertEqual(sec_c["partC"]["storyHintZh"], "梗概：Tom 参加植树。")
+        self.assertEqual(len(sec_c["partC"]["keywords"]), 5)
+        self.assertEqual(dl_c, [])
+
+        # part_c missing storyHintZh or keyPoints must raise ValueError
+        for missing_key in ("story_hint_zh", "key_points"):
+            bad_pc = json.loads(json.dumps(pc_raw))
+            bad_pc["part_c"][missing_key] = "" if missing_key == "story_hint_zh" else []
+            with self.assertRaises(ValueError):
+                parse_sec(json.dumps(bad_pc), "part_c")
+
+        # full paper rejects missing scenarioZh / storyHintZh / keyPoints
+        valid_full = json.loads(_build_valid_llm_payload("celst-val-1"))
+        m, dl = parse_full(json.dumps(valid_full))
+        self.assertEqual(len(dl), 2)
+        self.assertIn("partA", m)
+        bad_full = json.loads(json.dumps(valid_full))
+        bad_full["manifest"]["partB"]["scenarioZh"] = ""
+        with self.assertRaises(ValueError):
+            parse_full(json.dumps(bad_full))
+        bad_full2 = json.loads(json.dumps(valid_full))
+        bad_full2["manifest"]["partC"]["keyPoints"] = []
+        with self.assertRaises(ValueError):
+            parse_full(json.dumps(bad_full2))
+
+    def test_run_section_generation_outputs_isolated_section_zips(self) -> None:
+        import asyncio
+        import datetime
+        import os
+        import random
+        import re
+        import threading
+        import types
+        from typing import Any, Callable, Optional
+        from server import part_a_video
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed on host")
+
+        src = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src, filename="server/app.py")
+        wanted_funcs = {
+            "count_english_words",
+            "_default_flow_dict",
+            "_section_label_zh",
+            "_format_clip_descriptions",
+            "_publish_generated_paper",
+            "_run_section_generation",
+        }
+        wanted_assigns = {"DIFFICULTY_GUIDANCE", "_SECTION_SYSTEM_PROMPTS"}
+
+        with tempfile.TemporaryDirectory(prefix="celst-sec-e2e-") as td:
+            td_path = Path(td)
+            gen_dir = td_path / "generated_papers"
+            sample_mp3 = td_path / "sample.mp3"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.6",
+                    "-ac", "1", "-ar", "24000", "-b:a", "64k", str(sample_mp3),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            sample_bytes = sample_mp3.read_bytes()
+
+            full_payload = json.loads(_build_valid_llm_payload("sec-fixture"))
+            section_payloads = {
+                "part_a": ({"partA": full_payload["manifest"]["partA"]}, []),
+                "part_b": ({"partB": full_payload["manifest"]["partB"]}, full_payload["dialogueLines"]),
+                "part_c": ({"partC": full_payload["manifest"]["partC"]}, []),
+            }
+
+            async def _fake_prefetch(target_duration_sec=60.0, on_progress=None):
+                return {"theme": "coast", "clips": [], "video_source": "gradient_fallback"}
+
+            async def _fake_build_part_a(part_a_text, out_dir, prefetched, on_progress=None):
+                out_dir = Path(out_dir)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                ap = out_dir / "partA.mp3"
+                ap.write_bytes(sample_bytes)
+                return {
+                    "audio_path": ap,
+                    "video_source": {"provider": "gradient", "mode": "fallback", "clips": []},
+                    "subtitles": [{"startMs": 0, "endMs": 600, "text": "Morning light."}],
+                    "duration_sec": 58.0,
+                    "voice_engine": "mock",
+                    "video_source_name": "gradient_fallback",
+                }
+
+            async def _fake_stream_subproc(cmd, on_stdout_line=None, timeout=180.0, env=None):
+                in_dir = Path(cmd[cmd.index("--in") + 1])
+                papers_dir = Path(cmd[cmd.index("--papers-dir") + 1])
+                sec_arg = cmd[cmd.index("--section") + 1]
+                manifest = json.loads((in_dir / "manifest.json").read_text(encoding="utf-8"))
+                out_zip = papers_dir / f"{manifest['id']}.zip"
+                with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
+                    for rel in validate_pack.referenced_audio(manifest, section=sec_arg):
+                        zf.writestr(rel, sample_bytes)
+                return 0, b"PROGRESS 1/1 done\n", b""
+
+            async def _fake_gen(topic, paper_id, difficulty, prefetched=None, override_prompt=None, system_text=None, parse_fn=None, on_progress=None):
+                for sec_key, val in section_payloads.items():
+                    if system_text == ns["_SECTION_SYSTEM_PROMPTS"][sec_key]:
+                        return types.SimpleNamespace(provider="spark (lite)", parsed=val)
+                raise AssertionError("unexpected system prompt")
+
+            fake_part_a_video = types.SimpleNamespace(
+                prefetch_random_part_a_clips=_fake_prefetch,
+                build_part_a_audio_and_playlist=_fake_build_part_a,
+                _safe_float=part_a_video._safe_float,
+                split_sentences=part_a_video.split_sentences,
+                _run_subprocess_streaming_async=_fake_stream_subproc,
+            )
+
+            class _FakeHTTPExc(Exception):
+                def __init__(self, status_code: int, detail: str = "") -> None:
+                    super().__init__(detail)
+                    self.status_code = status_code
+                    self.detail = detail
+
+            ns: dict = {
+                "asyncio": asyncio,
+                "datetime": datetime,
+                "json": json,
+                "os": os,
+                "random": random,
+                "re": re,
+                "shutil": shutil,
+                "sys": sys,
+                "tempfile": tempfile,
+                "zipfile": zipfile,
+                "Path": Path,
+                "Any": Any,
+                "Callable": Callable,
+                "Optional": Optional,
+                "GEN_SEMAPHORE": asyncio.Semaphore(1),
+                "GENERATED_DIR": gen_dir,
+                "TOOLS_DIR": TOOLS_DIR,
+                "_GENERATED_INDEX_LOCK": threading.Lock(),
+                "part_a_video": fake_part_a_video,
+                "validate_pack": validate_pack,
+                "HTTPException": _FakeHTTPExc,
+                "_generate_with_failover": _fake_gen,
+                "_adjust_part_a_text_length": lambda *a, **k: None,
+                "_adjust_part_c_story_length": lambda *a, **k: None,
+            }
+            for node in tree.body:
+                if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id in wanted_assigns for t in node.targets
+                ):
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in wanted_funcs:
+                    exec(compile(ast.Module(body=[node], type_ignores=[]), "server/app.py", "exec"), ns)
+
+            run_sec = ns["_run_section_generation"]
+            for sec in ("part_a", "part_b", "part_c"):
+                final_zip, headers = asyncio.run(
+                    run_sec(
+                        paper_id=f"iso-{sec}",
+                        section=sec,
+                        difficulty="standard",
+                        topic="海岸保护",
+                    )
+                )
+                self.assertEqual(headers["X-Paper-Section"], sec)
+                self.assertEqual(validate_pack.validate(str(final_zip)), [])
+                with zipfile.ZipFile(final_zip, "r") as zf:
+                    names = set(zf.namelist())
+                    m = json.loads(zf.read("manifest.json").decode("utf-8"))
+                    self.assertEqual(m["section"], sec)
+                    audio_names = {n for n in names if n.endswith(".mp3")}
+                    if sec == "part_a":
+                        self.assertEqual(audio_names, {"media/partA/audio.mp3"})
+                    elif sec == "part_b":
+                        self.assertTrue(audio_names)
+                        self.assertTrue(all(n.startswith("media/partB/") for n in audio_names))
+                    else:
+                        self.assertEqual(audio_names, {"media/partC/story.mp3"})
+
+            idx_data = json.loads((gen_dir / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual({e["id"]: e["section"] for e in idx_data}, {
+                "iso-part_a": "part_a",
+                "iso-part_b": "part_b",
+                "iso-part_c": "part_c",
+            })
 
 
 if __name__ == "__main__":

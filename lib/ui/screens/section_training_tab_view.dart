@@ -606,6 +606,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                               engineLabel: svc.config.hasBackendServer
                                   ? '云端实时进度'
                                   : 'AI 出题',
+                              section: section,
                             ),
                         elapsedSecOverride: _generating ? elapsedSec : null,
                       ),
@@ -657,6 +658,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 engineLabel: svc.config.hasBackendServer
                                     ? '云端实时进度'
                                     : 'AI 出题',
+                                section: section,
                               );
                             });
                             if (ctx.mounted) setDlg(() {});
@@ -743,6 +745,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                               svc.config.hasBackendServer
                                                   ? '云端实时进度'
                                                   : 'AI 出题',
+                                          section: section,
                                         ))
                                     .copyWith(
                                   failed: true,

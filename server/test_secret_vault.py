@@ -430,7 +430,7 @@ class SecretVaultApiSecurityTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"ACCESS_TOKEN": "server-secret-token"}, clear=False):
             # Unauthenticated without header -> 401
-            with mock.patch.object(server_app.auth, "get_current_user", return_value=None):
+            with mock.patch.object(server_app.auth, "get_optional_user", return_value=None):
                 with self.assertRaises(server_app.HTTPException) as ctx:
                     server_app._check_token(None, request=object())  # type: ignore[arg-type]
                 self.assertEqual(ctx.exception.status_code, 401)
@@ -439,7 +439,7 @@ class SecretVaultApiSecurityTests(unittest.TestCase):
                 server_app._check_token("server-secret-token", request=object())  # type: ignore[arg-type]
 
             # Authenticated user session bypasses static X-Access-Token
-            with mock.patch.object(server_app.auth, "get_current_user", return_value={"user_id": "u1"}):
+            with mock.patch.object(server_app.auth, "get_optional_user", return_value={"user_id": "u1"}):
                 server_app._check_token(None, request=object())  # type: ignore[arg-type]
 
         # Health status never leaks secret paths, routes, or counts

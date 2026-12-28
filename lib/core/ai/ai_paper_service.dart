@@ -167,14 +167,46 @@ class AiGenerationProgress {
     ('zip_verify', '封装校验标准 .zip 题包'),
   ];
 
+  static const List<(String, String)> partABackendSteps = [
+    ('video_clips', '抓取 Part A 高清视频片段'),
+    ('llm_script', 'AI 命制 Part A 朗读短文'),
+    ('contract_check', '校验短文结构与词数'),
+    ('part_a_audio', '合成 Part A 朗读与字幕时间轴'),
+    ('zip_verify', '封装校验标准 .zip 题包'),
+  ];
+
+  static const List<(String, String)> partBBackendSteps = [
+    ('llm_script', 'AI 命制 Part B 角色扮演'),
+    ('contract_check', '校验对话与问答结构'),
+    ('tts_packaging', '合成 Part B 全部考试配音'),
+    ('zip_verify', '封装校验标准 .zip 题包'),
+  ];
+
+  static const List<(String, String)> partCBackendSteps = [
+    ('llm_script', 'AI 命制 Part C 故事复述'),
+    ('contract_check', '校验故事结构与词数'),
+    ('tts_packaging', '合成 Part C 故事配音'),
+    ('zip_verify', '封装校验标准 .zip 题包'),
+  ];
+
+  static List<(String, String)> backendStepsForSection(ExamSection section) =>
+      switch (section) {
+        ExamSection.partA => partABackendSteps,
+        ExamSection.partB => partBBackendSteps,
+        ExamSection.partC => partCBackendSteps,
+        ExamSection.full => defaultBackendSteps,
+      };
+
   static List<AiGenerationStep> buildBackendSteps({
     int activeIndex = 0,
     bool allDone = false,
     String? activeDetail,
     String? failedDetail,
+    ExamSection section = ExamSection.full,
   }) {
-    return List.generate(defaultBackendSteps.length, (i) {
-      final (key, label) = defaultBackendSteps[i];
+    final stepDefs = backendStepsForSection(section);
+    return List.generate(stepDefs.length, (i) {
+      final (key, label) = stepDefs[i];
       if (allDone) {
         return AiGenerationStep(key: key, label: label, status: AiStepStatus.done);
       }
@@ -204,13 +236,16 @@ class AiGenerationProgress {
   factory AiGenerationProgress.initial({
     String engineLabel = '云端出卷',
     bool isEstimated = false,
+    ExamSection section = ExamSection.full,
   }) {
     return AiGenerationProgress(
       progress: 0.04,
-      stageLabel: '正在初始化出卷任务...',
+      stageLabel: section.isSectionTraining
+          ? '正在初始化 ${section.shortLabel} 专项任务...'
+          : '正在初始化出卷任务...',
       engineLabel: engineLabel,
       isEstimated: isEstimated,
-      steps: buildBackendSteps(activeIndex: 0),
+      steps: buildBackendSteps(activeIndex: 0, section: section),
     );
   }
 
@@ -218,7 +253,12 @@ class AiGenerationProgress {
     Map<String, dynamic> obj, {
     double minProgress = 0.0,
     String engineLabel = '云端实时进度',
+    ExamSection section = ExamSection.full,
   }) {
+    final rawSection = obj['section']?.toString();
+    final effectiveSection = (rawSection != null && rawSection.trim().isNotEmpty)
+        ? ExamSection.fromCode(rawSection)
+        : section;
     final rawSteps = obj['steps'];
     final steps = <AiGenerationStep>[];
     if (rawSteps is List) {
@@ -246,11 +286,15 @@ class AiGenerationProgress {
         : max(minProgress, rawPct.clamp(0.0, 0.98));
     final message = (obj['message'] ?? '').toString().trim();
     final currentKey = (obj['current_step'] ?? '').toString();
-    String stageLabel = '正在生成模拟卷...';
+    String stageLabel = effectiveSection.isSectionTraining
+        ? '正在生成 ${effectiveSection.shortLabel} 专项...'
+        : '正在生成模拟卷...';
     if (failed) {
       stageLabel = '生成失败';
     } else if (succeeded) {
-      stageLabel = '模拟卷已就绪';
+      stageLabel = effectiveSection.isSectionTraining
+          ? '${effectiveSection.shortLabel} 专项已就绪'
+          : '模拟卷已就绪';
     } else if (steps.isNotEmpty) {
       final running = steps.where((s) => s.key == currentKey || s.status == AiStepStatus.running);
       if (running.isNotEmpty) {
@@ -265,7 +309,9 @@ class AiGenerationProgress {
       detail: message,
       engineLabel: engineLabel,
       isEstimated: false,
-      steps: steps.isEmpty ? buildBackendSteps(activeIndex: 0) : steps,
+      steps: steps.isEmpty
+          ? buildBackendSteps(activeIndex: 0, section: effectiveSection)
+          : steps,
       elapsedSec: elapsed,
       failed: failed,
       errorMessage: err != null && err.trim().isNotEmpty ? err.trim() : null,
@@ -681,6 +727,47 @@ class AiPaperService {
 3. Part C 主角用 Tom/Mary，第三人称过去时，严格 185-210 词（起因→转折→行动→结局），梗概 1 句中文，keywords 正好 5 个按时间序排列，keyPoints 9 条按时间序排列，禁括号；全卷人名与事实前后一致。
 ''';
 
+  static const String _partASystemPrompt = '''
+你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part A 模仿朗读专项题目，只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：
+{"partA":{"title":"Part A Reading Aloud（模仿朗读）","fullScore":20,"modelAudio":"media/partA/audio.mp3","text":"95-110词（6-8句）科普/自然/人文纪录片旁白短文，严禁括号或方括号","highlightSentence":"从text原样截取一句代表性长句","speakerHint":"British English","prepareSec":60,"recordSec":58}}
+''';
+
+  static const String _partBSystemPrompt = '''
+你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part B 角色扮演专项题目，只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：
+{"partB":{"title":"Part B Role Play（角色扮演）","fullScore":16,"scenarioZh":"角色：你是Mary。\\n任务：(1) 与朋友Tom谈论<具体话题>；\\n(2) 根据谈话内容回答另一朋友的提问。","vocabHints":["word（中文）"],"dialogueAudio":"media/partB/dialogue.mp3","dialoguePlayCount":1,"dialogueTranscript":"双人对话英文全文（85-115词，6-8轮），每句以 W: 或 M: 开头","threeQuestions":[{"promptZh":"10-18字中文提问提示","prepareSec":20,"recordSec":10,"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],"computerReplyAudio":"media/partB/reply1.mp3","computerReplyTranscript":"45-70词（4-5句）自然口语回答"}],"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3","questionEn":"具体事实细节英文提问","prepareSec":10,"recordSec":10,"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"]}]},"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}
+要求：threeQuestions 正好 3 题，fiveAnswers 正好 5 题（第1-2题考对话，第3-5题考三问回答）。
+''';
+
+  static const String _partCSystemPrompt = '''
+你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part C 故事复述专项题目，只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：
+{"partC":{"title":"Part C Retelling（故事复述）","fullScore":24,"storyHintZh":"梗概：1句精炼中文（25-45字）交代主角、冲突与结局。","keywords":[{"en":"word","zh":"中文"}],"storyAudio":"media/partC/story.mp3","storyTranscript":"185-210词（中位数198词）第三人称过去时记叙文独白，严禁括号或方括号","playCount":2,"prepareSec":60,"recordSec":120,"keyPoints":["按时间顺序排列的9条英文要点"],"sampleAnswer":"130-165词第三人称转述范文"}}
+要求：keywords 正好 5 个按时间顺序排列，keyPoints 8-10 条。
+''';
+
+  static String _systemPromptForSection(ExamSection section) => switch (section) {
+        ExamSection.partA => _partASystemPrompt,
+        ExamSection.partB => _partBSystemPrompt,
+        ExamSection.partC => _partCSystemPrompt,
+        ExamSection.full => paperSystemPrompt,
+      };
+
+  static String _userPromptForSection(
+    ExamSection section, {
+    required String topic,
+    required ExamDifficulty difficulty,
+    required String paperId,
+  }) =>
+      switch (section) {
+        ExamSection.partA =>
+          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part A 模仿朗读专项 JSON（partA.text 严格 95-110 词，6-8 句，禁括号）。',
+        ExamSection.partB =>
+          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part B 角色扮演专项 JSON（dialogueTranscript 85-115 词，threeQuestions 正好 3 题且电脑回答 45-70 词，fiveAnswers 正好 5 题）。',
+        ExamSection.partC =>
+          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part C 故事复述专项 JSON（storyTranscript 严格 185-210 词，keywords 正好 5 个，keyPoints 8-10 条，禁括号）。',
+        ExamSection.full =>
+          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。',
+      };
+
   /// One-click generation with random topic & automatic fallback:
   /// Backend (random video-first Part A + real MP3s) -> Spark Lite single pipeline -> optional extensible OpenAI-compatible provider.
   Future<CelstPaper> generatePaper({
@@ -699,8 +786,22 @@ class AiPaperService {
     final suffix = _rng.nextInt(0x10000).toRadixString(16).padLeft(4, '0');
     final paperId = 'celst-ai-${DateTime.now().millisecondsSinceEpoch}-$suffix';
     final errors = <String>[];
-    final promptText =
-        '主题：$effectiveTopic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请生成完整模拟卷 JSON。严格遵循 40 套真题实测词数：partA.text 95-110 词（6-8句），partB.dialogueTranscript 85-115 词（6-8轮），每题电脑回答 45-70 词，partC.storyTranscript 185-210 词（约90-100秒），五答按信息出现顺序（第1-2题考对话，第3-5题考三问回答）。';
+    final systemPrompt = _systemPromptForSection(section);
+    final promptText = _userPromptForSection(
+      section,
+      topic: effectiveTopic,
+      difficulty: difficulty,
+      paperId: paperId,
+    );
+    final targetLabel = section.isSectionTraining
+        ? '${section.shortLabel} 专项'
+        : '模拟卷';
+    final scriptStepLabel = section.isSectionTraining
+        ? 'AI 命制 ${section.shortLabel} 专项'
+        : '全卷剧本';
+    final readyStageLabel = section.isSectionTraining
+        ? '${section.shortLabel} 专项已就绪'
+        : '模拟卷已就绪';
 
     AiGenerationProgress? lastEmittedProgress;
     void reportProgress(AiGenerationProgress progress) {
@@ -722,7 +823,9 @@ class AiPaperService {
       final steps = [
         AiGenerationStep(
           key: 'llm_script',
-          label: '调用 $engine 命制全卷剧本',
+          label: section.isSectionTraining
+              ? '调用 $engine 命制 ${section.shortLabel} 专项'
+              : '调用 $engine 命制全卷剧本',
           status: allDone || activeIdx > 0
               ? AiStepStatus.done
               : (failedDetail != null ? AiStepStatus.failed : AiStepStatus.running),
@@ -730,7 +833,7 @@ class AiPaperService {
         ),
         AiGenerationStep(
           key: 'contract_check',
-          label: '校验真题结构与词数',
+          label: section.isSectionTraining ? '校验专项结构与词数' : '校验真题结构与词数',
           status: allDone || activeIdx > 1
               ? AiStepStatus.done
               : (activeIdx == 1
@@ -740,7 +843,11 @@ class AiPaperService {
         ),
         AiGenerationStep(
           key: 'tts_packaging',
-          label: _config.hasAzureTts ? '合成试卷配音' : '跳过独立配音（使用纯文本模式）',
+          label: _config.hasAzureTts
+              ? (section.isSectionTraining
+                  ? '合成 ${section.shortLabel} 专项配音'
+                  : '合成试卷配音')
+              : '跳过独立配音（使用纯文本模式）',
           status: allDone
               ? AiStepStatus.done
               : (activeIdx == 2
@@ -769,7 +876,11 @@ class AiPaperService {
       try {
         if (cancelToken?.isCancelled != true) {
           onStatus?.call(
-            '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...',
+            section == ExamSection.partA
+                ? '正在抓取视频并生成「${difficulty.label}」Part A 专项（约 15~30 秒）...'
+                : (section.isSectionTraining
+                    ? '正在生成「${difficulty.label}」$targetLabel（约 15~30 秒）...'
+                    : '正在随机抓取视频并生成「${difficulty.label}」模拟卷（约 20~40 秒）...'),
           );
         }
         final generated = await _generateViaBackend(
@@ -802,7 +913,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: sparkName,
           value: 0.22,
-          stage: '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」模拟卷...',
+          stage: '正在调用讯飞星火 ${_config.effectiveSparkModel} 实时命制「${difficulty.label}」$targetLabel...',
           activeIdx: 0,
         );
         final spark = sparkGraderFactory?.call(_config) ??
@@ -812,7 +923,7 @@ class AiPaperService {
               model: _config.effectiveSparkModel,
             );
         final raw = await spark.generateJsonText(
-          systemInstruction: paperSystemPrompt,
+          systemInstruction: systemPrompt,
           prompt: promptText,
           temperature: 0.6,
           maxTokens: 4096,
@@ -822,7 +933,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: sparkName,
           value: 0.68,
-          stage: '正在校验真题结构与词数...',
+          stage: '正在校验$scriptStepLabel结构与词数...',
           activeIdx: 1,
         );
         final paper = parseAndValidateAiPaperJson(
@@ -830,6 +941,7 @@ class AiPaperService {
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
+          section: section,
         );
         cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
@@ -848,7 +960,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: sparkName,
           value: 1.0,
-          stage: '模拟卷已就绪',
+          stage: readyStageLabel,
           activeIdx: 3,
           allDone: true,
         );
@@ -875,7 +987,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: llmName,
           value: 0.22,
-          stage: '正在调用 $llmName 实时命制「${difficulty.label}」模拟卷...',
+          stage: '正在调用 $llmName 实时命制「${difficulty.label}」$targetLabel...',
           activeIdx: 0,
         );
         final client = OpenAiCompatClient(
@@ -884,7 +996,7 @@ class AiPaperService {
           model: _config.effectiveLlmModel,
         );
         final raw = await client.generateJsonText(
-          systemInstruction: paperSystemPrompt,
+          systemInstruction: systemPrompt,
           prompt: promptText,
           temperature: 0.7,
         );
@@ -892,7 +1004,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: llmName,
           value: 0.68,
-          stage: '正在校验真题结构与词数...',
+          stage: '正在校验$scriptStepLabel结构与词数...',
           activeIdx: 1,
         );
         final paper = parseAndValidateAiPaperJson(
@@ -900,6 +1012,7 @@ class AiPaperService {
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
+          section: section,
         );
         cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
@@ -918,7 +1031,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: llmName,
           value: 1.0,
-          stage: '模拟卷已就绪',
+          stage: readyStageLabel,
           activeIdx: 3,
           allDone: true,
         );
@@ -949,11 +1062,11 @@ class AiPaperService {
         emitDirectProgress(
           engine: pName,
           value: 0.22,
-          stage: '正在调用 $pName 实时命制「${difficulty.label}」模拟卷...',
+          stage: '正在调用 $pName 实时命制「${difficulty.label}」$targetLabel...',
           activeIdx: 0,
         );
         final raw = await extraProvider.generateJsonText(
-          systemInstruction: paperSystemPrompt,
+          systemInstruction: systemPrompt,
           prompt: promptText,
           temperature: 0.7,
         );
@@ -961,7 +1074,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: pName,
           value: 0.68,
-          stage: '正在校验真题结构与词数...',
+          stage: '正在校验$scriptStepLabel结构与词数...',
           activeIdx: 1,
         );
         final paper = parseAndValidateAiPaperJson(
@@ -969,6 +1082,7 @@ class AiPaperService {
           fallbackId: paperId,
           topic: effectiveTopic,
           difficulty: difficulty,
+          section: section,
         );
         cancelToken?.throwIfCancelled();
         final finalized = await _attachAzureAudioIfConfigured(
@@ -987,7 +1101,7 @@ class AiPaperService {
         emitDirectProgress(
           engine: pName,
           value: 1.0,
-          stage: '模拟卷已就绪',
+          stage: readyStageLabel,
           activeIdx: 3,
           allDone: true,
         );
@@ -1015,6 +1129,7 @@ class AiPaperService {
           steps: AiGenerationProgress.buildBackendSteps(
             activeIndex: 0,
             failedDetail: msg,
+            section: section,
           ),
           failed: true,
           errorMessage: msg,
@@ -1025,22 +1140,28 @@ class AiPaperService {
     final summary = errors.length == 1
         ? errors.first
         : '所有出卷引擎均失败：${errors.join("；")}';
-    onProgress?.call(_buildFailureProgress(lastEmittedProgress, summary));
+    onProgress?.call(
+      _buildFailureProgress(lastEmittedProgress, summary, section: section),
+    );
     throw StateError(summary);
   }
 
   static AiGenerationProgress _buildFailureProgress(
     AiGenerationProgress? last,
-    String summary,
-  ) {
+    String summary, {
+    ExamSection section = ExamSection.full,
+  }) {
     if (last == null) {
       return AiGenerationProgress(
         progress: 0.25,
         stageLabel: '生成失败',
         engineLabel: '出卷异常',
         steps: AiGenerationProgress.buildBackendSteps(
-          activeIndex: 1,
+          activeIndex: section == ExamSection.partA || section == ExamSection.full
+              ? 1
+              : 0,
           failedDetail: summary,
+          section: section,
         ),
         failed: true,
         errorMessage: summary,
@@ -1049,8 +1170,11 @@ class AiPaperService {
     List<AiGenerationStep> updatedSteps;
     if (last.steps.isEmpty) {
       updatedSteps = AiGenerationProgress.buildBackendSteps(
-        activeIndex: 1,
+        activeIndex: section == ExamSection.partA || section == ExamSection.full
+            ? 1
+            : 0,
         failedDetail: summary,
+        section: section,
       );
     } else if (last.steps.any((s) => s.status == AiStepStatus.failed)) {
       updatedSteps = last.steps
@@ -1180,9 +1304,12 @@ class AiPaperService {
         !rawVideoUrl.startsWith('//')) {
       final resolved = '$base$rawVideoUrl';
       return CelstPaper(
+        section: paper.section,
         id: paper.id,
         title: paper.title,
         description: paper.description,
+        sourceType: paper.sourceType,
+        sourceLabel: paper.sourceLabel,
         flow: paper.flow,
         prompts: paper.prompts,
         partA: PartAData(
@@ -1441,7 +1568,12 @@ class AiPaperService {
     try {
       cancelToken?.throwIfCancelled();
       // Try async progress-job endpoint first (retry once on transient fetch errors).
-      emitProgress(AiGenerationProgress.initial(engineLabel: '云端实时进度'));
+      emitProgress(
+        AiGenerationProgress.initial(
+          engineLabel: '云端实时进度',
+          section: section,
+        ),
+      );
       http.Response createResp;
       createRequestStarted = true;
       try {
@@ -1510,6 +1642,7 @@ class AiPaperService {
         final initial = AiGenerationProgress.fromJobJson(
           createdJson,
           minProgress: maxProgress,
+          section: section,
         );
         maxProgress = max(maxProgress, initial.progress);
         var lastSnap = initial;
@@ -1590,6 +1723,7 @@ class AiPaperService {
           final snap = AiGenerationProgress.fromJobJson(
             statusJson,
             minProgress: maxProgress,
+            section: section,
           );
           if (jobStatus != 'succeeded') {
             maxProgress = max(maxProgress, snap.progress);
@@ -1825,14 +1959,35 @@ class AiPaperService {
       // Legacy VPS fallback (POST /api/generate-paper with estimated monotonic progress).
       final startedAt = DateTime.now();
       var estProgress = 0.06;
-      const milestones = <(int, double, String)>[
-        (0, 0.12, '抓取 Part A 视频素材'),
-        (4, 0.34, 'AI 命制全卷剧本'),
-        (16, 0.56, '校验真题结构与词数'),
-        (20, 0.74, '合成 Part B/C 考试配音'),
-        (30, 0.86, '合成 Part A 朗读与字幕时间轴'),
-        (38, 0.92, '封装校验标准 .zip 题包'),
-      ];
+      final milestones = switch (section) {
+        ExamSection.partA => const <(int, double, String)>[
+            (0, 0.16, '抓取 Part A 高清视频片段'),
+            (5, 0.42, 'AI 命制 Part A 朗读短文'),
+            (14, 0.62, '校验短文结构与词数'),
+            (18, 0.84, '合成 Part A 朗读与字幕时间轴'),
+            (28, 0.92, '封装校验标准 .zip 题包'),
+          ],
+        ExamSection.partB => const <(int, double, String)>[
+            (0, 0.22, 'AI 命制 Part B 角色扮演'),
+            (10, 0.46, '校验对话与问答结构'),
+            (15, 0.82, '合成 Part B 全部考试配音'),
+            (28, 0.92, '封装校验标准 .zip 题包'),
+          ],
+        ExamSection.partC => const <(int, double, String)>[
+            (0, 0.24, 'AI 命制 Part C 故事复述'),
+            (10, 0.48, '校验故事结构与词数'),
+            (15, 0.82, '合成 Part C 故事配音'),
+            (26, 0.92, '封装校验标准 .zip 题包'),
+          ],
+        ExamSection.full => const <(int, double, String)>[
+            (0, 0.12, '抓取 Part A 视频素材'),
+            (4, 0.34, 'AI 命制全卷剧本'),
+            (16, 0.56, '校验真题结构与词数'),
+            (20, 0.74, '合成 Part B/C 考试配音'),
+            (30, 0.86, '合成 Part A 朗读与字幕时间轴'),
+            (38, 0.92, '封装校验标准 .zip 题包'),
+          ],
+      };
 
       void emitEstimated() {
         if (cancelToken?.isCancelled == true) return;
@@ -1858,6 +2013,7 @@ class AiPaperService {
             steps: AiGenerationProgress.buildBackendSteps(
               activeIndex: activeIdx,
               activeDetail: '等待云端返回...',
+              section: section,
             ),
           ),
         );
@@ -1890,18 +2046,24 @@ class AiPaperService {
         }
         final paper = PaperRepository.importFromZipBytes(resp.bodyBytes);
         cancelToken?.throwIfCancelled();
+        final doneLabel = section.isSectionTraining
+            ? '${section.shortLabel} 专项已就绪'
+            : '模拟卷已就绪';
         emitProgress(
           AiGenerationProgress(
             progress: 1.0,
-            stageLabel: '模拟卷已就绪',
+            stageLabel: doneLabel,
             detail: paper.title,
             engineLabel: '估算进度',
             isEstimated: true,
             elapsedSec: DateTime.now().difference(startedAt).inSeconds,
-            steps: AiGenerationProgress.buildBackendSteps(allDone: true),
+            steps: AiGenerationProgress.buildBackendSteps(
+              allDone: true,
+              section: section,
+            ),
           ),
         );
-        emitStatus('模拟卷已就绪');
+        emitStatus(doneLabel);
         return _resolveRelativeVideoUrl(paper, base);
       } finally {
         estTimer?.cancel();
@@ -1944,9 +2106,12 @@ class AiPaperService {
       );
       if (audioAssets.isEmpty) return paper;
       return CelstPaper(
+        section: paper.section,
         id: paper.id,
         title: paper.title,
         description: paper.description,
+        sourceType: paper.sourceType,
+        sourceLabel: paper.sourceLabel,
         flow: paper.flow,
         prompts: paper.prompts,
         partA: paper.partA,
@@ -2015,6 +2180,7 @@ class AiPaperService {
     required String fallbackId,
     required String topic,
     ExamDifficulty difficulty = ExamDifficulty.standard,
+    ExamSection section = ExamSection.full,
   }) {
     var cleaned = stripThinkingTags(raw);
     cleaned = cleaned.replaceAll(RegExp(r'^```(?:json)?\s*'), '');
@@ -2030,12 +2196,15 @@ class AiPaperService {
         : Map<String, dynamic>.from(decoded);
 
     manifest.remove('schemaVersion');
+    manifest['section'] = section.code;
     manifest['id'] = (manifest['id'] as String?)?.trim().isNotEmpty == true
         ? manifest['id']
         : fallbackId;
     manifest['title'] = (manifest['title'] as String?)?.trim().isNotEmpty == true
         ? manifest['title']
-        : 'AI 模拟卷 · $topic';
+        : (section.isSectionTraining
+            ? '${section.label} · $topic'
+            : 'AI 模拟卷 · $topic');
     manifest['flow'] ??= const CelstFlowConfig().toJson();
 
     String stripBrackets(String s) => s
@@ -2044,42 +2213,111 @@ class AiPaperService {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
-    final partA = Map<String, dynamic>.from(manifest['partA'] as Map<String, dynamic>);
-    partA['text'] = stripBrackets(partA['text']?.toString() ?? '');
-    partA['modelAudio'] = 'media/partA/audio.mp3';
-    manifest['partA'] = partA;
-
-    final partB = Map<String, dynamic>.from(manifest['partB'] as Map<String, dynamic>);
-    partB['dialogueAudio'] = 'media/partB/dialogue.mp3';
-    partB['dialoguePlayCount'] = 1;
-    final askList = (partB['threeQuestions'] as List<dynamic>? ?? []);
-    final ansList = (partB['fiveAnswers'] as List<dynamic>? ?? []);
-    if (askList.length != 3) {
-      throw FormatException('生成的三问数量应为 3 题，实际为 ${askList.length} 题');
+    if (section == ExamSection.full || section == ExamSection.partA) {
+      final rawPartA = manifest['partA'] ?? manifest['PartA'] ?? manifest['part_a'];
+      final partA = rawPartA is Map<String, dynamic>
+          ? Map<String, dynamic>.from(rawPartA)
+          : (section == ExamSection.partA && manifest.containsKey('text')
+              ? Map<String, dynamic>.from(manifest)
+              : throw const FormatException('缺少 partA 对象'));
+      partA['title'] ??= 'Part A Reading Aloud（模仿朗读）';
+      partA['text'] = stripBrackets(partA['text']?.toString() ?? '');
+      partA['modelAudio'] = 'media/partA/audio.mp3';
+      if ((partA['text'] as String).isEmpty) {
+        throw const FormatException('生成的 Part A 正文为空');
+      }
+      manifest['partA'] = partA;
+    } else {
+      manifest['partA'] = const <String, dynamic>{
+        'title': 'Part A',
+        'fullScore': 20,
+        'modelAudio': '',
+        'text': '',
+      };
     }
-    if (ansList.length != 5) {
-      throw FormatException('生成的五答数量应为 5 题，实际为 ${ansList.length} 题');
+
+    if (section == ExamSection.full || section == ExamSection.partB) {
+      final rawPartB = manifest['partB'] ?? manifest['PartB'] ?? manifest['part_b'];
+      final partB = rawPartB is Map<String, dynamic>
+          ? Map<String, dynamic>.from(rawPartB)
+          : (section == ExamSection.partB &&
+                  (manifest.containsKey('threeQuestions') ||
+                      manifest.containsKey('three_questions'))
+              ? Map<String, dynamic>.from(manifest)
+              : throw const FormatException('缺少 partB 对象'));
+      partB['title'] ??= 'Part B Role Play（角色扮演）';
+      partB['scenarioZh'] ??= partB['scenario_zh'];
+      partB['dialogueTranscript'] ??= partB['dialogue_transcript'];
+      partB['dialogueAudio'] = 'media/partB/dialogue.mp3';
+      partB['dialoguePlayCount'] = 1;
+      final askList = (partB['threeQuestions'] ??
+              partB['three_questions']) as List<dynamic>? ??
+          const [];
+      final ansList = (partB['fiveAnswers'] ??
+              partB['five_answers']) as List<dynamic>? ??
+          const [];
+      if (askList.length != 3) {
+        throw FormatException('生成的三问数量应为 3 题，实际为 ${askList.length} 题');
+      }
+      if (ansList.length != 5) {
+        throw FormatException('生成的五答数量应为 5 题，实际为 ${ansList.length} 题');
+      }
+      partB['threeQuestions'] = List.generate(askList.length, (i) {
+        final q = Map<String, dynamic>.from(askList[i] as Map<String, dynamic>);
+        q['promptZh'] ??= q['prompt_zh'];
+        q['computerReplyTranscript'] ??= q['computer_reply_transcript'];
+        q['computerReplyAudio'] = 'media/partB/reply${i + 1}.mp3';
+        return q;
+      });
+      partB['fiveAnswers'] = List.generate(ansList.length, (i) {
+        final q = Map<String, dynamic>.from(ansList[i] as Map<String, dynamic>);
+        q['questionEn'] ??= q['question_en'];
+        q['questionAudio'] = 'media/partB/question${i + 1}.mp3';
+        return q;
+      });
+      manifest['partB'] = partB;
+    } else {
+      manifest['partB'] = const <String, dynamic>{
+        'title': 'Part B',
+        'fullScore': 16,
+        'scenarioZh': '',
+        'dialogueAudio': '',
+        'threeQuestions': <dynamic>[],
+        'fiveAnswers': <dynamic>[],
+      };
     }
-    partB['threeQuestions'] = List.generate(askList.length, (i) {
-      final q = Map<String, dynamic>.from(askList[i] as Map<String, dynamic>);
-      q['computerReplyAudio'] = 'media/partB/reply${i + 1}.mp3';
-      return q;
-    });
-    partB['fiveAnswers'] = List.generate(ansList.length, (i) {
-      final q = Map<String, dynamic>.from(ansList[i] as Map<String, dynamic>);
-      q['questionAudio'] = 'media/partB/question${i + 1}.mp3';
-      return q;
-    });
-    manifest['partB'] = partB;
 
-    final partC = Map<String, dynamic>.from(manifest['partC'] as Map<String, dynamic>);
-    partC['storyTranscript'] = stripBrackets(partC['storyTranscript']?.toString() ?? '');
-    partC['storyAudio'] = 'media/partC/story.mp3';
-    partC['recordSec'] ??= 120;
-    manifest['partC'] = partC;
-
-    if ((partA['text'] as String).isEmpty || (partC['storyTranscript'] as String).isEmpty) {
-      throw const FormatException('生成的 Part A 或 Part C 正文为空');
+    if (section == ExamSection.full || section == ExamSection.partC) {
+      final rawPartC = manifest['partC'] ?? manifest['PartC'] ?? manifest['part_c'];
+      final partC = rawPartC is Map<String, dynamic>
+          ? Map<String, dynamic>.from(rawPartC)
+          : (section == ExamSection.partC &&
+                  (manifest.containsKey('storyTranscript') ||
+                      manifest.containsKey('story_transcript'))
+              ? Map<String, dynamic>.from(manifest)
+              : throw const FormatException('缺少 partC 对象'));
+      partC['title'] ??= 'Part C Retelling（故事复述）';
+      partC['storyHintZh'] ??= partC['story_hint_zh'];
+      partC['storyTranscript'] = stripBrackets(
+        (partC['storyTranscript'] ?? partC['story_transcript'])?.toString() ?? '',
+      );
+      partC['keyPoints'] ??= partC['key_points'];
+      partC['sampleAnswer'] ??= partC['sample_answer'];
+      partC['storyAudio'] = 'media/partC/story.mp3';
+      partC['recordSec'] ??= 120;
+      if ((partC['storyTranscript'] as String).isEmpty) {
+        throw const FormatException('生成的 Part C 正文为空');
+      }
+      manifest['partC'] = partC;
+    } else {
+      manifest['partC'] = const <String, dynamic>{
+        'title': 'Part C',
+        'fullScore': 24,
+        'storyHintZh': '',
+        'keywords': <dynamic>[],
+        'storyAudio': '',
+        'keyPoints': <dynamic>[],
+      };
     }
 
     return CelstPaper.fromJson(manifest);
