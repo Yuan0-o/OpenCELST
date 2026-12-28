@@ -26,12 +26,13 @@ import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/pro_redeem_dialog.dart';
 import '../widgets/tab_hero_card.dart';
 import 'account_tab_view.dart';
+import 'assistant_tab_view.dart';
 import 'history_tab_view.dart';
 import 'issue_screen.dart';
 import 'placeholder_tab_views.dart';
 import 'section_training_tab_view.dart';
 
-enum HomeTab { home, sectionTraining, history, account }
+enum HomeTab { home, sectionTraining, history, assistant, account }
 
 class ExamStartConfig {
   final String candidateNo;
@@ -126,6 +127,11 @@ class _HomeScreenState extends State<HomeScreen> {
       label: '历史成绩',
       icon: Icons.bar_chart_outlined,
       activeIcon: Icons.bar_chart_rounded,
+    ),
+    FloatingNavItem(
+      label: 'AI助手',
+      icon: Icons.auto_awesome_outlined,
+      activeIcon: Icons.auto_awesome_rounded,
     ),
     FloatingNavItem(
       label: '账号',
@@ -1099,6 +1105,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _handleAssistantNavigate(String target) {
+    final tab = switch (target) {
+      'home' => HomeTab.home,
+      'training' => HomeTab.sectionTraining,
+      'history' => HomeTab.history,
+      'account' => HomeTab.account,
+      _ => null,
+    };
+    if (tab != null && mounted) setState(() => _activeTab = tab);
+  }
+
   @override
   Widget build(BuildContext context) {
     final desktop = isDesktopLandscape(context);
@@ -1157,15 +1174,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         });
                       },
                     ),
+                    AssistantTabView(
+                      authController: widget.authController,
+                      historyStore: _effectiveHistoryStore,
+                      onNavigate: _handleAssistantNavigate,
+                    ),
                     (widget.authController != null &&
                             widget.authController!.user != null)
                         ? AccountTabView(
                             authController: widget.authController!,
-                            scrollController: _tabScrollCtrls[3],
+                            scrollController:
+                                _tabScrollCtrls[HomeTab.account.index],
                             historyStore: _effectiveHistoryStore,
                           )
                         : AccountPlaceholderView(
-                            scrollController: _tabScrollCtrls[3],
+                            scrollController:
+                                _tabScrollCtrls[HomeTab.account.index],
                           ),
                   ],
                 ),

@@ -1,0 +1,347 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../auth/account_models.dart';
+import '../auth/auth_controller.dart';
+import '../auth/auth_http_client.dart';
+import '../history/exam_history_store.dart';
+
+/// One chat bubble. [role] is `user` or `assistant`.
+class AssistantMessage {
+  final String id;
+  final String role;
+  final String content;
+  final DateTime createdAt;
+
+  /// Built-in greeting at the top of every conversation (never sent to the model).
+  final bool isGreeting;
+
+  /// Failed assistant reply (content holds the error text).
+  final bool isError;
+
+  const AssistantMessage({
+    required this.id,
+    required this.role,
+    required this.content,
+    required this.createdAt,
+    this.isGreeting = false,
+    this.isError = false,
+  });
+
+  bool get isUser => role == 'user';
+
+  AssistantMessage copyWith({String? content, bool? isError}) =>
+      AssistantMessage(
+        id: id,
+        role: role,
+        content: content ?? this.content,
+        createdAt: createdAt,
+        isGreeting: isGreeting,
+        isError: isError ?? this.isError,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'role': role,
+        'content': content,
+        'ts': createdAt.millisecondsSinceEpoch,
+        if (isGreeting) 'greeting': true,
+        if (isError) 'error': true,
+      };
+
+  static AssistantMessage? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final role = raw['role']?.toString() ?? '';
+    if (role != 'user' && role != 'assistant') return null;
+    return AssistantMessage(
+      id: raw['id']?.toString() ??
+          DateTime.now().microsecondsSinceEpoch.toString(),
+      role: role,
+      content: raw['content']?.toString() ?? '',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        (raw['ts'] as num?)?.toInt() ?? 0,
+      ),
+      isGreeting: raw['greeting'] == true,
+      isError: raw['error'] == true,
+    );
+  }
+}
+
+class AssistantException implements Exception {
+  final String message;
+  const AssistantException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// User-supplied OpenAI-compatible endpoint (advanced settings). Empty URL = default Lite model.
+class AssistantCustomLlm {
+  final String baseUrl;
+  final String apiKey;
+  final String model;
+
+  const AssistantCustomLlm({
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.model = '',
+  });
+
+  bool get isActive => baseUrl.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'base_url': baseUrl.trim(),
+        'api_key': apiKey.trim(),
+        'model': model.trim(),
+      };
+
+  static const String _kUrl = 'assistant.custom.base_url';
+  static const String _kKey = 'assistant.custom.api_key';
+  static const String _kModel = 'assistant.custom.model';
+
+  static Future<AssistantCustomLlm> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return AssistantCustomLlm(
+        baseUrl: prefs.getString(_kUrl) ?? '',
+        apiKey: prefs.getString(_kKey) ?? '',
+        model: prefs.getString(_kModel) ?? '',
+      );
+    } catch (_) {
+      return const AssistantCustomLlm();
+    }
+  }
+
+  Future<void> save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!isActive) {
+        await prefs.remove(_kUrl);
+        await prefs.remove(_kKey);
+        await prefs.remove(_kModel);
+        return;
+      }
+      await prefs.setString(_kUrl, baseUrl.trim());
+      await prefs.setString(_kKey, apiKey.trim());
+      await prefs.setString(_kModel, model.trim());
+    } catch (_) {}
+  }
+}
+
+/// Parsed `[[open:url]]` / `[[goto:tab]]` instructions embedded in a reply.
+class AssistantAction {
+  final String kind; // open | goto
+  final String value;
+  const AssistantAction(this.kind, this.value);
+}
+
+final RegExp _actionRe = RegExp(r'\[\[(open|goto):([^\]\s]+)\]\]');
+final RegExp _partialActionRe = RegExp(r'\[\[[^\]]*$|\[$');
+
+List<AssistantAction> parseAssistantActions(String text) => _actionRe
+    .allMatches(text)
+    .map((m) => AssistantAction(m.group(1)!, m.group(2)!))
+    .toList(growable: false);
+
+/// Text shown to the user: complete action tags and a trailing half-typed tag are hidden.
+String stripAssistantActions(String text) {
+  var out = text.replaceAll(_actionRe, '');
+  out = out.replaceFirst(_partialActionRe, '');
+  return out.trimRight();
+}
+
+/// Personalised opening line shown at the very top of every conversation.
+String buildAssistantGreeting({
+  required String name,
+  required DateTime now,
+  HistorySummaryStats? stats,
+  ExamHistoryEntry? latest,
+}) {
+  final h = now.hour;
+  final hello = h < 5
+      ? '夜深了'
+      : h < 11
+          ? '早上好'
+          : h < 14
+              ? '中午好'
+              : h < 18
+                  ? '下午好'
+                  : '晚上好';
+  final who = name.trim().isEmpty ? '同学' : name.trim();
+  final b = StringBuffer('$hello，$who～我是小柯，你的专属 CELST 学习助手。');
+  if (stats == null || stats.totalCount == 0) {
+    b.write('\n我还没有看到你的练习记录。不如先做一次板块特训，我来帮你分析、规划，慢慢提分。');
+  } else {
+    b.write('\n我已经看过你的学习记录：累计完成 ${stats.totalCount} 次练习');
+    if (stats.streakDays > 1) b.write('，已连续练习 ${stats.streakDays} 天，很棒');
+    b.write('。');
+    if (latest != null) {
+      b.write('最近一次是「${latest.paperTitle}」'
+          '${latest.section.shortLabel}，'
+          '${latest.effectiveScore.toStringAsFixed(1)}/'
+          '${latest.effectiveFullScore.toStringAsFixed(0)} 分。');
+    }
+    final weak = stats.weakestSection;
+    if (weak != null) {
+      b.write('\n目前相对薄弱的是 ${weak.shortLabel}，想不想一起针对性突破？');
+    }
+  }
+  b.write('\n有什么想问的，随时告诉我吧。');
+  return b.toString();
+}
+
+/// Builds the plain-text profile/learning context sent with every request so the model is personalised.
+String buildAssistantContext({
+  UserAccount? user,
+  ExamHistoryStore? history,
+  DateTime? now,
+}) {
+  final t = now ?? DateTime.now();
+  final b = StringBuffer();
+  b.writeln('当前时间：${t.year}-${_p2(t.month)}-${_p2(t.day)} '
+      '${_p2(t.hour)}:${_p2(t.minute)}');
+  if (user != null) {
+    b.writeln('用户昵称：${user.username}');
+    b.writeln('会员状态：${user.isPro ? "Pro 会员" : "普通用户"}');
+    if (user.createdAt > 0) {
+      final ms = user.createdAt > 1000000000000
+          ? user.createdAt
+          : user.createdAt * 1000;
+      final days = t.difference(DateTime.fromMillisecondsSinceEpoch(ms)).inDays;
+      if (days >= 0) b.writeln('注册天数：$days 天');
+    }
+  }
+  if (history != null) {
+    final s = history.summary;
+    if (s.totalCount == 0) {
+      b.writeln('历史成绩：暂无练习记录');
+    } else {
+      b.writeln('历史成绩概览：共 ${s.totalCount} 次（全卷 ${s.fullCount}、'
+          'Part A ${s.partACount}、Part B ${s.partBCount}、Part C ${s.partCCount}），'
+          '最佳得分率 ${s.bestPercent.toStringAsFixed(0)}%，'
+          '近期平均 ${s.recentAvgPercent.toStringAsFixed(0)}%，'
+          '趋势 ${s.trendDeltaPercent >= 0 ? "+" : ""}'
+          '${s.trendDeltaPercent.toStringAsFixed(1)}%，'
+          '连续练习 ${s.streakDays} 天，累计用时 '
+          '${(s.totalElapsedMs / 60000).round()} 分钟');
+      String r(double? v) => v == null ? '无' : '${(v * 100).round()}%';
+      b.writeln('分项平均得分率：Part A ${r(s.avgPartARatio)}、'
+          'Part B ${r(s.avgPartBRatio)}、Part C ${r(s.avgPartCRatio)}');
+      if (s.weakestSection != null) {
+        b.writeln('最薄弱板块：${s.weakestSection!.label}');
+      }
+      final list = [...history.activeEntries]
+        ..sort((a, c) => c.createdAt.compareTo(a.createdAt));
+      b.writeln('最近记录（新→旧）：');
+      for (final e in list.take(8)) {
+        final d = e.createdAt;
+        b.writeln('- ${d.month}/${d.day} ${e.section.shortLabel} '
+            '${e.paperTitle} ${e.effectiveScore.toStringAsFixed(1)}/'
+            '${e.effectiveFullScore.toStringAsFixed(0)}（${e.tier.label}）');
+      }
+    }
+  }
+  return b.toString();
+}
+
+String _p2(int v) => v.toString().padLeft(2, '0');
+
+/// Streams assistant replies from `/api/assistant/chat` (SSE).
+class AssistantService {
+  final AuthController auth;
+  final http.Client Function() clientFactory;
+
+  AssistantService(this.auth, {http.Client Function()? clientFactory})
+      : clientFactory = clientFactory ?? createAuthHttpClient;
+
+  /// Yields text deltas. Cancelling the subscription closes the connection.
+  Stream<String> streamChat({
+    required List<AssistantMessage> history,
+    required String context,
+    AssistantCustomLlm? custom,
+  }) async* {
+    final client = clientFactory();
+    try {
+      final req = http.Request(
+        'POST',
+        Uri.parse('${auth.apiBaseUrl}/api/assistant/chat'),
+      );
+      req.headers['Content-Type'] = 'application/json';
+      req.headers['Accept'] = 'text/event-stream';
+      final token = auth.activeToken;
+      if (!kIsWeb && token != null && token.isNotEmpty) {
+        req.headers['Authorization'] = 'Bearer $token';
+      }
+      req.body = jsonEncode({
+        'messages': [
+          for (final m in history.where((m) => !m.isGreeting && !m.isError))
+            {'role': m.role, 'content': m.content},
+        ],
+        'context': context,
+        if (custom != null && custom.isActive) 'custom': custom.toJson(),
+      });
+
+      final resp = await client.send(req).timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200) {
+        final body = await resp.stream.bytesToString();
+        var msg = switch (resp.statusCode) {
+          401 => '登录已过期，请重新登录',
+          429 => '发送太频繁了，请稍后再试',
+          _ => '助手暂时不可用（${resp.statusCode}）',
+        };
+        try {
+          final d = jsonDecode(body);
+          if (d is Map) {
+            final e = (d['error'] ?? d['detail'])?.toString() ?? '';
+            if (e.trim().isNotEmpty) msg = e;
+          }
+        } catch (_) {
+          final m = RegExp(r'"error":\s*"([^"]+)"').firstMatch(body);
+          if (m != null) msg = m.group(1)!;
+        }
+        throw AssistantException(msg);
+      }
+
+      var buffer = '';
+      await for (final chunk in resp.stream.transform(utf8.decoder)) {
+        buffer += chunk.replaceAll('\r\n', '\n');
+        int idx;
+        while ((idx = buffer.indexOf('\n\n')) >= 0) {
+          final block = buffer.substring(0, idx);
+          buffer = buffer.substring(idx + 2);
+          for (final line in block.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            final raw = line.substring(5).trim();
+            if (raw.isEmpty) continue;
+            Object? ev;
+            try {
+              ev = jsonDecode(raw);
+            } catch (_) {
+              continue;
+            }
+            if (ev is! Map) continue;
+            final err = ev['error']?.toString();
+            if (err != null && err.isNotEmpty) throw AssistantException(err);
+            final delta = ev['delta']?.toString();
+            if (delta != null && delta.isNotEmpty) yield delta;
+            if (ev['done'] == true) return;
+          }
+        }
+      }
+    } on AssistantException {
+      rethrow;
+    } on TimeoutException {
+      throw const AssistantException('连接超时，请检查网络后重试');
+    } catch (e) {
+      if (e is http.ClientException || e is StateError) {
+        throw const AssistantException('网络连接中断，请重试');
+      }
+      rethrow;
+    } finally {
+      client.close();
+    }
+  }
+}

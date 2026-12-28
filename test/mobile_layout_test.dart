@@ -2134,7 +2134,7 @@ void main() {
         of: nav,
         matching: find.byType(MouseRegion),
       );
-      expect(mouseRegions, findsNWidgets(4), reason: c.label);
+      expect(mouseRegions, findsNWidgets(5), reason: c.label);
       for (final mr in tester.widgetList<MouseRegion>(mouseRegions)) {
         expect(mr.cursor, SystemMouseCursors.click, reason: c.label);
       }
