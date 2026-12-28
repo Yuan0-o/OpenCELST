@@ -109,13 +109,15 @@ class AuthController extends ChangeNotifier {
         (hostLower == '127.0.0.1' || hostLower == 'localhost')) {
       final apiHost = apiUri.host.toLowerCase();
       if (apiHost != '127.0.0.1' && apiHost != 'localhost') {
-        return parsed
-            .replace(
-              scheme: apiUri.scheme,
-              host: apiUri.host,
-              port: apiUri.hasPort ? apiUri.port : null,
-            )
-            .toString();
+        return Uri(
+          scheme: apiUri.scheme,
+          userInfo: parsed.userInfo.isEmpty ? null : parsed.userInfo,
+          host: apiUri.host,
+          port: apiUri.hasPort ? apiUri.port : null,
+          path: parsed.path,
+          query: parsed.hasQuery ? parsed.query : null,
+          fragment: parsed.hasFragment ? parsed.fragment : null,
+        ).toString();
       }
     }
     return parsed.toString();

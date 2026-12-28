@@ -3349,6 +3349,7 @@ void main() {
       expect(find.text('Part A · 模仿朗读特训'), findsOneWidget);
       await tester.tap(find.text('Part A · 模仿朗读特训'));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'training-detail-${spec.label}');
       expect(find.text('随机抽题'), findsNothing);
       expect(find.textContaining('查看全部'), findsNothing);
       final startBtnW = tester

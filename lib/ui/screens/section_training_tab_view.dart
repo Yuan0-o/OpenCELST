@@ -880,31 +880,47 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
             padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
             child: Row(
               children: [
-                Text(
-                  '${widget.section.shortLabel} 专项题库',
-                  style: IosText.headline(color: p.label),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: meta.color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '${widget.section.shortLabel} 专项题库',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.headline(color: p.label),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: meta.color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(IosRadius.capsule),
+                        ),
+                        child: Text(
+                          '共 ${entries.length} 题',
+                          maxLines: 1,
+                          style: IosText.caption2(color: meta.color).copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: IosText.tabular,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  child: Text(
-                    '共 ${entries.length} 题',
-                    style: IosText.caption2(color: meta.color).copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: IosText.tabular,
-                    ),
-                  ),
                 ),
-                const Spacer(),
-                if (entries.length > 5)
+                if (entries.length > 5) ...[
+                  const SizedBox(width: 8),
                   Text(
                     '上下滑动选择',
+                    maxLines: 1,
                     style: IosText.caption2(color: p.tertiaryLabel),
                   ),
+                ],
               ],
             ),
           ),

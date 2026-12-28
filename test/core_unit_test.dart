@@ -366,7 +366,7 @@ void main() {
       expect(buildTestPaper().partC.recordSec, 120);
 
       final demoJson = buildTestPaper().toJson();
-      (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'video/partA.mp4';
+      (demoJson['partA'] as Map<String, dynamic>)['videoAsset'] = 'media/partA/video.mp4';
       (demoJson['partA'] as Map<String, dynamic>)['videoUrl'] = '/videos/demo_partA.mp4';
       (demoJson['partA'] as Map<String, dynamic>)['burnedInSubtitles'] = true;
       (demoJson['partA'] as Map<String, dynamic>)['subtitles'] =
@@ -377,22 +377,22 @@ void main() {
       archive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));
       final fakeAudio = Uint8List.fromList(List.filled(16, 1));
       for (final path in [
-        'audio/partA.mp3',
-        'audio/partB_dialogue.mp3',
-        'audio/partB_reply1.mp3',
-        'audio/partB_reply2.mp3',
-        'audio/partB_reply3.mp3',
-        'audio/partB_q1.mp3',
-        'audio/partB_q2.mp3',
-        'audio/partB_q3.mp3',
-        'audio/partB_q4.mp3',
-        'audio/partB_q5.mp3',
-        'audio/partC_story.mp3',
+        'media/partA/audio.mp3',
+        'media/partB/dialogue.mp3',
+        'media/partB/reply1.mp3',
+        'media/partB/reply2.mp3',
+        'media/partB/reply3.mp3',
+        'media/partB/question1.mp3',
+        'media/partB/question2.mp3',
+        'media/partB/question3.mp3',
+        'media/partB/question4.mp3',
+        'media/partB/question5.mp3',
+        'media/partC/story.mp3',
       ]) {
         archive.addFile(ArchiveFile(path, fakeAudio.length, fakeAudio));
       }
       final fakeMp4 = Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112]);
-      archive.addFile(ArchiveFile('video/partA.mp4', fakeMp4.length, fakeMp4));
+      archive.addFile(ArchiveFile('media/partA/video.mp4', fakeMp4.length, fakeMp4));
       final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
       final imported = PaperRepository.importFromZipBytes(zipBytes, fileName: 'demo.zip');
@@ -448,17 +448,17 @@ Welcome to the park.
         a.addFile(ArchiveFile('manifest.json', mb.length, mb));
         final fake = Uint8List.fromList(List.filled(16, 1));
         for (final path in [
-          'audio/partA.mp3',
-          'audio/partB_dialogue.mp3',
-          'audio/partB_reply1.mp3',
-          'audio/partB_reply2.mp3',
-          'audio/partB_reply3.mp3',
-          'audio/partB_q1.mp3',
-          'audio/partB_q2.mp3',
-          'audio/partB_q3.mp3',
-          'audio/partB_q4.mp3',
-          'audio/partB_q5.mp3',
-          'audio/partC_story.mp3',
+          'media/partA/audio.mp3',
+          'media/partB/dialogue.mp3',
+          'media/partB/reply1.mp3',
+          'media/partB/reply2.mp3',
+          'media/partB/reply3.mp3',
+          'media/partB/question1.mp3',
+          'media/partB/question2.mp3',
+          'media/partB/question3.mp3',
+          'media/partB/question4.mp3',
+          'media/partB/question5.mp3',
+          'media/partC/story.mp3',
         ]) {
           if (path == dropPath) continue;
           a.addFile(ArchiveFile(path, fake.length, fake));
@@ -467,7 +467,7 @@ Welcome to the park.
       }
 
       final missingAudioZip = Uint8List.fromList(
-        ZipEncoder().encode(buildCompleteArchive(dropPath: 'audio/partB_q1.mp3')),
+        ZipEncoder().encode(buildCompleteArchive(dropPath: 'media/partB/question1.mp3')),
       );
       expect(
         () => PaperRepository.importFromZipBytes(missingAudioZip, fileName: 'bad.zip'),
@@ -498,7 +498,7 @@ Welcome to the park.
       // SRT auto-binds when manifest has no subtitles
       final srtArchive = buildCompleteArchive();
       final srtBytes = utf8.encode(srt);
-      srtArchive.addFile(ArchiveFile('video/partA.srt', srtBytes.length, srtBytes));
+      srtArchive.addFile(ArchiveFile('media/partA/subtitles.srt', srtBytes.length, srtBytes));
       final srtZip = Uint8List.fromList(ZipEncoder().encode(srtArchive));
       final withSrt = PaperRepository.importFromZipBytes(srtZip, fileName: 'srt.zip');
       expect(withSrt.partA.subtitles.length, 2);
@@ -672,17 +672,17 @@ Welcome to the park.
       archive.addFile(ArchiveFile('manifest.json', mb.length, mb));
       final fake = Uint8List.fromList(List.filled(16, 1));
       for (final path in [
-        'audio/partA.mp3',
-        'audio/partB_dialogue.mp3',
-        'audio/partB_reply1.mp3',
-        'audio/partB_reply2.mp3',
-        'audio/partB_reply3.mp3',
-        'audio/partB_q1.mp3',
-        'audio/partB_q2.mp3',
-        'audio/partB_q3.mp3',
-        'audio/partB_q4.mp3',
-        'audio/partB_q5.mp3',
-        'audio/partC_story.mp3',
+        'media/partA/audio.mp3',
+        'media/partB/dialogue.mp3',
+        'media/partB/reply1.mp3',
+        'media/partB/reply2.mp3',
+        'media/partB/reply3.mp3',
+        'media/partB/question1.mp3',
+        'media/partB/question2.mp3',
+        'media/partB/question3.mp3',
+        'media/partB/question4.mp3',
+        'media/partB/question5.mp3',
+        'media/partC/story.mp3',
       ]) {
         archive.addFile(ArchiveFile(path, fake.length, fake));
       }
