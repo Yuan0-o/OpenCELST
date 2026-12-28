@@ -419,17 +419,13 @@ class SectionTrainingEmbeddedSection extends StatelessWidget {
                             const SizedBox(width: 6),
                             CelstPillBadge(
                               label: '$totalCount 题',
-                              color: meta.color.withValues(alpha: 0.14),
-                              textColor: meta.color,
+                              color: meta.color,
+                              backgroundColor: meta.color.withValues(alpha: 0.14),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
                                 vertical: 2,
                               ),
-                              style: IosText.caption2(color: meta.color)
-                                  .copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: IosText.tabular,
-                              ),
+                              fontWeight: FontWeight.w700,
                             ),
                           ],
                         ),

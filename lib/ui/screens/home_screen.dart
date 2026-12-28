@@ -224,16 +224,12 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: () => _promptUpgrade(),
       child: CelstPillBadge(
         label: '今日剩余 $rem/$limit 次',
-        color: rem > 0 ? p.orangeBg : p.redBg,
+        color: rem > 0 ? p.orangeText : p.redText,
+        backgroundColor: rem > 0 ? p.orangeBg : p.redBg,
         borderColor: rem > 0 ? p.orangeBorder : p.redBorder,
         borderWidth: 0.6,
-        textColor: rem > 0 ? p.orangeText : p.redText,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        style: IosText.caption2(color: rem > 0 ? p.orangeText : p.redText)
-            .copyWith(
-          fontWeight: FontWeight.w600,
-          fontFeatures: IosText.tabular,
-        ),
+        fontWeight: FontWeight.w600,
       ),
     );
   }
@@ -1417,15 +1413,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                     children: [
                                       CelstPillBadge(
                                         label: code,
-                                        color: p.accentSoft,
-                                        textColor: p.accentDark,
+                                        color: p.accentDark,
+                                        backgroundColor: p.accentSoft,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 9,
                                           vertical: 4,
                                         ),
-                                        style: IosText.caption1(
-                                          color: p.accentDark,
-                                        ).copyWith(fontWeight: FontWeight.w700),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                       const SizedBox(width: 14),
                                       Expanded(
@@ -1785,16 +1780,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: IosSpacing.s8),
                 CelstPillBadge(
                   label: badge,
-                  color: isReal ? p.accentSoft : p.fill,
-                  textColor: isReal ? p.accentDark : p.secondaryLabel,
+                  color: isReal ? p.accentDark : p.secondaryLabel,
+                  backgroundColor: isReal ? p.accentSoft : p.fill,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  style: IosText.caption2(
-                    color: isReal ? p.accentDark : p.secondaryLabel,
-                  ).copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: IosText.tabular,
-                  ),
+                  fontWeight: FontWeight.w700,
                 ),
               ],
               const SizedBox(width: IosSpacing.s8),
@@ -1965,14 +1955,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     CelstPillBadge(
                       label: code,
-                      color: p.accentSoft,
-                      textColor: p.accentDark,
+                      color: p.accentDark,
+                      backgroundColor: p.accentSoft,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 9,
                         vertical: 3,
                       ),
-                      style: IosText.caption1(color: p.accentDark)
-                          .copyWith(fontWeight: FontWeight.w700),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
                     const SizedBox(width: IosSpacing.s12),
                     Expanded(
