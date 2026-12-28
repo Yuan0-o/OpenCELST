@@ -191,8 +191,12 @@ void main() {
     await tester.enterText(find.byType(TextField), '你好');
     await tester.pump();
     await tester.tap(find.byKey(AssistantTabView.sendButtonKey));
-    for (var i = 0; i < 30; i++) {
-      await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump();
+    for (var i = 0; i < 50; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byKey(AssistantTabView.stopButtonKey).evaluate().isEmpty) {
+        break;
+      }
     }
     expect(tester.takeException(), isNull);
     expect(find.textContaining('这是一段流式回复', findRichText: true), findsOneWidget);

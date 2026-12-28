@@ -283,92 +283,141 @@ class AssistantService {
     required List<AssistantMessage> history,
     required String context,
     AssistantCustomLlm? custom,
-  }) async* {
+  }) {
+    final ctl = StreamController<String>();
     final client = clientFactory();
-    try {
-      final req = http.Request(
-        'POST',
-        Uri.parse('${auth.apiBaseUrl}/api/assistant/chat'),
-      );
-      req.headers['Content-Type'] = 'application/json';
-      req.headers['Accept'] = 'text/event-stream';
-      final token = auth.activeToken;
-      if (!kIsWeb && token != null && token.isNotEmpty) {
-        req.headers['Authorization'] = 'Bearer $token';
-      }
-      req.body = jsonEncode({
-        'messages': [
-          for (final m in history.where((m) => !m.isGreeting && !m.isError))
-            {'role': m.role, 'content': m.content},
-        ],
-        'context': context,
-        if (custom != null && custom.isActive) 'custom': custom.toJson(),
-      });
+    StreamSubscription<String>? sub;
+    var closed = false;
 
-      final resp = await client.send(req).timeout(const Duration(seconds: 30));
-      if (resp.statusCode != 200) {
-        final body = await resp.stream.bytesToString();
-        var msg = switch (resp.statusCode) {
-          401 => '登录已过期，请重新登录',
-          429 => '发送太频繁了，请稍后再试',
-          _ => '助手暂时不可用（${resp.statusCode}）',
-        };
-        try {
-          final d = jsonDecode(body);
-          if (d is Map) {
-            final e = (d['error'] ?? d['detail'])?.toString() ?? '';
-            if (e.trim().isNotEmpty) msg = e;
-          }
-        } catch (_) {
-          final m = RegExp(r'"error":\s*"([^"]+)"').firstMatch(body);
-          if (m != null) msg = m.group(1)!;
-        }
-        throw AssistantException(msg);
-      }
-
-      var buffer = '';
-      var done = false;
-      await for (final chunk in resp.stream.transform(utf8.decoder)) {
-        buffer += chunk.replaceAll('\r\n', '\n');
-        int idx;
-        while ((idx = buffer.indexOf('\n\n')) >= 0) {
-          final block = buffer.substring(0, idx);
-          buffer = buffer.substring(idx + 2);
-          for (final line in block.split('\n')) {
-            if (!line.startsWith('data:')) continue;
-            final raw = line.substring(5).trim();
-            if (raw.isEmpty) continue;
-            Object? ev;
-            try {
-              ev = jsonDecode(raw);
-            } catch (_) {
-              continue;
-            }
-            if (ev is! Map) continue;
-            final err = ev['error']?.toString();
-            if (err != null && err.isNotEmpty) throw AssistantException(err);
-            final delta = ev['delta']?.toString();
-            if (delta != null && delta.isNotEmpty) yield delta;
-            if (ev['done'] == true) {
-              done = true;
-              break;
-            }
-          }
-          if (done) break;
-        }
-        if (done) break;
-      }
-    } on AssistantException {
-      rethrow;
-    } on TimeoutException {
-      throw const AssistantException('连接超时，请检查网络后重试');
-    } catch (e) {
-      if (e is http.ClientException || e is StateError) {
-        throw const AssistantException('网络连接中断，请重试');
-      }
-      rethrow;
-    } finally {
+    void finish() {
+      if (closed) return;
+      closed = true;
+      unawaited(sub?.cancel());
       client.close();
+      if (!ctl.isClosed) {
+        unawaited(ctl.close());
+      }
     }
+
+    Object mapError(Object e) {
+      if (e is AssistantException) return e;
+      if (e is TimeoutException) {
+        return const AssistantException('连接超时，请检查网络后重试');
+      }
+      if (e is http.ClientException || e is StateError) {
+        return const AssistantException('网络连接中断，请重试');
+      }
+      return e;
+    }
+
+    ctl.onCancel = finish;
+
+    unawaited(() async {
+      try {
+        final req = http.Request(
+          'POST',
+          Uri.parse('${auth.apiBaseUrl}/api/assistant/chat'),
+        );
+        req.headers['Content-Type'] = 'application/json';
+        req.headers['Accept'] = 'text/event-stream';
+        final token = auth.activeToken;
+        if (!kIsWeb && token != null && token.isNotEmpty) {
+          req.headers['Authorization'] = 'Bearer $token';
+        }
+        req.body = jsonEncode({
+          'messages': [
+            for (final m in history.where((m) => !m.isGreeting && !m.isError))
+              {'role': m.role, 'content': m.content},
+          ],
+          'context': context,
+          if (custom != null && custom.isActive) 'custom': custom.toJson(),
+        });
+
+        final resp = await client.send(req).timeout(const Duration(seconds: 30));
+        if (closed) {
+          client.close();
+          return;
+        }
+        if (resp.statusCode != 200) {
+          final body = await resp.stream.bytesToString();
+          var msg = switch (resp.statusCode) {
+            401 => '登录已过期，请重新登录',
+            429 => '发送太频繁了，请稍后再试',
+            _ => '助手暂时不可用（${resp.statusCode}）',
+          };
+          try {
+            final d = jsonDecode(body);
+            if (d is Map) {
+              final e = (d['error'] ?? d['detail'])?.toString() ?? '';
+              if (e.trim().isNotEmpty) msg = e;
+            }
+          } catch (_) {
+            final m = RegExp(r'"error":\s*"([^"]+)"').firstMatch(body);
+            if (m != null) msg = m.group(1)!;
+          }
+          if (!closed && !ctl.isClosed) {
+            ctl.addError(AssistantException(msg));
+          }
+          finish();
+          return;
+        }
+
+        var buffer = '';
+        sub = resp.stream.transform(utf8.decoder).listen(
+          (chunk) {
+            if (closed) return;
+            buffer += chunk.replaceAll('\r\n', '\n');
+            int idx;
+            while ((idx = buffer.indexOf('\n\n')) >= 0) {
+              final block = buffer.substring(0, idx);
+              buffer = buffer.substring(idx + 2);
+              for (final line in block.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                final raw = line.substring(5).trim();
+                if (raw.isEmpty) continue;
+                Object? ev;
+                try {
+                  ev = jsonDecode(raw);
+                } catch (_) {
+                  continue;
+                }
+                if (ev is! Map) continue;
+                final err = ev['error']?.toString();
+                if (err != null && err.isNotEmpty) {
+                  if (!closed && !ctl.isClosed) {
+                    ctl.addError(AssistantException(err));
+                  }
+                  finish();
+                  return;
+                }
+                final delta = ev['delta']?.toString();
+                if (delta != null && delta.isNotEmpty && !closed && !ctl.isClosed) {
+                  ctl.add(delta);
+                }
+                if (ev['done'] == true) {
+                  finish();
+                  return;
+                }
+              }
+            }
+          },
+          onError: (Object e) {
+            if (!closed && !ctl.isClosed) {
+              ctl.addError(mapError(e));
+            }
+            finish();
+          },
+          onDone: finish,
+          cancelOnError: true,
+        );
+      } catch (e) {
+        if (!closed && !ctl.isClosed) {
+          ctl.addError(mapError(e));
+        }
+        finish();
+      }
+    }());
+
+    return ctl.stream;
   }
 }
