@@ -1091,8 +1091,8 @@ jobs:
   build-apple:
     name: 6. Build iOS IPA & macOS DMG
     needs: lint-and-test
-    runs-on: macos-latest
-    timeout-minutes: 25
+    runs-on: macos-15-intel
+    timeout-minutes: 35
     concurrency:
       group: ci-apple-${{ github.ref }}
       cancel-in-progress: true
@@ -1110,9 +1110,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
           restore-keys: |
-            cocoapods-${{ runner.os }}-
+            cocoapods-${{ runner.os }}-${{ runner.arch }}-
       - name: Generate iOS & macOS platform files, Bundle ID, entitlements & brand icons
         run: |
           flutter config --enable-macos-desktop
