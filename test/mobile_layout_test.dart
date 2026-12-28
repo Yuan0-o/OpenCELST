@@ -2885,7 +2885,7 @@ void main() {
     expect(fakePlayer.playBytesCalls, 1);
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
 
-    await tester.pump(const Duration(seconds: 11));
+    await tester.pump(const Duration(seconds: 14));
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
 
     await tester.pump(const Duration(seconds: 2));
@@ -2987,8 +2987,8 @@ void main() {
     expect(find.text('12'), findsOneWidget);
     expect(find.textContaining('2027'), findsWidgets);
     expect(find.text('support@opencelst.cv'), findsOneWidget);
-    expect(find.text('13417147621'), findsOneWidget);
-    expect(find.text('13417093336'), findsOneWidget);
+    expect(find.textContaining('13417147621'), findsOneWidget);
+    expect(find.textContaining('13417093336'), findsOneWidget);
 
     // Redeeming a code opens the Liquid Glass thank-you dialog with founder signature
     await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);

@@ -587,15 +587,27 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      Future<void> waitForFile(String path) async {
+        final f = File(path);
+        await tester.runAsync(() async {
+          for (var i = 0; i < 60; i++) {
+            if (f.existsSync() && f.lengthSync() > 0) return;
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+
       // Trigger first APK download and verify banner + file on disk.
       await tester.tap(find.text('下载 APK'));
-      await tester.pumpAndSettle();
+      await waitForFile('${tmpDir.path}${Platform.pathSeparator}app.apk');
       expect(find.byKey(const Key('chrome-download-banner')), findsOneWidget);
       expect(File('${tmpDir.path}${Platform.pathSeparator}app.apk').existsSync(), isTrue);
 
       // Trigger second APK download and verify deduplicated filename.
       await tester.tap(find.text('下载 APK'));
-      await tester.pumpAndSettle();
+      await waitForFile('${tmpDir.path}${Platform.pathSeparator}app (1).apk');
       expect(
         File('${tmpDir.path}${Platform.pathSeparator}app (1).apk').existsSync(),
         isTrue,
@@ -603,7 +615,7 @@ void main() {
 
       // Trigger Content-Disposition attachment download (no URL extension).
       await tester.tap(find.text('导出报告'));
-      await tester.pumpAndSettle();
+      await waitForFile('${tmpDir.path}${Platform.pathSeparator}report.pdf');
       expect(
         File('${tmpDir.path}${Platform.pathSeparator}report.pdf').existsSync(),
         isTrue,
@@ -611,24 +623,25 @@ void main() {
 
       // Open downloads sheet.
       await tester.tap(find.byKey(const Key('chrome-downloads-button')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('下载记录'), findsOneWidget);
       Navigator.of(tester.element(find.text('下载记录'))).pop();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
 
       // Open Chrome more menu sheet.
       await tester.tap(find.byKey(const Key('chrome-more-menu-button')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('在系统浏览器中打开'), findsOneWidget);
       Navigator.of(tester.element(find.text('在系统浏览器中打开'))).pop();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
 
       // Navigate via Chrome omnibox.
       final omnibox = find.byKey(const Key('chrome-omnibox-input'));
       expect(omnibox, findsOneWidget);
       await tester.enterText(omnibox, 'https://opencelst.cv/page2');
       await tester.testTextInput.receiveAction(TextInputAction.go);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('已通过地址栏跳转'), findsOneWidget);
     });
   });

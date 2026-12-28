@@ -122,6 +122,13 @@ class BaseModelCatalog {
       seen.add(builtin.id);
     }
     for (final item in remote) {
+      final low = item.id.trim().toLowerCase();
+      if (low == 'spark_lite' ||
+          low == 'spark-lite' ||
+          low == 'lite' ||
+          low == 'sparklite') {
+        continue;
+      }
       if (item.id.isNotEmpty && seen.add(item.id)) {
         result.add(item);
       }

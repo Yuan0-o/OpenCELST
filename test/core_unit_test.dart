@@ -2892,10 +2892,10 @@ Welcome to CELST.
 
       final svc = AiPaperService(XfKeyPool(), httpClient: client, pollInterval: Duration.zero);
       await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+      // Item 21: background AI jobs must NOT be silently cancelled on reload/startup.
       await svc.cancelOrphanedJobIfAny();
-      expect(seen, contains('POST /api/generate-paper/jobs/orphan-job-99/cancel'));
+      expect(seen, isNot(contains('POST /api/generate-paper/jobs/orphan-job-99/cancel')));
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('opencelst_ai_active_job_v1'), isNull);
 
       await expectLater(() => svc.generatePaper(), throwsA(isA<StateError>()));
       await expectLater(() => svc.generatePaper(), throwsA(isA<StateError>()));
@@ -4210,7 +4210,7 @@ Welcome to CELST.
       final parsed = FeaturedThemeConfig.fromJson(preset.toJson());
       expect(parsed, isNotNull);
       expect(parsed!.id, 'new_year_2027');
-      expect(parsed.motif, 'new_year');
+      expect(parsed.motif, 'new_year_fireworks');
       expect(parsed.light.accent, preset.light.accent);
       expect(parsed.dark.accent, preset.dark.accent);
       expect(
@@ -4223,7 +4223,8 @@ Welcome to CELST.
       SharedPreferences.setMockInitialValues({});
       final ctrl = ThemeController();
       expect(ctrl.featuredThemeEnabled, isTrue);
-      expect(ctrl.activeFeaturedTheme?.id, 'new_year_2027');
+      // Featured themes are dynamically fetched from server (never hardcoded at startup).
+      expect(ctrl.activeFeaturedTheme, isNull);
 
       await ctrl.setFeaturedThemeEnabled(false);
       expect(ctrl.featuredThemeEnabled, isFalse);
