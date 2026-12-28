@@ -27,7 +27,7 @@ PROGUARD_RULES = """# OpenCELST R8 / ProGuard keep rules
 # media_kit / libmpv JNI
 -keep class com.alexmercerind.media_kit_video.** { *; }
 -keep class com.alexmercerind.mediakitandroidhelper.** { *; }
--keep class `in`.alexmercerind.** { *; }
+-keep class in.alexmercerind.** { *; }
 -keepclasseswithmembernames class * { native <methods>; }
 
 # record / audioplayers / file_picker
