@@ -3537,6 +3537,126 @@ void main() {
   });
 
   testWidgets(
+      'GraphicCaptchaField renders intact without overlay and refreshes only on captcha error',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const tinyPngB64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    var captchaFetches = 0;
+    var loginAttempt = 0;
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient((req) async {
+        if (req.url.path == '/api/auth/risk-status') {
+          return http.Response(
+            jsonEncode({'ok': true, 'scene': 'login', 'require_human_verify': false}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/captcha') {
+          captchaFetches++;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'captcha_token': 'cap.$captchaFetches.2.3.4',
+              'image_b64': tinyPngB64,
+              'expires_in': 300,
+              'length': 4,
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/login') {
+          loginAttempt++;
+          if (loginAttempt == 1) {
+            return http.Response(
+              jsonEncode({'ok': false, 'error': '用户名或密码错误'}),
+              401,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '图形验证码不正确，请重新输入',
+              'code': 'captcha_invalid',
+              'field': 'captcha',
+            }),
+            400,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'ok': false}),
+          401,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    addTearDown(auth.dispose);
+
+    final themeCtrl = ThemeController();
+    addTearDown(themeCtrl.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      ThemeControllerScope(
+        controller: themeCtrl,
+        child: AnimatedBuilder(
+          animation: themeCtrl,
+          builder: (_, __) => MaterialApp(
+            theme: CelstColors.theme(),
+            darkTheme: CelstColors.darkTheme(),
+            themeMode: themeCtrl.mode,
+            home: AuthGateScreen(authController: auth),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(captchaFetches, 1);
+    expect(find.text('换一张'), findsNothing);
+    expect(find.textContaining('点击图片刷新'), findsNothing);
+    expect(find.textContaining('4 位数字或字母'), findsNothing);
+
+    // Tapping the loaded captcha image must NOT refresh it.
+    await tester.tap(find.byKey(const ValueKey('graphic-captcha-refresh')));
+    await tester.pumpAndSettle();
+    expect(captchaFetches, 1);
+
+    // Switching theme must NOT refresh it.
+    themeCtrl.setMode(ThemeMode.dark);
+    await tester.pumpAndSettle();
+    expect(captchaFetches, 1);
+
+    // Fill form and submit with wrong password (401, non-captcha error): must NOT refresh.
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'alice');
+    await tester.enterText(fields.at(1), 'wrongpass');
+    await tester.enterText(
+      find.byKey(const ValueKey('graphic-captcha-input')),
+      'AB23',
+    );
+    await tester.tap(find.text('登录').last);
+    await tester.pumpAndSettle();
+    expect(captchaFetches, 1);
+    expect(find.text('用户名或密码错误'), findsOneWidget);
+
+    // Submit again returning captcha_invalid (400): MUST refresh and clear input.
+    await tester.tap(find.text('登录').last);
+    await tester.pumpAndSettle();
+    expect(captchaFetches, 2);
+    final capField = tester.widget<TextField>(
+      find.byKey(const ValueKey('graphic-captcha-input')),
+    );
+    expect(capField.controller?.text, '');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'AccountTabView hides About and version info on Web builds',
       (tester) async {
     final auth = AuthController(

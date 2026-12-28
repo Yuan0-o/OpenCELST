@@ -184,7 +184,7 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         _remaining = left;
       });
       if (left > 0) _ensureTimer();
-      if (e.code == 'captcha_invalid' || e.code == 'captcha_required') {
+      if (e.isCaptchaError) {
         widget.authController.clearLastCaptchaProof();
         widget.onCaptchaInvalid?.call();
       }

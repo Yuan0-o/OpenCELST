@@ -644,6 +644,38 @@ pub fn issue_graphic_captcha(
     Ok((token, b64, GRAPHIC_CAPTCHA_TTL_SEC, GRAPHIC_CAPTCHA_LENGTH))
 }
 
+pub fn captcha_replay_info(secret: &str, token: &str) -> Option<(String, i64)> {
+    let tok = token.trim();
+    let parts: Vec<&str> = tok.split('.').collect();
+    if parts.len() != 5 || parts[0] != "cap" {
+        return None;
+    }
+    let ts = parts[1].parse::<i64>().ok()?;
+    let rand = parts[2];
+    let ans_hash = parts[3];
+    let sig = parts[4];
+    if rand.is_empty() || ans_hash.len() != 24 || sig.len() != 24 {
+        return None;
+    }
+    let expected_sig = hmac_hex(secret, &format!("cap-tok:{ts}.{rand}.{ans_hash}"), 24);
+    if !ct_eq(expected_sig.as_bytes(), sig.as_bytes()) {
+        return None;
+    }
+    Some((format!("cap:{ts}.{rand}"), ts + GRAPHIC_CAPTCHA_TTL_SEC))
+}
+
+pub fn consume_graphic_captcha(
+    secret: &str,
+    token: &str,
+    replay_guard: &ChallengeReplayGuard,
+    current_ts: i64,
+) -> bool {
+    let Some((key, exp_ts)) = captcha_replay_info(secret, token) else {
+        return false;
+    };
+    replay_guard.mark_if_unused(&key, exp_ts, current_ts)
+}
+
 pub fn verify_graphic_captcha(
     secret: &str,
     token: &str,
@@ -651,31 +683,47 @@ pub fn verify_graphic_captcha(
     current_ts: i64,
     replay_guard: Option<&ChallengeReplayGuard>,
 ) -> (bool, String) {
+    verify_graphic_captcha_ex(secret, token, user_input, current_ts, replay_guard, true)
+}
+
+pub fn verify_graphic_captcha_ex(
+    secret: &str,
+    token: &str,
+    user_input: &str,
+    current_ts: i64,
+    replay_guard: Option<&ChallengeReplayGuard>,
+    consume_on_success: bool,
+) -> (bool, String) {
     let tok = token.trim();
     let parts: Vec<&str> = tok.split('.').collect();
     if parts.len() != 5 || parts[0] != "cap" {
-        return (false, "图形验证码无效或已使用，请刷新重试".to_string());
+        return (false, "图形验证码无效或已使用，请重新输入".to_string());
     }
     let Ok(ts) = parts[1].parse::<i64>() else {
-        return (false, "图形验证码无效或已使用，请刷新重试".to_string());
+        return (false, "图形验证码无效或已使用，请重新输入".to_string());
     };
     let rand = parts[2];
     let ans_hash = parts[3];
     let sig = parts[4];
     if rand.is_empty() || ans_hash.len() != 24 || sig.len() != 24 {
-        return (false, "图形验证码无效或已使用，请刷新重试".to_string());
+        return (false, "图形验证码无效或已使用，请重新输入".to_string());
     }
     if ts > current_ts + 30 || current_ts - ts > GRAPHIC_CAPTCHA_TTL_SEC {
-        return (false, "图形验证码已过期，请点击图片刷新".to_string());
+        return (false, "图形验证码已过期，已自动刷新，请重新输入".to_string());
     }
     let expected_sig = hmac_hex(secret, &format!("cap-tok:{ts}.{rand}.{ans_hash}"), 24);
     if !ct_eq(expected_sig.as_bytes(), sig.as_bytes()) {
-        return (false, "图形验证码无效或已使用，请刷新重试".to_string());
+        return (false, "图形验证码无效或已使用，请重新输入".to_string());
     }
+    let replay_key = format!("cap:{ts}.{rand}");
+    let exp_ts = ts + GRAPHIC_CAPTCHA_TTL_SEC;
     if let Some(guard) = replay_guard {
-        if !guard.mark_if_unused(&format!("cap:{ts}.{rand}"), ts + GRAPHIC_CAPTCHA_TTL_SEC, current_ts)
-        {
-            return (false, "图形验证码无效或已使用，请刷新重试".to_string());
+        if consume_on_success {
+            if !guard.mark_if_unused(&replay_key, exp_ts, current_ts) {
+                return (false, "图形验证码无效或已使用，请重新输入".to_string());
+            }
+        } else if guard.is_used(&replay_key, current_ts) {
+            return (false, "图形验证码无效或已使用，请重新输入".to_string());
         }
     }
     let cleaned = user_input.trim().to_ascii_uppercase();
@@ -686,6 +734,11 @@ pub fn verify_graphic_captcha(
     }
     let expected_ans = hmac_hex(secret, &format!("cap-ans:{ts}:{rand}:{cleaned}"), 24);
     if !ct_eq(expected_ans.as_bytes(), ans_hash.as_bytes()) {
+        if !consume_on_success {
+            if let Some(guard) = replay_guard {
+                let _ = guard.mark_if_unused(&replay_key, exp_ts, current_ts);
+            }
+        }
         return (false, "图形验证码不正确，请重新输入".to_string());
     }
     (true, String::new())

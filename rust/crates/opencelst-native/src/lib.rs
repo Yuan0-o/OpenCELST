@@ -236,6 +236,11 @@ impl PyChallengeReplayGuard {
         }
     }
 
+    fn is_used(&self, token: &str, current_ts: i64) -> bool {
+        let _t = ScopedTimer::start(ModuleId::RateLimit);
+        self.inner.is_used(token, current_ts)
+    }
+
     fn mark_if_unused(&self, token: &str, exp_ts: i64, current_ts: i64) -> bool {
         let _t = ScopedTimer::start(ModuleId::RateLimit);
         self.inner.mark_if_unused(token, exp_ts, current_ts)
@@ -340,23 +345,38 @@ fn issue_graphic_captcha(
 }
 
 #[pyfunction]
-#[pyo3(signature = (secret, token, user_input, current_ts = None, replay_guard = None))]
+#[pyo3(signature = (secret, token, user_input, current_ts = None, replay_guard = None, consume_on_success = true))]
 fn verify_graphic_captcha(
     secret: &str,
     token: &str,
     user_input: &str,
     current_ts: Option<i64>,
     replay_guard: Option<&PyChallengeReplayGuard>,
+    consume_on_success: bool,
 ) -> (bool, String) {
     let _t = ScopedTimer::start(ModuleId::Captcha);
     let ts = current_ts.unwrap_or_else(now_unix_secs);
-    opencelst_core::captcha::verify_graphic_captcha(
+    opencelst_core::captcha::verify_graphic_captcha_ex(
         secret,
         token,
         user_input,
         ts,
         replay_guard.map(|g| &g.inner),
+        consume_on_success,
     )
+}
+
+#[pyfunction]
+#[pyo3(signature = (secret, token, replay_guard, current_ts = None))]
+fn consume_graphic_captcha(
+    secret: &str,
+    token: &str,
+    replay_guard: &PyChallengeReplayGuard,
+    current_ts: Option<i64>,
+) -> bool {
+    let _t = ScopedTimer::start(ModuleId::Captcha);
+    let ts = current_ts.unwrap_or_else(now_unix_secs);
+    opencelst_core::captcha::consume_graphic_captcha(secret, token, &replay_guard.inner, ts)
 }
 
 #[pyfunction]
@@ -1080,6 +1100,7 @@ fn opencelst_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(render_graphic_captcha_png, m)?)?;
     m.add_function(wrap_pyfunction!(issue_graphic_captcha, m)?)?;
     m.add_function(wrap_pyfunction!(verify_graphic_captcha, m)?)?;
+    m.add_function(wrap_pyfunction!(consume_graphic_captcha, m)?)?;
     m.add_function(wrap_pyfunction!(issue_human_challenge, m)?)?;
     m.add_function(wrap_pyfunction!(verify_human_slider, m)?)?;
     m.add_function(wrap_pyfunction!(verify_human_token, m)?)?;

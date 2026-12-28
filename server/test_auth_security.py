@@ -112,6 +112,79 @@ class GraphicCaptchaTests(unittest.TestCase):
         )
         self.assertFalse(ok_twice)
 
+    def test_deferred_consume_keeps_token_on_valid_code_and_burns_on_wrong_code(self) -> None:
+        secret = "cap-defer-secret"
+        t0 = 1_760_000_000
+
+        # 1) Correct captcha with consume_on_success=False stays valid until consumed.
+        code_ok = "H5W8"
+        ans_ok = sec._hmac_hex(secret, f"cap-ans:{t0}:a1b2c3d4:{code_ok}", 24)
+        sig_ok = sec._hmac_hex(secret, f"cap-tok:{t0}.a1b2c3d4.{ans_ok}", 24)
+        tok_ok = f"cap.{t0}.a1b2c3d4.{ans_ok}.{sig_ok}"
+        guard_ok = ac.ChallengeReplayGuard()
+        self.assertEqual(
+            sec.verify_graphic_captcha(
+                secret,
+                tok_ok,
+                "h5w8",
+                replay_guard=guard_ok,
+                current_ts=t0 + 5,
+                consume_on_success=False,
+            ),
+            (True, ""),
+        )
+        # Re-submitting after wrong password still passes.
+        self.assertEqual(
+            sec.verify_graphic_captcha(
+                secret,
+                tok_ok,
+                "H5W8",
+                replay_guard=guard_ok,
+                current_ts=t0 + 8,
+                consume_on_success=False,
+            ),
+            (True, ""),
+        )
+        # After action succeeds, consume marks it used.
+        self.assertTrue(sec.consume_graphic_captcha(secret, tok_ok, guard_ok, current_ts=t0 + 9))
+        ok_after, err_after = sec.verify_graphic_captcha(
+            secret,
+            tok_ok,
+            "H5W8",
+            replay_guard=guard_ok,
+            current_ts=t0 + 10,
+            consume_on_success=False,
+        )
+        self.assertFalse(ok_after)
+        self.assertIn("已使用", err_after)
+
+        # 2) Wrong guess immediately burns token even when consume_on_success=False.
+        code_bad = "R3N9"
+        ans_bad = sec._hmac_hex(secret, f"cap-ans:{t0}:dead1234:{code_bad}", 24)
+        sig_bad = sec._hmac_hex(secret, f"cap-tok:{t0}.dead1234.{ans_bad}", 24)
+        tok_bad = f"cap.{t0}.dead1234.{ans_bad}.{sig_bad}"
+        guard_bad = ac.ChallengeReplayGuard()
+        ok_wrong, err_wrong = sec.verify_graphic_captcha(
+            secret,
+            tok_bad,
+            "ZZZZ",
+            replay_guard=guard_bad,
+            current_ts=t0 + 5,
+            consume_on_success=False,
+        )
+        self.assertFalse(ok_wrong)
+        self.assertIn("不正确", err_wrong)
+        ok_retry, err_retry = sec.verify_graphic_captcha(
+            secret,
+            tok_bad,
+            code_bad,
+            replay_guard=guard_bad,
+            current_ts=t0 + 6,
+            consume_on_success=False,
+        )
+        self.assertFalse(ok_retry)
+        self.assertIn("已使用", err_retry)
+
 
 class HumanSliderTests(unittest.TestCase):
     def test_valid_drag_issues_single_use_bound_token_and_rejects_bots(self) -> None:
@@ -494,6 +567,22 @@ class SecurityRouteAndStaticContractsTests(unittest.TestCase):
             "hvModal",
         ):
             self.assertIn(tok, signup_html, tok)
+
+        for forbidden in ("4 位数字或字母", "4位数字或字母", "点击图片刷新", "换一张", "cap-hint", "data-theme"):
+            if forbidden == "data-theme":
+                self.assertNotIn("attributeFilter: ['data-theme']", login_html)
+                self.assertNotIn("attributeFilter: ['data-theme']", signup_html)
+            else:
+                self.assertNotIn(forbidden, login_html, forbidden)
+                self.assertNotIn(forbidden, signup_html, forbidden)
+
+        self.assertIn("isCaptchaError", login_html)
+        self.assertIn("isCaptchaError", signup_html)
+        self.assertNotIn("loginCaptchaBtn').addEventListener('click'", login_html)
+        self.assertNotIn("rsCaptchaBtn').addEventListener('click'", login_html)
+        self.assertNotIn("captchaBtn').addEventListener('click'", signup_html)
+        self.assertIn("object-fit:contain", login_html)
+        self.assertIn("object-fit:contain", signup_html)
 
         node = shutil.which("node")
         if node:

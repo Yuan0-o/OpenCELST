@@ -153,11 +153,12 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
         return;
       }
       setState(() => _error = e.message);
-      _loginCaptchaController.refresh();
+      if (e.isCaptchaError) {
+        _loginCaptchaController.refresh();
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = '登录失败，请稍后重试');
-        _loginCaptchaController.refresh();
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -261,7 +262,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
           _error = e.message;
           _signupHumanToken = null;
         });
-        _captchaController.refresh();
+        if (e.isCaptchaError) {
+          _captchaController.refresh();
+        }
         _signupSliderController.reset(nextChallenge: e.humanChallenge);
       }
     } catch (_) {
@@ -270,7 +273,6 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
           _error = '注册失败，请稍后重试';
           _signupHumanToken = null;
         });
-        _captchaController.refresh();
         _signupSliderController.reset();
       }
     } finally {
@@ -441,7 +443,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                   submitting = false;
                                   dialogErr = e2.message;
                                 });
-                                rsCaptchaController.refresh();
+                                if (e2.isCaptchaError) {
+                                  rsCaptchaController.refresh();
+                                }
                               }
                             } else {
                               setLocal(() => dialogErr = '已取消人机验证');
@@ -452,7 +456,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             submitting = false;
                             dialogErr = e.message;
                           });
-                          rsCaptchaController.refresh();
+                          if (e.isCaptchaError) {
+                            rsCaptchaController.refresh();
+                          }
                         }
                       },
               ),

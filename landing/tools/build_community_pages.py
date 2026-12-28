@@ -680,14 +680,10 @@ AUTH_CSS = r"""
 #ts{min-height:0;display:flex;justify-content:center}
 .auth-captcha-row{display:flex;gap:8px;align-items:center}
 .auth-captcha-row .auth-input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.18em;font-variant-numeric:tabular-nums;font-weight:600;text-align:center}
-.auth-captcha-btn{position:relative;flex:none;width:136px;height:46px;padding:0;border-radius:14px;border:1px solid var(--glass-border);background:var(--bg2);overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
-.auth-captcha-btn:hover{border-color:var(--blue)}
-.auth-captcha-btn:active{transform:scale(.96)}
-.auth-captcha-btn img{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none;user-select:none}
-.auth-captcha-refresh{flex:none;height:46px;padding:0 11px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 12px inherit;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
-.auth-captcha-refresh:hover{border-color:var(--blue)}
-.auth-captcha-refresh:active{transform:scale(.96)}
-.auth-captcha-btn.is-loading img{opacity:.35}
+.auth-captcha-box{position:relative;flex:none;width:140px;height:48px;box-sizing:border-box;padding:0;border-radius:14px;border:1px solid var(--glass-border);background:#eaf0f8;overflow:hidden;user-select:none;-webkit-user-select:none}
+html[data-theme=dark] .auth-captcha-box{background:#1f242e}
+.auth-captcha-box img{width:100%;height:100%;display:block;object-fit:contain;pointer-events:none;user-select:none;-webkit-user-select:none}
+.auth-captcha-box.is-loading img{opacity:.35}
 .auth-hv-gate{display:grid;gap:14px}
 .auth-hv-gate h2{margin:0;font-size:20px}
 .hv-box{padding:12px 14px;border-radius:18px;border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-2) 72%,transparent);display:grid;gap:9px;transition:border-color .2s,background .2s}
@@ -724,8 +720,8 @@ AUTH_CSS = r"""
 .oc-hv-cancel:active{transform:scale(.97)}
 .hv-shake{animation:hvShake .28s ease}
 @keyframes hvShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
-@media (prefers-reduced-transparency:reduce){.hv-box,.hv-thumb,.oc-hv-modal,.auth-captcha-btn .cap-hint{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
-@media (prefers-reduced-motion:reduce){.hv-shake{animation:none}.auth-captcha-btn:active,.oc-hv-cancel:active{transform:none}}
+@media (prefers-reduced-transparency:reduce){.hv-box,.hv-thumb,.oc-hv-modal{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
+@media (prefers-reduced-motion:reduce){.hv-shake{animation:none}.oc-hv-cancel:active{transform:none}}
 .oc-alert-bg{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.44);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
 .oc-alert-bg[hidden]{display:none}
@@ -1095,6 +1091,10 @@ function mountHumanSlider(container, opts){
     getToken: function(){ return humanToken; }
   };
 }
+function isCaptchaError(ex){
+  var d = ex && ex.data;
+  return !!(d && (d.code === 'captcha_invalid' || d.code === 'captcha_required' || d.field === 'captcha'));
+}
 function openHumanVerifyModal(opts){
   opts = opts || {};
   var bg = $('hvModal');
@@ -1169,13 +1169,12 @@ LOGIN_BODY = r"""<main>
             <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="loginCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
+            <label for="loginCaptchaCode">图形验证码</label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="loginCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
-              <button class="auth-captcha-btn" type="button" id="loginCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
+              <div class="auth-captcha-box" id="loginCaptchaBtn" role="img" aria-label="图形验证码">
                 <img id="loginCaptchaImg" alt="4 位图形验证码">
-              </button>
-              <button class="auth-captcha-refresh" type="button" id="loginCaptchaRefresh">换一张</button>
+              </div>
             </div>
           </div>
           <div class="auth-err" id="err" role="alert"></div>
@@ -1205,13 +1204,12 @@ LOGIN_BODY = r"""<main>
             <input class="auth-input" type="password" id="rsPw" autocomplete="new-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="rsCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
+            <label for="rsCaptchaCode">图形验证码</label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="rsCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
-              <button class="auth-captcha-btn" type="button" id="rsCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
+              <div class="auth-captcha-box" id="rsCaptchaBtn" role="img" aria-label="图形验证码">
                 <img id="rsCaptchaImg" alt="4 位图形验证码">
-              </button>
-              <button class="auth-captcha-refresh" type="button" id="rsCaptchaRefresh">换一张</button>
+              </div>
             </div>
           </div>
           <div class="auth-err" id="rsErr" role="alert"></div>
@@ -1276,10 +1274,6 @@ function refreshResetCaptcha(clearInput){
   if (clearInput) $('rsCaptchaCode').value = '';
   return loadGraphicCaptcha('rsCaptchaBtn', 'rsCaptchaImg', function(t){ rsCaptchaToken = t; });
 }
-$('loginCaptchaBtn').addEventListener('click', function(){ refreshLoginCaptcha(true); });
-$('loginCaptchaRefresh').addEventListener('click', function(){ refreshLoginCaptcha(true); });
-$('rsCaptchaBtn').addEventListener('click', function(){ refreshResetCaptcha(true); });
-$('rsCaptchaRefresh').addEventListener('click', function(){ refreshResetCaptcha(true); });
 refreshLoginCaptcha(false);
 var loginHvSlider = null;
 (function setupBackGuardForLogin(){
@@ -1296,17 +1290,6 @@ var loginHvSlider = null;
     }
   } catch (e) {}
 })();
-try {
-  new MutationObserver(function(muts){
-    for (var i = 0; i < muts.length; i++) {
-      if (muts[i].attributeName === 'data-theme') {
-        if (!$('resetForm').hidden) refreshResetCaptcha(false);
-        else refreshLoginCaptcha(false);
-        break;
-      }
-    }
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-} catch (e) {}
 
 async function checkLoginRiskStatus(forcePrompt){
   if (checkingRisk) return;
@@ -1357,7 +1340,7 @@ $('toReset').addEventListener('click', function(){
   $('loginForm').hidden = true;
   $('resetForm').hidden = false;
   $('rsErr').textContent = '';
-  refreshResetCaptcha(false);
+  if (!rsCaptchaToken) refreshResetCaptcha(false);
 });
 $('backLogin').addEventListener('click', function(){
   $('resetForm').hidden = true;
@@ -1439,14 +1422,14 @@ $('loginForm').addEventListener('submit', async function(e){
           return;
         } catch (ex2) {
           $('err').textContent = ex2.message || '登录失败，请重试';
-          refreshLoginCaptcha(true);
+          if (isCaptchaError(ex2)) refreshLoginCaptcha(true);
         }
       } else {
         $('err').textContent = '已取消人机验证';
       }
     } else {
       $('err').textContent = ex.message || '登录失败，请重试';
-      refreshLoginCaptcha(true);
+      if (isCaptchaError(ex)) refreshLoginCaptcha(true);
     }
     btn.disabled = false; btn.textContent = '登录';
   }
@@ -1571,14 +1554,14 @@ $('resetForm').addEventListener('submit', async function(e){
           return;
         } catch (ex2) {
           $('rsErr').textContent = ex2.message || '重置失败';
-          refreshResetCaptcha(true);
+          if (isCaptchaError(ex2)) refreshResetCaptcha(true);
         }
       } else {
         $('rsErr').textContent = '已取消人机验证';
       }
     } else {
       $('rsErr').textContent = ex.message || '重置失败';
-      refreshResetCaptcha(true);
+      if (isCaptchaError(ex)) refreshResetCaptcha(true);
     }
   } finally {
     btn.disabled = false; btn.textContent = '确认重置密码';
@@ -1644,13 +1627,12 @@ SIGNUP_BODY = r"""<main>
           </div>
 
           <div class="auth-field">
-            <label for="captchaCode">图形验证码<small>4 位数字或字母，发送验证码前须先通过</small></label>
+            <label for="captchaCode">图形验证码</label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="captchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
-              <button class="auth-captcha-btn" type="button" id="captchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
+              <div class="auth-captcha-box" id="captchaBtn" role="img" aria-label="图形验证码">
                 <img id="captchaImg" alt="4 位图形验证码">
-              </button>
-              <button class="auth-captcha-refresh" type="button" id="captchaRefresh">换一张</button>
+              </div>
             </div>
           </div>
 
@@ -1757,26 +1739,7 @@ function refreshCaptcha(){
     return null;
   });
 }
-$('captchaBtn').addEventListener('click', function(){
-  $('captchaCode').value = '';
-  refreshCaptcha();
-});
-$('captchaRefresh').addEventListener('click', function(){
-  $('captchaCode').value = '';
-  refreshCaptcha();
-});
 refreshCaptcha();
-
-try {
-  new MutationObserver(function(muts){
-    for (var i = 0; i < muts.length; i++) {
-      if (muts[i].attributeName === 'data-theme') {
-        refreshCaptcha();
-        break;
-      }
-    }
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-} catch (e) {}
 
 function refreshChallenge(){
   return api('/api/auth/challenge', { cache:'no-store' }).then(function(c){
@@ -1886,7 +1849,7 @@ $('sendCodeBtn').addEventListener('click', async function(){
           return;
         } catch (ex2) {
           $('err').textContent = ex2.message || '发送失败';
-          if (ex2 && ex2.data && ex2.data.field === 'captcha') { $('captchaCode').value = ''; refreshCaptcha(); }
+          if (isCaptchaError(ex2)) { $('captchaCode').value = ''; refreshCaptcha(); }
           if (ex2 && ex2.retryAfter > 0) { startCountdown(btn, ex2.retryAfter, '重新发送', 'bind_signup'); return; }
         }
       } else {
@@ -1895,7 +1858,7 @@ $('sendCodeBtn').addEventListener('click', async function(){
       btn.disabled = false; btn.textContent = prevText;
       return;
     }
-    if (ex && ex.data && ex.data.field === 'captcha') { $('captchaCode').value = ''; refreshCaptcha(); }
+    if (isCaptchaError(ex)) { $('captchaCode').value = ''; refreshCaptcha(); }
     $('err').textContent = ex.message || '发送失败';
     if (ex && ex.retryAfter > 0) {
       startCountdown(btn, ex.retryAfter, '重新发送', 'bind_signup');
@@ -1956,8 +1919,10 @@ async function doSignup(){
     if (tsWidget !== null && window.turnstile) { try { window.turnstile.reset(tsWidget); } catch (e2) {} }
     tsToken = '';
     signupHumanToken = '';
-    $('captchaCode').value = '';
-    refreshCaptcha();
+    if (isCaptchaError(ex)) {
+      $('captchaCode').value = '';
+      refreshCaptcha();
+    }
     hvSlider.reset(ex && ex.data && ex.data.human_challenge ? ex.data.human_challenge : null);
     if (ex && ex.data && ex.data.field === 'username') { $('username').focus(); }
     else if (ex && ex.data && ex.data.field === 'email') { $('email').focus(); }

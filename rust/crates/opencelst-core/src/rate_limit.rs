@@ -119,6 +119,14 @@ impl ChallengeReplayGuard {
         }
     }
 
+    pub fn is_used(&self, token: &str, current_ts: i64) -> bool {
+        let map = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(token) {
+            Some(&exp) => exp >= current_ts,
+            None => false,
+        }
+    }
+
     pub fn mark_if_unused(&self, token: &str, exp_ts: i64, current_ts: i64) -> bool {
         let mut map = self.used.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() > 10_000 {

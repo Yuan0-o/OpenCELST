@@ -516,9 +516,24 @@ class ChallengeReplayGuard:
         rs = _get_rust()
         self._rust = rs.RustChallengeReplayGuard() if rs is not None else None
 
+    def is_used(self, token: str, current_ts: int) -> bool:
+        if self._rust is not None and hasattr(self._rust, "is_used"):
+            return bool(self._rust.is_used(token, int(current_ts)))
+        with self._lock:
+            exp = self._used.get(token)
+            return exp is not None and exp >= current_ts
+
     def mark_if_unused(self, token: str, exp_ts: int, current_ts: int) -> bool:
         if self._rust is not None:
-            return bool(self._rust.mark_if_unused(token, int(exp_ts), int(current_ts)))
+            ok = bool(self._rust.mark_if_unused(token, int(exp_ts), int(current_ts)))
+            if ok and not hasattr(self._rust, "is_used"):
+                with self._lock:
+                    if len(self._used) > 10000:
+                        expired = [k for k, v in self._used.items() if v < current_ts]
+                        for k in expired:
+                            self._used.pop(k, None)
+                    self._used[token] = exp_ts
+            return ok
         with self._lock:
             if len(self._used) > 10000:
                 expired = [k for k, v in self._used.items() if v < current_ts]

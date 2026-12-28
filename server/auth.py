@@ -290,7 +290,7 @@ async def _verify_human_proof(
 
 
 def _check_graphic_captcha(payload: dict[str, Any], iph: str, *, proof_purpose: str = "register") -> Optional[JSONResponse]:
-    """校验四位图形数字字母验证码（始终启用，一次性消费防爆破；也接受同目的签名 proof）。"""
+    """校验四位图形数字字母验证码（始终启用；错码立即销毁防爆破，正确则延迟至业务成功后消费；也接受同目的签名 proof）。"""
     captcha_proof = str(payload.get("captcha_proof") or "").strip()
     if captcha_proof and sec.verify_captcha_proof(
         _auth_secret(), iph, captcha_proof, expected_purpose=proof_purpose
@@ -303,14 +303,22 @@ def _check_graphic_captcha(payload: dict[str, Any], iph: str, *, proof_purpose: 
         str(payload.get("captcha_token") or ""),
         str(payload.get("captcha_code") or ""),
         replay_guard=CAPTCHA_REPLAY_GUARD,
+        consume_on_success=False,
     )
     if not captcha_ok:
         return _err(
-            captcha_err or "图形验证码不正确，请刷新重试",
+            captcha_err or "图形验证码不正确，请重新输入",
             400,
             {"code": "captcha_invalid", "field": "captcha"},
         )
     return None
+
+
+def _consume_graphic_captcha(payload: dict[str, Any]) -> None:
+    """在受保护操作成功后消费图形验证码令牌，防止重放。"""
+    token = str(payload.get("captcha_token") or "").strip()
+    if token:
+        sec.consume_graphic_captcha(_auth_secret(), token, CAPTCHA_REPLAY_GUARD)
 
 
 async def _evaluate_request_risk(
@@ -564,6 +572,7 @@ async def auth_graphic_captcha_verify(request: Request):
     err = _check_graphic_captcha(payload, iph, proof_purpose=purpose)
     if err is not None:
         return err
+    _consume_graphic_captcha(payload)
     proof = sec.issue_captcha_proof(_auth_secret(), iph, purpose=purpose)
     return _json({"ok": True, "captcha_proof": proof, "expires_in": 600})
 
@@ -820,6 +829,7 @@ async def send_email_code(request: Request):
         "resend_cooldown": core.EMAIL_CODE_RESEND_COOLDOWN_SEC,
     }
     if issued_captcha_proof:
+        _consume_graphic_captcha(payload)
         resp_body["captcha_proof"] = issued_captcha_proof
     return _json(resp_body)
 
@@ -901,6 +911,7 @@ async def register(request: Request):
         _release_reg_limiters(include_10m=True)
         return _err("用户名或邮箱已被占用，请更换后重试", 409, {"code": "conflict"})
 
+    _consume_graphic_captcha(payload)
     old_tok = _extract_token(request)
     token = store.create_session(
         str(row["user_id"]),
@@ -983,6 +994,7 @@ async def login(request: Request):
         )
         return _err(str(exc), 401, extra)
 
+    _consume_graphic_captcha(payload)
     RISK_ENGINE.record_login_success(
         iph,
         str(row["user_id"]),
@@ -1079,6 +1091,7 @@ async def password_reset(request: Request):
     except core.AuthError as exc:
         RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
+    _consume_graphic_captcha(payload)
     resp = _json({"ok": True})
     _clear_auth_cookies(resp, request)
     return resp

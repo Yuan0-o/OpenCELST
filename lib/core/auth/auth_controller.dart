@@ -138,6 +138,7 @@ class AuthApiException implements Exception {
   final int statusCode;
   final int? availableAt;
   final String? code;
+  final String? field;
   final int? retryAfter;
   final bool requireHumanVerify;
   final List<String> riskReasons;
@@ -150,6 +151,7 @@ class AuthApiException implements Exception {
     this.statusCode = 400,
     this.availableAt,
     this.code,
+    this.field,
     this.retryAfter,
     this.requireHumanVerify = false,
     this.riskReasons = const [],
@@ -157,6 +159,11 @@ class AuthApiException implements Exception {
     this.humanChallenge,
     this.nextChallenge,
   });
+
+  bool get isCaptchaError =>
+      code == 'captcha_invalid' ||
+      code == 'captcha_required' ||
+      field == 'captcha';
 
   @override
   String toString() => message;
@@ -505,6 +512,7 @@ class AuthController extends ChangeNotifier {
         statusCode: resp.statusCode,
         availableAt: (data['available_at'] as num?)?.toInt(),
         code: data['code']?.toString(),
+        field: data['field']?.toString(),
         retryAfter: (data['retry_after'] as num?)?.toInt(),
         requireHumanVerify: data['require_human_verify'] == true,
         riskReasons: riskReasons,

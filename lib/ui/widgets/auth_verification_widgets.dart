@@ -99,9 +99,11 @@ class _GraphicCaptchaFieldState extends State<GraphicCaptchaField> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final isDark = CelstColors.of(context).isDark;
-    if (_lastIsDark == null || _lastIsDark != isDark) {
+    if (_lastIsDark == null) {
       _lastIsDark = isDark;
       unawaited(_loadCaptcha(isDark: isDark, clearInput: false));
+    } else {
+      _lastIsDark = isDark;
     }
   }
 
@@ -205,74 +207,51 @@ class _GraphicCaptchaFieldState extends State<GraphicCaptchaField> {
               ),
             ),
             const SizedBox(width: IosSpacing.s8),
-            PressableScale(
-              child: Semantics(
-                button: true,
-                label: '刷新图形验证码',
-                child: GestureDetector(
-                  key: GraphicCaptchaField.refreshKey,
-                  onTap: () => unawaited(
-                    _loadCaptcha(isDark: p.isDark, clearInput: true),
-                  ),
-                  child: Container(
-                    width: 120,
-                    height: 46,
-                    decoration: CelstShape.squircleDecoration(
-                      radius: IosRadius.sm,
-                      color: p.secondaryGroupedBg,
-                      side: BorderSide(color: p.borderSubtle, width: 0.7),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: imgBytes != null && imgBytes.isNotEmpty
-                        ? Opacity(
-                            opacity: _loading ? 0.35 : 1.0,
-                            child: Image.memory(
-                              imgBytes,
-                              fit: BoxFit.cover,
-                              gaplessPlayback: true,
+            GestureDetector(
+              key: GraphicCaptchaField.refreshKey,
+              onTap: (imgBytes == null && !_loading)
+                  ? () => unawaited(
+                        _loadCaptcha(isDark: p.isDark, clearInput: false),
+                      )
+                  : null,
+              child: Container(
+                width: 138,
+                height: 46,
+                decoration: CelstShape.squircleDecoration(
+                  radius: IosRadius.sm,
+                  color: p.isDark
+                      ? const Color(0xFF1F242E)
+                      : const Color(0xFFEAF0F8),
+                  side: BorderSide(color: p.borderSubtle, width: 0.7),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: imgBytes != null && imgBytes.isNotEmpty
+                    ? Opacity(
+                        opacity: _loading ? 0.35 : 1.0,
+                        child: Image.memory(
+                          imgBytes,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                        ),
+                      )
+                    : _loading
+                        ? Center(
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: p.accent,
+                              ),
                             ),
                           )
-                        : _loading
-                            ? Center(
-                                child: SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: p.accent,
-                                  ),
-                                ),
-                              )
-                            : Center(
-                                child: Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                  color: p.accent,
-                                ),
-                              ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: IosSpacing.s4),
-            SizedBox(
-              height: 46,
-              child: TextButton(
-                onPressed: () => unawaited(
-                  _loadCaptcha(isDark: p.isDark, clearInput: true),
-                ),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(44, 46),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  '换一张',
-                  style: IosText.caption1(color: p.accent).copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.0,
-                  ),
-                ),
+                        : Center(
+                            child: Icon(
+                              Icons.refresh_rounded,
+                              size: 18,
+                              color: p.accent,
+                            ),
+                          ),
               ),
             ),
           ],

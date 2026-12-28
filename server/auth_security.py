@@ -50,6 +50,7 @@ def _get_rust():
 
 class ReplayGuardLike(Protocol):
     def mark_if_unused(self, token: str, exp_ts: int, current_ts: int) -> bool: ...
+    def is_used(self, token: str, current_ts: int) -> bool: ...
 
 
 # 去掉易混淆字符（0/O, 1/I/l）
@@ -545,6 +546,53 @@ def issue_graphic_captcha(
     }
 
 
+def captcha_replay_info(secret: str, token: str) -> Optional[tuple[str, int]]:
+    """Validate captcha token structure/signature and return (replay_key, exp_ts)."""
+    tok = str(token or "").strip()
+    parts = tok.split(".")
+    if len(parts) != 5 or parts[0] != "cap":
+        return None
+    _, ts_s, rand, ans_hash, sig = parts
+    try:
+        ts = int(ts_s)
+    except ValueError:
+        return None
+    if not rand or len(ans_hash) != 24 or len(sig) != 24:
+        return None
+    expected_sig = _hmac_hex(secret, f"cap-tok:{ts}.{rand}.{ans_hash}", 24)
+    if not hmac.compare_digest(expected_sig, sig):
+        return None
+    return f"cap:{ts}.{rand}", ts + GRAPHIC_CAPTCHA_TTL_SEC
+
+
+def consume_graphic_captcha(
+    secret: str,
+    token: str,
+    replay_guard: Optional[ReplayGuardLike],
+    *,
+    current_ts: Optional[int] = None,
+) -> bool:
+    """Mark a valid graphic captcha token as used after the protected action succeeds."""
+    if replay_guard is None:
+        return False
+    rs = _get_rust()
+    rs_guard = getattr(replay_guard, "_rust", None)
+    if rs is not None and hasattr(rs, "consume_graphic_captcha") and rs_guard is not None:
+        return bool(
+            rs.consume_graphic_captcha(
+                secret or "",
+                str(token or ""),
+                rs_guard,
+                None if current_ts is None else int(current_ts),
+            )
+        )
+    info = captcha_replay_info(secret, token)
+    if info is None:
+        return False
+    now = _now_ts() if current_ts is None else int(current_ts)
+    return bool(replay_guard.mark_if_unused(info[0], info[1], now))
+
+
 def verify_graphic_captcha(
     secret: str,
     token: str,
@@ -552,45 +600,67 @@ def verify_graphic_captcha(
     *,
     replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
+    consume_on_success: bool = True,
 ) -> tuple[bool, str]:
     rs = _get_rust()
     if rs is not None and hasattr(rs, "verify_graphic_captcha"):
         rs_guard = getattr(replay_guard, "_rust", None) if replay_guard is not None else None
         if replay_guard is None or rs_guard is not None:
-            ok, err = rs.verify_graphic_captcha(
-                secret or "",
-                str(token or ""),
-                str(user_input or ""),
-                None if current_ts is None else int(current_ts),
-                rs_guard,
-            )
-            return bool(ok), str(err)
+            try:
+                ok, err = rs.verify_graphic_captcha(
+                    secret or "",
+                    str(token or ""),
+                    str(user_input or ""),
+                    None if current_ts is None else int(current_ts),
+                    rs_guard,
+                    bool(consume_on_success),
+                )
+                return bool(ok), str(err)
+            except TypeError:
+                if consume_on_success:
+                    ok, err = rs.verify_graphic_captcha(
+                        secret or "",
+                        str(token or ""),
+                        str(user_input or ""),
+                        None if current_ts is None else int(current_ts),
+                        rs_guard,
+                    )
+                    return bool(ok), str(err)
     tok = str(token or "").strip()
     parts = tok.split(".")
     if len(parts) != 5 or parts[0] != "cap":
-        return False, "图形验证码无效或已使用，请刷新重试"
+        return False, "图形验证码无效或已使用，请重新输入"
     _, ts_s, rand, ans_hash, sig = parts
     try:
         ts = int(ts_s)
     except ValueError:
-        return False, "图形验证码无效或已使用，请刷新重试"
+        return False, "图形验证码无效或已使用，请重新输入"
     if not rand or len(ans_hash) != 24 or len(sig) != 24:
-        return False, "图形验证码无效或已使用，请刷新重试"
+        return False, "图形验证码无效或已使用，请重新输入"
     now = _now_ts() if current_ts is None else int(current_ts)
     if ts > now + 30 or now - ts > GRAPHIC_CAPTCHA_TTL_SEC:
-        return False, "图形验证码已过期，请点击图片刷新"
+        return False, "图形验证码已过期，已自动刷新，请重新输入"
     expected_sig = _hmac_hex(secret, f"cap-tok:{ts}.{rand}.{ans_hash}", 24)
     if not hmac.compare_digest(expected_sig, sig):
-        return False, "图形验证码无效或已使用，请刷新重试"
+        return False, "图形验证码无效或已使用，请重新输入"
+    replay_key = f"cap:{ts}.{rand}"
+    exp_ts = ts + GRAPHIC_CAPTCHA_TTL_SEC
     if replay_guard is not None:
-        if not replay_guard.mark_if_unused(f"cap:{ts}.{rand}", ts + GRAPHIC_CAPTCHA_TTL_SEC, now):
-            return False, "图形验证码无效或已使用，请刷新重试"
+        if consume_on_success:
+            if not replay_guard.mark_if_unused(replay_key, exp_ts, now):
+                return False, "图形验证码无效或已使用，请重新输入"
+        else:
+            is_used_fn = getattr(replay_guard, "is_used", None)
+            if callable(is_used_fn) and is_used_fn(replay_key, now):
+                return False, "图形验证码无效或已使用，请重新输入"
 
     cleaned = str(user_input or "").strip().upper()
     if len(cleaned) != GRAPHIC_CAPTCHA_LENGTH or not cleaned.isalnum():
         return False, "请输入 4 位图形验证码"
     expected_ans = _hmac_hex(secret, f"cap-ans:{ts}:{rand}:{cleaned}", 24)
     if not hmac.compare_digest(expected_ans, ans_hash):
+        if not consume_on_success and replay_guard is not None:
+            replay_guard.mark_if_unused(replay_key, exp_ts, now)
         return False, "图形验证码不正确，请重新输入"
     return True, ""
 
