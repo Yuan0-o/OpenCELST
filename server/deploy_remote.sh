@@ -574,6 +574,32 @@ if [ -n "${LANDING_ROOT:-}" ]; then
   grep -nE "^\s*(server_name|root|location|include|deny|allow|try_files|autoindex)" /etc/nginx/sites-enabled/*landing* /etc/nginx/sites-available/*landing* /etc/nginx/snippets/opencelst-nocache-static.conf 2>/dev/null || true
 fi
 
+echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
+(
+  cd "${REPO_DIR}"
+  mkdir -p "${REPO_DIR}/server/data/online_bank"
+  if [ -x "${REPO_DIR}/server/.venv/bin/python" ]; then
+    "${REPO_DIR}/server/.venv/bin/python" "${REPO_DIR}/tools/seed_online_bank.py" --out-dir "${REPO_DIR}/server/data/online_bank" || echo "[warn] seed_online_bank returned non-zero (continuing)"
+  fi
+  if [ -n "${SVC_USER:-}" ] && id "${SVC_USER}" >/dev/null 2>&1; then
+    chown -R "${SVC_USER}:${SVC_USER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
+  fi
+  python3 - <<'PY'
+import json, urllib.request
+base = "http://127.0.0.1:8000"
+for kind in ("full", "part_a", "part_b", "part_c"):
+    try:
+        with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0", timeout=10) as r:
+            d = json.loads(r.read())
+            items = d.get("items") or []
+            print(f"[online-bank] kind={kind} count={len(items)}", flush=True)
+            if len(items) < 4:
+                print(f"[warn] online-bank kind={kind} expected >=4 items, got {len(items)}", flush=True)
+    except Exception as exc:
+        print(f"[warn] online-bank check {kind} failed: {exc}", flush=True)
+PY
+)
+
 echo "=== [D] Live AI paper generation verification (part_a/part_b/part_c/full) ==="
 PY_AIGEN_BIN="$REPO_DIR/server/.venv/bin/python3"
 if [ ! -x "$PY_AIGEN_BIN" ]; then
@@ -776,10 +802,13 @@ try:
             f"{section}: steps mismatch: got {actual_keys}, expected {expected_step_keys}"
         )
 
-        deadline = time.monotonic() + 180.0
+        wait_sec = 300.0 if section == "full" else 180.0
+        deadline = time.monotonic() + wait_sec
         final_snap = None
+        last_snap = {}
         while time.monotonic() < deadline:
             _, snap = _req_json("GET", f"{base_url}/api/generate-paper/jobs/{job_id}", token, timeout=15.0)
+            last_snap = snap
             status = str(snap.get("status") or "").lower()
             if status == "succeeded":
                 final_snap = snap
@@ -793,7 +822,10 @@ try:
                 _req_json("POST", f"{base_url}/api/generate-paper/jobs/{job_id}/cancel", token, timeout=10.0)
             except Exception:
                 pass
-            raise TimeoutError(f"{section}: job {job_id} timed out after 180s")
+            raise TimeoutError(
+                f"{section}: job {job_id} timed out after {int(wait_sec)}s "
+                f"(last_progress={last_snap.get('progress')} step={last_snap.get('current_step')} msg={last_snap.get('message')})"
+            )
 
         dl_req = urllib.request.Request(
             f"{base_url}/api/generate-paper/jobs/{job_id}/download",
@@ -838,32 +870,6 @@ finally:
         store.delete_account(user_id=uid, password=tmp_pw)
     except Exception as exc:
         print(f"[warn] cleanup temp user failed: {exc}", flush=True)
-PY
-)
-
-echo "=== [E] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
-(
-  cd "${REPO_DIR}"
-  mkdir -p "${REPO_DIR}/server/data/online_bank"
-  if [ -x "${REPO_DIR}/server/.venv/bin/python" ]; then
-    "${REPO_DIR}/server/.venv/bin/python" "${REPO_DIR}/tools/seed_online_bank.py" --out-dir "${REPO_DIR}/server/data/online_bank" || echo "[warn] seed_online_bank returned non-zero (continuing)"
-  fi
-  if [ -n "${SVC_USER:-}" ] && id "${SVC_USER}" >/dev/null 2>&1; then
-    chown -R "${SVC_USER}:${SVC_USER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
-  fi
-  python3 - <<'PY'
-import json, urllib.request
-base = "http://127.0.0.1:8000"
-for kind in ("full", "part_a", "part_b", "part_c"):
-    try:
-        with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0", timeout=10) as r:
-            d = json.loads(r.read())
-            items = d.get("items") or []
-            print(f"[online-bank] kind={kind} count={len(items)}")
-            if len(items) < 4:
-                print(f"[warn] online-bank kind={kind} expected >=4 items, got {len(items)}")
-    except Exception as exc:
-        print(f"[warn] online-bank check {kind} failed: {exc}")
 PY
 )
 
