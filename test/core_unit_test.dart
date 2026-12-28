@@ -3303,15 +3303,6 @@ Welcome to CELST.
     test('AuthController register surfaces exact 409 conflict reason and hides raw 502', () async {
       var mode = '409_json';
       final client = MockClient((req) async {
-        if (req.method == 'POST' && req.url.path == '/api/auth/password-reset') {
-          lastResetBody =
-              jsonDecode(req.body) as Map<String, dynamic>;
-          return http.Response(
-            jsonEncode({'ok': true}),
-            200,
-            headers: const {'content-type': 'application/json; charset=utf-8'},
-          );
-        }
         if (req.method == 'GET' && req.url.path == '/api/auth/challenge') {
           return http.Response(
             jsonEncode({'ok': true, 'challenge': 'test-ch', 'difficulty': 1}),
