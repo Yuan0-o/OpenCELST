@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 8 封邮件（注册/绑定/解绑/重置密码/注销账号验证码 + 解绑通知/注销确认/欢迎）× 浅色/深色预览页到 server/generated_mail_preview/。"""
+"""生成 11 封邮件（注册/绑定/更换/解绑/重置密码/注销账号验证码 + 更换通知/Premium感谢/解绑通知/注销确认/欢迎）× 浅色/深色预览页到 server/generated_mail_preview/。"""
 from __future__ import annotations
 
 import argparse

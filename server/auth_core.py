@@ -2212,7 +2212,8 @@ def render_account_deleted_email(
     preheader = f"账号 {clean_nick}（ID {clean_uid}）及云端数据已永久清除，感谢这段并肩前行的时光。"
     p_lead = (
         "按你的确认请求，你的 OpenCELST 账号现已完成永久注销。"
-        "相关的身份信息、云端练习记录、AI 模拟卷与问题反馈工单均已清除，绑定的邮箱亦已解除并释放。"
+        "相关的身份信息、云端练习记录、AI 模拟卷、问题反馈工单以及关联的 OpenCELST Premium 权益均已永久清除且无法恢复，"
+        "绑定的邮箱亦已解除并释放，日后可重新用于注册。"
     )
     p_farewell_1 = (
         "一段备考的旅程或许暂时告一段落，又或许你正准备换一种方式轻装上阵。"
@@ -2227,7 +2228,7 @@ def render_account_deleted_email(
         f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
     )
     p_not_you = (
-        "如果此次注销并非由你本人发起，请尽快写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+        "若此次注销并非由你本人发起，请尽快写信至 support@opencelst.cv 并附上原用户 ID，我们会第一时间协助核查。"
     )
 
     rows: list[tuple[str, str, bool, str]] = [
@@ -2314,8 +2315,9 @@ def render_account_deleted_email(
               </table>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;">
                 <tr>
-                  <td style="padding:14px 16px;text-align:left;">
-                    <p class="oc-text" style="margin:0;font-size:13px;line-height:1.6;color:{lt["secondary"]};">若此次注销并非由你本人发起，请尽快写信至 {support_link} 并附上原用户 ID，我们会第一时间协助核查。</p>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">&#9888;&#65039;&nbsp;若非本人操作</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">若此次注销并非由你本人发起，请尽快写信至 {support_link} 并附上原用户 ID，我们会第一时间协助核查。</p>
                   </td>
                 </tr>
               </table>

@@ -1458,7 +1458,7 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("LIMIT_DELETE_FAIL_USER", auth_src)
         self.assertIn("LIMIT_DELETE_FAIL_IP", auth_src)
         self.assertIn('"delete_account"', auth_src)
-        self.assertNotIn("_schedule_account_deleted_email", auth_src)
+        self.assertIn("_schedule_account_deleted_email", auth_src)
         self.assertIn("_clear_auth_cookies(resp, request)", auth_src)
         self.assertIn('"Cross-Origin-Resource-Policy": "cross-origin"', auth_src)
 
@@ -1469,8 +1469,30 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("Alice", txt)
         self.assertIn("10002026", txt)
         self.assertIn("alice@example.com", txt)
+        self.assertIn("北京时间", txt)
+        self.assertIn("OpenCELST Premium", txt)
+        self.assertIn("OpenCELST Premium", html_b)
+        self.assertNotIn("OpenCELST Pro", html_b)
+        self.assertNotIn("Pro 权益", html_b)
+        self.assertNotIn("OpenCELST Pro", txt)
+        self.assertNotIn("Pro 权益", txt)
         self.assertIn("Evander Y. Zhao", html_b)
         self.assertIn("Kevin Lin", html_b)
+        self.assertIn("若非本人操作", html_b)
+        self.assertIn("若非本人操作", txt)
+        self.assertIn("support@opencelst.cv", html_b)
+        self.assertIn("support@opencelst.cv", txt)
+        expected_not_you = "若此次注销并非由你本人发起，请尽快写信至 support@opencelst.cv 并附上原用户 ID，我们会第一时间协助核查。"
+        self.assertIn(expected_not_you, txt)
+        self.assertIn("若此次注销并非由你本人发起，请尽快写信至 ", html_b)
+        self.assertIn("并附上原用户 ID，我们会第一时间协助核查。", html_b)
+
+        # XSS escaping for dynamic nickname
+        _, xss_html, _ = ac.render_account_deleted_email(
+            "<script>alert(1)</script>", "10002027", "xss@example.com", deleted_ts=1_760_000_000
+        )
+        self.assertNotIn("<script>alert(1)</script>", xss_html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", xss_html)
 
         login_html = (ROOT_DIR / "landing" / "login" / "index.html").read_text(encoding="utf-8")
         self.assertIn("Q.get('deleted') === '1'", login_html)
@@ -1772,9 +1794,119 @@ class AuthCoreTests(unittest.TestCase):
         self.store.check_and_record_exam_start(user_id=u["user_id"], paper_id="online-20261228-10-01", current_ts=t0 + 1)
 
         auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
-        self.assertNotIn("_schedule_account_deleted_email", auth_src)
+        self.assertIn("_schedule_account_deleted_email", auth_src)
         self.assertIn("render_email_changed_email", auth_src)
         self.assertIn("render_premium_thank_you_email", auth_src)
+
+    def test_account_delete_handler_sends_confirmation_only_when_email_bound(self) -> None:
+        import asyncio
+        import importlib
+        import sys
+        import types
+        from unittest.mock import MagicMock, patch
+
+        stubs: dict[str, types.ModuleType] = {}
+
+        class _StubRouter:
+            def __init__(self, **_kw):
+                pass
+
+            def _dec(self, *_a, **_kw):
+                return lambda fn: fn
+
+            get = post = put = delete = _dec
+
+        class _StubJSONResponse:
+            def __init__(self, content=None, status_code=200, headers=None):
+                self.content = content
+                self.status_code = status_code
+                self.headers = dict(headers or {})
+
+            def delete_cookie(self, *_a, **_kw):
+                pass
+
+            def set_cookie(self, *_a, **_kw):
+                pass
+
+        class _StubRequest:
+            def __init__(self, body: dict):
+                self._body = body
+                self.headers = {}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="127.0.0.1")
+                self.url = types.SimpleNamespace(scheme="https", hostname="api.opencelst.cv", port=443)
+
+            async def json(self):
+                return self._body
+
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        fake_comm = types.ModuleType("server.community")
+        fake_comm.purge_user_feedback = MagicMock()
+        stubs["server.community"] = fake_comm
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+
+                # Case 1: bound account triggers _schedule_account_deleted_email
+                fake_store_bound = MagicMock()
+                fake_store_bound.delete_account.return_value = {
+                    "user_id": "10009001",
+                    "username": "BoundUser",
+                    "email": "bound@example.com",
+                }
+                with patch.object(auth_mod, "get_store", return_value=fake_store_bound), \
+                     patch.object(auth_mod, "_schedule_account_deleted_email") as sched_mock:
+                    resp = asyncio.run(
+                        auth_mod.account_delete(
+                            _StubRequest({"password": "pw", "email_code": "123456"}),
+                            user={"user_id": "10009001"},
+                        )
+                    )
+                self.assertEqual(resp.status_code, 200)
+                sched_mock.assert_called_once_with("bound@example.com", "BoundUser", "10009001")
+                fake_comm.purge_user_feedback.assert_called_once_with("10009001")
+
+                # Case 2: unbound account does NOT trigger _schedule_account_deleted_email
+                fake_store_unbound = MagicMock()
+                fake_store_unbound.delete_account.return_value = {
+                    "user_id": "10009002",
+                    "username": "UnboundUser",
+                    "email": "",
+                }
+                with patch.object(auth_mod, "get_store", return_value=fake_store_unbound), \
+                     patch.object(auth_mod, "_schedule_account_deleted_email") as sched_mock2:
+                    resp2 = asyncio.run(
+                        auth_mod.account_delete(
+                            _StubRequest({"password": "pw"}),
+                            user={"user_id": "10009002"},
+                        )
+                    )
+                self.assertEqual(resp2.status_code, 200)
+                sched_mock2.assert_not_called()
+        finally:
+            sys.modules.pop("server.auth", None)
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
 
 
 if __name__ == "__main__":

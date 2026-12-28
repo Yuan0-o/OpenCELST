@@ -428,6 +428,20 @@ def _schedule_welcome_email(to_email: str, nickname: str, user_id: str) -> None:
         pass
 
 
+def _schedule_account_deleted_email(to_email: str, nickname: str, user_id: str) -> None:
+    subject, html_body, text_body = core.render_account_deleted_email(nickname, user_id, to_email)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
 def _schedule_email_changed_email(to_email: str, nickname: str, user_id: str) -> None:
     subject, html_body, text_body = core.render_email_changed_email(nickname, user_id, to_email)
 
@@ -1208,7 +1222,13 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
     except Exception:  # noqa: BLE001
         log.warning("failed to purge feedback records for deleted user")
 
-    # 注销账号完成后不再发送确认邮件（仅注销前发送验证码邮件）
+    if deleted_info.get("email"):
+        _schedule_account_deleted_email(
+            str(deleted_info["email"]),
+            str(deleted_info.get("username") or ""),
+            str(deleted_info.get("user_id") or uid),
+        )
+
     resp = _json({"ok": True, "deleted": True})
     _clear_auth_cookies(resp, request)
     return resp
