@@ -523,6 +523,162 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertIn("llm_failover.describe_assistant_strategy()", app_src)
         self.assertNotIn("x-goog-api-key", app_src)
 
+    def test_resolve_spark_providers_preserves_password_with_stale_maas_url(self) -> None:
+        env = {
+            "XF_APP_ID": "xfApp1",
+            "XF_API_KEY": "xfKey1",
+            "XF_API_SECRET": "xfSec1",
+            "SPARK_API_KEY": "ak-legacy-maas-key",
+            "SPARK_API_PASSWORD": "spark-http-password-12345",
+            "SPARK_BASE_URL": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            "SPARK_MODEL": "spark-x2.0",
+        }
+        specs = lf.resolve_spark_providers(env)
+        self.assertEqual(len(specs), 2)
+        self.assertEqual(specs[0].kind, "spark_ws")
+        self.assertEqual(specs[0].app_id, "xfApp1")
+        self.assertEqual(specs[0].model, "lite")
+        self.assertEqual(specs[1].kind, "openai_compat")
+        self.assertEqual(specs[1].api_key, "spark-http-password-12345")
+        self.assertEqual(specs[1].base_url, "https://spark-api-open.xf-yun.com/v1")
+        self.assertEqual(specs[1].model, "lite")
+
+    def test_call_spark_ws_retries_general_domain_on_11200(self) -> None:
+        spec = lf.ProviderSpec(
+            name="spark:lite",
+            display="spark (lite)",
+            kind="spark_ws",
+            api_key="wsKeySecret123",
+            model="lite",
+            base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+            max_tokens=4096,
+            provider_id="spark",
+            app_id="wsAppSecret123",
+            api_secret="wsApiSecret123",
+        )
+        sent_domains: list[str] = []
+
+        class _FakeWS:
+            def __init__(self, frames: list[str]) -> None:
+                self._frames = list(frames)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def send(self, msg: str) -> None:
+                payload = json.loads(msg)
+                sent_domains.append(payload["parameter"]["chat"]["domain"])
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self) -> str:
+                if not self._frames:
+                    raise StopAsyncIteration
+                return self._frames.pop(0)
+
+        def fake_connect_succeed_general(_url, **_kwargs):
+            if len(sent_domains) == 0:
+                return _FakeWS([
+                    json.dumps({"header": {"code": 11200, "message": "AppIdNoAuthError wsAppSecret123"}}),
+                ])
+            return _FakeWS([
+                json.dumps({"header": {"code": 0, "status": 2}, "payload": {"choices": {"status": 2, "text": [{"content": '{"ok":true}'}]}}}),
+            ])
+
+        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=fake_connect_succeed_general)}):
+            out = asyncio.run(lf.call_spark_ws(spec, prompt_text="hi", system_text="sys"))
+        self.assertEqual(sent_domains, ["lite", "general"])
+        self.assertEqual(out, '{"ok":true}')
+
+        sent_domains.clear()
+
+        def fake_connect_both_11200(_url, **_kwargs):
+            return _FakeWS([
+                json.dumps({"header": {"code": 11200, "message": "AppIdNoAuthError wsKeySecret123 wsApiSecret123 wsAppSecret123"}}),
+            ])
+
+        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=fake_connect_both_11200)}):
+            with self.assertRaises(lf.ProviderCallError) as ctx:
+                asyncio.run(lf.call_spark_ws(spec, prompt_text="hi", system_text="sys"))
+        self.assertEqual(sent_domains, ["lite", "general"])
+        err_msg = str(ctx.exception)
+        self.assertIn("11200", err_msg)
+        self.assertIn("fallback domain=general", err_msg)
+        self.assertNotIn("wsKeySecret123", err_msg)
+        self.assertNotIn("wsApiSecret123", err_msg)
+        self.assertNotIn("wsAppSecret123", err_msg)
+
+    def test_spark_group_fails_over_from_ws_to_http_password(self) -> None:
+        env = {
+            "XF_APP_ID": "xfAppFail",
+            "XF_API_KEY": "xfKeyFail",
+            "XF_API_SECRET": "xfSecFail",
+            "SPARK_API_PASSWORD": "spark-http-ok-password",
+        }
+        for ws_code, ws_msg in (
+            (11200, "AppIdNoAuthError"),
+            (10105, "auth error 401"),
+            (10007, "internal error 502"),
+        ):
+            ws_calls = 0
+
+            class _FailWS:
+                def __init__(self, code: int, msg: str) -> None:
+                    self._frames = [json.dumps({"header": {"code": code, "message": msg}})]
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_):
+                    return False
+
+                async def send(self, _msg: str) -> None:
+                    nonlocal ws_calls
+                    ws_calls += 1
+
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self) -> str:
+                    if not self._frames:
+                        raise StopAsyncIteration
+                    return self._frames.pop(0)
+
+            def fake_connect(_url, _c=ws_code, _m=ws_msg, **_kwargs):
+                return _FailWS(_c, _m)
+
+            async def handler(url, body, headers):
+                self.assertEqual(url, "https://spark-api-open.xf-yun.com/v1/chat/completions")
+                self.assertEqual(headers["Authorization"], "Bearer spark-http-ok-password")
+                self.assertEqual(body["model"], "lite")
+                return _FakeResponse(
+                    200,
+                    {"choices": [{"message": {"content": '{"ok": true, "via": "http"}'}}]},
+                )
+
+            fake_httpx, http_calls = _install_fake_httpx(handler)
+            lf.reset_provider_caches()
+            with mock.patch.dict(
+                sys.modules,
+                {"websockets": types.SimpleNamespace(connect=fake_connect), "httpx": fake_httpx},
+            ):
+                res = asyncio.run(
+                    lf.generate_with_failover(
+                        prompt_text="make paper",
+                        system_text="sys",
+                        parse_fn=_parse_json_obj,
+                        env=env,
+                        log_fn=lambda _m: None,
+                    )
+                )
+            self.assertEqual(res.parsed, {"ok": True, "via": "http"})
+            self.assertGreaterEqual(ws_calls, 1)
+            self.assertEqual(len(http_calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -825,10 +825,7 @@ def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[Pro
     http_keys = _dedupe_str_tokens(http_key_candidates)
 
     if ws_specs and not allow_legacy_maas:
-        if LEGACY_SPARK_MAAS_HOST in raw_base_url.lower():
-            http_keys = []
-        else:
-            http_keys = [k for k in http_keys if not k.lower().startswith("ak-")]
+        http_keys = [k for k in http_keys if not k.lower().startswith("ak-")]
 
     http_specs: list[ProviderSpec] = []
     if http_keys:
@@ -1456,9 +1453,8 @@ async def call_spark_ws(
     temp = max(0.05, min(1.0, float(temperature)))
     max_tok = min(max(1, int(spec.max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
 
-    signed_url = _build_signed_ws_url_safe(ws_url, spec.api_key, spec.api_secret)
-
-    async def _attempt(cur_max_tokens: int) -> str:
+    async def _attempt(cur_domain: str, cur_max_tokens: int) -> str:
+        signed_url = _build_signed_ws_url_safe(ws_url, spec.api_key, spec.api_secret)
         req_payload = {
             "header": {
                 "app_id": spec.app_id,
@@ -1466,7 +1462,7 @@ async def call_spark_ws(
             },
             "parameter": {
                 "chat": {
-                    "domain": domain,
+                    "domain": cur_domain,
                     "temperature": temp,
                     "max_tokens": cur_max_tokens,
                 },
@@ -1543,11 +1539,32 @@ async def call_spark_ws(
                 status_code=502,
             ) from exc
 
+    async def _attempt_with_token_fallback(cur_domain: str) -> str:
+        try:
+            return await _attempt(cur_domain, max_tok)
+        except ProviderCallError as exc:
+            if exc.error_code in ("10003", "10005") and max_tok > 2048:
+                return await _attempt(cur_domain, 2048)
+            raise
+
     try:
-        cleaned = await _attempt(max_tok)
+        cleaned = await _attempt_with_token_fallback(domain)
     except ProviderCallError as exc:
-        if exc.error_code in ("10003", "10005") and max_tok > 2048:
-            cleaned = await _attempt(2048)
+        if (
+            exc.error_code == "11200"
+            and domain.lower() == "lite"
+            and "/v1.1/chat" in ws_url.lower()
+        ):
+            try:
+                cleaned = await _attempt_with_token_fallback("general")
+            except ProviderCallError as exc2:
+                raise ProviderCallError(
+                    f"{exc} (fallback domain=general: {exc2})",
+                    provider=spec.name,
+                    status_code=exc2.status_code,
+                    is_quota=exc.is_quota or exc2.is_quota,
+                    error_code=exc2.error_code or exc.error_code,
+                ) from exc2
         else:
             raise
 
@@ -1883,6 +1900,7 @@ async def _try_openai_compat_group(
             base_spec = key_to_spec[key]
             call_spec = _spec_with_model(base_spec, model_id)
             parse_retried = False
+            try_next_key = False
             while True:
                 attempt_temp = min(temperature, 0.3) if parse_retried else temperature
                 attempt_prompt = (
@@ -1957,18 +1975,21 @@ async def _try_openai_compat_group(
                                 "error": sanitized,
                             },
                         )
-                    if is_switched_off or is_auth_fail:
+                    if is_switched_off:
+                        return None, errors, first_quota
+                    if is_auth_fail and len(attempt_keys) <= 1:
                         return None, errors, first_quota
                     if is_model_unavail:
                         _mark_model_cooldown(pid, model_id)
                         model_unavailable_hit = True
                         break
-                    if is_quota:
+                    if is_quota or (len(attempt_keys) > 1 and not is_switched_off and not is_model_unavail):
+                        try_next_key = True
                         break
                     break
             if model_unavailable_hit:
                 break
-            if is_quota:
+            if try_next_key:
                 continue
             break
         if not model_unavailable_hit and len(active_models) == 1:

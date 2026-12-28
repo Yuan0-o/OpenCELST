@@ -303,48 +303,11 @@ for theme in ("light", "dark"):
 print("[captcha local OK] light & dark returned 200 with valid PNG")
 PY
 
-  echo "Verifying local AI paper generation (unauth 401 + live part_a/part_b/part_c/full) ..."
-  PY_AIGEN_BIN="$REPO_DIR/server/.venv/bin/python3"
-  if [ ! -x "$PY_AIGEN_BIN" ]; then
-    PY_AIGEN_BIN="python3"
-  fi
-  AIGEN_SVC_USER="$(systemctl show -p User --value "$API_SERVICE" 2>/dev/null || true)"
-  run_as_api_user() {
-    if [ -n "$AIGEN_SVC_USER" ] && [ "$AIGEN_SVC_USER" != "root" ] && [ "$(id -un 2>/dev/null || true)" != "$AIGEN_SVC_USER" ] && sudo -n -u "$AIGEN_SVC_USER" true 2>/dev/null; then
-      sudo -n -u "$AIGEN_SVC_USER" "$@"
-    else
-      run_priv "$@"
-    fi
-  }
-  (cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
-import json
-import os
-import secrets
-import sys
-import tempfile
-import time
-import urllib.error
-import urllib.request
-import zipfile
-from pathlib import Path
-
-repo_dir = Path(sys.argv[1]).resolve()
-if str(repo_dir) not in sys.path:
-    sys.path.insert(0, str(repo_dir))
-tools_dir = repo_dir / "tools"
-if str(tools_dir) not in sys.path:
-    sys.path.insert(0, str(tools_dir))
-
-from server import secret_vault
-secret_vault.load_runtime_env()
-
-import validate_pack
-from server import auth
-from server import paper_job_store
+  echo "Verifying local unauthenticated POST /api/generate-paper/jobs returns 401 ..."
+  python3 - <<'PY'
+import json, urllib.error, urllib.request
 
 base_url = "http://127.0.0.1:8000"
-
-# 1) Unauthenticated request must return 401 (never 500 / get_current_user error)
 unauth_req = urllib.request.Request(
     f"{base_url}/api/generate-paper/jobs",
     data=json.dumps({"difficulty": "standard", "section": "part_a"}).encode("utf-8"),
@@ -359,147 +322,7 @@ except urllib.error.HTTPError as he:
     assert "get_current_user" not in err_body, f"Stale auth.get_current_user error: {err_body}"
     assert he.code == 401, f"Expected 401 from unauth generate-paper/jobs, got {he.code}: {err_body}"
 print("[ai-gen unauth OK] POST /api/generate-paper/jobs returned 401")
-
-# 2) Live generation for part_a, part_b, part_c, and full with ephemeral Pro user + full cleanup
-store = auth.get_store()
-tmp_user = f"ci_aigen_{secrets.token_hex(4)}"
-tmp_pw = f"{secrets.token_urlsafe(16)}Aa1!"
-row = store.register_user(username=tmp_user, password=tmp_pw)
-uid = str(row["user_id"])
-created_paper_ids = []
-gen_dir = repo_dir / "server" / "generated_papers"
-
-def _req_json(method: str, url: str, token: str, payload=None, timeout: float = 30.0):
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    data = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as he:
-        body = he.read().decode("utf-8", "replace")
-        raise RuntimeError(f"{method} {url} HTTP {he.code}: {body[:500]}")
-
-def _cleanup_generated(paper_ids):
-    if not paper_ids:
-        return
-    id_set = set(paper_ids)
-    for pid in id_set:
-        zp = gen_dir / f"{pid}.zip"
-        try:
-            zp.unlink(missing_ok=True)
-        except OSError:
-            pass
-    idx_path = gen_dir / "index.json"
-    if idx_path.is_file():
-        try:
-            items = json.loads(idx_path.read_text(encoding="utf-8"))
-            if isinstance(items, list):
-                kept = [e for e in items if not (isinstance(e, dict) and e.get("id") in id_set)]
-                if len(kept) != len(items):
-                    tmp_idx = gen_dir / f".index.json.cleanup.{os.getpid()}"
-                    tmp_idx.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
-                    os.replace(tmp_idx, idx_path)
-        except Exception as exc:
-            print(f"[warn] cleanup index.json failed: {exc}", flush=True)
-
-try:
-    store.set_user_pro(identifier=uid, add_days=1)
-    token = store.create_session(uid, ttl_sec=600)
-
-    for section in ("part_a", "part_b", "part_c", "full"):
-        t0 = time.monotonic()
-        paper_id = f"ci-verify-{section}-{secrets.token_hex(4)}"
-        created_paper_ids.append(paper_id)
-        expected_step_keys = [k for k, _, _ in paper_job_store.SECTION_JOB_STEPS[section]]
-
-        st, created = _req_json(
-            "POST",
-            f"{base_url}/api/generate-paper/jobs",
-            token,
-            payload={
-                "paper_id": paper_id,
-                "difficulty": "standard",
-                "section": section,
-                "client_id": f"ci-verify-{uid}",
-            },
-            timeout=30.0,
-        )
-        assert st == 202, f"{section}: expected 202, got {st}: {created}"
-        job_id = str(created.get("job_id") or "").strip()
-        assert job_id, f"{section}: missing job_id: {created}"
-        actual_keys = [str(s.get("key") or "") for s in (created.get("steps") or [])]
-        assert actual_keys == expected_step_keys, (
-            f"{section}: steps mismatch: got {actual_keys}, expected {expected_step_keys}"
-        )
-
-        deadline = time.monotonic() + 180.0
-        final_snap = None
-        while time.monotonic() < deadline:
-            _, snap = _req_json("GET", f"{base_url}/api/generate-paper/jobs/{job_id}", token, timeout=15.0)
-            status = str(snap.get("status") or "").lower()
-            if status == "succeeded":
-                final_snap = snap
-                break
-            if status in ("failed", "cancelled"):
-                raise AssertionError(f"{section}: job {job_id} ended with {status}: {snap.get('error') or snap}")
-            time.sleep(2.0)
-
-        if final_snap is None:
-            try:
-                _req_json("POST", f"{base_url}/api/generate-paper/jobs/{job_id}/cancel", token, timeout=10.0)
-            except Exception:
-                pass
-            raise TimeoutError(f"{section}: job {job_id} timed out after 180s")
-
-        dl_req = urllib.request.Request(
-            f"{base_url}/api/generate-paper/jobs/{job_id}/download",
-            headers={"Authorization": f"Bearer {token}"},
-            method="GET",
-        )
-        with urllib.request.urlopen(dl_req, timeout=60.0) as dl_resp:
-            assert dl_resp.status == 200, f"{section}: download status {dl_resp.status}"
-            zip_bytes = dl_resp.read()
-
-        with tempfile.TemporaryDirectory(prefix=f"ci-aigen-{section}-") as td:
-            tmp_zip = Path(td) / f"{paper_id}.zip"
-            tmp_zip.write_bytes(zip_bytes)
-            errs = validate_pack.validate(str(tmp_zip))
-            assert not errs, f"{section}: validate_pack failed: {errs}"
-            with zipfile.ZipFile(tmp_zip, "r") as zf:
-                names = set(zf.namelist())
-                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                m_sec = str(manifest.get("section") or "full").strip().lower()
-                assert m_sec == section, f"{section}: manifest.section={m_sec!r}"
-                mp3s = sorted(n for n in names if n.endswith(".mp3"))
-                if section == "part_a":
-                    assert mp3s == ["media/partA/audio.mp3"], f"part_a unexpected mp3s: {mp3s}"
-                elif section == "part_b":
-                    expected_b = sorted(
-                        ["media/partB/dialogue.mp3"]
-                        + [f"media/partB/reply{i}.mp3" for i in range(1, 4)]
-                        + [f"media/partB/question{i}.mp3" for i in range(1, 6)]
-                    )
-                    assert mp3s == expected_b, f"part_b unexpected mp3s: {mp3s}"
-                elif section == "part_c":
-                    assert mp3s == ["media/partC/story.mp3"], f"part_c unexpected mp3s: {mp3s}"
-                else:
-                    assert any(n.startswith("media/partA/") for n in mp3s), f"full missing partA: {mp3s}"
-                    assert any(n.startswith("media/partB/") for n in mp3s), f"full missing partB: {mp3s}"
-                    assert any(n.startswith("media/partC/") for n in mp3s), f"full missing partC: {mp3s}"
-        elapsed = time.monotonic() - t0
-        print(f"[ai-gen verify OK] section={section} paper_id={paper_id} files={len(mp3s)} elapsed={elapsed:.1f}s", flush=True)
-finally:
-    _cleanup_generated(created_paper_ids)
-    try:
-        store.delete_account(user_id=uid, password=tmp_pw)
-    except Exception as exc:
-        print(f"[warn] cleanup temp user failed: {exc}", flush=True)
 PY
-  )
 
   if [ "$HAS_FEEDBACK_GH_TOKEN" -eq 1 ]; then
     echo "Waiting for community feedback sync readiness & pending sweep ..."
@@ -750,6 +573,236 @@ if [ -n "${LANDING_ROOT:-}" ]; then
   ls -ld "${LANDING_ROOT}" "${LANDING_ROOT}/download" "${LANDING_ROOT}/download/index.html" 2>&1 || true
   grep -nE "^\s*(server_name|root|location|include|deny|allow|try_files|autoindex)" /etc/nginx/sites-enabled/*landing* /etc/nginx/sites-available/*landing* /etc/nginx/snippets/opencelst-nocache-static.conf 2>/dev/null || true
 fi
+
+echo "=== [D] Live AI paper generation verification (part_a/part_b/part_c/full) ==="
+PY_AIGEN_BIN="$REPO_DIR/server/.venv/bin/python3"
+if [ ! -x "$PY_AIGEN_BIN" ]; then
+  PY_AIGEN_BIN="python3"
+fi
+AIGEN_SVC_USER="$(systemctl show -p User --value "$API_SERVICE" 2>/dev/null || true)"
+run_as_api_user() {
+  if [ -n "$AIGEN_SVC_USER" ] && [ "$AIGEN_SVC_USER" != "root" ] && [ "$(id -un 2>/dev/null || true)" != "$AIGEN_SVC_USER" ] && sudo -n -u "$AIGEN_SVC_USER" true 2>/dev/null; then
+    sudo -n -u "$AIGEN_SVC_USER" "$@"
+  else
+    run_priv "$@"
+  fi
+}
+(cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
+import json
+import os
+import secrets
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+repo_dir = Path(sys.argv[1]).resolve()
+if str(repo_dir) not in sys.path:
+    sys.path.insert(0, str(repo_dir))
+tools_dir = repo_dir / "tools"
+if str(tools_dir) not in sys.path:
+    sys.path.insert(0, str(tools_dir))
+
+from server import secret_vault
+secret_vault.load_runtime_env()
+
+import validate_pack
+from server import auth
+from server import llm_failover
+from server import paper_job_store
+from server import xf_proxy
+
+def _netloc(raw_url: str) -> str:
+    val = str(raw_url or "").strip()
+    if not val:
+        return ""
+    try:
+        return urllib.parse.urlparse(val).netloc
+    except Exception:
+        return ""
+
+env = os.environ
+spark_key = str(env.get("SPARK_API_KEY", "") or "").strip()
+spark_key_clean = llm_failover.normalize_bearer_token(spark_key)
+xf_creds = xf_proxy.resolve_xf_credentials(env)
+chain = llm_failover.resolve_provider_chain(env, order_env_key="LLM_GENERATION_ORDER")
+diag = {
+    "has_SPARK_APP_ID": bool(str(env.get("SPARK_APP_ID", "") or "").strip()),
+    "has_SPARK_API_KEY": bool(spark_key_clean),
+    "spark_key_is_ak": spark_key_clean.lower().startswith("ak-"),
+    "has_SPARK_API_SECRET": bool(str(env.get("SPARK_API_SECRET", "") or "").strip()),
+    "has_SPARK_API_PASSWORD": bool(str(env.get("SPARK_API_PASSWORD", "") or "").strip()),
+    "has_XF_APP_ID": bool(str(env.get("XF_APP_ID", "") or "").strip()),
+    "has_XF_KEY_POOL_B64": bool(str(env.get("XF_KEY_POOL_B64", "") or "").strip()),
+    "has_LLM_API_KEY": bool(str(env.get("LLM_API_KEY", "") or "").strip()),
+    "spark_protocol": str(env.get("SPARK_PROTOCOL", "") or "").strip().lower(),
+    "spark_ws_domain": str(env.get("SPARK_WS_DOMAIN", "") or "").strip(),
+    "spark_model": str(env.get("SPARK_MODEL", "") or "").strip(),
+    "spark_base_host": _netloc(env.get("SPARK_BASE_URL", "")),
+    "spark_allow_legacy_maas": str(env.get("SPARK_ALLOW_LEGACY_MAAS", "") or "").strip().lower() in ("1", "true", "yes", "on"),
+    "xf_cred_count": len(xf_creds),
+    "llm_base_host": _netloc(env.get("LLM_BASE_URL", "")),
+    "resolved_chain": [
+        [
+            {
+                "name": s.name,
+                "kind": s.kind,
+                "model": s.model,
+                "host": _netloc(s.base_url),
+            }
+            for s in grp
+        ]
+        for grp in chain
+    ],
+}
+print("[ai-gen llm diag] " + json.dumps(diag, ensure_ascii=False), flush=True)
+
+base_url = "http://127.0.0.1:8000"
+
+# Live generation for part_a, part_b, part_c, and full with ephemeral Pro user + full cleanup
+store = auth.get_store()
+tmp_user = f"ci_aigen_{secrets.token_hex(4)}"
+tmp_pw = f"{secrets.token_urlsafe(16)}Aa1!"
+row = store.register_user(username=tmp_user, password=tmp_pw)
+uid = str(row["user_id"])
+created_paper_ids = []
+gen_dir = repo_dir / "server" / "generated_papers"
+
+def _req_json(method: str, url: str, token: str, payload=None, timeout: float = 30.0):
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as he:
+        body = he.read().decode("utf-8", "replace")
+        raise RuntimeError(f"{method} {url} HTTP {he.code}: {body[:500]}")
+
+def _cleanup_generated(paper_ids):
+    if not paper_ids:
+        return
+    id_set = set(paper_ids)
+    for pid in id_set:
+        zp = gen_dir / f"{pid}.zip"
+        try:
+            zp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    idx_path = gen_dir / "index.json"
+    if idx_path.is_file():
+        try:
+            items = json.loads(idx_path.read_text(encoding="utf-8"))
+            if isinstance(items, list):
+                kept = [e for e in items if not (isinstance(e, dict) and e.get("id") in id_set)]
+                if len(kept) != len(items):
+                    tmp_idx = gen_dir / f".index.json.cleanup.{os.getpid()}"
+                    tmp_idx.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
+                    os.replace(tmp_idx, idx_path)
+        except Exception as exc:
+            print(f"[warn] cleanup index.json failed: {exc}", flush=True)
+
+try:
+    store.set_user_pro(identifier=uid, add_days=1)
+    token = store.create_session(uid, ttl_sec=600)
+
+    for section in ("part_a", "part_b", "part_c", "full"):
+        t0 = time.monotonic()
+        paper_id = f"ci-verify-{section}-{secrets.token_hex(4)}"
+        created_paper_ids.append(paper_id)
+        expected_step_keys = [k for k, _, _ in paper_job_store.SECTION_JOB_STEPS[section]]
+
+        st, created = _req_json(
+            "POST",
+            f"{base_url}/api/generate-paper/jobs",
+            token,
+            payload={
+                "paper_id": paper_id,
+                "difficulty": "standard",
+                "section": section,
+                "client_id": f"ci-verify-{uid}",
+            },
+            timeout=30.0,
+        )
+        assert st == 202, f"{section}: expected 202, got {st}: {created}"
+        job_id = str(created.get("job_id") or "").strip()
+        assert job_id, f"{section}: missing job_id: {created}"
+        actual_keys = [str(s.get("key") or "") for s in (created.get("steps") or [])]
+        assert actual_keys == expected_step_keys, (
+            f"{section}: steps mismatch: got {actual_keys}, expected {expected_step_keys}"
+        )
+
+        deadline = time.monotonic() + 180.0
+        final_snap = None
+        while time.monotonic() < deadline:
+            _, snap = _req_json("GET", f"{base_url}/api/generate-paper/jobs/{job_id}", token, timeout=15.0)
+            status = str(snap.get("status") or "").lower()
+            if status == "succeeded":
+                final_snap = snap
+                break
+            if status in ("failed", "cancelled"):
+                raise AssertionError(f"{section}: job {job_id} ended with {status}: {snap.get('error') or snap}")
+            time.sleep(2.0)
+
+        if final_snap is None:
+            try:
+                _req_json("POST", f"{base_url}/api/generate-paper/jobs/{job_id}/cancel", token, timeout=10.0)
+            except Exception:
+                pass
+            raise TimeoutError(f"{section}: job {job_id} timed out after 180s")
+
+        dl_req = urllib.request.Request(
+            f"{base_url}/api/generate-paper/jobs/{job_id}/download",
+            headers={"Authorization": f"Bearer {token}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(dl_req, timeout=60.0) as dl_resp:
+            assert dl_resp.status == 200, f"{section}: download status {dl_resp.status}"
+            zip_bytes = dl_resp.read()
+
+        with tempfile.TemporaryDirectory(prefix=f"ci-aigen-{section}-") as td:
+            tmp_zip = Path(td) / f"{paper_id}.zip"
+            tmp_zip.write_bytes(zip_bytes)
+            errs = validate_pack.validate(str(tmp_zip))
+            assert not errs, f"{section}: validate_pack failed: {errs}"
+            with zipfile.ZipFile(tmp_zip, "r") as zf:
+                names = set(zf.namelist())
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                m_sec = str(manifest.get("section") or "full").strip().lower()
+                assert m_sec == section, f"{section}: manifest.section={m_sec!r}"
+                mp3s = sorted(n for n in names if n.endswith(".mp3"))
+                if section == "part_a":
+                    assert mp3s == ["media/partA/audio.mp3"], f"part_a unexpected mp3s: {mp3s}"
+                elif section == "part_b":
+                    expected_b = sorted(
+                        ["media/partB/dialogue.mp3"]
+                        + [f"media/partB/reply{i}.mp3" for i in range(1, 4)]
+                        + [f"media/partB/question{i}.mp3" for i in range(1, 6)]
+                    )
+                    assert mp3s == expected_b, f"part_b unexpected mp3s: {mp3s}"
+                elif section == "part_c":
+                    assert mp3s == ["media/partC/story.mp3"], f"part_c unexpected mp3s: {mp3s}"
+                else:
+                    assert any(n.startswith("media/partA/") for n in mp3s), f"full missing partA: {mp3s}"
+                    assert any(n.startswith("media/partB/") for n in mp3s), f"full missing partB: {mp3s}"
+                    assert any(n.startswith("media/partC/") for n in mp3s), f"full missing partC: {mp3s}"
+        elapsed = time.monotonic() - t0
+        print(f"[ai-gen verify OK] section={section} paper_id={paper_id} files={len(mp3s)} elapsed={elapsed:.1f}s", flush=True)
+finally:
+    _cleanup_generated(created_paper_ids)
+    try:
+        store.delete_account(user_id=uid, password=tmp_pw)
+    except Exception as exc:
+        print(f"[warn] cleanup temp user failed: {exc}", flush=True)
+PY
+)
 
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"

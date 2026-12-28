@@ -589,15 +589,16 @@ def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper
     eff_domain = (domain or DEFAULT_SPARK_MODEL).strip() or DEFAULT_SPARK_MODEL
     if eff_domain.lower().startswith("spark-x2"):
         eff_domain = DEFAULT_SPARK_MODEL
+    eff_ws_url = ws_url or DEFAULT_SPARK_WS_URL
     eff_max_tokens = min(max(1, int(max_tokens or DEFAULT_SPARK_MAX_TOKENS)), DEFAULT_SPARK_MAX_TOKENS)
-    signed_url = _build_spark_ws_signed_url(ws_url or DEFAULT_SPARK_WS_URL, api_key, api_secret)
 
-    async def _run(cur_max_tokens):
+    async def _run(cur_domain, cur_max_tokens):
+        signed_url = _build_spark_ws_signed_url(eff_ws_url, api_key, api_secret)
         req_payload = {
             "header": {"app_id": app_id, "uid": "opencelst"},
             "parameter": {
                 "chat": {
-                    "domain": eff_domain,
+                    "domain": cur_domain,
                     "temperature": 0.7,
                     "max_tokens": cur_max_tokens,
                 },
@@ -626,12 +627,27 @@ def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper
                     break
         return strip_thinking_tags("".join(chunks)).strip()
 
-    async def _with_retry():
+    async def _run_with_token_fallback(cur_domain):
         try:
-            return await asyncio.wait_for(_run(eff_max_tokens), timeout=timeout)
+            return await asyncio.wait_for(_run(cur_domain, eff_max_tokens), timeout=timeout)
         except RuntimeError as exc:
             if eff_max_tokens > 2048 and ("(10003)" in str(exc) or "(10005)" in str(exc)):
-                return await asyncio.wait_for(_run(2048), timeout=timeout)
+                return await asyncio.wait_for(_run(cur_domain, 2048), timeout=timeout)
+            raise
+
+    async def _with_retry():
+        try:
+            return await _run_with_token_fallback(eff_domain)
+        except RuntimeError as exc:
+            if (
+                "(11200)" in str(exc)
+                and eff_domain.lower() == "lite"
+                and "/v1.1/chat" in eff_ws_url.lower()
+            ):
+                try:
+                    return await _run_with_token_fallback("general")
+                except RuntimeError as exc2:
+                    raise RuntimeError(f"{exc} (fallback domain=general: {exc2})") from exc2
             raise
 
     out = asyncio.run(_with_retry())
@@ -726,10 +742,7 @@ def resolve_cli_providers(env=None):
         http_source["SPARK_API_KEY"] = ""
     http_keys = resolve_indexed_keys("SPARK", http_source, aliases=("SPARK_API_PASSWORD",), strip_bearer=True)
     if ws_group and not allow_legacy_maas:
-        if LEGACY_SPARK_MAAS_HOST in raw_base_url.lower():
-            http_keys = []
-        else:
-            http_keys = [k for k in http_keys if not k.lower().startswith("ak-")]
+        http_keys = [k for k in http_keys if not k.lower().startswith("ak-")]
     http_group = []
     if http_keys:
         cand_models = _parse_csv_list(source.get("SPARK_MODELS", ""))
