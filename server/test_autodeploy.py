@@ -411,6 +411,13 @@ server {
         self.assertNotIn("OpenCELST_resources", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", wf)
         self.assertIn("server/assets/partA_bgm_default.mp3", deploy_sh)
+        # Graphic captcha 200 + PNG smoke checks in both local deploy and live CI verification
+        self.assertIn("/api/auth/captcha?theme=", deploy_sh)
+        self.assertIn("[captcha local OK]", deploy_sh)
+        self.assertIn("https://api.opencelst.cv/api/auth/config", wf)
+        self.assertIn("https://api.opencelst.cv/api/auth/captcha?theme=", wf)
+        self.assertIn("https://api.opencelst.cv/api/auth/captcha/?theme=light", wf)
+        self.assertIn("[captcha API OK]", wf)
         # Ensure we didn't disturb the 7 flutter build commands invariant
         build_count = len(
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)

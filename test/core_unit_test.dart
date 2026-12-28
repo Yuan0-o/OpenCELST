@@ -3775,6 +3775,32 @@ Welcome to CELST.
       expect(paper.partA.text, contains('Morning light'));
     });
 
+    test('AuthController.apiBaseUrl normalizes trailing slashes, /api suffix, and invalid URLs', () {
+      var current = 'https://api.opencelst.cv///';
+      final auth = AuthController(apiBaseUrlProvider: () => current);
+      addTearDown(auth.dispose);
+
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = 'https://api.opencelst.cv/api';
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = 'https://api.opencelst.cv/api/';
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = '';
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = 'not-a-url';
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = 'ftp://api.opencelst.cv';
+      expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
+
+      current = 'http://127.0.0.1:8000/';
+      expect(auth.apiBaseUrl, 'http://127.0.0.1:8000');
+    });
+
     test('resolveAvatarUrl upgrades http and relative paths safely', () {
       final auth = AuthController(
         apiBaseUrlProvider: () => 'https://api.opencelst.cv',

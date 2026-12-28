@@ -512,6 +512,7 @@ class SecurityRouteAndStaticContractsTests(unittest.TestCase):
         src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
         for token in (
             "/api/auth/captcha",
+            "/api/auth/captcha/",
             "/api/auth/human-verify/challenge",
             "/api/auth/human-verify/verify",
             "/api/auth/risk-status",

@@ -363,13 +363,19 @@ class AuthController extends ChangeNotifier {
   }
 
   String get apiBaseUrl {
-    final provided = _apiBaseUrlProvider?.call().trim() ?? '';
-    if (provided.isNotEmpty) {
-      return provided.endsWith('/')
-          ? provided.substring(0, provided.length - 1)
-          : provided;
+    final raw = _apiBaseUrlProvider?.call().trim() ?? '';
+    if (raw.isEmpty) return defaultApiBaseUrl;
+    final parsed = Uri.tryParse(raw);
+    if (parsed == null ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        parsed.host.isEmpty) {
+      return defaultApiBaseUrl;
     }
-    return defaultApiBaseUrl;
+    var normalized = raw.replaceAll(RegExp(r'/+$'), '');
+    if (normalized.toLowerCase().endsWith('/api')) {
+      normalized = normalized.substring(0, normalized.length - 4);
+    }
+    return normalized.isNotEmpty ? normalized : defaultApiBaseUrl;
   }
 
   String? get activeToken => _nativeToken;

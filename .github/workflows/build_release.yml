@@ -1589,7 +1589,7 @@ jobs:
           for attempt in $(seq 1 6); do
             echo "=== Live verification attempt ${attempt}/6 ==="
             if python3 - "$BUILD_NUMBER" <<'PY'
-          import json, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+          import base64, json, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 
           expected = str(sys.argv[1])
 
@@ -1646,6 +1646,29 @@ jobs:
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"
+          st_cfg, _hdr_cfg, body_cfg = fetch("https://api.opencelst.cv/api/auth/config")
+          assert st_cfg == 200, f"auth config status={st_cfg}"
+          cfg_data = json.loads(body_cfg)
+          assert cfg_data.get("ok") is True, f"auth config ok!=True: {cfg_data!r}"
+          assert cfg_data.get("graphic_captcha_enabled") is True, f"graphic_captcha_enabled!=True: {cfg_data!r}"
+          assert cfg_data.get("graphic_captcha_always_enabled") is True, f"graphic_captcha_always_enabled!=True: {cfg_data!r}"
+          png_magic = b"\x89PNG\r\n\x1a\n"
+          for cap_url in (
+              "https://api.opencelst.cv/api/auth/captcha?theme=light",
+              "https://api.opencelst.cv/api/auth/captcha?theme=dark",
+              "https://api.opencelst.cv/api/auth/captcha/?theme=light",
+          ):
+              st_cap, hdr_cap, body_cap = fetch(cap_url)
+              assert st_cap == 200, f"{cap_url} status={st_cap}"
+              assert has_nocache(hdr_cap), f"{cap_url} missing no-cache/no-store Cache-Control: {hdr_cap.get('cache-control', '')!r}"
+              cap_data = json.loads(body_cap)
+              assert cap_data.get("ok") is True, f"{cap_url} ok!=True"
+              assert str(cap_data.get("captcha_token") or "").strip(), f"{cap_url} empty captcha_token"
+              assert cap_data.get("length") == 4, f"{cap_url} unexpected length={cap_data.get('length')!r}"
+              assert str(cap_data.get("image_data_url") or "").startswith("data:image/png;base64,"), f"{cap_url} bad image_data_url"
+              raw_png = base64.b64decode(str(cap_data.get("image_b64") or ""))
+              assert raw_png[:8] == png_magic, f"{cap_url} invalid PNG magic"
+          print("[captcha API OK] /api/auth/config and /api/auth/captcha (light, dark, trailing-slash) returned 200 with valid PNG")
           for protected_url in (
               "https://api.opencelst.cv/api/auth/me",
               "https://api.opencelst.cv/api/community/feedback",

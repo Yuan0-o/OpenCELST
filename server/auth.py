@@ -546,6 +546,7 @@ async def auth_config():
 
 
 @router.get("/api/auth/captcha")
+@router.get("/api/auth/captcha/", include_in_schema=False)
 async def auth_graphic_captcha(request: Request, theme: str = Query("light")):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())

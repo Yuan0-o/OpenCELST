@@ -283,6 +283,26 @@ print(f"[vault health OK] enabled={en} oidc_required={oidc} providers={providers
     fi
   fi
 
+  echo "Verifying local /api/auth/captcha (light & dark) returns 200 with valid PNG ..."
+  python3 - <<'PY'
+import base64, json, urllib.request
+
+png_magic = b"\x89PNG\r\n\x1a\n"
+for theme in ("light", "dark"):
+    url = "http://127.0.0.1:8000/api/auth/captcha?theme=" + theme
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        assert resp.status == 200, "captcha %s status=%s" % (theme, resp.status)
+        data = json.loads(resp.read().decode("utf-8"))
+    assert data.get("ok") is True, "captcha %s ok!=True" % theme
+    assert str(data.get("captcha_token") or "").strip(), "captcha %s empty token" % theme
+    assert data.get("length") == 4, "captcha %s length=%r" % (theme, data.get("length"))
+    data_url = str(data.get("image_data_url") or "")
+    assert data_url.startswith("data:image/png;base64,"), "captcha %s bad image_data_url" % theme
+    raw_png = base64.b64decode(str(data.get("image_b64") or ""))
+    assert raw_png[:8] == png_magic, "captcha %s invalid PNG magic" % theme
+print("[captcha local OK] light & dark returned 200 with valid PNG")
+PY
+
   if [ "$HAS_FEEDBACK_GH_TOKEN" -eq 1 ]; then
     echo "Waiting for community feedback sync readiness & pending sweep ..."
     FB_READY=0
