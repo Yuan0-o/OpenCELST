@@ -841,6 +841,32 @@ finally:
 PY
 )
 
+echo "=== [E] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
+(
+  cd "${REPO_DIR}"
+  mkdir -p "${REPO_DIR}/server/data/online_bank"
+  if [ -x "${REPO_DIR}/server/.venv/bin/python" ]; then
+    "${REPO_DIR}/server/.venv/bin/python" "${REPO_DIR}/tools/seed_online_bank.py" --out-dir "${REPO_DIR}/server/data/online_bank" || echo "[warn] seed_online_bank returned non-zero (continuing)"
+  fi
+  if [ -n "${SVC_USER:-}" ] && id "${SVC_USER}" >/dev/null 2>&1; then
+    chown -R "${SVC_USER}:${SVC_USER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
+  fi
+  python3 - <<'PY'
+import json, urllib.request
+base = "http://127.0.0.1:8000"
+for kind in ("full", "part_a", "part_b", "part_c"):
+    try:
+        with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0", timeout=10) as r:
+            d = json.loads(r.read())
+            items = d.get("items") or []
+            print(f"[online-bank] kind={kind} count={len(items)}")
+            if len(items) < 4:
+                print(f"[warn] online-bank kind={kind} expected >=4 items, got {len(items)}")
+    except Exception as exc:
+        print(f"[warn] online-bank check {kind} failed: {exc}")
+PY
+)
+
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"
 echo "  build_number: ${BUILD_NUMBER}"

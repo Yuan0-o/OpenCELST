@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -9,9 +10,15 @@ import '../theme/ios_tokens.dart';
 /// Soft iOS mesh/blob ambient gradient background with subtle anti-banding noise.
 ///
 /// Uses a continuous monotonic [Ticker] accumulating real elapsed seconds so
-/// organic drift and seasonal New Year lantern animations never repeat
-/// mechanically. Stays completely static on exam/recording/report flows when
-/// [animate] is false or `MediaQuery.disableAnimations` is true.
+/// organic drift and seasonal ambient effects never repeat mechanically.
+///
+/// Seasonal layers are driven dynamically by the server-fetched featured theme
+/// (`featuredThemeMotif` / `featuredThemeEffects`, with a `featuredThemeId`
+/// fallback): hanging palace lanterns, floating sky lanterns, rising embers and
+/// New Year fireworks. Stays completely static on exam/recording/report flows
+/// when [animate] is false or `MediaQuery.disableAnimations` is true; moving
+/// firework shells are skipped entirely in that state so focus is never
+/// distracted.
 class CelstAmbientBackground extends StatefulWidget {
   final Widget child;
   final bool animate;
@@ -25,6 +32,9 @@ class CelstAmbientBackground extends StatefulWidget {
   @override
   State<CelstAmbientBackground> createState() => _CelstAmbientBackgroundState();
 }
+
+/// Warm-start offset so a firework is already blooming the moment the app opens.
+const double _kWarmStartSec = 2.4;
 
 class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     with SingleTickerProviderStateMixin {
@@ -71,6 +81,9 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     if (shouldRun && !_running) {
       _running = true;
       _lastTick = Duration.zero;
+      if (_elapsed.value == 0.0) {
+        _elapsed.value = _kWarmStartSec;
+      }
       _ticker.start();
     } else if (!shouldRun && _running) {
       _running = false;
@@ -89,8 +102,19 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
-    final isNewYear = p.featuredThemeId != null &&
-        p.featuredThemeId!.contains('new_year');
+    final motif = (p.featuredThemeMotif ?? '').toLowerCase();
+    final effects = {for (final e in p.featuredThemeEffects) e.toLowerCase()};
+    final themeIdNewYear = p.featuredThemeId?.contains('new_year') ?? false;
+    final newYear = motif.contains('new_year') || themeIdNewYear;
+
+    final showLanterns = effects.contains('lanterns') || newYear;
+    final showEmbers =
+        effects.contains('embers') || effects.contains('lanterns') || newYear;
+    final showFireworks = _running &&
+        (effects.contains('fireworks') ||
+            motif.contains('fireworks') ||
+            newYear);
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -108,7 +132,9 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
                   teal: p.ambientBlob3 ?? p.teal,
                   accent4: p.ambientBlob4 ??
                       (p.isDark ? IosColors.brandBlue : p.pink),
-                  isNewYear: isNewYear,
+                  showLanterns: showLanterns,
+                  showEmbers: showEmbers,
+                  showFireworks: showFireworks,
                   crimsonBase: p.isDark
                       ? IosColors.systemRedDark
                       : IosColors.systemRedLight,
@@ -187,8 +213,49 @@ class _EmberSpec {
   });
 }
 
+/// One independent firework launch slot. Periods are mutually incommensurate
+/// (golden-ratio / square-root derived) so bursts never align synchronously.
+class _FireworkSpec {
+  final double fx;
+  final double fy;
+  final double launchFx;
+  final double period;
+  final double offset;
+  final double radius;
+  final int sparks;
+  final int palette;
+  final double seed;
+  final bool wideOnly;
+
+  const _FireworkSpec({
+    required this.fx,
+    required this.fy,
+    required this.launchFx,
+    required this.period,
+    required this.offset,
+    required this.radius,
+    required this.sparks,
+    required this.palette,
+    required this.seed,
+    required this.wideOnly,
+  });
+}
+
+class _FireworkPalette {
+  final Color primary;
+  final Color secondary;
+  final Color glitter;
+
+  const _FireworkPalette({
+    required this.primary,
+    required this.secondary,
+    required this.glitter,
+  });
+}
+
 const double _kPhi = 1.6180339;
 const double _kSqrt5 = 2.2360679;
+const double _kTwoPi = 2 * math.pi;
 
 double _organicWave(double t, double freqBase, double phase) {
   return math.sin(t * freqBase + phase) * 0.52 +
@@ -199,6 +266,74 @@ double _organicWave(double t, double freqBase, double phase) {
 double _organicGlow(double t, double freqBase, double phase) {
   return (0.5 + 0.5 * _organicWave(t, freqBase, phase)).clamp(0.0, 1.0);
 }
+
+/// Deterministic pseudo-random value in [0, 1) for a cycle/spark index.
+double _hash01(int n, double seed) {
+  final v = math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
+  return v - v.floorToDouble();
+}
+
+/// Firework cycle phase boundaries.
+const double _kFwAscentEnd = 0.24;
+const double _kFwBloomEnd = 0.72;
+
+/// Linear air-drag coefficient for burst sparks.
+const double _kFwDrag = 2.4;
+
+/// Exact linear-drag ballistic displacement: radial travel saturates with
+/// `1 - exp(-k * t)` while gravity settles into a terminal-velocity parabola.
+Offset _sparkOffset(
+  double dirX,
+  double dirY,
+  double reach,
+  double tau,
+  double gravity,
+) {
+  if (tau <= 0.0) return Offset.zero;
+  final settle = 1.0 - math.exp(-_kFwDrag * tau);
+  final drop = gravity / _kFwDrag * (tau - settle / _kFwDrag);
+  return Offset(dirX * reach * settle, dirY * reach * settle + drop);
+}
+
+// Seasonal firework pigments (explicit festive art direction for the
+// New Year ambient layer; tuned separately for dark and light canvases).
+const Color _kFwGoldDark = Color(0xFFFFD166);
+const Color _kFwVermilionDark = Color(0xFFFF4D4F);
+const Color _kFwCoralDark = Color(0xFFFF7A90);
+const Color _kFwAmberDark = Color(0xFFFF9F1C);
+const Color _kFwChampagneDark = Color(0xFFFFE3A3);
+const Color _kFwIvoryDark = Color(0xFFFFF6E3);
+const Color _kFwCrimsonLight = Color(0xFFD92D20);
+const Color _kFwAmberLight = Color(0xFFD98A16);
+const Color _kFwRoseLight = Color(0xFFE11D48);
+const Color _kFwCopperLight = Color(0xFFEA580C);
+
+const List<_FireworkPalette> _kFireworkPalettesDark = [
+  // Champagne gold peony with vermilion chrysanthemum tips.
+  _FireworkPalette(primary: _kFwGoldDark, secondary: _kFwVermilionDark, glitter: _kFwGoldDark),
+  // Vermilion peony with gold tips.
+  _FireworkPalette(primary: _kFwVermilionDark, secondary: _kFwGoldDark, glitter: _kFwAmberDark),
+  // Ivory champagne willow with amber tips.
+  _FireworkPalette(primary: _kFwChampagneDark, secondary: _kFwAmberDark, glitter: _kFwGoldDark),
+  // Coral-pink peony with gold tips.
+  _FireworkPalette(primary: _kFwCoralDark, secondary: _kFwGoldDark, glitter: _kFwIvoryDark),
+];
+
+const List<_FireworkPalette> _kFireworkPalettesLight = [
+  _FireworkPalette(primary: _kFwAmberLight, secondary: _kFwCrimsonLight, glitter: _kFwAmberLight),
+  _FireworkPalette(primary: _kFwCrimsonLight, secondary: _kFwAmberLight, glitter: _kFwCopperLight),
+  _FireworkPalette(primary: _kFwCopperLight, secondary: _kFwRoseLight, glitter: _kFwAmberLight),
+  _FireworkPalette(primary: _kFwRoseLight, secondary: _kFwAmberLight, glitter: _kFwCrimsonLight),
+];
+
+const List<_FireworkSpec> _kFireworks = [
+  _FireworkSpec(fx: 0.10, fy: 0.15, launchFx: 0.13, period: 6.18, offset: 0.912, radius: 96, sparks: 32, palette: 0, seed: 11.3, wideOnly: false),
+  _FireworkSpec(fx: 0.23, fy: 0.25, launchFx: 0.20, period: 7.24, offset: 0.519, radius: 78, sparks: 26, palette: 1, seed: 23.7, wideOnly: true),
+  _FireworkSpec(fx: 0.37, fy: 0.10, launchFx: 0.34, period: 5.83, offset: 0.208, radius: 84, sparks: 28, palette: 2, seed: 37.1, wideOnly: false),
+  _FireworkSpec(fx: 0.64, fy: 0.12, launchFx: 0.67, period: 8.09, offset: 0.203, radius: 104, sparks: 36, palette: 3, seed: 41.9, wideOnly: false),
+  _FireworkSpec(fx: 0.78, fy: 0.24, launchFx: 0.81, period: 6.71, offset: 0.762, radius: 74, sparks: 24, palette: 1, seed: 53.3, wideOnly: true),
+  _FireworkSpec(fx: 0.91, fy: 0.16, launchFx: 0.88, period: 7.62, offset: 0.735, radius: 90, sparks: 30, palette: 0, seed: 67.7, wideOnly: false),
+];
 
 const List<_HangingLanternSpec> _kHangingLanterns = [
   _HangingLanternSpec(fx: 0.055, cordLen: 46, scale: 1.06, phase: 0.3, freq: 0.58),
@@ -243,7 +378,9 @@ class _AmbientMeshPainter extends CustomPainter {
   final Color indigo;
   final Color teal;
   final Color accent4;
-  final bool isNewYear;
+  final bool showLanterns;
+  final bool showEmbers;
+  final bool showFireworks;
   final Color crimsonBase;
   final Color amberBase;
   final Color accentBase;
@@ -256,7 +393,9 @@ class _AmbientMeshPainter extends CustomPainter {
     required this.indigo,
     required this.teal,
     required this.accent4,
-    required this.isNewYear,
+    required this.showLanterns,
+    required this.showEmbers,
+    required this.showFireworks,
     required this.crimsonBase,
     required this.amberBase,
     required this.accentBase,
@@ -349,7 +488,13 @@ class _AmbientMeshPainter extends CustomPainter {
       );
     }
 
-    if (isNewYear) {
+    if (showFireworks) {
+      _paintNewYearFireworks(canvas, size, elapsedSec, isDark);
+    }
+    if (showEmbers) {
+      _paintSeasonalEmbers(canvas, size, elapsedSec, isDark);
+    }
+    if (showLanterns) {
       _paintNewYearLanterns(canvas, size, elapsedSec, isDark);
     }
 
@@ -368,7 +513,328 @@ class _AmbientMeshPainter extends CustomPainter {
     }
   }
 
-  void _paintNewYearLanterns(
+  /// New Year fireworks: six independent launch slots across the upper sky
+  /// band (clear of the central reading band), each cycling through
+  /// ascent -> burst & bloom -> glitter fall & fade with per-cycle hashed
+  /// variation so no two bursts ever look or time the same.
+  void _paintNewYearFireworks(
+    Canvas canvas,
+    Size size,
+    double t,
+    bool dark,
+  ) {
+    final viewportScale = (size.width / 1080.0).clamp(0.62, 1.06);
+    final dot = math.max(0.85, viewportScale);
+    final compact = size.width < 600.0;
+    final palettes = dark ? _kFireworkPalettesDark : _kFireworkPalettesLight;
+    final blend = dark ? BlendMode.plus : BlendMode.srcOver;
+    final gravity = 34.0 * viewportScale;
+    final rise = (size.height * 0.20).clamp(110.0, 260.0);
+    final trailColor = dark ? _kFwAmberDark : _kFwAmberLight;
+
+    final fillPaint = Paint()..blendMode = blend;
+    final strokePaint = Paint()
+      ..blendMode = blend
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final pointPaint = Paint()
+      ..blendMode = blend
+      ..strokeCap = StrokeCap.round;
+
+    // Batched soft spark heads: a wide faint halo pass + a crisp core pass.
+    void drawSparkPoints(
+      List<Offset> pts,
+      Color halo,
+      Color core,
+      double alpha,
+      double diameter,
+    ) {
+      if (pts.isEmpty || alpha <= 0.004) return;
+      pointPaint
+        ..color = halo.withValues(
+          alpha: (alpha * (dark ? 0.24 : 0.16)).clamp(0.0, 1.0),
+        )
+        ..strokeWidth = diameter * 3.0;
+      canvas.drawPoints(ui.PointMode.points, pts, pointPaint);
+      pointPaint
+        ..color = core.withValues(
+          alpha: (alpha * (dark ? 0.95 : 0.80)).clamp(0.0, 1.0),
+        )
+        ..strokeWidth = diameter;
+      canvas.drawPoints(ui.PointMode.points, pts, pointPaint);
+    }
+
+    for (final spec in _kFireworks) {
+      if (compact && spec.wideOnly) continue;
+
+      final cyclePos = t / spec.period + spec.offset;
+      final cycle = cyclePos.floor();
+      final u = cyclePos - cycle;
+
+      // Occasional organic rest cycles (never on the very first cycle).
+      if (cycle > 0 && _hash01(cycle, spec.seed + 0.37) < 0.16) continue;
+
+      final h0 = _hash01(cycle, spec.seed);
+      final h1 = _hash01(cycle, spec.seed + 1.91);
+      final h2 = _hash01(cycle, spec.seed + 3.17);
+      final h3 = _hash01(cycle, spec.seed + 5.43);
+      final h4 = _hash01(cycle, spec.seed + 8.29);
+
+      final burst = Offset(
+        (spec.fx + (h0 - 0.5) * 0.05) * size.width,
+        (spec.fy + (h1 - 0.5) * 0.06) * size.height,
+      );
+      final reach = spec.radius * viewportScale * (0.84 + h2 * 0.32);
+      final palette =
+          palettes[(spec.palette + (h3 * 4.0).floor()) % palettes.length];
+      final hot = dark
+          ? Color.lerp(palette.primary, _kFwIvoryDark, 0.45)!
+          : palette.primary;
+
+      // Phase 1: Ascent -- glowing comet head on a gently curved path.
+      if (u < _kFwAscentEnd) {
+        final launch = Offset(
+          (spec.launchFx + (h2 - 0.5) * 0.04) * size.width,
+          burst.dy + rise * (0.86 + h1 * 0.28),
+        );
+        final bend = (h4 - 0.5) * 52.0 * viewportScale;
+
+        Offset shellAt(double a) {
+          final e = 1.0 - (1.0 - a) * (1.0 - a);
+          return Offset(
+            launch.dx + (burst.dx - launch.dx) * e + math.sin(math.pi * e) * bend,
+            launch.dy + (burst.dy - launch.dy) * e,
+          );
+        }
+
+        final a = u / _kFwAscentEnd;
+        final fadeIn = (a / 0.28).clamp(0.0, 1.0);
+        final head = shellAt(a);
+
+        // Fading gold/amber spark trail.
+        for (var k = 1; k <= 8; k++) {
+          final ta = a - k * 0.032;
+          if (ta <= 0.0) break;
+          final jitter = math.sin(t * 17.0 + k * 2.3 + spec.seed) * 1.6 * dot;
+          final pt = shellAt(ta) + Offset(jitter, k * 0.6 * dot);
+          final flick = 0.6 + 0.4 * math.sin(t * 23.0 + k * 1.7 + spec.seed);
+          final fade = 1.0 - k / 9.0;
+          fillPaint.color = trailColor.withValues(
+            alpha: (dark ? 0.62 : 0.46) * fade * fade * flick * fadeIn,
+          );
+          canvas.drawCircle(pt, math.max(0.6, (1.9 - k * 0.15) * dot), fillPaint);
+        }
+
+        // Concentric soft comet head glow.
+        final pulse = 0.85 + 0.15 * math.sin(t * 31.0 + spec.seed);
+        fillPaint.color = palette.primary.withValues(
+          alpha: (dark ? 0.16 : 0.10) * fadeIn,
+        );
+        canvas.drawCircle(head, 9.0 * dot * pulse, fillPaint);
+        fillPaint.color = trailColor.withValues(
+          alpha: (dark ? 0.34 : 0.24) * fadeIn,
+        );
+        canvas.drawCircle(head, 4.6 * dot * pulse, fillPaint);
+        fillPaint.color = (dark ? _kFwIvoryDark : palette.primary).withValues(
+          alpha: (dark ? 0.96 : 0.82) * fadeIn,
+        );
+        canvas.drawCircle(head, 2.1 * dot, fillPaint);
+        continue;
+      }
+
+      final tau = (u - _kFwAscentEnd) * spec.period;
+      final inBloom = u < _kFwBloomEnd;
+      final bloomT = inBloom
+          ? (u - _kFwAscentEnd) / (_kFwBloomEnd - _kFwAscentEnd)
+          : 1.0;
+      final glitterT = inBloom ? 0.0 : (u - _kFwBloomEnd) / (1.0 - _kFwBloomEnd);
+      final fall = 1.0 - glitterT;
+
+      // Phase 2a: Central soft radial flash bloom + warm sky illumination.
+      final flash = math.exp(-tau * 4.2);
+      final skyGlow = math.exp(-tau * 1.3);
+      if (skyGlow > 0.02) {
+        final glowR = reach * (1.25 + 0.65 * (1.0 - math.exp(-tau * 5.0)));
+        final flashCore = dark
+            ? _kFwIvoryDark
+            : Color.lerp(palette.primary, Colors.white, 0.45)!;
+        final coreA = dark ? 0.82 : 0.40;
+        final glowA = dark ? 0.13 : 0.07;
+        final glowShader = RadialGradient(
+          colors: [
+            flashCore.withValues(
+              alpha: (flash * coreA + skyGlow * glowA).clamp(0.0, 1.0),
+            ),
+            palette.primary.withValues(
+              alpha: (flash * coreA * 0.45 + skyGlow * glowA * 0.8)
+                  .clamp(0.0, 1.0),
+            ),
+            palette.primary.withValues(alpha: skyGlow * glowA * 0.35),
+            palette.primary.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.16, 0.48, 1.0],
+        ).createShader(Rect.fromCircle(center: burst, radius: glowR));
+        canvas.drawCircle(
+          burst,
+          glowR,
+          Paint()
+            ..blendMode = blend
+            ..shader = glowShader,
+        );
+      }
+
+      // Phase 2b / 3: Primary radial sparks with drag + gravity, dissolving
+      // into twinkling falling glitter.
+      final sparkCount =
+          math.min(36, math.max(24, spec.sparks + (h0 * 7.0).floor() - 3));
+      final rotation = h4 * _kTwoPi;
+      final tailLag = inBloom
+          ? 0.34 * (1.0 - 0.6 * bloomT)
+          : 0.136 * math.pow(fall, 1.2).toDouble();
+      final tailAlpha = inBloom ? 1.0 - 0.5 * bloomT : 0.5 * fall * fall;
+      final headAlpha = inBloom
+          ? 1.0 - 0.35 * bloomT
+          : 0.65 * math.pow(fall, 1.5).toDouble();
+      final twinkleDepth = inBloom ? 0.0 : (glitterT / 0.25).clamp(0.0, 1.0);
+      final headSize =
+          (inBloom ? 3.0 - 1.2 * bloomT : 1.8 - 0.6 * glitterT) * dot;
+
+      final outerTail = Path();
+      final innerTail = Path();
+      final litHeads = <Offset>[];
+      final dimHeads = <Offset>[];
+
+      for (var i = 0; i < sparkCount; i++) {
+        final hs = _hash01(i + cycle * 97, spec.seed + 2.71);
+        final angle = rotation + i * _kTwoPi / sparkCount + (hs - 0.5) * 0.16;
+        final dirX = math.cos(angle);
+        final dirY = math.sin(angle);
+        final r = reach * (0.86 + 0.22 * _hash01(i + cycle * 97, spec.seed + 4.13));
+
+        final headPt = burst + _sparkOffset(dirX, dirY, r, tau, gravity);
+        final midPt =
+            burst + _sparkOffset(dirX, dirY, r, tau - tailLag * 0.5, gravity);
+        final tailPt =
+            burst + _sparkOffset(dirX, dirY, r, tau - tailLag, gravity);
+
+        // Quadratic through the mid sample to follow the falling arc.
+        final ctrl = midPt * 2.0 - (tailPt + headPt) * 0.5;
+        outerTail
+          ..moveTo(tailPt.dx, tailPt.dy)
+          ..quadraticBezierTo(ctrl.dx, ctrl.dy, headPt.dx, headPt.dy);
+        innerTail
+          ..moveTo(midPt.dx, midPt.dy)
+          ..lineTo(headPt.dx, headPt.dy);
+
+        final flicker = math.sin(t * (9.0 + hs * 8.0) + hs * 20.0);
+        if (twinkleDepth == 0.0 || flicker > 0.0) {
+          litHeads.add(headPt);
+        } else {
+          dimHeads.add(headPt);
+        }
+
+        // Delicate falling glitter drips shed from every other spark.
+        if (!inBloom && i.isEven) {
+          final drip = headPt +
+              Offset(
+                (hs - 0.5) * 4.0 * dot,
+                glitterT * glitterT * 26.0 * dot * (0.6 + hs * 0.8),
+              );
+          if (flicker > 0.3) {
+            dimHeads.add(drip);
+          } else {
+            litHeads.add(drip);
+          }
+        }
+      }
+
+      if (tailAlpha > 0.004) {
+        strokePaint
+          ..color = palette.primary.withValues(
+            alpha: tailAlpha * (dark ? 0.30 : 0.22),
+          )
+          ..strokeWidth = 2.6 * dot;
+        canvas.drawPath(outerTail, strokePaint);
+        strokePaint
+          ..color = hot.withValues(alpha: tailAlpha * (dark ? 0.72 : 0.55))
+          ..strokeWidth = 1.3 * dot;
+        canvas.drawPath(innerTail, strokePaint);
+      }
+
+      final headCore = Color.lerp(hot, palette.glitter, twinkleDepth)!;
+      drawSparkPoints(litHeads, palette.primary, headCore, headAlpha, headSize);
+      drawSparkPoints(
+        dimHeads,
+        palette.primary,
+        headCore,
+        headAlpha * (1.0 - 0.78 * twinkleDepth),
+        headSize * 0.85,
+      );
+
+      // Phase 2c: Inner chrysanthemum ring with crackling secondary tips.
+      final ringTau = tau - 0.07;
+      if (inBloom && ringTau > 0.0) {
+        final ringCount = sparkCount ~/ 2;
+        final ringFade = math.pow(1.0 - bloomT, 0.7).toDouble();
+        final ringReach = reach * 0.5;
+        final ringRotation = rotation + math.pi / sparkCount;
+        final crackle = ((bloomT - 0.35) / 0.3).clamp(0.0, 1.0);
+        final ringTail = Path();
+        final ringLit = <Offset>[];
+        final ringDim = <Offset>[];
+
+        for (var j = 0; j < ringCount; j++) {
+          final hs = _hash01(j + cycle * 61, spec.seed + 6.07);
+          final angle = ringRotation + j * _kTwoPi / ringCount;
+          final dirX = math.cos(angle);
+          final dirY = math.sin(angle);
+          final r = ringReach * (0.9 + 0.2 * hs);
+          final headPt =
+              burst + _sparkOffset(dirX, dirY, r, ringTau, gravity * 0.8);
+          final tailPt =
+              burst + _sparkOffset(dirX, dirY, r, ringTau - 0.16, gravity * 0.8);
+          ringTail
+            ..moveTo(tailPt.dx, tailPt.dy)
+            ..lineTo(headPt.dx, headPt.dy);
+
+          final flick = math.sin(t * (13.0 + hs * 9.0) + hs * 31.0);
+          if (crackle > 0.0 && flick < -0.2) {
+            ringDim.add(headPt);
+          } else {
+            ringLit.add(headPt);
+          }
+        }
+
+        strokePaint
+          ..color = palette.secondary.withValues(
+            alpha: ringFade * (dark ? 0.55 : 0.42),
+          )
+          ..strokeWidth = 1.2 * dot;
+        canvas.drawPath(ringTail, strokePaint);
+
+        final tipCore = dark
+            ? Color.lerp(palette.secondary, _kFwIvoryDark, 0.3)!
+            : palette.secondary;
+        drawSparkPoints(
+          ringLit,
+          palette.secondary,
+          tipCore,
+          (ringFade * (1.0 + crackle * 0.3)).clamp(0.0, 1.0),
+          2.2 * dot,
+        );
+        drawSparkPoints(
+          ringDim,
+          palette.secondary,
+          tipCore,
+          ringFade * (1.0 - 0.8 * crackle),
+          1.7 * dot,
+        );
+      }
+    }
+  }
+
+  /// 16 floating golden bokeh embers.
+  void _paintSeasonalEmbers(
     Canvas canvas,
     Size size,
     double t,
@@ -376,14 +842,7 @@ class _AmbientMeshPainter extends CustomPainter {
   ) {
     final warmCore = Color.lerp(amberBase, Colors.white, dark ? 0.68 : 0.76)!;
     final warmGold = Color.lerp(amberBase, Colors.white, dark ? 0.26 : 0.34)!;
-    final silkEdge = Color.lerp(accentBase, crimsonBase, 0.55)!;
-    final deepCrimson = Color.lerp(crimsonBase, Colors.black, dark ? 0.22 : 0.14)!;
-    final capGoldLight = Color.lerp(amberBase, Colors.white, 0.48)!;
-    final capGoldDark = Color.lerp(amberBase, deepCrimson, 0.38)!;
 
-    final viewportScale = (size.width / 1080.0).clamp(0.62, 1.06);
-
-    // 1. 16 floating golden bokeh embers
     for (final ember in _kEmbers) {
       final span = size.height + 60.0;
       final rawY = (ember.startOffset * span + t * ember.speed) % span;
@@ -415,8 +874,24 @@ class _AmbientMeshPainter extends CustomPainter {
         Paint()..color = warmCore.withValues(alpha: (alpha * 1.15).clamp(0.0, 0.92)),
       );
     }
+  }
 
-    // 2. 5 rising translucent glowing sky lanterns (孔明灯)
+  void _paintNewYearLanterns(
+    Canvas canvas,
+    Size size,
+    double t,
+    bool dark,
+  ) {
+    final warmCore = Color.lerp(amberBase, Colors.white, dark ? 0.68 : 0.76)!;
+    final warmGold = Color.lerp(amberBase, Colors.white, dark ? 0.26 : 0.34)!;
+    final silkEdge = Color.lerp(accentBase, crimsonBase, 0.55)!;
+    final deepCrimson = Color.lerp(crimsonBase, Colors.black, dark ? 0.22 : 0.14)!;
+    final capGoldLight = Color.lerp(amberBase, Colors.white, 0.48)!;
+    final capGoldDark = Color.lerp(amberBase, deepCrimson, 0.38)!;
+
+    final viewportScale = (size.width / 1080.0).clamp(0.62, 1.06);
+
+    // 1. 5 rising translucent glowing sky lanterns (孔明灯)
     for (final spec in _kSkyLanterns) {
       final span = size.height + 160.0;
       final rawY = (spec.startOffset * span + t * spec.speed) % span;
@@ -506,7 +981,7 @@ class _AmbientMeshPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // 3. 5 hanging glowing translucent palace lanterns
+    // 2. 5 hanging glowing translucent palace lanterns
     for (final spec in _kHangingLanterns) {
       final anchorX = spec.fx * size.width;
       final s = spec.scale * viewportScale;
@@ -691,7 +1166,9 @@ class _AmbientMeshPainter extends CustomPainter {
         oldDelegate.indigo != indigo ||
         oldDelegate.teal != teal ||
         oldDelegate.accent4 != accent4 ||
-        oldDelegate.isNewYear != isNewYear ||
+        oldDelegate.showLanterns != showLanterns ||
+        oldDelegate.showEmbers != showEmbers ||
+        oldDelegate.showFireworks != showFireworks ||
         oldDelegate.crimsonBase != crimsonBase ||
         oldDelegate.amberBase != amberBase ||
         oldDelegate.accentBase != accentBase;

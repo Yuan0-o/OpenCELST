@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
+import 'package:opencelst/core/browser/in_app_browser_download.dart';
 import 'package:opencelst/core/navigation/online_assessment_router.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
@@ -407,5 +409,227 @@ void main() {
       tester.widget<IndexedStack>(find.byType(IndexedStack)).index,
       HomeTab.home.index,
     );
+  });
+
+  group('in_app_browser_download helpers', () {
+    test('isLikelyDownloadUrl detects binaries/releases and excludes pages', () {
+      const positives = [
+        'https://github.com/Yuan0-o/OpenCELST/releases/download/v0.0.1/OpenCELST-arm64.apk',
+        'https://github.com/Yuan0-o/OpenCELST/releases/latest/download/OpenCELST-Setup-x64.exe',
+        'https://objects.githubusercontent.com/abc/file',
+        'https://example.com/archive/paper.zip',
+        'https://example.com/get?id=1&download=1',
+        'https://example.com/file?response-content-disposition=attachment%3B%20filename%3Da.pdf',
+        'data:text/plain;base64,SGVsbG8=',
+      ];
+      for (final u in positives) {
+        expect(isLikelyDownloadUrl(u), isTrue, reason: 'should download $u');
+      }
+
+      const negatives = [
+        'https://opencelst.cv/download',
+        'https://opencelst.cv/changelog',
+        'https://example.com/index.html',
+        'https://example.com/file.php?id=1',
+        'https://app.opencelst.cv/',
+        '',
+      ];
+      for (final u in negatives) {
+        expect(isLikelyDownloadUrl(u), isFalse, reason: 'should NOT download $u');
+      }
+    });
+
+    test('isDownloadHttpResponse handles content-disposition and MIME types', () {
+      expect(
+        isDownloadHttpResponse(
+          {'Content-Disposition': 'attachment; filename="a.bin"'},
+          'https://example.com/file',
+        ),
+        isTrue,
+      );
+      expect(
+        isDownloadHttpResponse(
+          {'content-type': 'application/octet-stream'},
+          'https://example.com/file',
+        ),
+        isTrue,
+      );
+      expect(
+        isDownloadHttpResponse(
+          {'content-type': 'text/html; charset=utf-8'},
+          'https://opencelst.cv/download',
+        ),
+        isFalse,
+      );
+      expect(
+        isDownloadHttpResponse(
+          {'content-type': 'application/vnd.android.package-archive'},
+          'https://example.com/dl',
+        ),
+        isTrue,
+      );
+    });
+
+    test('resolveDownloadFilename prioritizes RFC 5987, quoted, path, MIME', () {
+      expect(
+        resolveDownloadFilename(
+          url: 'https://example.com/dl?id=1',
+          contentDisposition: "attachment; filename*=UTF-8''%E8%AF%95%E5%8D%B7.zip",
+        ),
+        '试卷.zip',
+      );
+      expect(
+        resolveDownloadFilename(
+          url: 'https://example.com/dl',
+          contentDisposition: 'attachment; filename="app:v1?.apk"',
+        ),
+        'app_v1_.apk',
+      );
+      expect(
+        resolveDownloadFilename(
+          url: 'https://example.com/releases/OpenCELST.AppImage',
+        ),
+        'OpenCELST.AppImage',
+      );
+      expect(
+        resolveDownloadFilename(
+          url: 'https://example.com/',
+          contentType: 'application/pdf',
+        ),
+        'download.pdf',
+      );
+    });
+
+    test('formatByteSize, normalizeBrowserInputUrl, decodeDataUrl', () {
+      expect(formatByteSize(512), '512 B');
+      expect(formatByteSize(2048), '2.0 KB');
+      expect(formatByteSize(5 * 1024 * 1024), '5.0 MB');
+      expect(normalizeBrowserInputUrl('https://opencelst.cv'), 'https://opencelst.cv');
+      expect(normalizeBrowserInputUrl('opencelst.cv/download'), 'https://opencelst.cv/download');
+      expect(
+        normalizeBrowserInputUrl('OpenCELST 英语'),
+        startsWith('https://cn.bing.com/search?q='),
+      );
+      final decoded = decodeDataUrl('data:text/plain;base64,SGVsbG8=');
+      expect(decoded, isNotNull);
+      expect(decoded!.mimeType, 'text/plain');
+      expect(utf8.decode(decoded.bytes), 'Hello');
+    });
+  });
+
+  group('Chrome UI and reader download manager', () {
+    testWidgets('omnibox navigates, downloads binary links, deduplicates, and opens sheets',
+        (tester) async {
+      final tmpDir = await Directory.systemTemp.createTemp('oc-browser-test-');
+      addTearDown(() async {
+        if (tmpDir.existsSync()) {
+          await tmpDir.delete(recursive: true);
+        }
+      });
+
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/page2') {
+          return http.Response.bytes(
+            utf8.encode(
+              '<html><head><title>第二页</title></head>'
+              '<body><h1>已通过地址栏跳转</h1></body></html>',
+            ),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+            request: req,
+          );
+        }
+        if (req.url.path == '/files/app.apk') {
+          return http.Response.bytes(
+            utf8.encode('FAKE-APK-BYTES'),
+            200,
+            headers: const {
+              'content-type': 'application/vnd.android.package-archive',
+            },
+            request: req,
+          );
+        }
+        if (req.url.path == '/export') {
+          return http.Response.bytes(
+            utf8.encode('PDF-BINARY'),
+            200,
+            headers: const {
+              'content-type': 'application/octet-stream',
+              'content-disposition': 'attachment; filename="report.pdf"',
+            },
+            request: req,
+          );
+        }
+        return http.Response.bytes(
+          utf8.encode(
+            '<html><head><title>下载中心</title></head>'
+            '<body>'
+            '<a href="https://opencelst.cv/files/app.apk">下载 APK</a>'
+            '<a href="https://opencelst.cv/export">导出报告</a>'
+            '</body></html>',
+          ),
+          200,
+          headers: const {'content-type': 'text/html; charset=utf-8'},
+          request: req,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: InAppBrowserScreen(
+            initialUrl: 'https://opencelst.cv/download',
+            useWebViewOverride: false,
+            httpClient: mockClient,
+            downloadDirectoryOverride: tmpDir.path,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Trigger first APK download and verify banner + file on disk.
+      await tester.tap(find.text('下载 APK'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chrome-download-banner')), findsOneWidget);
+      expect(File('${tmpDir.path}${Platform.pathSeparator}app.apk').existsSync(), isTrue);
+
+      // Trigger second APK download and verify deduplicated filename.
+      await tester.tap(find.text('下载 APK'));
+      await tester.pumpAndSettle();
+      expect(
+        File('${tmpDir.path}${Platform.pathSeparator}app (1).apk').existsSync(),
+        isTrue,
+      );
+
+      // Trigger Content-Disposition attachment download (no URL extension).
+      await tester.tap(find.text('导出报告'));
+      await tester.pumpAndSettle();
+      expect(
+        File('${tmpDir.path}${Platform.pathSeparator}report.pdf').existsSync(),
+        isTrue,
+      );
+
+      // Open downloads sheet.
+      await tester.tap(find.byKey(const Key('chrome-downloads-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('下载记录'), findsOneWidget);
+      Navigator.of(tester.element(find.text('下载记录'))).pop();
+      await tester.pumpAndSettle();
+
+      // Open Chrome more menu sheet.
+      await tester.tap(find.byKey(const Key('chrome-more-menu-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('在系统浏览器中打开'), findsOneWidget);
+      Navigator.of(tester.element(find.text('在系统浏览器中打开'))).pop();
+      await tester.pumpAndSettle();
+
+      // Navigate via Chrome omnibox.
+      final omnibox = find.byKey(const Key('chrome-omnibox-input'));
+      expect(omnibox, findsOneWidget);
+      await tester.enterText(omnibox, 'https://opencelst.cv/page2');
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await tester.pumpAndSettle();
+      expect(find.text('已通过地址栏跳转'), findsOneWidget);
+    });
   });
 }

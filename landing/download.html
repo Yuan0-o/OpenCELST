@@ -700,7 +700,20 @@ function effectiveReleaseTime(rel){
   return bestIso || rel.released_at || rel.updated_at || rel.published_at || rel.created_at || '';
 }
 function triggerDownload(url){
+  try {
+    if (window.OpenCelstInAppBrowser && typeof window.OpenCelstInAppBrowser.postMessage === 'function') {
+      window.OpenCelstInAppBrowser.postMessage(JSON.stringify({ type: 'download', url: url }));
+      return;
+    }
+  } catch (e) {}
+  try {
+    if (window.self !== window.top && ocHostOrigin) {
+      window.parent.postMessage({ type: 'oc-in-app-browser-download', url: url }, ocHostOrigin);
+      return;
+    }
+  } catch (e) {}
   var a = document.createElement('a'); a.href = url; a.rel = 'noopener';
+  if (window.self !== window.top) a.target = '_blank';
   document.body.appendChild(a); a.click(); a.remove();
 }
 var PREVIEW_TAG_RE = /(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly)(?:[-_.\d]|$)/i;
@@ -876,6 +889,12 @@ dlg.addEventListener('click', function(e){
     return;
   }
   if (e.target.closest('[data-close]')) dlg.close();
+  var retry = e.target.closest('[data-retry-dl]');
+  if (retry) {
+    e.preventDefault();
+    triggerDownload(retry.getAttribute('href') || '');
+    return;
+  }
   if (e.target.closest('[data-go]')) {
     var sel = dlg.querySelector('input[name=variant]:checked');
     if (!sel) return;
@@ -912,7 +931,7 @@ function showDone(p, o){
   lastDone = { p:p, o:o };
   var a = o.asset, sha = (a.digest || '').replace(/^sha256:/, ''), h = headHtml(p, '下载已开始', '') + '<div class="dlg-body"><div class="done"><div class="ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>' +
     '<div class="fl">' + esc(a.name) + (a.size ? ' · ' + fmtSize(a.size) : '') + '</div>' +
-    '<div class="retry">没有自动开始？<a href="' + esc(a.browser_download_url) + '" rel="noopener">点此重新下载</a>' +
+    '<div class="retry">没有自动开始？<a href="' + esc(a.browser_download_url) + '" target="_blank" rel="noopener" data-retry-dl="1">点此重新下载</a>' +
     (S.fallback ? ' 或前往 <a href="https://github.com/' + REPO + '/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>' : '') + '</div></div>';
   var tip = '';
   if (p.id === 'linux') { var cmd = 'chmod +x ' + a.name + ' && ./' + a.name; tip = '下载后在终端运行：<div class="codebox"><code>' + esc(cmd) + '</code>' + copyBtn(cmd) + '</div>'; }

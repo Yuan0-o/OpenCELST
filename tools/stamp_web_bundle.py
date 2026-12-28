@@ -103,10 +103,16 @@ _AUTH_GATE_SCRIPT_TAG = (
     'else if(d.type==="login"&&activeUid&&d.userId&&d.userId!==activeUid){location.reload();}'
     '}catch(e){}'
     '});'
+    'function checkAuth(retries){'
     'fetch("https://api.opencelst.cv/api/auth/me",{credentials:"include",cache:"no-store"})'
-    '.then(function(r){if(!r.ok){goLogin(false);return null;}return r.json();})'
-    '.then(function(j){if(j&&j.user&&j.user.user_id)activeUid=j.user.user_id;else if(j!==null)goLogin(false);})'
-    '.catch(function(){goLogin(false);});'
+    '.then(function(r){'
+    'if(r.status===401){goLogin(false);return null;}'
+    'if(!r.ok){if(retries>0){setTimeout(function(){checkAuth(retries-1);},retries===2?450:1100);}return null;}'
+    'return r.json();})'
+    '.then(function(j){if(j&&j.user&&j.user.user_id)activeUid=j.user.user_id;})'
+    '.catch(function(){if(retries>0){setTimeout(function(){checkAuth(retries-1);},retries===2?450:1100);}});'
+    '}'
+    'checkAuth(2);'
     '})();'
     '</script>'
 )
@@ -286,16 +292,23 @@ def inject_font_fallback_base_url(
     bootstrap_js: str,
     base_url: str = "/fonts/fallback/",
 ) -> str:
-    """Configure Flutter Web's CanvasKit FontFallbackManager to use self-hosted fallback fonts."""
+    """Configure Flutter Web's CanvasKit FontFallbackManager to use self-hosted fallback fonts + color emoji."""
     if _FONT_FALLBACK_CFG_RE.search(bootstrap_js):
-        return _FONT_FALLBACK_CFG_RE.sub(
+        out = _FONT_FALLBACK_CFG_RE.sub(
             f'fontFallbackBaseUrl: "{base_url}"',
             bootstrap_js,
             count=1,
         )
+        if "useColorEmoji:" not in out:
+            out = out.replace(
+                f'fontFallbackBaseUrl: "{base_url}"',
+                f'fontFallbackBaseUrl: "{base_url}", useColorEmoji: true',
+                1,
+            )
+        return out
     if _LOADER_LOAD_RE.search(bootstrap_js):
         return _LOADER_LOAD_RE.sub(
-            rf'\g<1>\n  config: {{ fontFallbackBaseUrl: "{base_url}" }},',
+            rf'\g<1>\n  config: {{ fontFallbackBaseUrl: "{base_url}", useColorEmoji: true }},',
             bootstrap_js,
             count=1,
         )

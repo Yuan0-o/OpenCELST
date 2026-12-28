@@ -41,10 +41,9 @@ nano server/.env
 
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
 - **阶段性最终规则**：
-  - 当前默认主链路：AI 出题、开放题评分与 AI 助手默认走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（12-31 冻结前使用），并保留 **Spark Lite (`lite`)** WS/HTTP 作为备选兜底（已移除不稳定的 Gemini 与 CoArena 通道）。
+  - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（已下线 Spark Lite）。
   - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞。
 - 主链路 HTTP 配置：`SPARK_API_KEY=ak-...`（默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=spark-x2.6-4b`；密钥仅留 VPS secrets / `.env`，严禁明文提交）
-- 备选 Spark Lite 配置：HTTP `SPARK_API_PASSWORD=...`（`https://spark-api-open.xf-yun.com/v1`、`lite`）或原生 WebSocket `wss://spark-api.xf-yun.com/v1.1/chat`（`XF_APP_ID` / `XF_API_KEY` / `XF_API_SECRET` 或 `XF_KEY_POOL_B64`，亦可独立配置 `SPARK_APP_ID` / `SPARK_API_KEY` / `SPARK_API_SECRET`）。
 - `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用）
 - （可选，未来扩展多供应商）`LLM_BASE_URL` + `LLM_API_KEY` + `LLM_MODEL`、`LLM_EXTRA_PROVIDERS=deepseek,qwen` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`（支持 `<ID>_CAPABILITIES` 与 `<ID>_WEIGHT`），或 `LLM_PROVIDERS_JSON=[...]`；可通过 `LLM_GENERATION_ORDER`（单 AI 出卷）、`LLM_GRADING_ORDER` + `LLM_GRADING_ENSEMBLE=true` + `LLM_GRADING_WEIGHTS`（多 AI 加权评分）、`LLM_ASSISTANT_ORDER`（预留 AI 助手）独立配置，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测。
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
@@ -142,3 +141,22 @@ sudo systemctl restart opencelst-api
 | `VPS_APP_WEB_ROOT` / `VPS_LANDING_ROOT` / `VPS_DOWNLOAD_ROOT` / `VPS_ISSUE_ROOT` / `VPS_CHANGELOG_ROOT` / `VPS_LICENSE_ROOT` | 可选 | 各站点根目录（默认自动从 Nginx/Caddy 配置探测） |
 | `CF_API_TOKEN` / `CF_ZONE_ID` | 可选 | 自动清理 Cloudflare 边缘缓存（需 `Zone.Cache Purge` 权限） |
 | `FEEDBACK_GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO` | 可选 | 自动安全同步到 VPS `server/.env`（分别写入 `GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO`，不会覆盖已有 `FEEDBACK_KEY_PEPPER`） |
+
+---
+
+## 发件人邮件头像（BIMI / DMARC / SPF / Gmail）配置清单
+
+`https://opencelst.cv/mail/bimi-logo.svg` 与 `https://opencelst.cv/mail/support-avatar.png` 已随站点部署，但要在各邮箱客户端准确显示发件人 LOGO，需在 **Cloudflare DNS** 完成以下三项修复：
+
+1. **合并重复的 SPF 记录（消除 RFC 7208 PermError）**：
+   目前 `opencelst.cv` 存在两条 `v=spf1` TXT 记录，请删掉多余一条，只保留唯一一条：
+   `v=spf1 include:_spf.mx.cloudflare.net include:spf.mailjet.com ~all`
+2. **升级 DMARC 策略（BIMI 强制前置条件，当前 `p=none` 会拦截所有客户端拉取 LOGO）**：
+   将 `_dmarc.opencelst.cv` TXT 改为：
+   `v=DMARC1; p=quarantine; pct=100; rua=mailto:rua@dmarc.brevo.com`
+3. **添加 BIMI DNS 记录**：
+   新增 TXT 记录 `default._bimi.opencelst.cv`：
+   `v=BIMI1; l=https://opencelst.cv/mail/bimi-logo.svg;`
+4. **Gmail 免费头像方案**（Gmail 对 BIMI 要求付费 VMC 证书，不读取自声明 BIMI 或 Gravatar）：
+   使用 `support@opencelst.cv` 选择 **「使用我现有的电子邮件地址」** 注册一个免费 Google 账号，并将头像上传为 `https://opencelst.cv/mail/support-avatar.png`（512×512 PNG）。
+5. **QQ 邮箱 / 网易邮箱**：两者不支持 BIMI，需在腾讯企业邮/QQ 邮箱开放平台或网易邮箱大师提交品牌头像认证。Gravatar（`support@opencelst.cv`）已生效。

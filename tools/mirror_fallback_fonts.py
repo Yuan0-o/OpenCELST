@@ -17,16 +17,21 @@ from pathlib import Path
 GSTATIC_BASE = "https://fonts.gstatic.com/s/"
 
 _NOTO_PATH_RE = re.compile(
-    r"""["'](noto[a-z0-9]+/v\d+/[A-Za-z0-9_.-]+\.(?:ttf|otf|woff2))["']"""
+    r"""["']((?:e/)?noto[a-z0-9]+/(?:v\d+|\d+(?:\.\d+)*|latest)/[A-Za-z0-9_.-]+\.(?:ttf|otf|woff2))["']"""
 )
 
-# Families relevant to Chinese / English / IPA / Symbols / Math fallback in OpenCELST.
+# Families relevant to Chinese / English / IPA / Symbols / Math / Emoji fallback in OpenCELST.
 DEFAULT_FAMILY_PREFIXES = (
     "notosans/",
     "notosanssc/",
     "notosanssymbols/",
     "notosanssymbols2/",
     "notosansmath/",
+    "notocoloremoji/",
+    "notocoloremojicompat/",
+    "notoemoji/",
+    "e/notoemoji/",
+    "e/notocoloremoji/",
 )
 
 

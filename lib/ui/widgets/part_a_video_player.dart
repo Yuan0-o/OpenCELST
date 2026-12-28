@@ -213,7 +213,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   void _armWatchdog({required bool isRemote}) {
     _watchdogTimer?.cancel();
     if (!isRemote) return;
-    _watchdogTimer = Timer(const Duration(seconds: 6), () {
+    _watchdogTimer = Timer(const Duration(seconds: 15), () {
       if (!mounted || _hasProgressed || _completedReported) return;
       if (_activeBackupIdx + 1 < (_resolved?.backupUris.length ?? 0)) {
         _tryNextBackupUri();
@@ -379,7 +379,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         await player.play();
       }
     }
-    if (mounted) {
+    if (mounted && !widget.playing) {
       setState(() => _loading = false);
     }
   }

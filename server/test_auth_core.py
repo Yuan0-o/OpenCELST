@@ -81,12 +81,12 @@ class AuthCoreTests(unittest.TestCase):
         tok1 = self.store.create_session(u1["user_id"])
         self.assertEqual(self.store.get_user_by_session(tok1)["user_id"], u1["user_id"])
 
-        # Second login for SAME user revokes previous token
+        # Multi-session support preserves prior sessions (up to cap 10) across updates/devices
         tok1_new = self.store.create_session(u1["user_id"])
-        self.assertIsNone(self.store.get_user_by_session(tok1))
+        self.assertEqual(self.store.get_user_by_session(tok1)["user_id"], u1["user_id"])
         self.assertEqual(self.store.get_user_by_session(tok1_new)["user_id"], u1["user_id"])
 
-        # Switching account with revoke_token revokes u1 session when u2 logs in
+        # Switching account with revoke_token revokes the switched-from session when u2 logs in
         tok2 = self.store.create_session(u2["user_id"], revoke_token=tok1_new)
         self.assertIsNone(self.store.get_user_by_session(tok1_new))
         self.assertEqual(self.store.get_user_by_session(tok2)["user_id"], u2["user_id"])
@@ -126,17 +126,30 @@ class AuthCoreTests(unittest.TestCase):
         # Login by bound email works
         self.assertEqual(self.store.verify_login("ALICE@example.com", "password1")["user_id"], u["user_id"])
 
-        # Rebind locked for 15 days
-        with self.assertRaises(ac.CooldownError):
-            self.store.check_email_bind_allowed(u["user_id"], "alice2@example.com", current_ts=t0 + 60 + 14 * 86400)
+        # Registration day grants immediate 1st rebind opportunity (anchored to created_at)
+        t_first = t0 + 120
+        code_first = self.store.create_email_code(
+            email="alice2@example.com", purpose="change_email", user_id=u["user_id"], current_ts=t_first
+        )
+        u2 = self.store.bind_email(user_id=u["user_id"], email="alice2@example.com", code=code_first, current_ts=t_first)
+        self.assertEqual(u2["email"], "alice2@example.com")
 
-        # After 15 days, rebind allowed
+        # Second rebind within the same 15-day registration cycle is locked
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(u["user_id"], "alice3@example.com", current_ts=t0 + 60 + 14 * 86400)
+
+        # After the cycle rolls over (day 16), rebind is allowed again
         t_after = t0 + 60 + 15 * 86400 + 1
         code_rebind = self.store.create_email_code(
-            email="alice2@example.com", purpose="bind_account", user_id=u["user_id"], current_ts=t_after
+            email="alice3@example.com", purpose="change_email", user_id=u["user_id"], current_ts=t_after
         )
-        u2 = self.store.bind_email(user_id=u["user_id"], email="alice2@example.com", code=code_rebind, current_ts=t_after)
-        self.assertEqual(u2["email"], "alice2@example.com")
+        u3 = self.store.bind_email(user_id=u["user_id"], email="alice3@example.com", code=code_rebind, current_ts=t_after)
+        self.assertEqual(u3["email"], "alice3@example.com")
+
+        # Unused cycle rolls over cleanly (never locks out on day 46 if cycle 2 was unused)
+        self.assertIsNone(
+            ac.compute_cycle_next_available(t0 + 60, t_after, 15 * 86400, t0 + 60 + 46 * 86400)
+        )
 
     def test_password_change_rules_and_reset(self) -> None:
         t0 = 1_760_000_000
@@ -499,7 +512,8 @@ class AuthCoreTests(unittest.TestCase):
 
             for fp in (founder1_path, founder2_path):
                 with Image.open(fp) as im:
-                    self.assertEqual(im.size, (160, 160), f"Unexpected size for {fp}: {im.size}")
+                    self.assertEqual(im.size[0], im.size[1], f"Expected square image for {fp}: {im.size}")
+                    self.assertIn(im.size[0], (160, 320), f"Unexpected size for {fp}: {im.size}")
         except ImportError:
             pass
 

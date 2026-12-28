@@ -45,6 +45,18 @@ class AccountQuota {
       allowedAiPaperIds: aiIds,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'free_real_papers': freeRealPapers,
+        'ai_gen_used': aiGenUsed,
+        'ai_gen_limit': aiGenLimit,
+        'ai_gen_remaining': aiGenRemaining,
+        'daily_exam_used': dailyExamUsed,
+        'daily_exam_limit': dailyExamLimit,
+        'daily_exam_remaining': dailyExamRemaining,
+        'daily_exam_day': dailyExamDay,
+        'allowed_ai_paper_ids': allowedAiPaperIds.toList(),
+      };
 }
 
 class UserAccount {
@@ -96,6 +108,7 @@ class UserAccount {
   bool canAccessPaperId(String paperId) =>
       isProActive ||
       paperId.startsWith('online-') ||
+      paperId.startsWith('bank-') ||
       quota.freeRealPapers.contains(paperId) ||
       quota.allowedAiPaperIds.contains(paperId);
 
@@ -147,6 +160,24 @@ class UserAccount {
       createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'user_id': userId,
+        'username': username,
+        'email': email,
+        'email_bound_at': emailBoundAt,
+        'email_rebind_available_at': emailRebindAvailableAt,
+        'password_changed_at': passwordChangedAt,
+        'password_change_available_at': passwordChangeAvailableAt,
+        'avatar_url': avatarUrl,
+        'avatar_initial': avatarInitial,
+        'is_pro': isPro,
+        'pro_permanent': proPermanent,
+        'pro_expires_at': proExpiresAt,
+        'pro_status': proStatus,
+        'quota': quota.toJson(),
+        'created_at': createdAt,
+      };
 }
 
 class FeedbackTicketSummary {

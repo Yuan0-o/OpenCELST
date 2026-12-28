@@ -9,6 +9,7 @@ import '../../core/ai/assistant_service.dart';
 import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/auth_http_client.dart';
 import '../../core/history/exam_history_store.dart';
 import '../../core/models/exam_result.dart';
 import '../ios/ios_ui.dart';
@@ -96,6 +97,7 @@ class SettingsPage extends StatelessWidget {
                               icon: Icons.inventory_2_rounded,
                               iconBg: p.indigo,
                               title: '已归档历史成绩',
+                              showChevron: true,
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                   builder: (_) => ArchivedHistoryPage(
@@ -121,6 +123,7 @@ class SettingsPage extends StatelessWidget {
                               MaterialPageRoute<void>(
                                 builder: (_) => AdvancedSettingsPage(
                                   apiBaseUrl: authController.apiBaseUrl,
+                                  authController: authController,
                                 ),
                               ),
                             ),
@@ -313,10 +316,12 @@ class AdvancedSettingsPage extends StatefulWidget {
       ValueKey('adv-assistant-model-$id');
 
   final String? apiBaseUrl;
+  final AuthController? authController;
 
   const AdvancedSettingsPage({
     super.key,
     this.apiBaseUrl,
+    this.authController,
   });
 
   @override
@@ -330,6 +335,10 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
 
   List<BaseModelInfo> _catalog = BaseModelCatalog.builtinModels;
   BaseModelSettings _baseModels = const BaseModelSettings();
+  List<String> _fetchedCustomModels = const [];
+  String _customProtocol = 'openai';
+  bool _fetchingModels = false;
+  String? _fetchModelsError;
   bool _useCustom = false;
   bool _obscureKey = true;
   bool _loading = true;
@@ -359,10 +368,15 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     if (!mounted) return;
     setState(() {
       _useCustom = cfg.isActive;
+      _customProtocol =
+          (cfg.protocol == 'anthropic' || cfg.protocol == 'gemini')
+              ? cfg.protocol
+              : 'openai';
       _baseUrlCtrl.text = cfg.baseUrl;
       _apiKeyCtrl.text = cfg.apiKey;
       _modelCtrl.text = cfg.model;
       _baseModels = models;
+      _fetchedCustomModels = List<String>.from(models.selectedCustomModels);
       _loading = false;
     });
     final baseUrl = widget.apiBaseUrl?.trim() ?? '';
@@ -379,15 +393,69 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
 
   Color _modelColor(CelstPalette p, BaseModelInfo info, int index) {
     if (info.id == BaseModelCatalog.sparkId) return p.accent;
-    if (info.id == BaseModelCatalog.sparkLiteId) return p.orange;
     final palette = [p.accent, p.indigo, p.teal, p.orange, p.green, p.purple];
     return palette[index % palette.length];
   }
 
   IconData _modelIcon(BaseModelInfo info) {
     if (info.id == BaseModelCatalog.sparkId) return Icons.auto_awesome_rounded;
-    if (info.id == BaseModelCatalog.sparkLiteId) return Icons.bolt_rounded;
     return Icons.hub_rounded;
+  }
+
+  Future<void> _fetchCustomModels() async {
+    final url = _baseUrlCtrl.text.trim();
+    final key = _apiKeyCtrl.text.trim();
+    if (!url.startsWith('https://')) {
+      setState(() => _fetchModelsError = '请先填写以 https:// 开头的接口地址');
+      return;
+    }
+    if (key.isEmpty) {
+      setState(() => _fetchModelsError = '请先填写 API Key');
+      return;
+    }
+    final auth = widget.authController;
+    if (auth == null) {
+      setState(() => _fetchModelsError = '请先登录后再拉取模型列表');
+      return;
+    }
+    setState(() {
+      _fetchingModels = true;
+      _fetchModelsError = null;
+    });
+    try {
+      final svc = AssistantService(
+        auth,
+        clientFactory: createAuthHttpClient,
+      );
+      final list = await svc.fetchCustomModels(
+        baseUrl: url,
+        apiKey: key,
+        protocol: _customProtocol,
+      );
+      if (!mounted) return;
+      final merged = <String>[
+        ...list,
+        for (final s in _baseModels.selectedCustomModels)
+          if (!list.contains(s)) s,
+      ];
+      setState(() {
+        _fetchedCustomModels = merged;
+        _fetchingModels = false;
+        _fetchModelsError = list.isEmpty ? '接口未返回可用模型' : null;
+      });
+    } on AssistantException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fetchingModels = false;
+        _fetchModelsError = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _fetchingModels = false;
+        _fetchModelsError = '网络请求失败，请检查地址与网络';
+      });
+    }
   }
 
   void _selectPaperModel(String id) {
@@ -775,13 +843,13 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       }
     }
     setState(() => _saving = true);
-    final cfg = _useCustom
-        ? AssistantCustomLlm(
-            baseUrl: _baseUrlCtrl.text.trim(),
-            apiKey: _apiKeyCtrl.text.trim(),
-            model: _modelCtrl.text.trim(),
-          )
-        : const AssistantCustomLlm();
+    final cfg = AssistantCustomLlm(
+      enabled: _useCustom,
+      protocol: _customProtocol,
+      baseUrl: _baseUrlCtrl.text.trim(),
+      apiKey: _apiKeyCtrl.text.trim(),
+      model: _modelCtrl.text.trim(),
+    );
     await cfg.save();
     await _baseModels.save();
     if (!mounted) return;
@@ -808,6 +876,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     setState(() {
       _baseModels = defaults;
       _useCustom = false;
+      _customProtocol = 'openai';
+      _fetchedCustomModels = const [];
+      _fetchModelsError = null;
       _baseUrlCtrl.clear();
       _apiKeyCtrl.clear();
       _modelCtrl.clear();
@@ -831,8 +902,8 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _catalog,
     );
     final activeSubtitle = _useCustom
-        ? '自定义 OpenAI 兼容接口'
-        : '当前使用内置 $assistantLabel 大模型';
+        ? '自定义 ${_customProtocol.toUpperCase()} 接口'
+        : '内置 $assistantLabel';
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -882,7 +953,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                   ),
                                   const SizedBox(height: IosSpacing.s4),
                                   Text(
-                                    '为生卷、开放题评分与 AI 助手分别配置底层大模型，后续将持续接入更多 API 模型。',
+                                    '为生卷、开放题评分与 Aure 分别配置底层大模型。',
                                     style: IosText.footnote(
                                       color: p.secondaryLabel,
                                     ),
@@ -907,8 +978,8 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                               p: p,
                               header: '助手底层模型 · 单选',
                               footer: _useCustom
-                                  ? '当前已开启下方自定义大模型 API，AI 助手将优先使用自定义接口；关闭后自动回落到此选择。'
-                                  : 'AI 学习助手（小柯）对话时仅使用当前选中的底层模型。',
+                                  ? '已开启下方自定义 API，Aure 将优先使用所选模型。'
+                                  : 'Aure 对话时使用当前选中的内置模型。',
                               models: assistantModels,
                               selectedId: _baseModels.assistantModelId,
                               rowKeyBuilder:
@@ -917,9 +988,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                             ),
                             const SizedBox(height: IosSpacing.s24),
                             CelstGroupedList(
-                              header: 'AI 助学大模型接口',
-                              footer:
-                                  '默认走上方所选底层模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
+                              header: 'Aure 自定义大模型接口',
                               children: [
                                 CelstGroupedRow(
                                   icon: Icons.smart_toy_rounded,
@@ -956,35 +1025,34 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     Text(
-                                      '接口规范说明',
+                                      '接口规范',
                                       style: IosText.caption1(
                                         color: p.secondaryLabel,
-                                      ).copyWith(fontWeight: FontWeight.w600),
+                                      ),
                                     ),
                                     const SizedBox(height: IosSpacing.s8),
-                                    Container(
-                                      padding:
-                                          const EdgeInsets.all(IosSpacing.s12),
-                                      decoration: CelstShape.squircleDecoration(
-                                        radius: IosRadius.xs,
-                                        color: p.tertiaryFill,
-                                      ),
-                                      child: Text(
-                                        '• 兼容 OpenAI Chat Completions 规范\n'
-                                        '• 请求方式：POST {接口地址}/chat/completions\n'
-                                        '• 鉴权方式：Authorization: Bearer <API Key>\n'
-                                        '• 流式协议：stream: true（SSE 逐段返回）\n'
-                                        '• 安全要求：接口地址须为公网 https:// 地址\n'
-                                        '• 提示词：与内置大模型完全一致',
-                                        style: IosText.caption1(
-                                          color: p.secondaryLabel,
-                                        ).copyWith(
-                                          height: 1.5,
-                                          fontFeatures: IosText.tabular,
+                                    CelstSegmentedControl<String>(
+                                      segments: const [
+                                        CelstSegment(
+                                          value: 'openai',
+                                          label: 'OpenAI',
                                         ),
-                                      ),
+                                        CelstSegment(
+                                          value: 'anthropic',
+                                          label: 'Anthropic',
+                                        ),
+                                        CelstSegment(
+                                          value: 'gemini',
+                                          label: 'Gemini',
+                                        ),
+                                      ],
+                                      value: _customProtocol,
+                                      onChanged: (v) {
+                                        triggerIosHaptic(selection: true);
+                                        setState(() => _customProtocol = v);
+                                      },
                                     ),
-                                    const SizedBox(height: IosSpacing.s16),
+                                    const SizedBox(height: IosSpacing.s12),
                                     TextField(
                                       controller: _baseUrlCtrl,
                                       keyboardType: TextInputType.url,
@@ -993,7 +1061,11 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       decoration: celstGlassInputDecoration(
                                         p,
                                         labelText: '接口地址 (Base URL)',
-                                        hintText: 'https://api.example.com/v1',
+                                        hintText: _customProtocol == 'anthropic'
+                                            ? 'https://api.anthropic.com/v1'
+                                            : (_customProtocol == 'gemini'
+                                                ? 'https://generativelanguage.googleapis.com/v1beta'
+                                                : 'https://api.example.com/v1'),
                                       ),
                                     ),
                                     const SizedBox(height: IosSpacing.s12),
@@ -1022,13 +1094,128 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       ),
                                     ),
                                     const SizedBox(height: IosSpacing.s12),
+                                    SizedBox(
+                                      height: IosSpacing.s44,
+                                      child: GlassButton(
+                                        variant: GlassButtonVariant.glass,
+                                        onPressed: _fetchingModels
+                                            ? null
+                                            : _fetchCustomModels,
+                                        child: CelstOpticalText(
+                                          _fetchingModels
+                                              ? '拉取模型中...'
+                                              : '自动拉取模型列表',
+                                        ),
+                                      ),
+                                    ),
+                                    if (_fetchModelsError != null) ...[
+                                      const SizedBox(height: IosSpacing.s8),
+                                      Text(
+                                        _fetchModelsError!,
+                                        style: IosText.caption1(color: p.red),
+                                      ),
+                                    ],
+                                    if (_fetchedCustomModels.isNotEmpty) ...[
+                                      const SizedBox(height: IosSpacing.s12),
+                                      Text(
+                                        '选择同步到 Aure 快捷切换的模型：',
+                                        style: IosText.caption1(
+                                          color: p.secondaryLabel,
+                                        ),
+                                      ),
+                                      const SizedBox(height: IosSpacing.s8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          for (final mid in _fetchedCustomModels)
+                                            Builder(
+                                              builder: (_) {
+                                                final sel = _baseModels
+                                                    .selectedCustomModels
+                                                    .contains(mid);
+                                                return PressableScale(
+                                                  onTap: () {
+                                                    triggerIosHaptic(selection: true);
+                                                    final next = List<String>.from(
+                                                      _baseModels.selectedCustomModels,
+                                                    );
+                                                    if (!sel) {
+                                                      if (!next.contains(mid)) {
+                                                        next.add(mid);
+                                                      }
+                                                      if (_modelCtrl.text.trim().isEmpty) {
+                                                        _modelCtrl.text = mid;
+                                                      }
+                                                    } else {
+                                                      next.remove(mid);
+                                                    }
+                                                    setState(() {
+                                                      _baseModels = _baseModels
+                                                          .setSelectedCustomModels(
+                                                        next,
+                                                      );
+                                                    });
+                                                  },
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 7,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: sel
+                                                          ? p.accentSoft
+                                                          : p.tertiaryFill,
+                                                      borderRadius: BorderRadius.circular(
+                                                        IosRadius.capsule,
+                                                      ),
+                                                      border: Border.all(
+                                                        color: sel
+                                                            ? p.accent
+                                                            : p.borderSubtle,
+                                                        width: sel ? 1.0 : 0.6,
+                                                      ),
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize: MainAxisSize.min,
+                                                      children: [
+                                                        if (sel) ...[
+                                                          Icon(
+                                                            Icons.check_rounded,
+                                                            size: 14,
+                                                            color: p.accent,
+                                                          ),
+                                                          const SizedBox(width: 4),
+                                                        ],
+                                                        Text(
+                                                          mid,
+                                                          style: IosText.caption1(
+                                                            color: sel
+                                                                ? p.accentDark
+                                                                : p.label,
+                                                          ).copyWith(
+                                                            fontWeight: sel
+                                                                ? FontWeight.w600
+                                                                : FontWeight.w500,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                    const SizedBox(height: IosSpacing.s12),
                                     TextField(
                                       controller: _modelCtrl,
                                       autocorrect: false,
                                       style: IosText.subheadline(color: p.label),
                                       decoration: celstGlassInputDecoration(
                                         p,
-                                        labelText: '模型名称 (Model)',
+                                        labelText: '当前默认模型名称 (Model)',
                                         hintText: '例如 deepseek-chat / gpt-4o-mini',
                                       ),
                                     ),

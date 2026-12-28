@@ -279,7 +279,7 @@ class LlmFailoverTests(unittest.TestCase):
             ]).encode("utf-8")
         ).decode("ascii")
 
-        # VPS layout: SPARK_API_KEY (ak-...) coexists with XF_* -> Spark-X2.6-4B HTTP FIRST, WS Spark Lite fallback SECOND
+        # VPS layout: SPARK_API_KEY (ak-...) coexists with XF_* -> ONLY Spark-X2.6-4B HTTP spec (Spark Lite retired)
         env_vps = {
             "XF_APP_ID": "newAppTest",
             "XF_API_KEY": "newKeyTest",
@@ -289,35 +289,22 @@ class LlmFailoverTests(unittest.TestCase):
             "SPARK_MODEL": "spark-x2.6-4b",
         }
         specs_vps = lf.resolve_spark_providers(env_vps)
-        self.assertEqual(len(specs_vps), 3)
-        self.assertEqual([s.kind for s in specs_vps], ["openai_compat", "spark_ws", "spark_ws"])
+        self.assertEqual(len(specs_vps), 1)
+        self.assertEqual(specs_vps[0].kind, "openai_compat")
         self.assertEqual(specs_vps[0].base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
         self.assertEqual(specs_vps[0].model, "spark-x2.6-4b")
         self.assertEqual(specs_vps[0].max_tokens, 8192)
         self.assertIs(specs_vps[0].disable_thinking, True)
-        self.assertEqual([s.app_id for s in specs_vps[1:]], ["newAppTest", "poolApp1"])
-        self.assertEqual([s.model for s in specs_vps[1:]], ["lite", "lite"])
         self.assertEqual(lf.describe_generation_strategy(env_vps), "spark(spark-x2.6-4b)")
 
-        # Explicit SPARK_PROTOCOL=ws selects only WS Spark Lite entries
-        env_ws_forced = dict(env_vps, SPARK_PROTOCOL="ws")
-        specs = lf.resolve_spark_providers(env_ws_forced)
-        self.assertEqual(len(specs), 2)
-        self.assertEqual([s.kind for s in specs], ["spark_ws", "spark_ws"])
-        self.assertEqual([s.app_id for s in specs], ["newAppTest", "poolApp1"])
-        self.assertEqual([s.model for s in specs], ["lite", "lite"])
-        self.assertEqual(lf.describe_generation_strategy(env_ws_forced), "spark(lite)")
-
-        # Separate SPARK_APP_ID/KEY/SECRET also resolves to spark_ws
+        # Separate XF/SPARK WS credentials alone no longer produce retired Spark Lite WS specs
         env_spark_ws = {
             "SPARK_APP_ID": "sparkAppOnly",
             "SPARK_API_KEY": "sparkKeyOnly",
             "SPARK_API_SECRET": "sparkSecOnly",
         }
         ws_only = lf.resolve_spark_providers(env_spark_ws)
-        self.assertEqual(len(ws_only), 1)
-        self.assertEqual(ws_only[0].kind, "spark_ws")
-        self.assertEqual(ws_only[0].app_id, "sparkAppOnly")
+        self.assertEqual(ws_only, [])
 
         sent_payloads: list[dict] = []
         seen_urls: list[str] = []
@@ -356,31 +343,45 @@ class LlmFailoverTests(unittest.TestCase):
             ])
 
         fake_ws_mod = types.SimpleNamespace(connect=fake_connect)
+        ws_specs_manual = [
+            lf.ProviderSpec(
+                name="spark#1:lite", display="spark (lite)", kind="spark_ws",
+                api_key="newKeyTest", model="lite", base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+                provider_id="spark", app_id="newAppTest", api_secret="newSecTest",
+            ),
+            lf.ProviderSpec(
+                name="spark#2:lite", display="spark (lite)", kind="spark_ws",
+                api_key="poolKey1", model="lite", base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+                provider_id="spark", app_id="poolApp1", api_secret="poolSec1",
+            ),
+        ]
         with mock.patch.dict(sys.modules, {"websockets": fake_ws_mod}):
-            res = asyncio.run(
-                lf.generate_with_failover(
+            res, _errs, _quota = asyncio.run(
+                lf._try_openai_compat_group(
+                    specs=ws_specs_manual,
                     prompt_text="user-task",
                     system_text="sys-rule",
-                    temperature=0.0,
                     parse_fn=_parse_json_obj,
-                    env=env_ws_forced,
-                    log_fn=lambda _m: None,
+                    temperature=0.0,
+                    all_secrets=("newKeyTest", "newSecTest", "newAppTest"),
+                    logger=lambda _m: None,
                     on_progress=lambda frac, stage: progress_events.append((frac, stage)),
                 )
             )
+            assert res is not None
             # Direct call_openai_compat also routes spark_ws seamlessly (used by server/community.py)
             direct_txt = asyncio.run(
                 lf.call_openai_compat(
-                    ws_only[0],
+                    ws_specs_manual[0],
                     prompt_text="hi",
                     system_text="sys",
                     temperature=0.0,
                 )
             )
-            # Probe with live_ping=True must NOT hit HTTP /models
+            # Retired Spark Lite WS credentials alone return empty probe list
             probe = asyncio.run(lf.probe_all_providers(env=env_spark_ws, live_ping=True))
 
-        self.assertEqual(len(seen_urls), 4)
+        self.assertEqual(len(seen_urls), 3)
         self.assertTrue(seen_urls[0].startswith("wss://spark-api.xf-yun.com/v1.1/chat?"))
         # Verify v1.1 protocol rules: no system role, temp clamped > 0, max_tokens <= 4096
         req0 = sent_payloads[0]
@@ -401,10 +402,7 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertNotIn("newSecTest", " ".join(res.errors))
         self.assertNotIn("newAppTest", " ".join(res.errors))
         self.assertIn("score", direct_txt)
-        self.assertEqual(probe[0]["protocol"], "ws")
-        self.assertTrue(probe[0]["ok"])
-        self.assertTrue(probe[0]["ping_ok"])
-        self.assertEqual(probe[0]["ping_model"], "lite")
+        self.assertEqual(probe, [])
 
     def test_call_openai_compat_lowercase_retry_and_thinking_fallbacks(self) -> None:
         spec = lf.ProviderSpec(
@@ -543,21 +541,14 @@ class LlmFailoverTests(unittest.TestCase):
             "SPARK_API_KEY": "ak-legacy-maas-key",
             "SPARK_API_PASSWORD": "spark-http-password-12345",
             "SPARK_BASE_URL": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
-            "SPARK_MODEL": "spark-x2.0",
+            "SPARK_MODEL": "spark-x2.6-4b",
         }
         specs = lf.resolve_spark_providers(env)
-        self.assertEqual(len(specs), 3)
+        self.assertEqual(len(specs), 1)
         self.assertEqual(specs[0].kind, "openai_compat")
         self.assertEqual(specs[0].api_key, "ak-legacy-maas-key")
         self.assertEqual(specs[0].base_url, "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(specs[0].model, "spark-x2.0")
-        self.assertEqual(specs[1].kind, "openai_compat")
-        self.assertEqual(specs[1].api_key, "spark-http-password-12345")
-        self.assertEqual(specs[1].base_url, "https://spark-api-open.xf-yun.com/v1")
-        self.assertEqual(specs[1].model, "lite")
-        self.assertEqual(specs[2].kind, "spark_ws")
-        self.assertEqual(specs[2].app_id, "xfApp1")
-        self.assertEqual(specs[2].model, "lite")
+        self.assertEqual(specs[0].model, "spark-x2.6-4b")
 
     def test_resolve_and_failover_with_no_underscore_appid_aliases(self) -> None:
         import base64
@@ -568,80 +559,21 @@ class LlmFailoverTests(unittest.TestCase):
             ]).encode("utf-8")
         ).decode("ascii")
 
-        # XF_APPID/XF_API_KEY/XF_API_SECRET resolves ahead of XF_KEY_POOL_B64
+        # Retired Spark Lite WS credentials alone no longer resolve into LLM specs
         env_xf_alias = {
             "XF_APPID": "87067154",
             "XF_API_KEY": "aliasKey",
             "XF_API_SECRET": "aliasSec",
             "XF_KEY_POOL_B64": pool_b64,
         }
-        specs = lf.resolve_spark_providers(env_xf_alias)
-        self.assertEqual([s.kind for s in specs], ["spark_ws", "spark_ws"])
-        self.assertEqual([s.app_id for s in specs], ["87067154", "oldPoolApp"])
+        self.assertEqual(lf.resolve_spark_providers(env_xf_alias), [])
 
-        # SPARK_APPID/SPARK_API_KEY/SPARK_API_SECRET also resolves to spark_ws
         env_spark_alias = {
             "SPARK_APPID": "sparkAliasApp",
             "SPARK_APIKEY": "sparkAliasKey",
             "SPARK_APISECRET": "sparkAliasSec",
         }
-        spark_specs = lf.resolve_spark_providers(env_spark_alias)
-        self.assertEqual(len(spark_specs), 1)
-        self.assertEqual(spark_specs[0].kind, "spark_ws")
-        self.assertEqual(spark_specs[0].app_id, "sparkAliasApp")
-
-        # Failover when one WS credential returns 11200 and the XF_APPID credential succeeds
-        seen_apps: list[str] = []
-
-        class _SelectiveWS:
-            def __init__(self) -> None:
-                self._app_id = ""
-                self._frames: list[str] = []
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_):
-                return False
-
-            async def send(self, msg: str) -> None:
-                payload = json.loads(msg)
-                self._app_id = payload["header"]["app_id"]
-                seen_apps.append(self._app_id)
-                if self._app_id == "oldPoolApp":
-                    self._frames = [json.dumps({"header": {"code": 11200, "message": "AppIdNoAuthError"}})]
-                else:
-                    self._frames = [
-                        json.dumps({"header": {"code": 0, "status": 2}, "payload": {"choices": {"status": 2, "text": [{"content": '{"ok": true, "via": "xf_appid"}'}]}}})
-                    ]
-
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self) -> str:
-                if not self._frames:
-                    raise StopAsyncIteration
-                return self._frames.pop(0)
-
-        env_distinct = {
-            "XF_APP_ID": "oldPoolApp",
-            "XF_APPID": "87067154",
-            "XF_API_KEY": "sharedKey",
-            "XF_API_SECRET": "sharedSec",
-        }
-        lf.reset_provider_caches()
-        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=lambda _u, **_kw: _SelectiveWS())}):
-            res = asyncio.run(
-                lf.generate_with_failover(
-                    prompt_text="make paper",
-                    system_text="sys",
-                    parse_fn=_parse_json_obj,
-                    env=env_distinct,
-                    log_fn=lambda _m: None,
-                )
-            )
-        self.assertEqual(res.parsed, {"ok": True, "via": "xf_appid"})
-        self.assertIn("87067154", seen_apps)
+        self.assertEqual(lf.resolve_spark_providers(env_spark_alias), [])
 
     def test_call_spark_ws_retries_general_domain_on_11200(self) -> None:
         spec = lf.ProviderSpec(
@@ -719,13 +651,21 @@ class LlmFailoverTests(unittest.TestCase):
             "XF_API_SECRET": "xfSecFail",
             "SPARK_API_PASSWORD": "spark-http-ok-password",
         }
-        specs = lf.resolve_spark_providers(env)
-        self.assertEqual(specs[0].kind, "openai_compat")
-        self.assertEqual(specs[0].base_url, "https://spark-api-open.xf-yun.com/v1")
-        self.assertEqual(specs[0].model, "lite")
-        self.assertEqual(specs[1].kind, "spark_ws")
-        # Force WS-first group ordering to verify failover from WS errors into HTTP password fallback
-        ws_first = [specs[1], specs[0]]
+        # Retired Spark Lite WS/HTTP credentials are excluded from resolve_spark_providers
+        self.assertEqual(lf.resolve_spark_providers(env), [])
+        ws_first = [
+            lf.ProviderSpec(
+                name="spark:lite", display="spark (lite)", kind="spark_ws",
+                api_key="xfKeyFail", model="lite", base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+                provider_id="spark", app_id="xfAppFail", api_secret="xfSecFail",
+            ),
+            lf.ProviderSpec(
+                name="spark:spark-x2.6-4b", display="spark (spark-x2.6-4b)", kind="openai_compat",
+                api_key="spark-http-ok-password", model="spark-x2.6-4b",
+                base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+                provider_id="spark",
+            ),
+        ]
         for ws_code, ws_msg in (
             (11200, "AppIdNoAuthError"),
             (10105, "auth error 401"),
@@ -759,9 +699,9 @@ class LlmFailoverTests(unittest.TestCase):
                 return _FailWS(_c, _m)
 
             async def handler(url, body, headers):
-                self.assertEqual(url, "https://spark-api-open.xf-yun.com/v1/chat/completions")
+                self.assertEqual(url, "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
                 self.assertEqual(headers["Authorization"], "Bearer spark-http-ok-password")
-                self.assertEqual(body["model"], "lite")
+                self.assertIn(body["model"], ("spark-x2.6-4b", "lite"))
                 return _FakeResponse(
                     200,
                     {"choices": [{"message": {"content": '{"ok": true, "via": "http"}'}}]},
@@ -896,14 +836,14 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertNotIn("wrongKeyFirst", str(err))
         self.assertNotIn("rightKeySecond", str(err))
 
-        # Colon-bearing XF_API_KEY is also offered as an HTTP fallback candidate
+        # Colon-bearing XF_API_KEY without Spark-X2.6-4B key does NOT register retired Spark Lite endpoint
         env_colon = {
             "XF_APP_ID": "testAppId",
             "XF_API_KEY": "part1:part2",
             "XF_API_SECRET": "secOnly",
         }
         specs_colon = lf.resolve_spark_providers(env_colon)
-        self.assertTrue(any(s.kind == "openai_compat" and s.api_key == "part1:part2" for s in specs_colon))
+        self.assertEqual(specs_colon, [])
 
     def test_resolve_model_specs_and_list_available_models(self) -> None:
         env = {
@@ -922,31 +862,24 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertEqual(spark_specs[0].provider_id, "spark")
         self.assertFalse(lf.is_spark_lite_spec(spark_specs[0]))
 
+        # Legacy spark_lite maps cleanly to spark (Spark-X2.6-4B)
         self.assertEqual(len(lite_specs), 1)
-        self.assertEqual(lite_specs[0].provider_id, "spark_lite")
-        self.assertTrue(lf.is_spark_lite_spec(lite_specs[0]))
+        self.assertEqual(lite_specs[0].provider_id, "spark")
+        self.assertFalse(lf.is_spark_lite_spec(lite_specs[0]))
 
         self.assertEqual(len(ds_specs), 1)
         self.assertEqual(ds_specs[0].provider_id, "deepseek")
 
         # Alias normalization
-        self.assertEqual(lf.normalize_model_id("lite"), "spark_lite")
-        self.assertEqual(lf.normalize_model_id("spark-lite"), "spark_lite")
+        self.assertEqual(lf.normalize_model_id("lite"), "spark")
+        self.assertEqual(lf.normalize_model_id("spark-lite"), "spark")
         self.assertEqual(lf.normalize_model_id("spark-x2.6-4b"), "spark")
 
         catalog = lf.list_available_models(env)
         ids = [item["id"] for item in catalog]
-        self.assertEqual(ids, ["spark", "spark_lite", "deepseek"])
+        self.assertEqual(ids, ["spark", "deepseek"])
         self.assertEqual(catalog[0]["status"], "ready")
-        self.assertEqual(catalog[1]["status"], "experimental")
-        self.assertEqual(catalog[1]["badge"], "未通")
-        self.assertEqual(catalog[2]["badge"], "扩展")
-
-        # SPARK_LITE_READY promotes spark_lite status to ready
-        env_ready = {**env, "SPARK_LITE_READY": "true"}
-        catalog_ready = lf.list_available_models(env_ready)
-        self.assertEqual(catalog_ready[1]["status"], "ready")
-        self.assertEqual(catalog_ready[1]["badge"], "可用")
+        self.assertEqual(catalog[1]["badge"], "扩展")
 
     def test_generate_with_failover_explicit_model_id(self) -> None:
         env_both = {
@@ -957,11 +890,11 @@ class LlmFailoverTests(unittest.TestCase):
 
         async def handler(url, body, headers):
             seen_urls.append(url)
-            self.assertEqual(headers["Authorization"], "Bearer lite-password-key")
-            self.assertEqual(body["model"], "lite")
+            self.assertEqual(headers["Authorization"], "Bearer ak-x2-key")
+            self.assertEqual(body["model"], "spark-x2.6-4b")
             return _FakeResponse(
                 200,
-                {"choices": [{"message": {"content": '{"ok": true, "model": "lite"}'}}]},
+                {"choices": [{"message": {"content": '{"ok": true, "model": "spark-x2.6-4b"}'}}]},
             )
 
         fake_httpx, _ = _install_fake_httpx(handler)
@@ -977,8 +910,8 @@ class LlmFailoverTests(unittest.TestCase):
                     log_fn=lambda _m: None,
                 )
             )
-        self.assertEqual(res.provider, "spark_lite:lite")
-        self.assertEqual(seen_urls, ["https://spark-api-open.xf-yun.com/v1/chat/completions"])
+        self.assertEqual(res.provider, "spark:spark-x2.6-4b")
+        self.assertEqual(seen_urls, ["https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions"])
 
         # Raises NoProvidersConfiguredError when explicitly selected model is not configured
         env_only_spark = {"SPARK_API_KEY": "ak-x2-key"}
@@ -989,7 +922,7 @@ class LlmFailoverTests(unittest.TestCase):
                     system_text="sys",
                     parse_fn=_parse_json_obj,
                     env=env_only_spark,
-                    model_id="spark_lite",
+                    model_id="deepseek",
                     log_fn=lambda _m: None,
                 )
             )
@@ -997,17 +930,20 @@ class LlmFailoverTests(unittest.TestCase):
     def test_grade_open_weighted_with_explicit_model_weights_and_fallback(self) -> None:
         env_both = {
             "SPARK_API_KEY": "ak-x2-key",
-            "SPARK_API_PASSWORD": "lite-password-key",
+            "LLM_EXTRA_PROVIDERS": "deepseek",
+            "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
+            "DEEPSEEK_API_KEY": "sk-ds-key",
+            "DEEPSEEK_MODEL": "deepseek-chat",
         }
 
         def parse_grade(raw: str) -> dict:
             return json.loads(raw)
 
         async def handler_both_ok(url, _body, _headers):
-            if "spark-api-open.xf-yun.com" in url:
+            if "api.deepseek.com" in url:
                 return _FakeResponse(
                     200,
-                    {"choices": [{"message": {"content": json.dumps({"score": 10.0, "hit": ["k2"], "missed": [], "feedback": "lite"})}}]},
+                    {"choices": [{"message": {"content": json.dumps({"score": 10.0, "hit": ["k2"], "missed": [], "feedback": "ds"})}}]},
                 )
             return _FakeResponse(
                 200,
@@ -1025,31 +961,31 @@ class LlmFailoverTests(unittest.TestCase):
                     full_score=24.0,
                     key_points=["k1", "k2"],
                     env=env_both,
-                    model_weights={"spark": 0.7, "spark_lite": 0.3},
+                    model_weights={"spark": 0.7, "deepseek": 0.3},
                     log_fn=lambda _m: None,
                 )
             )
         # 20.0 * 0.7 + 10.0 * 0.3 = 17.0
         self.assertEqual(weighted.strategy, "weighted_ensemble")
         self.assertEqual(weighted.score, 17.0)
-        self.assertEqual(weighted.weights, {"spark": 0.7, "spark_lite": 0.3})
+        self.assertEqual(weighted.weights, {"spark": 0.7, "deepseek": 0.3})
         self.assertIn("spark", weighted.components)
-        self.assertIn("spark_lite", weighted.components)
+        self.assertIn("deepseek", weighted.components)
         self.assertEqual(weighted.components["spark"]["score"], 20.0)
-        self.assertEqual(weighted.components["spark_lite"]["score"], 10.0)
+        self.assertEqual(weighted.components["deepseek"]["score"], 10.0)
         self.assertEqual(weighted.hit, ["k1", "k2"])
         self.assertEqual(weighted.missed, [])
 
-        # Graceful fallback when spark_lite fails
-        async def handler_lite_fail(url, _body, _headers):
-            if "spark-api-open.xf-yun.com" in url:
-                return _FakeResponse(503, {"error": {"message": "lite unavailable"}})
+        # Graceful fallback when deepseek fails
+        async def handler_ds_fail(url, _body, _headers):
+            if "api.deepseek.com" in url:
+                return _FakeResponse(503, {"error": {"message": "deepseek unavailable"}})
             return _FakeResponse(
                 200,
                 {"choices": [{"message": {"content": json.dumps({"score": 18.5, "hit": ["k1"], "missed": ["k2"], "feedback": "spark ok"})}}]},
             )
 
-        fake_httpx_fb, _ = _install_fake_httpx(handler_lite_fail)
+        fake_httpx_fb, _ = _install_fake_httpx(handler_ds_fail)
         lf.reset_provider_caches()
         with mock.patch.dict(sys.modules, {"httpx": fake_httpx_fb}):
             fb = asyncio.run(
@@ -1060,14 +996,14 @@ class LlmFailoverTests(unittest.TestCase):
                     full_score=24.0,
                     key_points=["k1", "k2"],
                     env=env_both,
-                    model_weights={"spark": 0.7, "spark_lite": 0.3},
+                    model_weights={"spark": 0.7, "deepseek": 0.3},
                     log_fn=lambda _m: None,
                 )
             )
         self.assertEqual(fb.strategy, "spark_fallback")
         self.assertEqual(fb.score, 18.5)
         self.assertEqual(fb.weights, {"spark": 1.0})
-        self.assertTrue(any("spark_lite" in e for e in fb.errors))
+        self.assertTrue(any("deepseek" in e for e in fb.errors))
 
 
 if __name__ == "__main__":

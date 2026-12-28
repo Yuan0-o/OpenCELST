@@ -78,26 +78,51 @@ class AssistantException implements Exception {
   String toString() => message;
 }
 
-/// User-supplied OpenAI-compatible endpoint (advanced settings). Empty URL = default Lite model.
+/// User-supplied LLM endpoint (advanced settings). Supports OpenAI, Anthropic & Gemini specs.
+/// When [enabled] is false (or URL is empty), Aure uses the built-in Spark-X2.6-4B model
+/// while preserving saved credentials so the user can switch back at any time.
 class AssistantCustomLlm {
+  final bool enabled;
+  final String protocol; // 'openai' | 'anthropic' | 'gemini'
   final String baseUrl;
   final String apiKey;
   final String model;
 
   const AssistantCustomLlm({
+    this.enabled = false,
+    this.protocol = 'openai',
     this.baseUrl = '',
     this.apiKey = '',
     this.model = '',
   });
 
-  bool get isActive => baseUrl.trim().isNotEmpty;
+  bool get isActive => enabled && baseUrl.trim().isNotEmpty;
+
+  AssistantCustomLlm copyWith({
+    bool? enabled,
+    String? protocol,
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+  }) =>
+      AssistantCustomLlm(
+        enabled: enabled ?? this.enabled,
+        protocol: protocol ?? this.protocol,
+        baseUrl: baseUrl ?? this.baseUrl,
+        apiKey: apiKey ?? this.apiKey,
+        model: model ?? this.model,
+      );
 
   Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'protocol': protocol.trim().isEmpty ? 'openai' : protocol.trim(),
         'base_url': baseUrl.trim(),
         'api_key': apiKey.trim(),
         'model': model.trim(),
       };
 
+  static const String _kEnabled = 'assistant.custom.enabled';
+  static const String _kProtocol = 'assistant.custom.protocol';
   static const String _kUrl = 'assistant.custom.base_url';
   static const String _kKey = 'assistant.custom.api_key';
   static const String _kModel = 'assistant.custom.model';
@@ -108,8 +133,14 @@ class AssistantCustomLlm {
   static Future<AssistantCustomLlm> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final url = prefs.getString(_kUrl) ?? '';
+      final hasEnabled = prefs.containsKey(_kEnabled);
+      final enabled = hasEnabled ? (prefs.getBool(_kEnabled) ?? false) : url.trim().isNotEmpty;
+      final proto = (prefs.getString(_kProtocol) ?? 'openai').trim();
       return AssistantCustomLlm(
-        baseUrl: prefs.getString(_kUrl) ?? '',
+        enabled: enabled,
+        protocol: proto.isEmpty ? 'openai' : proto,
+        baseUrl: url,
         apiKey: prefs.getString(_kKey) ?? '',
         model: prefs.getString(_kModel) ?? '',
       );
@@ -121,12 +152,19 @@ class AssistantCustomLlm {
   Future<void> save() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!isActive) {
+      if (baseUrl.trim().isEmpty && apiKey.trim().isEmpty && model.trim().isEmpty) {
+        await prefs.remove(_kEnabled);
+        await prefs.remove(_kProtocol);
         await prefs.remove(_kUrl);
         await prefs.remove(_kKey);
         await prefs.remove(_kModel);
         return;
       }
+      await prefs.setBool(_kEnabled, enabled);
+      await prefs.setString(
+        _kProtocol,
+        protocol.trim().isEmpty ? 'openai' : protocol.trim(),
+      );
       await prefs.setString(_kUrl, baseUrl.trim());
       await prefs.setString(_kKey, apiKey.trim());
       await prefs.setString(_kModel, model.trim());
@@ -177,7 +215,7 @@ String buildAssistantGreeting({
                   ? '下午好'
                   : '晚上好';
   final who = name.trim().isEmpty ? '同学' : name.trim();
-  final b = StringBuffer('$hello，$who～我是小柯，你的专属 CELST 学习助手。');
+  final b = StringBuffer('$hello，$who～我是 Aure，你的专属 CELST 学习助手。');
   if (stats == null || stats.totalCount == 0) {
     b.write('\n我还没有看到你的练习记录。不如先做一次板块特训，我来帮你分析、规划，慢慢提分。');
   } else {
@@ -422,5 +460,58 @@ class AssistantService {
     }());
 
     return ctl.stream;
+  }
+
+  /// Auto-fetches available model IDs for a user-supplied OpenAI-compatible API endpoint
+  /// via VPS `/api/assistant/models` (avoids Web CORS and validates HTTPS/SSRF).
+  Future<List<String>> fetchCustomModels({
+    required String baseUrl,
+    required String apiKey,
+    String protocol = 'openai',
+  }) async {
+    final base = auth.apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) {
+      throw const AssistantException('后端服务地址未配置');
+    }
+    final tok = auth.activeToken?.trim() ?? '';
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (tok.isNotEmpty) 'Authorization': 'Bearer $tok',
+    };
+    final client = clientFactory();
+    try {
+      final resp = await client
+          .post(
+            Uri.parse('$base/api/assistant/models'),
+            headers: headers,
+            body: jsonEncode({
+              'base_url': baseUrl.trim(),
+              'api_key': apiKey.trim(),
+              'protocol': protocol,
+            }),
+          )
+          .timeout(const Duration(seconds: 18));
+      final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (body is! Map) {
+        throw const AssistantException('拉取模型列表返回格式无效');
+      }
+      if (body['ok'] != true) {
+        throw AssistantException(
+          body['error']?.toString().trim().isNotEmpty == true
+              ? body['error'].toString()
+              : '拉取模型列表失败',
+        );
+      }
+      final raw = body['models'];
+      if (raw is! List) return const [];
+      return raw
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+    } finally {
+      client.close();
+    }
   }
 }

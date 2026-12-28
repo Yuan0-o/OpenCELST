@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../../core/ai/background_paper_job_manager.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/xf_key_pool.dart';
@@ -474,10 +475,6 @@ class SectionTrainingEmbeddedSection extends StatelessWidget {
                 style: IosText.headline(color: p.label),
               ),
             ),
-            Text(
-              '独立练习 · 跳过试音直接开始',
-              style: IosText.caption1(color: p.secondaryLabel),
-            ),
           ],
         ),
         const SizedBox(height: IosSpacing.s12),
@@ -522,10 +519,13 @@ class SectionTrainingDetailPage extends StatefulWidget {
   final Set<String> sessionGeneratedAiPaperIds;
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
+  final BackgroundPaperJobManager? backgroundJobManager;
   final XfKeyPool keyPool;
   final AuthController? authController;
   final bool Function(OnlinePaperEntry entry)? isPaperLocked;
   final void Function(CelstPaper paper, ExamSection section) onStartTraining;
+  final Future<bool> Function(CelstPaper paper, ExamSection section)?
+      onStartTrainingAsync;
   final ValueChanged<OnlinePaperEntry>? onAiEntryAdded;
   final void Function(CelstPaper paper)? onAiSectionPaperGenerated;
 
@@ -538,10 +538,12 @@ class SectionTrainingDetailPage extends StatefulWidget {
     required this.sessionGeneratedAiPaperIds,
     required this.paperRepository,
     this.aiPaperService,
+    this.backgroundJobManager,
     required this.keyPool,
     this.authController,
     this.isPaperLocked,
     required this.onStartTraining,
+    this.onStartTrainingAsync,
     this.onAiEntryAdded,
     this.onAiSectionPaperGenerated,
   });
@@ -553,6 +555,10 @@ class SectionTrainingDetailPage extends StatefulWidget {
 
 class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   late List<OnlinePaperEntry> _localAiEntries;
+  List<OnlinePaperEntry> _fetchedCatalog = const [];
+  List<OnlinePaperEntry> _onlineBankEntries = const [];
+  bool _loadingCatalog = false;
+  bool _loadingOnlineBank = false;
   String _selectedYear = 'all';
   String? _selectedPaperId;
   bool _loadingPaper = false;
@@ -562,11 +568,58 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   AiGenerationCancelToken? _cancelToken;
   int _genSeq = 0;
 
+  String get _onlineBankKind => switch (widget.section) {
+        ExamSection.partA => 'part_a',
+        ExamSection.partB => 'part_b',
+        ExamSection.partC => 'part_c',
+        ExamSection.full => 'full',
+      };
+
   @override
   void initState() {
     super.initState();
     _localAiEntries = List<OnlinePaperEntry>.from(widget.sectionAiEntries);
+    _fetchedCatalog = List<OnlinePaperEntry>.from(widget.catalogPapers);
     _ensureDefaultSelection();
+    if (_fetchedCatalog.isEmpty) {
+      unawaited(_loadCatalogFallback());
+    }
+    unawaited(_loadOnlineBank());
+  }
+
+  Future<void> _loadCatalogFallback() async {
+    setState(() => _loadingCatalog = true);
+    try {
+      final items = await widget.paperRepository.fetchOnlineCatalog();
+      if (!mounted) return;
+      setState(() {
+        _fetchedCatalog = items;
+        _ensureDefaultSelection();
+      });
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingCatalog = false);
+    }
+  }
+
+  Future<void> _loadOnlineBank() async {
+    final apiBase = widget.authController?.apiBaseUrl ??
+        widget.aiPaperService?.config.apiBaseUrl ??
+        '';
+    if (apiBase.trim().isEmpty) return;
+    setState(() => _loadingOnlineBank = true);
+    try {
+      final items = await widget.paperRepository.fetchOnlineBank(
+        apiBase,
+        kind: _onlineBankKind,
+        limit: 20,
+      );
+      if (!mounted) return;
+      setState(() => _onlineBankEntries = items);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingOnlineBank = false);
+    }
   }
 
   @override
@@ -581,13 +634,17 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   List<OnlinePaperEntry> get _allEntries {
     final aiIds = _localAiEntries.map((e) => e.id).toSet();
-    final base = widget.catalogPapers.where((e) => !aiIds.contains(e.id));
+    final source =
+        _fetchedCatalog.isNotEmpty ? _fetchedCatalog : widget.catalogPapers;
+    final base = source.where((e) => !aiIds.contains(e.id));
     return [..._localAiEntries, ...base];
   }
 
   List<int> get _availableYears {
+    final source =
+        _fetchedCatalog.isNotEmpty ? _fetchedCatalog : widget.catalogPapers;
     final years = <int>{};
-    for (final e in widget.catalogPapers) {
+    for (final e in source) {
       if (e.year != null && e.year! > 2000) years.add(e.year!);
     }
     return years.toList()..sort((a, b) => b.compareTo(a));
@@ -630,8 +687,44 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     await showProRedeemDialog(context, auth, reasonMessage: reason);
   }
 
+  Future<void> _confirmAndStartOnlineResource(OnlinePaperEntry entry) async {
+    if (_loadingPaper || _generating) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text(
+            '进入${widget.section.shortLabel}练习？',
+            style: IosText.headline(color: p.label),
+          ),
+          content: Text(
+            '将加载「${entry.title}」并直接开始练习。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel).copyWith(height: 1.5),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('开始练习'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    await _startEntry(entry);
+  }
+
   Future<void> _startEntry(OnlinePaperEntry entry) async {
     if (_loadingPaper || _generating) return;
+    // Unlock browser AudioContext synchronously inside the user gesture.
+    unlockAudioOnUserGesture();
     if (_isLocked(entry)) {
       await _promptUpgrade(
         '免费版账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成题目，开通 Premium 解锁全部 48 套历年真题专项特训。',
@@ -659,9 +752,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         widget.paperCache[entry.id] = paper;
       }
       if (!mounted) return;
-      unlockAudioOnUserGesture();
       setState(() => _statusMessage = null);
-      widget.onStartTraining(paper, widget.section);
+      if (widget.onStartTrainingAsync != null) {
+        await widget.onStartTrainingAsync!(paper, widget.section);
+      } else {
+        widget.onStartTraining(paper, widget.section);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _statusMessage = '加载题目失败，请稍后重试');
@@ -682,6 +778,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     Timer? elapsedTimer;
     AiGenerationCancelToken? activeToken;
     var elapsedSec = 0;
+    bool continuedInBackground = false;
     String? proError;
 
     void cancelGen({bool clear = true}) {
@@ -782,6 +879,38 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                               section: section,
                             ),
                         elapsedSecOverride: _generating ? elapsedSec : null,
+                        onBackgroundContinue: (_generating &&
+                                svc.config.hasBackendServer &&
+                                widget.backgroundJobManager != null)
+                            ? () {
+                                continuedInBackground = true;
+                                elapsedTimer?.cancel();
+                                elapsedTimer = null;
+                                final tok = activeToken;
+                                activeToken = null;
+                                if (tok != null) {
+                                  tok.detach();
+                                  if (identical(_cancelToken, tok)) {
+                                    _cancelToken = null;
+                                  }
+                                }
+                                if (mounted) {
+                                  setState(() {
+                                    _generating = false;
+                                    _aiProgress = null;
+                                    _statusMessage = '已转入后台生成';
+                                  });
+                                }
+                                widget.backgroundJobManager!
+                                    .markBackgroundContinued();
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                  const SnackBar(
+                                    content: Text('已转入后台生成，完成后将自动通知并可进入练习'),
+                                  ),
+                                );
+                              }
+                            : null,
                       ),
                     ],
                   ],
@@ -948,7 +1077,9 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         ),
       );
     } finally {
-      cancelGen(clear: true);
+      if (!continuedInBackground) {
+        cancelGen(clear: true);
+      }
     }
     if (proError != null && mounted) {
       await _promptUpgrade(proError!);
@@ -1118,7 +1249,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
           const SizedBox(height: 8),
           _buildYearFilterChips(),
           const SizedBox(height: 8),
-          if (entries.isEmpty)
+          if (_loadingCatalog && entries.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (entries.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
               child: Text(
@@ -1263,7 +1399,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                   )
                 else
                   IconButton(
-                    tooltip: '直接开始练习',
+                    tooltip: '开始练习',
                     onPressed: (_loadingPaper || _generating)
                         ? null
                         : () => _startEntry(entry),
@@ -1281,6 +1417,132 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     );
   }
 
+  Widget _buildMoreOnlineResourcesSection(CelstPalette p) {
+    final items = _onlineBankEntries;
+    if (!_loadingOnlineBank && items.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += 2) {
+      final left = items[i];
+      final right = (i + 1 < items.length) ? items[i + 1] : null;
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: IosSpacing.s12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _buildOnlineResourceCard(p, left)),
+              const SizedBox(width: IosSpacing.s12),
+              Expanded(
+                child: right != null
+                    ? _buildOnlineResourceCard(p, right)
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(IosSpacing.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '更多在线资源',
+                  style: IosText.headline(color: p.label),
+                ),
+              ),
+              GestureDetector(
+                onTap: () => unawaited(_loadOnlineBank()),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh_rounded, size: 15, color: p.accent),
+                    const SizedBox(width: 4),
+                    Text(
+                      '刷新',
+                      style: IosText.caption1(color: p.accent).copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: IosSpacing.s12),
+          if (_loadingOnlineBank && items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else
+            ...rows,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOnlineResourceCard(CelstPalette p, OnlinePaperEntry entry) {
+    final badge = (entry.sourceLabel ?? '在线资源').trim();
+    return GestureDetector(
+      onTap: (_loadingPaper || _generating)
+          ? null
+          : () => _confirmAndStartOnlineResource(entry),
+      child: GlassSurface(
+        backdrop: false,
+        shape: CelstShape.squircle(
+          IosRadius.md,
+          side: BorderSide(color: p.borderSubtle, width: 0.6),
+        ),
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CelstPillBadge(
+                  label: badge,
+                  color: p.accentDark,
+                  backgroundColor: p.accentSoft,
+                ),
+                const Spacer(),
+                Icon(
+                  Icons.play_circle_outline_rounded,
+                  size: 18,
+                  color: p.accent,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              entry.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: IosText.subheadline(color: p.label).copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -1291,90 +1553,113 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Column(
+      body: Stack(
         children: [
-          GlassSurface(
-            material: GlassMaterial.chrome,
-            shape: const RoundedRectangleBorder(),
-            elevated: false,
-            padding: EdgeInsets.fromLTRB(8, safeTop + 6, 12, 8),
-            child: SizedBox(
-              height: IosSpacing.s44,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: IosSpacing.s44,
-                    height: IosSpacing.s44,
-                    child: IconButton(
-                      tooltip: '返回',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: Icon(
-                        Icons.arrow_back_ios_new_rounded,
-                        size: 19,
-                        color: p.accent,
+          Column(
+            children: [
+              GlassSurface(
+                material: GlassMaterial.chrome,
+                shape: const RoundedRectangleBorder(),
+                elevated: false,
+                padding: EdgeInsets.fromLTRB(8, safeTop + 6, 12, 8),
+                child: SizedBox(
+                  height: IosSpacing.s44,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: IosSpacing.s44,
+                        height: IosSpacing.s44,
+                        child: IconButton(
+                          tooltip: '返回',
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          icon: Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 19,
+                            color: p.accent,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          meta.title,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.headline(color: p.label),
+                        ),
+                      ),
+                      const SizedBox(width: IosSpacing.s44),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ScrollConfiguration(
+                  behavior:
+                      ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      desktop ? 24 : 16,
+                      16,
+                      desktop ? 24 : 16,
+                      safeBottom + 28,
+                    ),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: desktop ? kDesktopMaxWidth : 520.0,
+                        ),
+                        child: desktop
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 5,
+                                    child: _buildActionPanel(p, desktop: true),
+                                  ),
+                                  const SizedBox(width: IosSpacing.s24),
+                                  Expanded(
+                                    flex: 7,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _buildPaperSliceList(p),
+                                        const SizedBox(height: IosSpacing.s16),
+                                        _buildMoreOnlineResourcesSection(p),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildActionPanel(p, desktop: false),
+                                  const SizedBox(height: 12),
+                                  _buildPaperSliceList(p),
+                                  const SizedBox(height: 12),
+                                  _buildMoreOnlineResourcesSection(p),
+                                ],
+                              ),
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: Text(
-                      meta.title,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: IosText.headline(color: p.label),
-                    ),
-                  ),
-                  const SizedBox(width: IosSpacing.s44),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: ScrollConfiguration(
-              behavior:
-                  ScrollConfiguration.of(context).copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  desktop ? 24 : 16,
-                  16,
-                  desktop ? 24 : 16,
-                  safeBottom + 28,
                 ),
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: desktop ? kDesktopMaxWidth : 520.0,
-                    ),
-                    child: desktop
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                flex: 5,
-                                child: _buildActionPanel(p, desktop: true),
-                              ),
-                              const SizedBox(width: IosSpacing.s24),
-                              Expanded(
-                                flex: 7,
-                                child: _buildPaperSliceList(p),
-                              ),
-                            ],
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _buildActionPanel(p, desktop: false),
-                              const SizedBox(height: 12),
-                              _buildPaperSliceList(p),
-                            ],
-                          ),
-                  ),
+              ),
+            ],
+          ),
+          if (_loadingPaper)
+            Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: 0.28),
+                child: const Center(
+                  child: CircularProgressIndicator(),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

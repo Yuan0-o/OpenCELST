@@ -36,7 +36,8 @@ EMAIL_ALREADY_BOUND_MSG = "该邮箱已被其他账号绑定，一个邮箱仅�
 USERNAME_ALREADY_TAKEN_MSG = "该用户名已被使用，请换一个昵称"
 USERNAME_AND_EMAIL_TAKEN_MSG = "该用户名已被使用，且该邮箱已被其他账号绑定（一个邮箱仅可对应一个账号和 ID）"
 PASSWORD_CHANGE_COOLDOWN_SEC = 7 * 86400  # 7 天
-SESSION_DEFAULT_TTL_SEC = 30 * 86400  # 30 天
+SESSION_DEFAULT_TTL_SEC = 90 * 86400  # 90 天（滑动续期）
+SESSION_MAX_PER_USER = 10
 CHALLENGE_TTL_SEC = 300  # 5 分钟
 CHALLENGE_DEFAULT_DIFFICULTY = 16
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -220,6 +221,36 @@ def format_shanghai_time(ts: Optional[int]) -> str:
 def iso_utc(ts: Optional[int] = None) -> str:
     t = now_ts() if ts is None else int(ts)
     return _dt.datetime.fromtimestamp(t, tz=_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def compute_cycle_next_available(
+    created_at: int,
+    last_used_at: Optional[int],
+    period_sec: int,
+    current_ts: int,
+) -> Optional[int]:
+    """按注册时间锚定周期计算下次可重置时间戳（未使用周期自动顺延，注册即获首次机会）。"""
+    if period_sec <= 0:
+        return None
+    base = int(created_at)
+    now = int(current_ts)
+    if last_used_at is None:
+        return None
+    if now < base:
+        return base + period_sec
+    cycle_idx = max(0, (now - base) // period_sec)
+    cycle_start = base + cycle_idx * period_sec
+    if int(last_used_at) < cycle_start:
+        return None
+    return base + (cycle_idx + 1) * period_sec
+
+
+def _row_optional_int(row: sqlite3.Row, col: str) -> Optional[int]:
+    try:
+        val = row[col]
+        return int(val) if val else None
+    except (KeyError, IndexError):
+        return None
 
 
 def remaining_days_label(target_ts: int, current_ts: int) -> str:
@@ -1933,7 +1964,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
     p_letter_2 = "希望它能陪你把每一次练习都变成底气。祝备考顺利，考场上自信开口。"
     signature_role = "OpenCELST 创始人"
     founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
-    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg?v=2", quote=True)
     founders = (
         ("Evander Y. Zhao", signature_role, founder1_url, lt["accent"]),
         ("Kevin Lin", signature_role, founder2_url, lt["accent_2"]),
@@ -2230,7 +2261,7 @@ def render_account_deleted_email(
     rows.append(("注销时间", when_label, True, ""))
 
     founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
-    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg?v=2", quote=True)
     founders = (
         ("Evander Y. Zhao", "OpenCELST 创始人", founder1_url, lt["accent"]),
         ("Kevin Lin", "OpenCELST 创始人", founder2_url, lt["accent_2"]),
@@ -2573,7 +2604,7 @@ def render_premium_thank_you_email(
     rows.append(("当前有效期", exp_label, True, ""))
 
     founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
-    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg?v=2", quote=True)
     founders = (
         ("Evander Y. Zhao", "OpenCELST 创始人", founder1_url, lt["accent"]),
         ("Kevin Lin", "OpenCELST 创始人", founder2_url, lt["accent_2"]),
@@ -2877,6 +2908,8 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN invited_by TEXT")
             if "invite_code_used" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN invite_code_used TEXT")
+            if "email_rebound_at" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN email_rebound_at INTEGER")
             # 确保测试账号（ZZY、LZD）始终为永久 Pro（严格区分大小写）
             if PERMANENT_PRO_USERNAMES:
                 placeholders = ",".join("?" for _ in PERMANENT_PRO_USERNAMES)
@@ -3061,7 +3094,15 @@ class AccountStore:
         username = str(row["username"])
         email = row["email"]
         email_bound_at = int(row["email_bound_at"]) if row["email_bound_at"] else None
+        email_rebound_at = _row_optional_int(row, "email_rebound_at")
         password_changed_at = int(row["password_changed_at"]) if row["password_changed_at"] else None
+        created_at = int(row["created_at"])
+        email_rebind_avail = compute_cycle_next_available(
+            created_at, email_rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts
+        )
+        password_change_avail = compute_cycle_next_available(
+            created_at, password_changed_at, PASSWORD_CHANGE_COOLDOWN_SEC, ts
+        )
         avatar_file = row["avatar_file"]
         avatar_ver = int(row["avatar_version"] or 0)
         avatar_url = ""
@@ -3087,9 +3128,9 @@ class AccountStore:
             "username": username,
             "email": email or None,
             "email_bound_at": email_bound_at,
-            "email_rebind_available_at": (email_bound_at + EMAIL_REBIND_COOLDOWN_SEC) if email_bound_at else None,
+            "email_rebind_available_at": email_rebind_avail,
             "password_changed_at": password_changed_at,
-            "password_change_available_at": (password_changed_at + PASSWORD_CHANGE_COOLDOWN_SEC) if password_changed_at else None,
+            "password_change_available_at": password_change_avail,
             "avatar_url": avatar_url or None,
             "avatar_initial": avatar_initial(username),
             "is_pro": is_pro,
@@ -3497,7 +3538,7 @@ class AccountStore:
         ttl_sec: int = SESSION_DEFAULT_TTL_SEC,
         current_ts: Optional[int] = None,
     ) -> str:
-        """创建唯一会话：同时吊销旧 Cookie 会话与该账号的历史会话。"""
+        """创建会话：保留多端最近活跃会话（最多 10 个），更新软件/网页不互相踢下线。"""
         ts = now_ts() if current_ts is None else int(current_ts)
         token = secrets.token_urlsafe(32)
         tok_h = hash_token(token)
@@ -3505,8 +3546,16 @@ class AccountStore:
             self._conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (ts,))
             if revoke_token:
                 self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(revoke_token),))
-            # 单账号唯一在线
-            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (str(user_id),))
+            existing_rows = self._conn.execute(
+                "SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC",
+                (str(user_id),),
+            ).fetchall()
+            if len(existing_rows) >= SESSION_MAX_PER_USER:
+                for old_row in existing_rows[SESSION_MAX_PER_USER - 1 :]:
+                    self._conn.execute(
+                        "DELETE FROM sessions WHERE token_hash = ?",
+                        (str(old_row["token_hash"]),),
+                    )
             self._conn.execute(
                 """
                 INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_hash, ua)
@@ -3516,6 +3565,35 @@ class AccountStore:
             )
             self._conn.commit()
         return token
+
+    def refresh_session_if_needed(
+        self,
+        token: Optional[str],
+        *,
+        ttl_sec: int = SESSION_DEFAULT_TTL_SEC,
+        current_ts: Optional[int] = None,
+    ) -> bool:
+        """滑动续期：剩余有效期不足总时长 2/3 时自动延长至 full ttl_sec。"""
+        if not token:
+            return False
+        ts = now_ts() if current_ts is None else int(current_ts)
+        tok_h = hash_token(token)
+        threshold = ts + int(ttl_sec * 2 / 3)
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                (tok_h, ts),
+            ).fetchone()
+            if not cur:
+                return False
+            if int(cur["expires_at"]) < threshold:
+                self._conn.execute(
+                    "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+                    (ts + ttl_sec, tok_h),
+                )
+                self._conn.commit()
+                return True
+        return False
 
     def revoke_session(self, token: Optional[str]) -> None:
         if not token:
@@ -3562,15 +3640,16 @@ class AccountStore:
                 raise UnauthorizedError()
             if user["email_lower"] == clean_email:
                 raise ConflictError("该邮箱已绑定在当前账号")
-            bound_at = user["email_bound_at"]
-            if bound_at:
-                avail = int(bound_at) + EMAIL_REBIND_COOLDOWN_SEC
-                if ts < avail:
-                    rem = remaining_days_label(avail, ts)
-                    raise CooldownError(
-                        f"邮箱每 15 天可换绑一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
-                        available_at=avail,
-                    )
+            rebound_at = _row_optional_int(user, "email_rebound_at")
+            avail = compute_cycle_next_available(
+                int(user["created_at"]), rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts
+            )
+            if avail is not None and ts < avail:
+                rem = remaining_days_label(avail, ts)
+                raise CooldownError(
+                    f"邮箱每 15 天可换绑一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
+                    available_at=avail,
+                )
             taken = self._conn.execute(
                 "SELECT 1 FROM users WHERE email_lower = ? AND user_id != ?",
                 (clean_email, str(user_id)),
@@ -3590,10 +3669,11 @@ class AccountStore:
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
             prev_row = self._conn.execute(
-                "SELECT email_lower FROM users WHERE user_id = ?",
+                "SELECT email_lower, email_bound_at FROM users WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
             had_email = bool(prev_row and prev_row["email_lower"])
+            had_ever_bound = bool(prev_row and (prev_row["email_lower"] or prev_row["email_bound_at"]))
             expected_purpose = "change_email" if had_email else "bind_account"
             clean_email = self.check_email_bind_allowed(user_id, email, current_ts=ts)
             try:
@@ -3617,14 +3697,24 @@ class AccountStore:
                 else:
                     raise
             try:
-                self._conn.execute(
-                    """
-                    UPDATE users
-                    SET email = ?, email_lower = ?, email_bound_at = ?, updated_at = ?
-                    WHERE user_id = ?
-                    """,
-                    (clean_email, clean_email, ts, ts, str(user_id)),
-                )
+                if had_ever_bound:
+                    self._conn.execute(
+                        """
+                        UPDATE users
+                        SET email = ?, email_lower = ?, email_bound_at = ?, email_rebound_at = ?, updated_at = ?
+                        WHERE user_id = ?
+                        """,
+                        (clean_email, clean_email, ts, ts, ts, str(user_id)),
+                    )
+                else:
+                    self._conn.execute(
+                        """
+                        UPDATE users
+                        SET email = ?, email_lower = ?, email_bound_at = ?, updated_at = ?
+                        WHERE user_id = ?
+                        """,
+                        (clean_email, clean_email, ts, ts, str(user_id)),
+                    )
                 self._conn.execute(
                     """
                     UPDATE email_codes SET consumed_at = ?
@@ -3665,14 +3755,14 @@ class AccountStore:
                 user_id=uid,
                 current_ts=ts,
             )
-            # 刻意保留 email_bound_at，避免通过解绑绕过 15 天换绑冷却
+            # 刻意保留 email_bound_at 并写入 email_rebound_at，避免通过解绑绕过 15 天换绑冷却
             self._conn.execute(
                 """
                 UPDATE users
-                SET email = NULL, email_lower = NULL, updated_at = ?
+                SET email = NULL, email_lower = NULL, email_rebound_at = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (ts, uid),
+                (ts, ts, uid),
             )
             self._conn.execute(
                 """
@@ -3741,14 +3831,18 @@ class AccountStore:
             if not verify_password(current_password, str(user["password_hash"])):
                 raise AuthError("原密码不正确", status_code=400)
             changed_at = user["password_changed_at"]
-            if changed_at:
-                avail = int(changed_at) + PASSWORD_CHANGE_COOLDOWN_SEC
-                if ts < avail:
-                    rem = remaining_days_label(avail, ts)
-                    raise CooldownError(
-                        f"密码每 7 天可修改一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
-                        available_at=avail,
-                    )
+            avail = compute_cycle_next_available(
+                int(user["created_at"]),
+                int(changed_at) if changed_at else None,
+                PASSWORD_CHANGE_COOLDOWN_SEC,
+                ts,
+            )
+            if avail is not None and ts < avail:
+                rem = remaining_days_label(avail, ts)
+                raise CooldownError(
+                    f"密码每 7 天可修改一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
+                    available_at=avail,
+                )
             if verify_password(clean_new, str(user["password_hash"])):
                 raise AuthError("新密码不能与原密码相同", status_code=400)
             new_hash = hash_password(clean_new)
@@ -4350,7 +4444,11 @@ class AccountStore:
                 raise UnauthorizedError()
             is_pro, _, _ = self.is_row_pro(user, current_ts=ts)
             if not is_pro:
-                allowed = (pid in FREE_REAL_PAPER_IDS) or pid.startswith("online-")
+                allowed = (
+                    (pid in FREE_REAL_PAPER_IDS)
+                    or pid.startswith("online-")
+                    or pid.startswith("bank-")
+                )
                 if not allowed:
                     own_ai = self._conn.execute(
                         """

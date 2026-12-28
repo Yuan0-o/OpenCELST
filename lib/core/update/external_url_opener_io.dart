@@ -1,5 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
+const MethodChannel _browserChannel = MethodChannel('cv.opencelst.app/browser');
+
 Future<bool> openExternalUrl(String rawUrl) async {
   final uri = Uri.tryParse(rawUrl.trim());
   if (uri == null ||
@@ -9,6 +13,13 @@ Future<bool> openExternalUrl(String rawUrl) async {
   }
   final target = uri.toString();
   try {
+    if (Platform.isAndroid) {
+      final ok = await _browserChannel.invokeMethod<bool>(
+        'openExternalUrl',
+        <String, Object?>{'url': target},
+      );
+      return ok == true;
+    }
     if (Platform.isWindows) {
       await Process.start(
         'rundll32',

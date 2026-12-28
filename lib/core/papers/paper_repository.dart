@@ -484,6 +484,58 @@ class PaperRepository {
     return const [];
   }
 
+  /// Fetches persistent VPS online question bank items (`full`, `part_a`, `part_b`, `part_c`).
+  Future<List<OnlinePaperEntry>> fetchOnlineBank(
+    String apiBaseUrl, {
+    String kind = 'full',
+    int limit = 20,
+  }) async {
+    final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return const [];
+    try {
+      final uri = Uri.parse(
+        '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$limit',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return const [];
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (obj is! Map<String, dynamic>) return const [];
+      final rawItems = obj['items'];
+      if (rawItems is! List) return const [];
+      final out = <OnlinePaperEntry>[];
+      for (final raw in rawItems) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final rawUrl = (m['url'] ?? '').toString().trim();
+        final absUrl = rawUrl.startsWith('http')
+            ? rawUrl
+            : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
+        final diffLabel = (m['difficultyLabel'] ?? '').toString().trim();
+        final srcLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
+        final combinedLabel = diffLabel.isNotEmpty ? diffLabel : srcLabel;
+        out.add(
+          OnlinePaperEntry(
+            id: (m['id'] ?? '').toString(),
+            title: (m['title'] ?? '').toString(),
+            url: absUrl,
+            topic: m['topic']?.toString(),
+            category: 'online_bank',
+            sourceType: 'online_bank',
+            sourceLabel: combinedLabel,
+            posterUrl: m['posterUrl']?.toString(),
+            hasPartAVideo: (m['videoUrl']?.toString().isNotEmpty ?? false) ||
+                (m['hasPartAVideo'] as bool? ?? (kind == 'full' || kind == 'part_a')),
+            isRealExam: false,
+            createdAt: m['createdAt']?.toString(),
+          ),
+        );
+      }
+      return out.take(limit).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Fetches the server-scheduled online scraped papers feed (max 20 cards, hourly rotation).
   Future<List<OnlinePaperEntry>> fetchOnlineScrapedFeed(String apiBaseUrl) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -567,12 +619,15 @@ class PaperRepository {
     }
     CelstPaper finalPaper = paper;
     final trimmedSourceLabel = entry.sourceLabel?.trim();
-    if (entry.category == 'online_feed' ||
+    final isOnlineFeed = entry.category == 'online_feed';
+    final isOnlineBank = entry.category == 'online_bank';
+    if (isOnlineFeed ||
+        isOnlineBank ||
         (trimmedSourceLabel != null && trimmedSourceLabel.isNotEmpty)) {
       finalPaper = finalPaper.copyWith(
-        sourceType: entry.category == 'online_feed'
-            ? 'online_feed'
-            : finalPaper.sourceType,
+        sourceType: isOnlineBank
+            ? 'online_bank'
+            : (isOnlineFeed ? 'online_feed' : finalPaper.sourceType),
         sourceLabel:
             (trimmedSourceLabel != null && trimmedSourceLabel.isNotEmpty)
                 ? trimmedSourceLabel

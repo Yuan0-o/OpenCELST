@@ -25,76 +25,116 @@ void main() {
       expect(s.assistantModelId, BaseModelCatalog.sparkId);
       expect(s.gradingWeights, {BaseModelCatalog.sparkId: 100});
       expect(s.normalizedGradingWeights, {BaseModelCatalog.sparkId: 1.0});
+      expect(
+        BaseModelCatalog.builtIn.map((m) => m.id).toList(),
+        [BaseModelCatalog.sparkId],
+      );
+    });
+
+    test('migrateLite maps legacy spark_lite identifiers to spark', () async {
+      expect(BaseModelSettings.migrateLite('spark_lite'), BaseModelCatalog.sparkId);
+      expect(BaseModelSettings.migrateLite('spark-lite'), BaseModelCatalog.sparkId);
+      expect(BaseModelSettings.migrateLite('lite'), BaseModelCatalog.sparkId);
+      expect(BaseModelSettings.migrateLite('deepseek'), 'deepseek');
+
+      SharedPreferences.setMockInitialValues({
+        BaseModelSettings.storageKey: jsonEncode({
+          'paper_model': 'spark_lite',
+          'assistant_model': 'lite',
+          'grading_weights': {'spark_lite': 60, 'deepseek': 40},
+          'selected_custom_models': ['gpt-4o-mini'],
+          'active_assistant_model': 'gpt-4o-mini',
+        }),
+      });
+      final loaded = await BaseModelSettings.load();
+      expect(loaded.paperModelId, BaseModelCatalog.sparkId);
+      expect(loaded.assistantModelId, BaseModelCatalog.sparkId);
+      expect(loaded.gradingWeights, {
+        BaseModelCatalog.sparkId: 60,
+        'deepseek': 40,
+      });
+      expect(loaded.selectedCustomModels, ['gpt-4o-mini']);
+      expect(loaded.activeAssistantModel, 'gpt-4o-mini');
     });
 
     test('paper and assistant single-select are independent', () {
       const s = BaseModelSettings();
-      final next = s.selectPaperModel(BaseModelCatalog.sparkLiteId);
-      expect(next.paperModelId, BaseModelCatalog.sparkLiteId);
+      final next = s.selectPaperModel('deepseek');
+      expect(next.paperModelId, 'deepseek');
       expect(next.assistantModelId, BaseModelCatalog.sparkId);
 
-      final next2 = next.selectAssistantModel(BaseModelCatalog.sparkLiteId);
-      expect(next2.paperModelId, BaseModelCatalog.sparkLiteId);
-      expect(next2.assistantModelId, BaseModelCatalog.sparkLiteId);
+      final next2 = next.selectAssistantModel('qwen');
+      expect(next2.paperModelId, 'deepseek');
+      expect(next2.assistantModelId, 'qwen');
     });
 
-    test('multi-select grading toggles, guards last model, rebalances & equalizes', () {
-      var s = const BaseModelSettings();
+    test('multi-select grading toggles, guards last model, rebalances & preserves custom models', () {
+      var s = const BaseModelSettings(
+        selectedCustomModels: ['gpt-4o-mini', 'claude-sonnet'],
+        activeAssistantModel: 'gpt-4o-mini',
+      );
       // Cannot deselect the only remaining model.
       s = s.toggleGradingModel(BaseModelCatalog.sparkId);
       expect(s.gradingWeights, {BaseModelCatalog.sparkId: 100});
 
       // Enable second model -> 50 / 50.
-      s = s.toggleGradingModel(BaseModelCatalog.sparkLiteId);
+      s = s.toggleGradingModel('deepseek');
       expect(s.gradingWeights, {
         BaseModelCatalog.sparkId: 50,
-        BaseModelCatalog.sparkLiteId: 50,
+        'deepseek': 50,
       });
 
       // Drag slider to 70% -> companion becomes 30%.
       s = s.setGradingWeight(BaseModelCatalog.sparkId, 70);
       expect(s.gradingWeights, {
         BaseModelCatalog.sparkId: 70,
-        BaseModelCatalog.sparkLiteId: 30,
+        'deepseek': 30,
       });
 
-      // Add a third future API model -> total always 100 and all >= 1.
-      s = s.toggleGradingModel('deepseek');
+      // Add a third API model -> total always 100 and all >= 1.
+      s = s.toggleGradingModel('qwen');
       expect(s.gradingWeights.length, 3);
       expect(s.gradingWeights.values.fold<int>(0, (a, b) => a + b), 100);
       expect(s.gradingWeights.values.every((w) => w >= 1), isTrue);
 
       // Rebalance with 3 models -> total stays 100.
-      s = s.setGradingWeight('deepseek', 50);
-      expect(s.gradingPercentFor('deepseek'), 50);
+      s = s.setGradingWeight('qwen', 50);
+      expect(s.gradingPercentFor('qwen'), 50);
       expect(s.gradingWeights.values.fold<int>(0, (a, b) => a + b), 100);
 
-      // Equalize splits 100 into 34 / 33 / 33.
+      // Equalize splits 100 into 34 / 33 / 33 AND preserves custom assistant models.
       s = s.equalizeGradingWeights();
       expect(s.gradingWeights.values.fold<int>(0, (a, b) => a + b), 100);
       expect(s.gradingWeights.values.every((w) => w == 33 || w == 34), isTrue);
+      expect(s.selectedCustomModels, ['gpt-4o-mini', 'claude-sonnet']);
+      expect(s.activeAssistantModel, 'gpt-4o-mini');
 
-      // Remove spark_lite -> redistributes back to 100.
-      s = s.toggleGradingModel(BaseModelCatalog.sparkLiteId);
-      expect(s.isGradingModelSelected(BaseModelCatalog.sparkLiteId), isFalse);
+      // Remove deepseek -> redistributes back to 100.
+      s = s.toggleGradingModel('deepseek');
+      expect(s.isGradingModelSelected('deepseek'), isFalse);
       expect(s.gradingWeights.values.fold<int>(0, (a, b) => a + b), 100);
     });
 
     test('save / load / reset round trip', () async {
-      final initial = const BaseModelSettings()
-          .selectPaperModel(BaseModelCatalog.sparkLiteId)
-          .toggleGradingModel(BaseModelCatalog.sparkLiteId)
+      final initial = const BaseModelSettings(
+        selectedCustomModels: ['gpt-4o-mini'],
+        activeAssistantModel: 'gpt-4o-mini',
+      )
+          .selectPaperModel('deepseek')
+          .toggleGradingModel('deepseek')
           .setGradingWeight(BaseModelCatalog.sparkId, 65)
-          .selectAssistantModel(BaseModelCatalog.sparkLiteId);
+          .selectAssistantModel('qwen');
       await initial.save();
 
       final loaded = await BaseModelSettings.load();
-      expect(loaded.paperModelId, BaseModelCatalog.sparkLiteId);
-      expect(loaded.assistantModelId, BaseModelCatalog.sparkLiteId);
+      expect(loaded.paperModelId, 'deepseek');
+      expect(loaded.assistantModelId, 'qwen');
       expect(loaded.gradingWeights, {
         BaseModelCatalog.sparkId: 65,
-        BaseModelCatalog.sparkLiteId: 35,
+        'deepseek': 35,
       });
+      expect(loaded.selectedCustomModels, ['gpt-4o-mini']);
+      expect(loaded.activeAssistantModel, 'gpt-4o-mini');
 
       final reset = await BaseModelSettings.reset();
       expect(reset.isDefault, isTrue);
@@ -102,12 +142,12 @@ void main() {
       expect(afterReset.isDefault, isTrue);
     });
 
-    test('BaseModelCatalog.mergeWithRemote appends future API models', () {
+    test('BaseModelCatalog.mergeWithRemote drops spark_lite and appends future API models', () {
       final merged = BaseModelCatalog.mergeWithRemote([
         const BaseModelInfo(
-          id: BaseModelCatalog.sparkLiteId,
+          id: 'spark_lite',
           name: 'Spark Lite',
-          subtitle: '讯飞星火轻量版 · lite',
+          subtitle: 'legacy',
           badge: '可用',
           isUnverified: false,
         ),
@@ -122,21 +162,19 @@ void main() {
       ]);
       expect(merged.map((m) => m.id).toList(), [
         BaseModelCatalog.sparkId,
-        BaseModelCatalog.sparkLiteId,
         'deepseek',
       ]);
-      expect(merged[1].isUnverified, isFalse);
       expect(
         BaseModelCatalog.forCapability(AiCapability.paperGeneration, merged)
             .map((m) => m.id)
             .toList(),
-        [BaseModelCatalog.sparkId, BaseModelCatalog.sparkLiteId],
+        [BaseModelCatalog.sparkId],
       );
       expect(
         BaseModelCatalog.forCapability(AiCapability.openGrading, merged)
             .map((m) => m.id)
             .toList(),
-        [BaseModelCatalog.sparkId, BaseModelCatalog.sparkLiteId, 'deepseek'],
+        [BaseModelCatalog.sparkId, 'deepseek'],
       );
     });
   });
@@ -169,15 +207,15 @@ void main() {
               ),
             ],
             context: '',
-            modelId: BaseModelCatalog.sparkLiteId,
+            modelId: BaseModelCatalog.sparkId,
           )
           .toList();
-      expect(sent?['model'], BaseModelCatalog.sparkLiteId);
+      expect(sent?['model'], BaseModelCatalog.sparkId);
     });
 
     test('CelstEvaluator sends persisted grading_weights to /api/grade-open', () async {
       final cfg = const BaseModelSettings()
-          .toggleGradingModel(BaseModelCatalog.sparkLiteId)
+          .toggleGradingModel('deepseek')
           .setGradingWeight(BaseModelCatalog.sparkId, 60);
       await cfg.save();
 
@@ -210,12 +248,12 @@ void main() {
       expect(res.score, 18.0);
       expect(sent?['grading_weights'], {
         BaseModelCatalog.sparkId: 0.6,
-        BaseModelCatalog.sparkLiteId: 0.4,
+        'deepseek': 0.4,
       });
     });
   });
 
-  testWidgets('AdvancedSettingsPage renders 底层模型 subsections and updates state',
+  testWidgets('AdvancedSettingsPage renders 底层模型 subsections without Spark Lite',
       (tester) async {
     tester.view.physicalSize = const Size(390, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -232,56 +270,9 @@ void main() {
     expect(find.text('底层模型'), findsOneWidget);
     expect(find.textContaining('生卷模型'), findsWidgets);
     expect(find.textContaining('评分模型（开放题评分）'), findsWidgets);
-    expect(find.textContaining('助手底层模型'), findsWidgets);
+    expect(find.textContaining('Aure'), findsWidgets);
     expect(find.text('Spark-X2.6-4B'), findsNWidgets(3));
-    expect(find.text('Spark Lite'), findsNWidgets(3));
-
-    // Single-select paper model -> switches paper only, not assistant.
-    final paperLite = find.byKey(
-      AdvancedSettingsPage.paperModelRowKey(BaseModelCatalog.sparkLiteId),
-    );
-    await tester.ensureVisible(paperLite);
-    await tester.tap(paperLite);
-    await tester.pumpAndSettle();
-    var saved = await BaseModelSettings.load();
-    expect(saved.paperModelId, BaseModelCatalog.sparkLiteId);
-    expect(saved.assistantModelId, BaseModelCatalog.sparkId);
-
-    // Multi-select grading model -> enables Spark Lite (50% / 50%) and reveals sliders.
-    final gradingLite = find.byKey(
-      AdvancedSettingsPage.gradingModelRowKey(BaseModelCatalog.sparkLiteId),
-    );
-    await tester.ensureVisible(gradingLite);
-    await tester.tap(gradingLite);
-    await tester.pumpAndSettle();
-    expect(find.text('50%'), findsNWidgets(2));
-    final sparkSlider = find.byKey(
-      AdvancedSettingsPage.gradingSliderKey(BaseModelCatalog.sparkId),
-    );
-    expect(sparkSlider, findsOneWidget);
-
-    // Adjust slider and then equalize back to 50% / 50%.
-    final sliderWidget = tester.widget<Slider>(sparkSlider);
-    sliderWidget.onChanged?.call(70.0);
-    sliderWidget.onChangeEnd?.call(70.0);
-    await tester.pumpAndSettle();
-    expect(find.text('70%'), findsOneWidget);
-    expect(find.text('30%'), findsOneWidget);
-
-    final equalizeBtn = find.byKey(AdvancedSettingsPage.gradingEqualizeKey);
-    await tester.ensureVisible(equalizeBtn);
-    await tester.tap(equalizeBtn);
-    await tester.pumpAndSettle();
-    expect(find.text('50%'), findsNWidgets(2));
-
-    // Single-select assistant model.
-    final assistantLite = find.byKey(
-      AdvancedSettingsPage.assistantModelRowKey(BaseModelCatalog.sparkLiteId),
-    );
-    await tester.ensureVisible(assistantLite);
-    await tester.tap(assistantLite);
-    await tester.pumpAndSettle();
-    saved = await BaseModelSettings.load();
-    expect(saved.assistantModelId, BaseModelCatalog.sparkLiteId);
+    expect(find.text('Spark Lite'), findsNothing);
+    expect(find.text('接口规范说明'), findsNothing);
   });
 }

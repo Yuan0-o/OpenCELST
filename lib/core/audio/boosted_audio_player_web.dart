@@ -311,7 +311,7 @@ class BoostedAudioPlayer {
       final uri = Uri.tryParse(u);
       if (uri == null || !uri.hasScheme) continue;
       try {
-        final resp = await http.get(uri).timeout(const Duration(seconds: 25));
+        final resp = await http.get(uri).timeout(const Duration(seconds: 12));
         if (resp.statusCode == 200 && resp.bodyBytes.length > 1024) {
           return resp.bodyBytes;
         }
@@ -340,7 +340,7 @@ class BoostedAudioPlayer {
         final buffer = await ctx
             .decodeAudioData(copied.buffer.toJS)
             .toDart
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 20));
         _urlBufferCache[key] = buffer;
         return buffer;
       } catch (_) {
@@ -408,39 +408,56 @@ class BoostedAudioPlayer {
       }
     }
 
-    // Fallback to streaming URL via audioplayers with seek + precision timer
+    // Fallback to streaming URL via audioplayers trying ALL URLs with seek + precision timer
     final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (validUrls.isEmpty) return null;
-    try {
-      _isPaused = false;
-      _usingWebAudio = false;
-      await _fallbackPlayer.setVolume(_mappedGain(_volume));
-      await _fallbackPlayer.stop();
-      await _fallbackPlayer.play(UrlSource(validUrls.first));
+    for (final candidate in validUrls) {
       try {
-        await _fallbackPlayer.setPlaybackRate(_playbackRate);
-      } catch (_) {}
-      if (safeStart > 0) {
-        await _fallbackPlayer.seek(Duration(milliseconds: (safeStart * 1000).round()));
+        _isPaused = false;
+        _usingWebAudio = false;
+        final targetVol = _mappedGain(_volume);
+        await _fallbackPlayer.setVolume(safeStart > 0 ? 0.0 : targetVol);
+        await _fallbackPlayer.stop().timeout(const Duration(milliseconds: 350), onTimeout: () {});
+        await _fallbackPlayer.play(UrlSource(candidate));
+        try {
+          await _fallbackPlayer.setPlaybackRate(_playbackRate);
+        } catch (_) {}
+        if (safeStart > 0) {
+          // Give HTML5 <audio> a brief chance to load metadata before seeking
+          try {
+            await _fallbackPlayer
+                .getDuration()
+                .timeout(const Duration(milliseconds: 1200));
+          } catch (_) {}
+          try {
+            await _fallbackPlayer
+                .seek(Duration(milliseconds: (safeStart * 1000).round()))
+                .timeout(const Duration(milliseconds: 1800));
+          } catch (_) {}
+          try {
+            await _fallbackPlayer.setVolume(targetVol);
+          } catch (_) {}
+        }
+        if (endSec != null && endSec > safeStart) {
+          final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
+          _lastDuration = dur;
+          _scheduleFallbackTimer(gen, dur.inMilliseconds);
+          return dur;
+        }
+        _lastDuration = await _fallbackPlayer.getDuration();
+        return _lastDuration;
+      } catch (_) {
+        continue;
       }
-      if (endSec != null && endSec > safeStart) {
-        final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
-        _lastDuration = dur;
-        _scheduleFallbackTimer(gen, dur.inMilliseconds);
-        return dur;
-      }
-      _lastDuration = await _fallbackPlayer.getDuration();
-      return _lastDuration;
-    } catch (_) {
-      return null;
     }
+    return null;
   }
 
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
     await stop();
     final gen = _playGen;
 
-    // When playback rate != 1.0 (e.g. official prompts at 1.15x), prefer
+    // When playback rate != 1.0 (e.g. soundcheck 0.88x / official prompts 0.95x), prefer
     // audioplayers HTML5 <audio> path first so browsers preserve natural pitch.
     if ((_playbackRate - 1.0).abs() > 0.01) {
       try {
@@ -448,9 +465,17 @@ class BoostedAudioPlayer {
         _usingWebAudio = false;
         await _fallbackPlayer.setVolume(_mappedGain(_volume));
         await _fallbackPlayer.stop();
-        await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
-        await _fallbackPlayer.setPlaybackRate(_playbackRate);
-        _lastDuration = await _fallbackPlayer.getDuration();
+        await _fallbackPlayer
+            .play(BytesSource(bytes, mimeType: mimeType))
+            .timeout(const Duration(seconds: 6));
+        try {
+          await _fallbackPlayer
+              .setPlaybackRate(_playbackRate)
+              .timeout(const Duration(seconds: 2));
+        } catch (_) {}
+        _lastDuration = await _fallbackPlayer
+            .getDuration()
+            .timeout(const Duration(seconds: 3), onTimeout: () => null);
         return _lastDuration;
       } catch (_) {}
     }
@@ -558,7 +583,9 @@ class BoostedAudioPlayer {
     _segmentTimer = null;
     _disconnectNodes();
     try {
-      await _fallbackPlayer.stop();
+      await _fallbackPlayer
+          .stop()
+          .timeout(const Duration(milliseconds: 350), onTimeout: () {});
     } catch (_) {}
   }
 

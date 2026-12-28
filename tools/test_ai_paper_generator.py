@@ -128,7 +128,7 @@ class CliFailoverTest(unittest.TestCase):
         self.assertIs(body_obj["stream"], False)
         self.assertIs(body_obj["enable_thinking"], False)
 
-    def test_cli_prioritizes_spark_x26_with_ws_lite_fallback(self):
+    def test_cli_prioritizes_spark_x26_without_retired_ws_lite(self):
         env = {
             "XF_APP_ID": "cliApp",
             "XF_API_KEY": "cliKey",
@@ -138,34 +138,26 @@ class CliFailoverTest(unittest.TestCase):
             "SPARK_MODEL": "spark-x2.6-4b",
         }
         providers = apg.resolve_cli_providers(env)
-        self.assertEqual(len(providers), 2)
+        self.assertEqual(len(providers), 1)
         self.assertEqual(providers[0]["kind"], "spark")
-        self.assertEqual(providers[0]["name"], "spark#1:spark-x2.6-4b")
+        self.assertEqual(providers[0]["name"], "spark:spark-x2.6-4b")
         self.assertEqual(providers[0]["base_url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2")
-        self.assertEqual(providers[1]["kind"], "spark_ws")
-        self.assertEqual(providers[1]["name"], "spark#2:lite")
-        self.assertEqual(providers[1]["app_id"], "cliApp")
 
         ws_only = apg.resolve_cli_providers({
             "XF_APP_ID": "cliApp",
             "XF_API_KEY": "cliKey",
             "XF_API_SECRET": "cliSec",
         })
-        self.assertEqual(len(ws_only), 1)
-        self.assertEqual(ws_only[0]["kind"], "spark_ws")
-        self.assertEqual(ws_only[0]["name"], "spark:lite")
+        self.assertEqual(ws_only, [])
 
-    def test_cli_supports_no_underscore_xf_appid_alias(self):
+    def test_cli_ignores_xf_appid_alias_for_retired_ws_lite(self):
         env = {
             "XF_APPID": "87067154",
             "XF_API_KEY": "cliAliasKey",
             "XF_API_SECRET": "cliAliasSec",
         }
         providers = apg.resolve_cli_providers(env)
-        self.assertEqual(len(providers), 1)
-        self.assertEqual(providers[0]["kind"], "spark_ws")
-        self.assertEqual(providers[0]["name"], "spark:lite")
-        self.assertEqual(providers[0]["app_id"], "87067154")
+        self.assertEqual(providers, [])
 
     def test_spark_429_falls_back_to_extensible_openai_provider(self):
         env = {

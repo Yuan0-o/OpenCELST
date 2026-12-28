@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Contract tests for the Chrome-style in-app browser & cross-platform downloader."""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _extract_class_fields(text: str, class_name: str) -> list[str]:
+    m = re.search(rf"class\s+{re.escape(class_name)}\s*\{{([\s\S]*?)\n\s*const\s+{re.escape(class_name)}", text)
+    if not m:
+        raise AssertionError(f"Could not find class {class_name}")
+    body = m.group(1)
+    fields = []
+    for line in body.splitlines():
+        fm = re.search(r"\bfinal\s+.+?\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", line)
+        if fm:
+            fields.append(fm.group(1))
+    return fields
+
+
+def _extract_named_params(text: str, fn_name: str) -> list[str]:
+    m = re.search(rf"\b{re.escape(fn_name)}\s*\(\{{([\s\S]*?)\}}\)", text)
+    if not m:
+        raise AssertionError(f"Could not find named-parameter function {fn_name}")
+    block = m.group(1)
+    params = []
+    # Match top-level parameter declarations (ignoring nested Function(...) arg lists).
+    depth = 0
+    cur = []
+    for ch in block:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                pm = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", item)
+                if pm:
+                    params.append(pm.group(1))
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        pm = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*$", tail)
+        if pm:
+            params.append(pm.group(1))
+    return params
+
+
+class InAppBrowserContractTest(unittest.TestCase):
+    def test_webview_conditional_exports_have_identical_api(self) -> None:
+        files = {
+            name: (ROOT / f"lib/ui/widgets/in_app_web_view_{name}.dart").read_text(encoding="utf-8")
+            for name in ("stub", "web", "io")
+        }
+        ref_fields = _extract_class_fields(files["stub"], "InAppWebControllerHandle")
+        ref_params = _extract_named_params(files["stub"], "buildInAppWebView")
+        self.assertIn("loadUrl", ref_fields)
+        self.assertIn("setDesktopMode", ref_fields)
+        self.assertIn("onDownloadRequested", ref_params)
+        self.assertIn("onHistoryChanged", ref_params)
+        self.assertIn("backgroundColor", ref_params)
+        for name, txt in files.items():
+            self.assertIn("bool get isNativeWebViewSupported", txt, msg=name)
+            self.assertEqual(
+                _extract_class_fields(txt, "InAppWebControllerHandle"),
+                ref_fields,
+                msg=f"InAppWebControllerHandle mismatch in {name}",
+            )
+            self.assertEqual(
+                _extract_named_params(txt, "buildInAppWebView"),
+                ref_params,
+                msg=f"buildInAppWebView params mismatch in {name}",
+            )
+
+    def test_downloader_conditional_exports_have_identical_api(self) -> None:
+        files = {
+            name: (ROOT / f"lib/core/browser/in_app_browser_downloader_{name}.dart").read_text(encoding="utf-8")
+            for name in ("stub", "web", "io")
+        }
+        ref_result_fields = _extract_class_fields(files["stub"], "BrowserDownloadExecutionResult")
+        ref_exec_params = _extract_named_params(files["stub"], "executeBrowserDownload")
+        ref_stream_params = _extract_named_params(files["stub"], "saveStreamedBrowserDownload")
+        for name, txt in files.items():
+            self.assertIn("class BrowserDownloadCancellationToken", txt, msg=name)
+            self.assertIn("Future<bool> revealDownloadedFile(String savedPath)", txt, msg=name)
+            self.assertEqual(
+                _extract_class_fields(txt, "BrowserDownloadExecutionResult"),
+                ref_result_fields,
+                msg=f"BrowserDownloadExecutionResult mismatch in {name}",
+            )
+            self.assertEqual(
+                _extract_named_params(txt, "executeBrowserDownload"),
+                ref_exec_params,
+                msg=f"executeBrowserDownload params mismatch in {name}",
+            )
+            self.assertEqual(
+                _extract_named_params(txt, "saveStreamedBrowserDownload"),
+                ref_stream_params,
+                msg=f"saveStreamedBrowserDownload params mismatch in {name}",
+            )
+
+    def test_browser_screen_is_web_safe_and_uses_design_tokens(self) -> None:
+        screen = (ROOT / "lib/ui/screens/in_app_browser_screen.dart").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"^\s*import\s+['\"]dart:io['\"]", screen, flags=re.MULTILINE),
+            "in_app_browser_screen.dart must not import dart:io (breaks Flutter Web)",
+        )
+        self.assertNotIn("Color(0x", screen, "Use CelstColors/IosColors tokens instead of hardcoded hex")
+
+    def test_no_print_calls_in_browser_dart_files(self) -> None:
+        targets = [
+            "lib/core/browser/in_app_browser_download.dart",
+            "lib/core/browser/in_app_browser_downloader.dart",
+            "lib/core/browser/in_app_browser_downloader_stub.dart",
+            "lib/core/browser/in_app_browser_downloader_web.dart",
+            "lib/core/browser/in_app_browser_downloader_io.dart",
+            "lib/ui/widgets/in_app_web_view_stub.dart",
+            "lib/ui/widgets/in_app_web_view_web.dart",
+            "lib/ui/widgets/in_app_web_view_io.dart",
+            "lib/ui/screens/in_app_browser_screen.dart",
+            "lib/core/update/external_url_opener_io.dart",
+        ]
+        for rel in targets:
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])print\s*\(", txt), msg=f"Found print() in {rel}")
+
+    def test_landing_download_page_bridges_downloads_to_host(self) -> None:
+        html = (ROOT / "landing/download.html").read_text(encoding="utf-8")
+        self.assertIn("OpenCelstInAppBrowser", html)
+        self.assertIn("oc-in-app-browser-download", html)
+        self.assertIn("data-retry-dl", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

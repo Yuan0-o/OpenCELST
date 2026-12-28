@@ -84,6 +84,7 @@ class FeaturedThemeConfig {
   final int version;
   final bool active;
   final String motif;
+  final List<String> effects;
   final FeaturedThemeColors light;
   final FeaturedThemeColors dark;
 
@@ -93,7 +94,8 @@ class FeaturedThemeConfig {
     required this.badge,
     this.version = 1,
     this.active = true,
-    this.motif = 'new_year',
+    this.motif = 'new_year_fireworks',
+    this.effects = const [],
     required this.light,
     required this.dark,
   });
@@ -102,9 +104,10 @@ class FeaturedThemeConfig {
     id: 'new_year_2027',
     name: '元旦限定主题',
     badge: '2027 元旦',
-    version: 1,
+    version: 2,
     active: true,
-    motif: 'new_year',
+    motif: 'new_year_fireworks',
+    effects: ['lanterns', 'fireworks', 'embers'],
     light: FeaturedThemeColors(
       accent: Color(0xFFD92D20),
       accentDark: Color(0xFFB42318),
@@ -136,6 +139,13 @@ class FeaturedThemeConfig {
     if (id.isEmpty) return null;
     final lightMap = json['light'];
     final darkMap = json['dark'];
+    final rawEffects = json['effects'];
+    final parsedEffects = rawEffects is List
+        ? rawEffects
+            .map((e) => e.toString().trim().toLowerCase())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false)
+        : const <String>[];
     return FeaturedThemeConfig(
       id: id,
       name: (json['name']?.toString() ?? '限定主题').trim(),
@@ -143,6 +153,7 @@ class FeaturedThemeConfig {
       version: (json['version'] as num?)?.toInt() ?? 1,
       active: active,
       motif: (json['motif']?.toString() ?? 'none').trim(),
+      effects: parsedEffects,
       light: lightMap is Map<String, dynamic>
           ? FeaturedThemeColors.fromJson(lightMap, newYear2027.light)
           : newYear2027.light,
@@ -159,6 +170,7 @@ class FeaturedThemeConfig {
         'version': version,
         'active': active,
         'motif': motif,
+        'effects': effects,
         'light': light.toJson(),
         'dark': dark.toJson(),
       };

@@ -144,7 +144,7 @@ $taskRule
 
 /// Calls iFlytek Xingchen MaaS OpenAI-compatible HTTP endpoint for Spark-X2.6-4B
 /// (`https://maas-api.cn-huabei-1.xf-yun.com/v2`, model `spark-x2.6-4b`) using an `ak-` API key
-/// injected via Secrets (`--dart-define`) or runtime config (with Spark Lite WS/HTTP fallback on backend).
+/// injected via Secrets (`--dart-define`) or runtime config (Spark-X2.6-4B on backend).
 class XfSparkGrader {
   static const String defaultBaseUrl = 'https://maas-api.cn-huabei-1.xf-yun.com/v2';
   static const String defaultModel = 'spark-x2.6-4b';

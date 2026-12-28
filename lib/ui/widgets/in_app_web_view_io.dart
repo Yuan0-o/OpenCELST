@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/browser/in_app_browser_download.dart';
 import '../../core/navigation/online_assessment_router.dart';
 
 class InAppWebControllerHandle {
@@ -11,6 +14,8 @@ class InAppWebControllerHandle {
   final Future<void> Function() goBack;
   final Future<bool> Function() canGoForward;
   final Future<void> Function() goForward;
+  final Future<void> Function(String url) loadUrl;
+  final Future<void> Function(bool desktopMode)? setDesktopMode;
 
   const InAppWebControllerHandle({
     required this.reload,
@@ -18,6 +23,8 @@ class InAppWebControllerHandle {
     required this.canGoForward,
     required this.goBack,
     required this.goForward,
+    required this.loadUrl,
+    this.setDesktopMode,
   });
 }
 
@@ -27,6 +34,123 @@ class InAppWebControllerHandle {
 bool get isNativeWebViewSupported =>
     Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
+const String _desktopChromeUserAgent =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const String _androidChromeUserAgent =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+const String _iosChromeUserAgent =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
+    'AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
+
+String _chromeUserAgent({required bool desktopMode}) {
+  if (desktopMode) return _desktopChromeUserAgent;
+  if (Platform.isAndroid) return _androidChromeUserAgent;
+  if (Platform.isIOS) return _iosChromeUserAgent;
+  return _desktopChromeUserAgent;
+}
+
+const String _chromeBridgeJs = r'''
+(function() {
+  if (window.__ocChromeBridgeInstalled) return;
+  window.__ocChromeBridgeInstalled = true;
+  function postMsg(payload) {
+    try {
+      if (window.OpenCelstInAppBrowser && typeof window.OpenCelstInAppBrowser.postMessage === 'function') {
+        window.OpenCelstInAppBrowser.postMessage(JSON.stringify(payload));
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function resolveUrl(raw) {
+    try { return new URL(raw, location.href).toString(); } catch (e) { return String(raw || ''); }
+  }
+  function handleBlobDownload(blobUrl, filename) {
+    try {
+      fetch(blobUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+        if (!blob || blob.size > 26214400) {
+          postMsg({ type: 'download', url: blobUrl, filename: filename || '' });
+          return;
+        }
+        var reader = new FileReader();
+        reader.onloadend = function() {
+          if (typeof reader.result === 'string') {
+            postMsg({
+              type: 'download-data',
+              url: reader.result,
+              filename: filename || '',
+              mimeType: blob.type || ''
+            });
+          }
+        };
+        reader.readAsDataURL(blob);
+      }).catch(function() {});
+    } catch (e) {}
+  }
+  document.addEventListener('click', function(e) {
+    try {
+      if (e.defaultPrevented) return;
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      var rawHref = a.getAttribute('href') || '';
+      if (!rawHref || rawHref.charAt(0) === '#' || /^javascript:/i.test(rawHref)) return;
+      var abs = resolveUrl(rawHref);
+      var dlAttr = a.hasAttribute('download');
+      var dlName = dlAttr ? (a.getAttribute('download') || '') : '';
+      if (/^blob:/i.test(abs)) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleBlobDownload(abs, dlName);
+        return;
+      }
+      if (/^data:/i.test(abs)) {
+        e.preventDefault();
+        e.stopPropagation();
+        postMsg({ type: 'download-data', url: abs, filename: dlName });
+        return;
+      }
+      if (dlAttr) {
+        e.preventDefault();
+        e.stopPropagation();
+        postMsg({ type: 'download', url: abs, filename: dlName, referer: location.href });
+        return;
+      }
+      var target = (a.getAttribute('target') || '').toLowerCase();
+      if (target === '_blank') {
+        e.preventDefault();
+        e.stopPropagation();
+        postMsg({ type: 'open-url', url: abs, referer: location.href });
+      }
+    } catch (err) {}
+  }, true);
+  var origOpen = window.open;
+  window.open = function(url, target, features) {
+    try {
+      if (url) {
+        var abs = resolveUrl(String(url));
+        if (/^blob:/i.test(abs)) {
+          handleBlobDownload(abs, '');
+          return null;
+        }
+        if (/^data:/i.test(abs)) {
+          postMsg({ type: 'download-data', url: abs, filename: '' });
+          return null;
+        }
+        if (/^https?:/i.test(abs)) {
+          postMsg({ type: 'open-url', url: abs, referer: location.href });
+          return null;
+        }
+      }
+    } catch (e) {}
+    return origOpen ? origOpen.apply(window, arguments) : null;
+  };
+})();
+''';
+
 Widget buildInAppWebView({
   required String url,
   required ValueChanged<String>? onTitleChanged,
@@ -35,6 +159,9 @@ Widget buildInAppWebView({
   required ValueChanged<InAppWebControllerHandle>? onControllerReady,
   required VoidCallback? onError,
   ValueChanged<String>? onInterceptOnlineAssessment,
+  ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
+  void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  Color? backgroundColor,
 }) {
   if (!isNativeWebViewSupported) {
     return const SizedBox.shrink();
@@ -47,6 +174,9 @@ Widget buildInAppWebView({
     onControllerReady: onControllerReady,
     onError: onError,
     onInterceptOnlineAssessment: onInterceptOnlineAssessment,
+    onDownloadRequested: onDownloadRequested,
+    onHistoryChanged: onHistoryChanged,
+    backgroundColor: backgroundColor,
   );
 }
 
@@ -58,6 +188,9 @@ class _NativeWebViewHost extends StatefulWidget {
   final ValueChanged<InAppWebControllerHandle>? onControllerReady;
   final VoidCallback? onError;
   final ValueChanged<String>? onInterceptOnlineAssessment;
+  final ValueChanged<BrowserDownloadRequest>? onDownloadRequested;
+  final void Function(bool canGoBack, bool canGoForward)? onHistoryChanged;
+  final Color? backgroundColor;
 
   const _NativeWebViewHost({
     required this.url,
@@ -67,6 +200,9 @@ class _NativeWebViewHost extends StatefulWidget {
     this.onControllerReady,
     this.onError,
     this.onInterceptOnlineAssessment,
+    this.onDownloadRequested,
+    this.onHistoryChanged,
+    this.backgroundColor,
   });
 
   @override
@@ -76,6 +212,8 @@ class _NativeWebViewHost extends StatefulWidget {
 class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   late final WebViewController _controller;
   bool _intercepted = false;
+  bool _desktopMode = false;
+  String _currentPageUrl = '';
 
   bool _maybeIntercept(String rawUrl) {
     final clean = rawUrl.trim();
@@ -87,15 +225,112 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     return true;
   }
 
+  Future<void> _emitHistoryState() async {
+    if (!mounted || widget.onHistoryChanged == null) return;
+    try {
+      final back = await _controller.canGoBack();
+      final fwd = await _controller.canGoForward();
+      if (mounted) {
+        widget.onHistoryChanged?.call(back, fwd);
+      }
+    } catch (_) {}
+  }
+
+  void _emitDownload({
+    required String url,
+    String? suggestedFilename,
+    String? mimeType,
+    String? referer,
+  }) {
+    final clean = url.trim();
+    if (clean.isEmpty) return;
+    widget.onDownloadRequested?.call(
+      BrowserDownloadRequest(
+        url: clean,
+        suggestedFilename:
+            (suggestedFilename ?? '').trim().isEmpty ? null : suggestedFilename,
+        mimeType: (mimeType ?? '').trim().isEmpty ? null : mimeType,
+        referer: (referer ?? '').trim().isNotEmpty
+            ? referer
+            : (_currentPageUrl.isNotEmpty ? _currentPageUrl : null),
+        userAgent: _chromeUserAgent(desktopMode: _desktopMode),
+      ),
+    );
+  }
+
+  Future<void> _loadUrl(String rawUrl) async {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty) return;
+    if (_maybeIntercept(clean)) return;
+    if (isLikelyDownloadUrl(clean)) {
+      _emitDownload(url: clean);
+      return;
+    }
+    final uri = Uri.tryParse(clean);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      _currentPageUrl = uri.toString();
+      await _controller.loadRequest(uri);
+    }
+  }
+
+  void _handleJsMessage(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) {
+          final type = decoded['type']?.toString() ?? '';
+          final url = decoded['url']?.toString().trim() ?? '';
+          final filename = decoded['filename']?.toString();
+          final mimeType = decoded['mimeType']?.toString();
+          final referer = decoded['referer']?.toString();
+
+          if (type == 'return-app') {
+            _maybeIntercept(url);
+            return;
+          }
+          if (type == 'download' || type == 'download-data') {
+            if (_maybeIntercept(url)) return;
+            _emitDownload(
+              url: url,
+              suggestedFilename: filename,
+              mimeType: mimeType,
+              referer: referer,
+            );
+            return;
+          }
+          if (type == 'open-url') {
+            if (_maybeIntercept(url)) return;
+            if (isLikelyDownloadUrl(url)) {
+              _emitDownload(
+                url: url,
+                suggestedFilename: filename,
+                mimeType: mimeType,
+                referer: referer,
+              );
+              return;
+            }
+            unawaited(_loadUrl(url));
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+    _maybeIntercept(trimmed);
+  }
+
   @override
   void initState() {
     super.initState();
+    _currentPageUrl = widget.url.trim();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(_chromeUserAgent(desktopMode: _desktopMode))
       ..addJavaScriptChannel(
         'OpenCelstInAppBrowser',
         onMessageReceived: (JavaScriptMessage message) {
-          _maybeIntercept(message.message.trim());
+          _handleJsMessage(message.message);
         },
       )
       ..setNavigationDelegate(
@@ -104,16 +339,25 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             if (_maybeIntercept(request.url)) {
               return NavigationDecision.prevent;
             }
+            if (isLikelyDownloadUrl(request.url)) {
+              _emitDownload(url: request.url);
+              return NavigationDecision.prevent;
+            }
             return NavigationDecision.navigate;
           },
           onPageStarted: (String startedUrl) {
-            _maybeIntercept(startedUrl);
+            if (_maybeIntercept(startedUrl)) return;
+            _currentPageUrl = startedUrl;
+            widget.onUrlChanged?.call(startedUrl);
+            unawaited(_emitHistoryState());
           },
           onUrlChange: (UrlChange change) {
             final u = change.url;
-            if (u != null) {
-              _maybeIntercept(u);
-            }
+            if (u == null) return;
+            if (_maybeIntercept(u)) return;
+            _currentPageUrl = u;
+            widget.onUrlChanged?.call(u);
+            unawaited(_emitHistoryState());
           },
           onProgress: (progress) {
             if (!_intercepted) {
@@ -122,8 +366,13 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
           },
           onPageFinished: (finishedUrl) async {
             if (_maybeIntercept(finishedUrl)) return;
+            _currentPageUrl = finishedUrl;
             widget.onProgressChanged?.call(1.0);
             widget.onUrlChanged?.call(finishedUrl);
+            unawaited(_emitHistoryState());
+            try {
+              await _controller.runJavaScript(_chromeBridgeJs);
+            } catch (_) {}
             try {
               final title = await _controller.getTitle();
               if (!_intercepted &&
@@ -135,15 +384,38 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             } catch (_) {}
           },
           onWebResourceError: (error) {
-            if (!_intercepted && error.isForMainFrame == true) {
+            if (_intercepted) return;
+            // Ignore cancelled navigations (e.g. redirects or aborted loads).
+            if (error.errorCode == -999) return;
+            final descLower = error.description.toLowerCase();
+            final isPolicyInterrupt = error.errorCode == 102 ||
+                descLower.contains('frame load interrupted');
+            if (isPolicyInterrupt) {
+              final errUrl = error.url?.trim() ?? '';
+              if (errUrl.startsWith('http://') ||
+                  errUrl.startsWith('https://')) {
+                _emitDownload(url: errUrl);
+              }
+              return;
+            }
+            if (error.isForMainFrame == true) {
               widget.onError?.call();
             }
           },
         ),
       );
+    final bg = widget.backgroundColor;
+    if (bg != null && !Platform.isMacOS) {
+      unawaited(_controller.setBackgroundColor(bg).catchError((_) {}));
+    }
     if (isOnlineAssessmentUrl(widget.url)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _maybeIntercept(widget.url);
+      });
+    } else if (isLikelyDownloadUrl(widget.url)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _emitDownload(url: widget.url);
       });
     } else {
       final uri = Uri.tryParse(widget.url);
@@ -160,9 +432,32 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
           canGoForward: _controller.canGoForward,
           goBack: _controller.goBack,
           goForward: _controller.goForward,
+          loadUrl: _loadUrl,
+          setDesktopMode: (bool desktopMode) async {
+            if (_desktopMode == desktopMode) return;
+            _desktopMode = desktopMode;
+            await _controller.setUserAgent(
+              _chromeUserAgent(desktopMode: _desktopMode),
+            );
+            await _controller.reload();
+          },
         ),
       );
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant _NativeWebViewHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.backgroundColor != null &&
+        widget.backgroundColor != oldWidget.backgroundColor &&
+        !Platform.isMacOS) {
+      unawaited(
+        _controller
+            .setBackgroundColor(widget.backgroundColor!)
+            .catchError((_) {}),
+      );
+    }
   }
 
   @override

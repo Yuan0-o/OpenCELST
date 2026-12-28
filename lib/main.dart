@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
+import 'core/ai/background_paper_job_manager.dart';
 import 'core/ai/openai_compat_client.dart';
 import 'core/audio/boosted_audio_player.dart';
+import 'core/audio/mic_permission.dart';
 import 'core/auth/auth_controller.dart';
 import 'core/auth/web_auth_bridge.dart';
 import 'core/auth/xf_key_pool.dart';
@@ -72,6 +74,8 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   final PaperRepository _paperRepo = PaperRepository();
   final ThemeController _themeController = ThemeController();
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
+  late final BackgroundPaperJobManager _backgroundJobManager =
+      BackgroundPaperJobManager(service: _aiPaperService);
   late final AuthController _authController = AuthController(
     apiBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
   );
@@ -81,7 +85,9 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   late final AppDeepLink _deepLink = readInitialAppDeepLink();
   bool _deepLinkConsumed = false;
   bool _startingExam = false;
+  bool _micPermissionTriggered = false;
   int _lastSeenSessionGen = -1;
+  HomeTab _returnTab = HomeTab.home;
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
     openAiClientProvider: () {
@@ -124,7 +130,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       _aiPaperService.loadConfig(),
       _themeController.load(),
     ]).then((_) async {
-      final apiBase = _aiPaperService.config.apiBaseUrl;
+      final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
         unawaited(_themeController.refreshFeaturedTheme(apiBase));
       }
@@ -149,6 +155,27 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       final uid = _authController.user?.userId;
       if (uid != null && uid.isNotEmpty) {
         unawaited(_historyStore.bindUser(uid, syncRemote: true));
+        _backgroundJobManager.startWatching();
+        if (!_micPermissionTriggered) {
+          _micPermissionTriggered = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(requestMicPermissionOnceOnFirstEntry());
+          });
+        }
+        if (!_showWelcome && !_welcomeCheckedForGen && _deepLink.welcome) {
+          _welcomeCheckedForGen = true;
+          unawaited(
+            _authController.hasSeenWelcome(uid).then((seen) {
+              if (!mounted) return;
+              if (!seen) {
+                setState(() => _showWelcome = true);
+              } else {
+                clearWelcomeQueryParam();
+              }
+            }),
+          );
+        }
       } else {
         _historyStore.clearInMemory();
       }
@@ -159,6 +186,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   @override
   void dispose() {
     _authController.removeListener(_onAuthChanged);
+    _backgroundJobManager.dispose();
     _historyStore.dispose();
     _authController.dispose();
     _themeController.dispose();
@@ -274,13 +302,8 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     }
 
     final shouldOpenIssue = !_deepLinkConsumed && _deepLink.tab == 'issue';
-    final shouldShowWelcomeDeepLink = !_welcomeCheckedForGen && _deepLink.welcome;
     if (shouldOpenIssue) {
       _deepLinkConsumed = true;
-    }
-    if (shouldShowWelcomeDeepLink) {
-      _welcomeCheckedForGen = true;
-      _showWelcome = true;
     }
     if (_showWelcome) {
       return KeyedSubtree(
@@ -288,6 +311,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         child: WelcomeOnboardingScreen(
           username: user.username,
           onContinue: () {
+            clearWelcomeQueryParam();
             unawaited(_authController.markWelcomeSeen(user.userId));
             setState(() => _showWelcome = false);
           },
@@ -311,27 +335,39 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
                 keyPool: _keyPool,
                 paperRepository: _paperRepo,
                 aiPaperService: _aiPaperService,
+                backgroundJobManager: _backgroundJobManager,
                 authController: _authController,
                 historyStore: _historyStore,
-                initialTab: shouldOpenIssue ? HomeTab.account : HomeTab.home,
+                initialTab: shouldOpenIssue ? HomeTab.account : _returnTab,
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
-                onEnterSoundCheck: (cfg) {
-                  // Always collapse pushed subpages (e.g. SectionTrainingDetailPage)
-                  // so the exam screen is never hidden underneath them.
-                  _navigatorKey.currentState?.popUntil((r) => r.isFirst);
-                  if (cfg.section.isSectionTraining) {
-                    // Section training skips SoundCheck and enters directly.
+                onTrackReturnTab: (tab) => _returnTab = tab,
+                onEnterExamDirect: (cfg) async {
+                  // Keep SectionTrainingDetailPage visible with its spinner until
+                  // exam-start confirmation succeeds; only pop and switch on ok.
+                  final ok = await _consumeExamStartOrPrompt(cfg.paper);
+                  if (ok && mounted) {
                     _activeConfig = cfg;
+                    _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+                    setState(() => _route = _AppRoute.exam);
+                  }
+                  return ok;
+                },
+                onEnterSoundCheck: (cfg) {
+                  if (cfg.section.isSectionTraining) {
                     unawaited(
                       _consumeExamStartOrPrompt(cfg.paper).then((ok) {
                         if (ok && mounted) {
+                          _activeConfig = cfg;
+                          _navigatorKey.currentState?.popUntil((r) => r.isFirst);
                           setState(() => _route = _AppRoute.exam);
                         }
                       }),
                     );
                     return;
                   }
+                  _returnTab = HomeTab.home;
+                  _navigatorKey.currentState?.popUntil((r) => r.isFirst);
                   setState(() {
                     _activeConfig = cfg;
                     _route = _AppRoute.soundCheck;

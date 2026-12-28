@@ -106,6 +106,10 @@ class IosText {
   static const List<String> fontFallback = [
     'NotoSansSC',
     'NotoSansSymbols',
+    'Apple Color Emoji',
+    'Segoe UI Emoji',
+    'Noto Color Emoji',
+    'Noto Emoji',
     'PingFang SC',
     'Microsoft YaHei',
     'Noto Sans SC',

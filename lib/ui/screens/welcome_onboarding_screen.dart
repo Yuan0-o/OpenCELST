@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../ios/ios_ui.dart';
@@ -5,9 +7,10 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
-/// Post-registration welcome onboarding screen featuring four core sections:
-/// 品牌初心, 开源条款, 隐私政策, and 风险提示.
-class WelcomeOnboardingScreen extends StatelessWidget {
+/// Four-page horizontal swipeable onboarding shown once after registration:
+/// 1. 品牌初衷  2. 开源条款 (Full MIT License)  3. 隐私政策  4. 风险提示
+/// Swiping right past the fourth page enters the Home screen.
+class WelcomeOnboardingScreen extends StatefulWidget {
   final String username;
   final VoidCallback onContinue;
 
@@ -18,172 +21,653 @@ class WelcomeOnboardingScreen extends StatelessWidget {
   });
 
   @override
+  State<WelcomeOnboardingScreen> createState() =>
+      _WelcomeOnboardingScreenState();
+}
+
+class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
+    with SingleTickerProviderStateMixin {
+  static const int _kContentPages = 4;
+
+  final PageController _pageController = PageController();
+  late final AnimationController _animCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 14),
+  );
+  int _pageIndex = 0;
+  bool _completed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (disableAnim && _animCtrl.isAnimating) {
+      _animCtrl.stop();
+    } else if (!disableAnim && !_animCtrl.isAnimating) {
+      _animCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    _animCtrl.dispose();
+    super.dispose();
+  }
+
+  void _finish() {
+    if (_completed) return;
+    _completed = true;
+    triggerIosHaptic(selection: true);
+    widget.onContinue();
+  }
+
+  void _handlePageChanged(int index) {
+    if (index >= _kContentPages) {
+      _finish();
+      return;
+    }
+    if (mounted && index != _pageIndex) {
+      setState(() => _pageIndex = index);
+      triggerIosHaptic(selection: true);
+    }
+  }
+
+  void _goNext() {
+    if (_pageIndex < _kContentPages - 1) {
+      _pageController.animateToPage(
+        _pageIndex + 1,
+        duration: const Duration(milliseconds: 380),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _finish();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
-    final displayName = username.trim().isNotEmpty ? username.trim() : '同学';
-
-    final cards = <({
-      IconData icon,
-      List<Color> colors,
-      String title,
-      String body,
-    })>[
-      (
-        icon: Icons.favorite_rounded,
-        colors: [p.accent, p.indigo],
-        title: '品牌初心',
-        body: '听说考试拼的是每一次真实开口。我们把广东高考英语听说的全真流程做成开源、安静、跨平台的工具，'
-            '希望好的练习体验不必受限于设备与门槛，能稳稳陪你走过备考的每一天。',
-      ),
-      (
-        icon: Icons.code_rounded,
-        colors: [p.teal, p.accent],
-        title: '开源条款',
-        body: 'OpenCELST 基于 MIT License 开源，代码透明接受检验。本项目为非营利性、非公益性独立项目，'
-            '与任何商业软件或官方考试机构均无隶属关系；你可以在遵守许可声明的前提下自由学习、修改与分享。',
-      ),
-      (
-        icon: Icons.privacy_tip_rounded,
-        colors: [p.green, p.teal],
-        title: '隐私政策',
-        body: '考试与练习录音仅在内存与评分通道中临时流转，不用于训练模型，也不会出售给任何第三方。'
-            '你的账号资料、邮箱与历史成绩严格按用户隔离保存，你随时可以导出工单、管理邮箱或永久注销账号。',
-      ),
-      (
-        icon: Icons.shield_outlined,
-        colors: [p.orange, p.pink],
-        title: '风险提示',
-        body: '模拟评分与 AI 出题结果仅供日常学习诊断参考，不代表正式高考成绩。请妥善保管账号密码，'
-            '强烈建议绑定邮箱以便找回账号；使用自备或导入的试卷素材时，请确保来源合法合规。',
-      ),
-    ];
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final displayName =
+        widget.username.trim().isNotEmpty ? widget.username.trim() : '同学';
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _animCtrl,
+                builder: (_, __) => CustomPaint(
+                  painter: _OnboardingMotionPainter(
+                    progress: disableAnim ? 0.25 : _animCtrl.value,
+                    pageIndex: _pageIndex,
+                    palette: p,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
             child: Column(
               children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Center(
-                          child: Container(
-                            width: 64,
-                            height: 64,
-                            decoration: CelstShape.squircleDecoration(
-                              radius: IosRadius.lg,
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [p.accent, p.indigo],
-                              ),
-                              shadows: [
-                                BoxShadow(
-                                  color: p.accent.withValues(
-                                    alpha: p.isDark ? 0.36 : 0.24,
-                                  ),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.waving_hand_rounded,
-                              size: 30,
-                              color: Colors.white,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: CelstShape.squircleDecoration(
+                          radius: 10,
+                          color: p.accentSoft,
+                          border: Border.all(
+                            color: p.accent.withValues(alpha: 0.25),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset(
+                            'assets/brand/logo.png',
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 20,
+                              color: p.accent,
                             ),
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        Text(
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
                           '欢迎加入 OpenCELST，$displayName',
-                          textAlign: TextAlign.center,
-                          style: IosText.title1(color: p.label),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '开始练习前，请花一分钟了解以下四项说明',
-                          textAlign: TextAlign.center,
-                          style: IosText.subheadline(color: p.secondaryLabel),
-                        ),
-                        const SizedBox(height: 22),
-                        for (var i = 0; i < cards.length; i++) ...[
-                          GlassSurface(
-                            backdrop: false,
-                            shape: CelstShape.squircle(IosRadius.lg),
-                            padding: const EdgeInsets.all(18),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: CelstShape.squircleDecoration(
-                                    radius: IosRadius.sm,
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: cards[i].colors,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    cards[i].icon,
-                                    size: 20,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        cards[i].title,
-                                        style: IosText.headline(color: p.label),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        cards[i].body,
-                                        style: IosText.subheadline(
-                                          color: p.secondaryLabel,
-                                        ).copyWith(height: 1.5),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.subheadline(color: p.label).copyWith(
+                            fontWeight: FontWeight.w600,
                           ),
-                          if (i < cards.length - 1) const SizedBox(height: 12),
-                        ],
-                      ],
-                    ),
+                        ),
+                      ),
+                      Text(
+                        '${_pageIndex + 1} / $_kContentPages',
+                        style: IosText.caption1(color: p.secondaryLabel).copyWith(
+                          fontFeatures: IosText.tabular,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: PageView.builder(
+                    controller: _pageController,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: _kContentPages + 1,
+                    onPageChanged: _handlePageChanged,
+                    itemBuilder: (ctx, idx) {
+                      if (idx >= _kContentPages) {
+                        return const Center(
+                          child: CircularProgressIndicator(),
+                        );
+                      }
+                      return switch (idx) {
+                        0 => _buildBrandPage(p, displayName, disableAnim),
+                        1 => _buildLicensePage(p, disableAnim),
+                        2 => _buildPrivacyPage(p, disableAnim),
+                        _ => _buildRiskPage(p, disableAnim),
+                      };
+                    },
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: GlassButton(
-                      variant: GlassButtonVariant.filled,
-                      onPressed: onContinue,
-                      child: const Text('已知晓，开始使用'),
-                    ),
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 18),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(_kContentPages, (i) {
+                          final active = i == _pageIndex;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 260),
+                            curve: Curves.easeOutCubic,
+                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            width: active ? 24 : 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? p.accent
+                                  : p.secondaryLabel.withValues(alpha: 0.28),
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                            ),
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 14),
+                      GestureDetector(
+                        onTap: _goNext,
+                        child: GlassSurface(
+                          material: GlassMaterial.thin,
+                          shape: CelstShape.squircle(IosRadius.capsule),
+                          elevated: false,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _pageIndex < _kContentPages - 1
+                                    ? '向右滑动继续阅读'
+                                    : '继续向右滑动，进入首页',
+                                style: IosText.footnote(color: p.label).copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              AnimatedBuilder(
+                                animation: _animCtrl,
+                                builder: (_, __) {
+                                  final dx = disableAnim
+                                      ? 0.0
+                                      : math.sin(_animCtrl.value * math.pi * 8) *
+                                          3.0;
+                                  return Transform.translate(
+                                    offset: Offset(dx, 0),
+                                    child: Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 16,
+                                      color: p.accent,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pageFrame({
+    required CelstPalette p,
+    required IconData icon,
+    required List<Color> gradientColors,
+    required String badge,
+    required String title,
+    required String subtitle,
+    required List<Widget> sections,
+  }) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+          child: GlassSurface(
+            material: GlassMaterial.regular,
+            shape: CelstShape.squircle(
+              IosRadius.xl,
+              side: BorderSide(color: p.borderSubtle, width: 0.7),
+            ),
+            backdrop: true,
+            sheen: true,
+            padding: EdgeInsets.zero,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(IosRadius.xl),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: CelstShape.squircleDecoration(
+                            radius: 16,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: gradientColors,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: gradientColors.first
+                                    .withValues(alpha: 0.30),
+                                blurRadius: 18,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: Icon(icon, color: Colors.white, size: 28),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                badge,
+                                style: IosText.caption1(
+                                  color: gradientColors.first,
+                                ).copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                title,
+                                style: IosText.title1(color: p.label),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      subtitle,
+                      style: IosText.callout(color: p.secondaryLabel).copyWith(
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Divider(color: p.separator, height: 1),
+                    const SizedBox(height: 20),
+                    ...sections,
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  Widget _paragraph(CelstPalette p, String heading, String body) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            heading,
+            style: IosText.headline(color: p.label).copyWith(fontSize: 16),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            body,
+            style: IosText.subheadline(color: p.textBody).copyWith(height: 1.65),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBrandPage(CelstPalette p, String displayName, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.favorite_rounded,
+      gradientColors: [p.accent, p.indigo],
+      badge: 'OUR STORY',
+      title: '品牌初衷',
+      subtitle: 'Hi，$displayName。每一次开口，都值得被认真、安静地对待。',
+      sections: [
+        _paragraph(
+          p,
+          '为什么做 OpenCELST？',
+          '广东高考英语听说考试（CELST）真正考验的，从来不是刷题软件里的选择题技巧，而是在真实的倒计时、停顿与提示音里，稳定、清晰、自信地开口表达。但长期以来，高还原度的练习工具往往受限于平台、收费门槛或杂乱的广告界面。',
+        ),
+        _paragraph(
+          p,
+          '把完整体验做成开源工具',
+          'OpenCELST 将 2016–2026 年历年真题结构、Part A 模仿朗读、Part B 角色扮演、Part C 故事复述以及 AI 实时出题与学习伙伴 Aure 融为一体，坚持跨平台一致的现代 iOS 视觉秩序——在考试界面保持绝对克制，让你的注意力只留在声音和文字本身。',
+        ),
+        _paragraph(
+          p,
+          '独立、纯粹、长期演进',
+          '我们希望无论是教室电脑、个人笔记本还是手机浏览器，打开就能练习，记录和进步随账号安稳留存。无论你的起点在哪里，愿 OpenCELST 都能稳稳陪你走过备考的每一天。',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLicensePage(CelstPalette p, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.code_rounded,
+      gradientColors: [p.teal, p.accent],
+      badge: 'OPEN SOURCE · MIT',
+      title: '开源条款',
+      subtitle: '本项目基于 MIT License 完全开源，非营利性、非公益性独立项目，与任何官方考试机构或商业软件无隶属关系。',
+      sections: [
+        _paragraph(
+          p,
+          '核心权利摘要',
+          '在保留版权与许可声明的前提下，你可以自由使用、学习、复制、修改、合并、发布与分发 OpenCELST 源代码。所有核心客户端与后端逻辑均公开透明，接受社区审查。',
+        ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: CelstShape.squircleDecoration(
+            radius: IosRadius.md,
+            color: p.tertiaryFill,
+            border: Border.all(color: p.borderSubtle, width: 0.6),
+          ),
+          child: SelectableText(
+            'MIT License\n\n'
+            'Copyright (c) 2027 Jessica Martinez\n\n'
+            'Permission is hereby granted, free of charge, to any person obtaining a copy '
+            'of this software and associated documentation files (the "Software"), to deal '
+            'in the Software without restriction, including without limitation the rights '
+            'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell '
+            'copies of the Software, and to permit persons to whom the Software is '
+            'furnished to do so, subject to the following conditions:\n\n'
+            'The above copyright notice and this permission notice shall be included in all '
+            'copies or substantial portions of the Software.\n\n'
+            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR '
+            'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, '
+            'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE '
+            'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER '
+            'LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, '
+            'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE '
+            'SOFTWARE.',
+            style: IosText.caption1(color: p.secondaryLabel).copyWith(
+              height: 1.55,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPrivacyPage(CelstPalette p, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.verified_user_rounded,
+      gradientColors: [p.green, p.teal],
+      badge: 'PRIVACY POLICY',
+      title: '隐私政策',
+      subtitle: '我们对每一份录音、成绩和账号信息坚持最小必要与严格隔离原则。',
+      sections: [
+        _paragraph(
+          p,
+          '1. 录音与语音评测数据',
+          '试音、模考与专项特训期间产生的音频仅在本地内存与加密代理通道中临时流转，用于完成语音评测（ISE）、听写（IAT）与评分反馈。系统不会长期存储你的原始考试录音，不会用于模型训练，也不会出售或共享给无关第三方。',
+        ),
+        _paragraph(
+          p,
+          '2. 账号、邮箱与学习记录',
+          '账号 ID、昵称、头像、绑定邮箱以及历史成绩均按用户维度严格隔离保存。邮箱仅用于注册验证、密码找回、换绑/解绑验证及注销确认，不会发送商业广告邮件。',
+        ),
+        _paragraph(
+          p,
+          '3. 自定义模型与 API Key',
+          '若你在「设置 · 高级设置」中填写自定义大模型接口与 API Key，密钥仅保存在你的本地设备中。发起对话或拉取模型列表时，服务端仅在 HTTPS 加密链路内做临时转发，不会持久化留存你的自定义 Key。',
+        ),
+        _paragraph(
+          p,
+          '4. 登录态与基础安全',
+          '为确保更新网站或客户端后保持登录状态，我们使用安全的 HttpOnly 会话 Cookie（Web 端）或本地加密存储令牌（客户端）。登录与敏感操作配备图形人机验证与频率限制，防止暴力尝试与恶意滥用。',
+        ),
+        _paragraph(
+          p,
+          '5. 你的控制权',
+          '你可以随时在「账号」页面修改昵称、编辑头像、按周期换绑邮箱或修改密码、解绑邮箱、提交私密反馈工单，或随时永久注销账号（注销后账号资料与历史记录将被清除且不可恢复）。',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRiskPage(CelstPalette p, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.shield_outlined,
+      gradientColors: [p.orange, p.accent],
+      badge: 'NOTICE',
+      title: '风险提示',
+      subtitle: '使用前只需了解这两件简单的小事。',
+      sections: [
+        _paragraph(
+          p,
+          '关于系统安全误报说明',
+          'OpenCELST 由独立学生开发者维护，目前无力承担高昂的商业代码签名证书费用（如 Windows EV、Apple Developer 企业签名等）。因此安装 Windows、macOS、Android 或 iOS 版本时，系统或杀毒软件可能弹出“未知开发者”或误报风险——这并非软件本身存在问题，全部源代码均公开在 GitHub 可随时查验。',
+        ),
+        _paragraph(
+          p,
+          '关于模拟评分参考',
+          'AI 评分与出题结果仅用于日常听说诊断与练习参考，不代表广东省普通高考正式考试成绩。请从官方渠道 opencelst.cv/download 获取安装包。',
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: GlassButton(
+            variant: GlassButtonVariant.accent,
+            onPressed: _finish,
+            child: const Text('已知晓，进入首页'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _OnboardingMotionPainter extends CustomPainter {
+  final double progress;
+  final int pageIndex;
+  final CelstPalette palette;
+
+  const _OnboardingMotionPainter({
+    required this.progress,
+    required this.pageIndex,
+    required this.palette,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress * math.pi * 2;
+    final primary = switch (pageIndex) {
+      0 => palette.accent,
+      1 => palette.teal,
+      2 => palette.green,
+      _ => palette.orange,
+    };
+    final secondary = switch (pageIndex) {
+      0 => palette.indigo,
+      1 => palette.accent,
+      2 => palette.teal,
+      _ => palette.accent,
+    };
+
+    // Floating radial auras
+    final c1 = Offset(
+      size.width * (0.2 + 0.14 * math.sin(t)),
+      size.height * (0.18 + 0.08 * math.cos(t * 0.8)),
+    );
+    final c2 = Offset(
+      size.width * (0.82 + 0.10 * math.cos(t * 0.9)),
+      size.height * (0.76 + 0.09 * math.sin(t * 1.1)),
+    );
+    canvas.drawCircle(
+      c1,
+      size.shortestSide * 0.48,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            primary.withValues(alpha: 0.20),
+            primary.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromCircle(center: c1, radius: size.shortestSide * 0.48)),
+    );
+    canvas.drawCircle(
+      c2,
+      size.shortestSide * 0.44,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            secondary.withValues(alpha: 0.16),
+            secondary.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromCircle(center: c2, radius: size.shortestSide * 0.44)),
+    );
+
+    // Subtle page-specific dynamic motif
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = primary.withValues(alpha: 0.16);
+
+    switch (pageIndex) {
+      case 0:
+        // Flowing acoustic wave ribbons
+        for (var band = 0; band < 3; band++) {
+          final path = Path();
+          final baseY = size.height * (0.28 + band * 0.22);
+          for (var x = 0.0; x <= size.width; x += 12) {
+            final nx = x / math.max(1.0, size.width);
+            final y = baseY +
+                math.sin(nx * math.pi * 2.5 + t + band * 1.3) * (18 + band * 6);
+            if (x == 0) {
+              path.moveTo(x, y);
+            } else {
+              path.lineTo(x, y);
+            }
+          }
+          canvas.drawPath(path, stroke);
+        }
+      case 1:
+        // Orbiting open-source glass rings
+        final center = Offset(size.width * 0.5, size.height * 0.48);
+        for (var i = 0; i < 3; i++) {
+          final r = size.shortestSide * (0.28 + i * 0.11);
+          canvas.drawCircle(center, r, stroke);
+          final angle = t * (i.isEven ? 1 : -1) + i * 2.1;
+          final dot = center + Offset(math.cos(angle) * r, math.sin(angle) * r);
+          canvas.drawCircle(
+            dot,
+            4.5,
+            Paint()..color = primary.withValues(alpha: 0.35),
+          );
+        }
+      case 2:
+        // Expanding privacy shield pulse rings
+        final center = Offset(size.width * 0.5, size.height * 0.46);
+        for (var i = 0; i < 3; i++) {
+          final phase = (progress + i / 3) % 1.0;
+          final r = size.shortestSide * (0.14 + phase * 0.48);
+          canvas.drawCircle(
+            center,
+            r,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.4
+              ..color = primary.withValues(alpha: (1 - phase) * 0.24),
+          );
+        }
+      default:
+        // Subtle diagonal trust shimmer rays
+        final sweep = (progress * 2 - 0.5) * size.width;
+        final paint = Paint()
+          ..strokeWidth = 36
+          ..color = primary.withValues(alpha: 0.08);
+        canvas.drawLine(
+          Offset(sweep - 120, 0),
+          Offset(sweep + 120, size.height),
+          paint,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OnboardingMotionPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.pageIndex != pageIndex ||
+        oldDelegate.palette != palette;
   }
 }

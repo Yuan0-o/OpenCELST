@@ -1733,8 +1733,18 @@ jobs:
           models_data = json.loads(body_models)
           assert models_data.get("ok") is True or models_data.get("status") == "ok", f"llm models not ok: {models_data!r}"
           model_ids = {str(m.get("id") or "") for m in (models_data.get("models") or [])}
-          assert {"spark", "spark_lite"}.issubset(model_ids), f"missing expected model ids: {model_ids!r}"
+          assert "spark" in model_ids and "spark_lite" not in model_ids, f"unexpected model ids: {model_ids!r}"
           print(f"[llm models API OK] ids={sorted(model_ids)}")
+          st_theme, _hdr_theme, body_theme = fetch("https://api.opencelst.cv/api/theme/featured")
+          assert st_theme == 200, f"featured theme status={st_theme}"
+          theme_data = json.loads(body_theme)
+          assert theme_data.get("ok") is True, f"featured theme ok!=True: {theme_data!r}"
+          print(f"[featured theme API OK] id={(theme_data.get('theme') or {}).get('id')}")
+          st_bank, _hdr_bank, body_bank = fetch("https://api.opencelst.cv/api/papers/online-bank?kind=full&shuffle=0")
+          assert st_bank == 200, f"online bank status={st_bank}"
+          bank_data = json.loads(body_bank)
+          assert bank_data.get("ok") is True, f"online bank ok!=True: {bank_data!r}"
+          print(f"[online bank API OK] full_count={len(bank_data.get('items') or [])}")
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"

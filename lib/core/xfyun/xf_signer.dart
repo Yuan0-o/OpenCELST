@@ -6,7 +6,7 @@ import 'package:http_parser/http_parser.dart';
 /// Builds signed WebSocket URLs for iFlytek speech & Spark services:
 /// - ISE (Speech Evaluation): host='ise-api.xfyun.cn', path='/v2/open-ise'
 /// - IAT (Speech Dictation):  host='iat-api.xfyun.cn', path='/v2/iat'
-/// - Spark Lite (LLM):        host='spark-api.xf-yun.com', path='/v1.1/chat'
+/// - Spark-X2.6-4B (LLM):     OpenAI-compatible Xingchen MaaS HTTP endpoint
 Uri buildXfSignedUri({
   required String host,
   required String path,

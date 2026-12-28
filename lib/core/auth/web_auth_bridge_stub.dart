@@ -25,3 +25,5 @@ void broadcastAuthEvent(String type, {String userId = ''}) {}
 void Function() listenAuthEvents(AuthEventCallback onEvent) => () {};
 
 void clearWebUserSessionArtifacts() {}
+
+void clearWelcomeQueryParam() {}

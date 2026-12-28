@@ -80,22 +80,14 @@ class BaseModelCatalog {
   BaseModelCatalog._();
 
   static const String sparkId = 'spark';
-  static const String sparkLiteId = 'spark_lite';
 
   static const List<BaseModelInfo> builtinModels = [
     BaseModelInfo(
       id: sparkId,
       name: 'Spark-X2.6-4B',
       subtitle: '星辰 MaaS · spark-x2.6-4b',
-      badge: '主用',
+      badge: '内置',
       isUnverified: false,
-    ),
-    BaseModelInfo(
-      id: sparkLiteId,
-      name: 'Spark Lite',
-      subtitle: '讯飞星火轻量版 · lite（暂未打通）',
-      badge: '未通',
-      isUnverified: true,
     ),
   ];
 
@@ -223,18 +215,24 @@ class BaseModelSettings {
   final String paperModelId;
   final Map<String, int> gradingWeights;
   final String assistantModelId;
+  final List<String> selectedCustomModels;
+  final String activeAssistantModel;
 
   const BaseModelSettings({
     this.paperModelId = BaseModelCatalog.sparkId,
     this.gradingWeights = const {BaseModelCatalog.sparkId: 100},
     this.assistantModelId = BaseModelCatalog.sparkId,
+    this.selectedCustomModels = const [],
+    this.activeAssistantModel = '',
   });
 
   bool get isDefault =>
       paperModelId == BaseModelCatalog.sparkId &&
       assistantModelId == BaseModelCatalog.sparkId &&
       gradingWeights.length == 1 &&
-      gradingWeights[BaseModelCatalog.sparkId] == 100;
+      gradingWeights[BaseModelCatalog.sparkId] == 100 &&
+      selectedCustomModels.isEmpty &&
+      activeAssistantModel.isEmpty;
 
   bool isGradingModelSelected(String id) =>
       gradingWeights.containsKey(_normId(id));
@@ -254,18 +252,27 @@ class BaseModelSettings {
         'paper_model_id': paperModelId,
         'grading_weights': Map<String, int>.from(gradingWeights),
         'assistant_model_id': assistantModelId,
+        'selected_custom_models': List<String>.from(selectedCustomModels),
+        'active_assistant_model': activeAssistantModel,
       };
 
   factory BaseModelSettings.fromJson(Map<String, dynamic> json) {
     final paperRaw = (json['paper_model_id'] ?? '').toString();
     final assistantRaw = (json['assistant_model_id'] ?? '').toString();
-    final paperId = _normId(paperRaw);
-    final assistantId = _normId(assistantRaw);
+    String migrateLite(String id) {
+      final low = id.toLowerCase();
+      if (low == 'spark_lite' || low == 'spark-lite' || low == 'lite' || low == 'sparklite') {
+        return BaseModelCatalog.sparkId;
+      }
+      return id;
+    }
+    final paperId = migrateLite(_normId(paperRaw));
+    final assistantId = migrateLite(_normId(assistantRaw));
     final rawWeights = json['grading_weights'];
     final parsedWeights = <String, num>{};
     if (rawWeights is Map) {
       for (final entry in rawWeights.entries) {
-        final key = _normId(entry.key.toString());
+        final key = migrateLite(_normId(entry.key.toString()));
         final val = entry.value;
         if (key.isEmpty) continue;
         if (val is num && val.isFinite && val > 0) {
@@ -273,11 +280,24 @@ class BaseModelSettings {
         }
       }
     }
+    final rawSelected = json['selected_custom_models'];
+    final selectedList = <String>[];
+    if (rawSelected is List) {
+      for (final item in rawSelected) {
+        final s = item.toString().trim();
+        if (s.isNotEmpty && !selectedList.contains(s)) {
+          selectedList.add(s);
+        }
+      }
+    }
+    final activeAssist = (json['active_assistant_model'] ?? '').toString().trim();
     return BaseModelSettings(
       paperModelId: paperId.isEmpty ? BaseModelCatalog.sparkId : paperId,
       gradingWeights: _sanitizeWeights(parsedWeights),
       assistantModelId:
           assistantId.isEmpty ? BaseModelCatalog.sparkId : assistantId,
+      selectedCustomModels: List<String>.unmodifiable(selectedList),
+      activeAssistantModel: activeAssist,
     );
   }
 
@@ -327,6 +347,8 @@ class BaseModelSettings {
       paperModelId: norm,
       gradingWeights: gradingWeights,
       assistantModelId: assistantModelId,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
     );
   }
 
@@ -337,6 +359,23 @@ class BaseModelSettings {
       paperModelId: paperModelId,
       gradingWeights: gradingWeights,
       assistantModelId: norm,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
+    );
+  }
+
+  BaseModelSettings setSelectedCustomModels(List<String> models) {
+    final cleaned = <String>[];
+    for (final raw in models) {
+      final s = raw.trim();
+      if (s.isNotEmpty && !cleaned.contains(s)) cleaned.add(s);
+    }
+    return BaseModelSettings(
+      paperModelId: paperModelId,
+      gradingWeights: gradingWeights,
+      assistantModelId: assistantModelId,
+      selectedCustomModels: List<String>.unmodifiable(cleaned),
+      activeAssistantModel: activeAssistantModel,
     );
   }
 
@@ -355,6 +394,8 @@ class BaseModelSettings {
         paperModelId: paperModelId,
         gradingWeights: Map<String, int>.unmodifiable(redistributed),
         assistantModelId: assistantModelId,
+        selectedCustomModels: selectedCustomModels,
+        activeAssistantModel: activeAssistantModel,
       );
     }
 
@@ -366,6 +407,8 @@ class BaseModelSettings {
       paperModelId: paperModelId,
       gradingWeights: Map<String, int>.unmodifiable(scaled),
       assistantModelId: assistantModelId,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
     );
   }
 
@@ -392,6 +435,8 @@ class BaseModelSettings {
       paperModelId: paperModelId,
       gradingWeights: Map<String, int>.unmodifiable(out),
       assistantModelId: assistantModelId,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
     );
   }
 
@@ -403,6 +448,8 @@ class BaseModelSettings {
         paperModelId: paperModelId,
         gradingWeights: const {BaseModelCatalog.sparkId: 100},
         assistantModelId: assistantModelId,
+        selectedCustomModels: selectedCustomModels,
+        activeAssistantModel: activeAssistantModel,
       );
     }
     final base = 100 ~/ keys.length;
@@ -415,6 +462,8 @@ class BaseModelSettings {
       paperModelId: paperModelId,
       gradingWeights: Map<String, int>.unmodifiable(out),
       assistantModelId: assistantModelId,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
     );
   }
 

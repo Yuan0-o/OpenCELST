@@ -1048,7 +1048,11 @@ async def auth_me(request: Request):
     user = get_optional_user(request)
     if not user:
         return _err("请先登录", 401)
-    return _json({"ok": True, "user": user}, cache="private, no-store")
+    tok = _extract_token(request)
+    resp = _json({"ok": True, "user": user}, cache="private, no-store")
+    if tok and get_store().refresh_session_if_needed(tok, ttl_sec=_session_ttl()):
+        _set_auth_cookies(resp, tok, request)
+    return resp
 
 
 @router.post("/api/auth/password-reset")

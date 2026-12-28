@@ -4,6 +4,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import '../../core/browser/in_app_browser_download.dart';
 import '../../core/navigation/online_assessment_router.dart';
 
 class InAppWebControllerHandle {
@@ -12,6 +13,8 @@ class InAppWebControllerHandle {
   final Future<void> Function() goBack;
   final Future<bool> Function() canGoForward;
   final Future<void> Function() goForward;
+  final Future<void> Function(String url) loadUrl;
+  final Future<void> Function(bool desktopMode)? setDesktopMode;
 
   const InAppWebControllerHandle({
     required this.reload,
@@ -19,6 +22,8 @@ class InAppWebControllerHandle {
     required this.canGoForward,
     required this.goBack,
     required this.goForward,
+    required this.loadUrl,
+    this.setDesktopMode,
   });
 }
 
@@ -34,26 +39,38 @@ Widget buildInAppWebView({
   required ValueChanged<InAppWebControllerHandle>? onControllerReady,
   required VoidCallback? onError,
   ValueChanged<String>? onInterceptOnlineAssessment,
+  ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
+  void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  Color? backgroundColor,
 }) {
   return _WebIframeHost(
     url: url,
+    onUrlChanged: onUrlChanged,
     onProgressChanged: onProgressChanged,
     onControllerReady: onControllerReady,
     onInterceptOnlineAssessment: onInterceptOnlineAssessment,
+    onDownloadRequested: onDownloadRequested,
+    onHistoryChanged: onHistoryChanged,
   );
 }
 
 class _WebIframeHost extends StatefulWidget {
   final String url;
+  final ValueChanged<String>? onUrlChanged;
   final ValueChanged<double>? onProgressChanged;
   final ValueChanged<InAppWebControllerHandle>? onControllerReady;
   final ValueChanged<String>? onInterceptOnlineAssessment;
+  final ValueChanged<BrowserDownloadRequest>? onDownloadRequested;
+  final void Function(bool canGoBack, bool canGoForward)? onHistoryChanged;
 
   const _WebIframeHost({
     required this.url,
+    this.onUrlChanged,
     this.onProgressChanged,
     this.onControllerReady,
     this.onInterceptOnlineAssessment,
+    this.onDownloadRequested,
+    this.onHistoryChanged,
   });
 
   @override
@@ -63,6 +80,8 @@ class _WebIframeHost extends StatefulWidget {
 class _WebIframeHostState extends State<_WebIframeHost> {
   late final String _viewType;
   late final web.HTMLIFrameElement _iframe;
+  final List<String> _history = [];
+  int _historyIndex = -1;
   bool _intercepted = false;
   JSFunction? _loadListener;
   JSFunction? _messageListener;
@@ -76,18 +95,61 @@ class _WebIframeHostState extends State<_WebIframeHost> {
     widget.onInterceptOnlineAssessment?.call(targetUrl);
   }
 
+  void _emitHistory() {
+    widget.onHistoryChanged?.call(
+      _historyIndex > 0,
+      _historyIndex >= 0 && _historyIndex < _history.length - 1,
+    );
+  }
+
+  Future<void> _navigateTo(String rawUrl, {bool pushHistory = true}) async {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty) return;
+    if (isOnlineAssessmentUrl(clean)) {
+      _triggerIntercept(clean);
+      return;
+    }
+    if (isLikelyDownloadUrl(clean)) {
+      widget.onDownloadRequested?.call(BrowserDownloadRequest(url: clean));
+      return;
+    }
+    final uri = Uri.tryParse(clean);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    final target = uri.toString();
+    widget.onProgressChanged?.call(0.35);
+    _iframe.src = target;
+    if (pushHistory) {
+      if (_historyIndex < _history.length - 1) {
+        _history.removeRange(_historyIndex + 1, _history.length);
+      }
+      _history.add(target);
+      _historyIndex = _history.length - 1;
+    }
+    widget.onUrlChanged?.call(target);
+    _emitHistory();
+  }
+
   @override
   void initState() {
     super.initState();
     _iframeCounter += 1;
     _viewType = 'oc-in-app-browser-$_iframeCounter';
-    final initialIsAssessment = isOnlineAssessmentUrl(widget.url);
+    final cleanInitial = widget.url.trim();
+    final initialIsAssessment = isOnlineAssessmentUrl(cleanInitial);
+    final initialIsDownload = isLikelyDownloadUrl(cleanInitial);
     _iframe = web.HTMLIFrameElement()
-      ..src = initialIsAssessment ? 'about:blank' : widget.url
+      ..src = (initialIsAssessment || initialIsDownload)
+          ? 'about:blank'
+          : cleanInitial
       ..style.border = '0'
       ..style.width = '100%'
       ..style.height = '100%'
       ..setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+
+    if (!initialIsAssessment && !initialIsDownload && cleanInitial.isNotEmpty) {
+      _history.add(cleanInitial);
+      _historyIndex = 0;
+    }
 
     _messageListener = ((web.Event event) {
       if (_intercepted || !mounted) return;
@@ -98,11 +160,26 @@ class _WebIframeHostState extends State<_WebIframeHost> {
         final JSAny? win = _iframe.contentWindow;
         if (win != null && src != null && src != win) return;
         final data = me.data.dartify();
-        if (data is Map &&
-            data['type']?.toString() == 'oc-in-app-browser-return-app') {
-          final u = data['url']?.toString() ?? '';
-          if (isOnlineAssessmentUrl(u)) {
-            _triggerIntercept(u);
+        if (data is Map) {
+          final type = data['type']?.toString() ?? '';
+          if (type == 'oc-in-app-browser-return-app') {
+            final u = data['url']?.toString() ?? '';
+            if (isOnlineAssessmentUrl(u)) {
+              _triggerIntercept(u);
+            }
+          } else if (type == 'oc-in-app-browser-download') {
+            final u = data['url']?.toString().trim() ?? '';
+            final uri = Uri.tryParse(u);
+            if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+              final filename = data['filename']?.toString().trim();
+              widget.onDownloadRequested?.call(
+                BrowserDownloadRequest(
+                  url: uri.toString(),
+                  suggestedFilename:
+                      (filename != null && filename.isNotEmpty) ? filename : null,
+                ),
+              );
+            }
           }
         }
       } catch (_) {}
@@ -116,6 +193,9 @@ class _WebIframeHostState extends State<_WebIframeHost> {
         if (href != null && isOnlineAssessmentUrl(href)) {
           _triggerIntercept(href);
           return;
+        }
+        if (href != null && href.startsWith('http')) {
+          widget.onUrlChanged?.call(href);
         }
       } catch (_) {
         // Cross-origin access throws SecurityError; ignore and send handshake.
@@ -139,22 +219,58 @@ class _WebIframeHostState extends State<_WebIframeHost> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (initialIsAssessment) {
-        _triggerIntercept(widget.url);
+        _triggerIntercept(cleanInitial);
         return;
       }
-      widget.onProgressChanged?.call(0.4);
+      if (initialIsDownload) {
+        widget.onDownloadRequested?.call(
+          BrowserDownloadRequest(url: cleanInitial),
+        );
+      } else {
+        widget.onProgressChanged?.call(0.4);
+      }
+      _emitHistory();
       widget.onControllerReady?.call(
         InAppWebControllerHandle(
           reload: () async {
-            _iframe.src = _iframe.src;
+            final current = (_historyIndex >= 0 && _historyIndex < _history.length)
+                ? _history[_historyIndex]
+                : _iframe.src;
+            if (current.isEmpty || current == 'about:blank') return;
+            widget.onProgressChanged?.call(0.35);
+            _iframe.src = 'about:blank';
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            if (mounted) _iframe.src = current;
           },
-          canGoBack: () async => false,
-          canGoForward: () async => false,
-          goBack: () async {},
-          goForward: () async {},
+          canGoBack: () async => _historyIndex > 0,
+          canGoForward: () async =>
+              _historyIndex >= 0 && _historyIndex < _history.length - 1,
+          goBack: () async {
+            if (_historyIndex > 0) {
+              _historyIndex -= 1;
+              await _navigateTo(_history[_historyIndex], pushHistory: false);
+            }
+          },
+          goForward: () async {
+            if (_historyIndex >= 0 && _historyIndex < _history.length - 1) {
+              _historyIndex += 1;
+              await _navigateTo(_history[_historyIndex], pushHistory: false);
+            }
+          },
+          loadUrl: (String nextUrl) => _navigateTo(nextUrl, pushHistory: true),
         ),
       );
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebIframeHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.url.trim();
+    if (next != oldWidget.url.trim() && next.isNotEmpty) {
+      _intercepted = false;
+      unawaited(_navigateTo(next, pushHistory: true));
+    }
   }
 
   @override

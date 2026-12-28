@@ -164,6 +164,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final Color? ambientBlob3;
   final Color? ambientBlob4;
   final String? featuredThemeId;
+  final String? featuredThemeMotif;
+  final List<String> featuredThemeEffects;
 
   const CelstPalette({
     required this.isDark,
@@ -233,6 +235,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     this.ambientBlob3,
     this.ambientBlob4,
     this.featuredThemeId,
+    this.featuredThemeMotif,
+    this.featuredThemeEffects = const [],
   });
 
   static const CelstPalette light = CelstPalette(
@@ -434,6 +438,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     Color? ambientBlob3,
     Color? ambientBlob4,
     String? featuredThemeId,
+    String? featuredThemeMotif,
+    List<String>? featuredThemeEffects,
   }) {
     return CelstPalette(
       isDark: isDark ?? this.isDark,
@@ -503,6 +509,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       ambientBlob3: ambientBlob3 ?? this.ambientBlob3,
       ambientBlob4: ambientBlob4 ?? this.ambientBlob4,
       featuredThemeId: featuredThemeId ?? this.featuredThemeId,
+      featuredThemeMotif: featuredThemeMotif ?? this.featuredThemeMotif,
+      featuredThemeEffects: featuredThemeEffects ?? this.featuredThemeEffects,
     );
   }
 
@@ -578,6 +586,8 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       ambientBlob3: t < 0.5 ? ambientBlob3 : other.ambientBlob3,
       ambientBlob4: t < 0.5 ? ambientBlob4 : other.ambientBlob4,
       featuredThemeId: t < 0.5 ? featuredThemeId : other.featuredThemeId,
+      featuredThemeMotif: t < 0.5 ? featuredThemeMotif : other.featuredThemeMotif,
+      featuredThemeEffects: t < 0.5 ? featuredThemeEffects : other.featuredThemeEffects,
     );
   }
 }
@@ -968,6 +978,8 @@ class CelstColors {
       ambientBlob3: c.blob3,
       ambientBlob4: c.blob4,
       featuredThemeId: featured.id,
+      featuredThemeMotif: featured.motif,
+      featuredThemeEffects: featured.effects,
     );
   }
 

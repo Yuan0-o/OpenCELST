@@ -368,9 +368,14 @@ class AiProRequiredException implements Exception {
 /// Cooperative cancellation token for [AiPaperService.generatePaper].
 class AiGenerationCancelToken {
   bool _cancelled = false;
+  bool _detached = false;
   final List<void Function()> _listeners = [];
 
   bool get isCancelled => _cancelled;
+
+  /// True when the caller detached to let the server job keep running in the
+  /// background without posting `/cancel`.
+  bool get isDetached => _detached;
 
   void addListener(void Function() listener) {
     if (_cancelled) {
@@ -382,6 +387,21 @@ class AiGenerationCancelToken {
 
   void removeListener(void Function() listener) {
     _listeners.remove(listener);
+  }
+
+  /// Detaches the local foreground listener so the dialog can close while the
+  /// cloud job keeps running until completion or explicit cancellation.
+  void detach() {
+    if (_detached || _cancelled) return;
+    _detached = true;
+    _cancelled = true;
+    final snapshot = List<void Function()>.from(_listeners);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      try {
+        listener();
+      } catch (_) {}
+    }
   }
 
   void cancel() {
@@ -507,19 +527,78 @@ class AiPaperService {
     } catch (_) {}
   }
 
-  /// Cancels any orphaned backend paper-generation job left behind by a
-  /// force-closed tab or browser crash on the previous visit.
+  /// Background-continue mode: never auto-cancel active cloud generation jobs
+  /// when the user reopens the app or refreshes the tab. Only explicit Cancel
+  /// aborts a server job.
   Future<void> cancelOrphanedJobIfAny() async {
-    if (!_config.hasBackendServer) return;
-    String oldJobId = '';
+    return;
+  }
+
+  /// Queries `GET /api/generate-paper/jobs` for the current user's active or
+  /// recently completed/failed background paper generation jobs.
+  Future<List<Map<String, dynamic>>> listUserJobs() async {
+    if (!_config.hasBackendServer) return const [];
+    final base = _config.apiBaseUrl.endsWith('/')
+        ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
+        : _config.apiBaseUrl;
+    final headers = <String, String>{
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (_activeAuthToken != null) 'Authorization': 'Bearer $_activeAuthToken',
+    };
+    final client = httpClient ?? createAuthHttpClient();
     try {
-      final prefs = await SharedPreferences.getInstance();
-      oldJobId = (prefs.getString(_activeJobPrefsKey) ?? '').trim();
-      if (oldJobId.isEmpty) return;
-      await prefs.remove(_activeJobPrefsKey);
+      final resp = await client
+          .get(Uri.parse('$base/api/generate-paper/jobs'), headers: headers)
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return const [];
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (obj is! Map) return const [];
+      final raw = obj['jobs'];
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
     } catch (_) {
-      return;
+      return const [];
+    } finally {
+      if (httpClient == null) client.close();
     }
+  }
+
+  /// Downloads a finished cloud job `.zip` and imports it into a [CelstPaper].
+  Future<CelstPaper?> downloadFinishedJobPaper(String jobId) async {
+    if (!_config.hasBackendServer || jobId.trim().isEmpty) return null;
+    final base = _config.apiBaseUrl.endsWith('/')
+        ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
+        : _config.apiBaseUrl;
+    final headers = <String, String>{
+      if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
+      if (_activeAuthToken != null) 'Authorization': 'Bearer $_activeAuthToken',
+    };
+    final client = httpClient ?? createAuthHttpClient();
+    try {
+      final resp = await client
+          .get(
+            Uri.parse('$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 60));
+      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
+      return PaperRepository.importFromZipBytes(
+        resp.bodyBytes,
+        fileName: '$jobId.zip',
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      if (httpClient == null) client.close();
+    }
+  }
+
+  /// Cancels a specific backend job explicitly requested by the user.
+  Future<void> cancelJobById(String jobId) async {
+    if (!_config.hasBackendServer || jobId.trim().isEmpty) return;
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
         : _config.apiBaseUrl;
@@ -529,10 +608,11 @@ class AiPaperService {
     };
     await _notifyBackendCancel(
       base,
-      oldJobId,
+      jobId.trim(),
       headers,
       reuseClient: httpClient,
     );
+    await _clearActiveJobRef(onlyJobId: jobId.trim());
   }
 
   AiPaperConfig get config => _config;
@@ -1544,11 +1624,13 @@ class AiPaperService {
 
     void onCancel() {
       estTimer?.cancel();
-      final jid = activeJobId;
-      if (jid != null && jid.isNotEmpty) {
-        notifyCancelJob(jid);
-      } else if (createRequestStarted) {
-        notifyCancelPaper();
+      if (cancelToken?.isDetached != true) {
+        final jid = activeJobId;
+        if (jid != null && jid.isNotEmpty) {
+          notifyCancelJob(jid);
+        } else if (createRequestStarted) {
+          notifyCancelPaper();
+        }
       }
       if (ownsClient && !clientClosed) {
         clientClosed = true;

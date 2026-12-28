@@ -26,7 +26,7 @@ class ThemeController extends ChangeNotifier {
 
   ThemeMode _mode;
   bool _featuredThemeEnabled = true;
-  FeaturedThemeConfig? _featuredTheme = FeaturedThemeConfig.newYear2027;
+  FeaturedThemeConfig? _featuredTheme;
   Brightness? _lastChromeBrightness;
 
   ThemeController({
@@ -78,13 +78,18 @@ class ThemeController extends ChangeNotifier {
       }
       final cachedThemeJson = prefs.getString(featuredCachePrefsKey);
       if (cachedThemeJson != null && cachedThemeJson.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(cachedThemeJson);
-          if (decoded is Map<String, dynamic>) {
-            _featuredTheme = FeaturedThemeConfig.fromJson(decoded);
-            notified = true;
-          }
-        } catch (_) {}
+        if (cachedThemeJson == 'none') {
+          _featuredTheme = null;
+          notified = true;
+        } else {
+          try {
+            final decoded = jsonDecode(cachedThemeJson);
+            if (decoded is Map<String, dynamic>) {
+              _featuredTheme = FeaturedThemeConfig.fromJson(decoded);
+              notified = true;
+            }
+          } catch (_) {}
+        }
       }
 
       final webPref = readInitialWebThemePreference();
@@ -150,18 +155,14 @@ class ThemeController extends ChangeNotifier {
       } else {
         return;
       }
-      final prevId = _featuredTheme?.id;
-      final prevVer = _featuredTheme?.version;
+      final prevJson = _featuredTheme == null ? 'none' : jsonEncode(_featuredTheme!.toJson());
+      final nextJson = next == null ? 'none' : jsonEncode(next.toJson());
       _featuredTheme = next;
-      if (prevId != next?.id || prevVer != next?.version) {
+      if (prevJson != nextJson) {
         notifyListeners();
       }
       final prefs = await SharedPreferences.getInstance();
-      if (next == null) {
-        await prefs.remove(featuredCachePrefsKey);
-      } else {
-        await prefs.setString(featuredCachePrefsKey, jsonEncode(next.toJson()));
-      }
+      await prefs.setString(featuredCachePrefsKey, nextJson);
     } catch (_) {}
   }
 

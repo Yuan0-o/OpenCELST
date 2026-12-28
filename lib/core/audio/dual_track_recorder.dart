@@ -44,11 +44,11 @@ class DualTrackRecorder {
   double get gain => perceptualRecordGain(_recordVolume);
   Stream<double> get levelStream => _levelCtrl.stream;
 
-  Future<bool> hasPermission() async {
+  Future<bool> hasPermission({
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
     try {
-      return await _ensureRecorder()
-          .hasPermission()
-          .timeout(const Duration(milliseconds: 200));
+      return await _ensureRecorder().hasPermission().timeout(timeout);
     } catch (_) {
       return false;
     }

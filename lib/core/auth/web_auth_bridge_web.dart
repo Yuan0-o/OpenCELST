@@ -182,3 +182,16 @@ void clearWebUserSessionArtifacts() {
     web.window.localStorage.removeItem('oc-feedback-tickets');
   } catch (_) {}
 }
+
+void clearWelcomeQueryParam() {
+  try {
+    final uri = Uri.parse(web.window.location.href);
+    if (!uri.queryParameters.containsKey('welcome')) return;
+    final nextParams = Map<String, String>.from(uri.queryParameters)
+      ..remove('welcome');
+    final nextUri = nextParams.isEmpty
+        ? uri.replace(queryParameters: null)
+        : uri.replace(queryParameters: nextParams);
+    web.window.history.replaceState(null, '', nextUri.toString());
+  } catch (_) {}
+}

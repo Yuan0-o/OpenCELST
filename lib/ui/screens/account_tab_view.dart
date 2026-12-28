@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -210,6 +211,9 @@ class AccountTabView extends StatelessWidget {
                   children: [
                     CelstTabHeroCard(
                       leading: CelstTabHeroBadge.avatar(
+                        key: ValueKey(
+                          'hero-avatar-${user?.userId ?? ''}-${user?.avatarUrl ?? ''}-${authController.avatarRevision}',
+                        ),
                         image: avatarImage,
                         initial: user?.avatarInitial,
                         seedKey: user?.userId,
@@ -393,6 +397,7 @@ class AccountTabView extends StatelessWidget {
                           icon: Icons.logout_rounded,
                           iconBg: p.orange,
                           title: '退出登录',
+                          showChevron: true,
                           onTap: () => _confirmLogout(context),
                         ),
                         if (user != null)
@@ -763,9 +768,16 @@ class AccountSecurityPage extends StatelessWidget {
       try {
         final file = await FilePicker.pickFile(type: FileType.image);
         if (file == null) return;
-        final bytes = await file.readAsBytes();
-        if (bytes.isEmpty) return;
-        await authController.uploadAvatar(bytes);
+        final rawBytes = await file.readAsBytes();
+        if (rawBytes.isEmpty) return;
+        if (!context.mounted) return;
+        final editedBytes = await showDialog<Uint8List>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _AvatarEditorDialog(sourceBytes: rawBytes),
+        );
+        if (editedBytes == null || editedBytes.isEmpty) return;
+        await authController.uploadAvatar(editedBytes);
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('头像已更新')),
@@ -840,6 +852,51 @@ class AccountSecurityPage extends StatelessWidget {
                               icon: Icons.add_a_photo_rounded,
                               iconBg: p.pink,
                               title: '修改头像',
+                              trailing: ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: authController.avatarBytes != null
+                                      ? Image.memory(
+                                          authController.avatarBytes!,
+                                          key: ValueKey(
+                                            'sec-av-${authController.avatarRevision}',
+                                          ),
+                                          fit: BoxFit.cover,
+                                        )
+                                      : (user?.avatarUrl?.isNotEmpty == true
+                                          ? Image.network(
+                                              authController.resolveAvatarUrl(
+                                                    user!.avatarUrl,
+                                                  ) ??
+                                                  '',
+                                              key: ValueKey(
+                                                'sec-av-net-${user.avatarUrl}-${authController.avatarRevision}',
+                                              ),
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) =>
+                                                  Center(
+                                                child: Text(
+                                                  user.avatarInitial,
+                                                  style: IosText.caption2(
+                                                    color: p.label,
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                          : Container(
+                                              color: p.tertiaryFill,
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                user?.avatarInitial ?? '?',
+                                                style: IosText.caption2(
+                                                  color: p.label,
+                                                ),
+                                              ),
+                                            )),
+                                ),
+                              ),
                               showChevron: true,
                               onTap: () => _openAvatarDialog(context),
                             ),
@@ -847,6 +904,14 @@ class AccountSecurityPage extends StatelessWidget {
                               icon: Icons.badge_rounded,
                               iconBg: p.teal,
                               title: '修改昵称',
+                              trailing: Text(
+                                user?.username ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: IosText.subheadline(
+                                  color: p.secondaryLabel,
+                                ),
+                              ),
                               showChevron: true,
                               onTap: () => _openChangeNicknameDialog(context),
                             ),
@@ -1173,23 +1238,15 @@ class _DeleteAccountVerifyDialog extends StatefulWidget {
 class _DeleteAccountVerifyDialogState
     extends State<_DeleteAccountVerifyDialog> {
   final TextEditingController _pwCtrl = TextEditingController();
-  final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _codeCtrl = TextEditingController();
   String? _err;
   String? _info;
   bool _submitting = false;
 
-  bool get _emailMatches {
-    if (!widget.user.hasEmail) return true;
-    return _emailCtrl.text.trim().toLowerCase() ==
-        widget.user.email!.trim().toLowerCase();
-  }
-
   bool get _canSubmit {
     if (_submitting) return false;
     if (_pwCtrl.text.isEmpty) return false;
     if (widget.user.hasEmail) {
-      if (!_emailMatches) return false;
       if (!RegExp(r'^\d{6}$').hasMatch(_codeCtrl.text.trim())) {
         return false;
       }
@@ -1198,50 +1255,8 @@ class _DeleteAccountVerifyDialogState
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.user.hasEmail &&
-        widget.authController.emailCodeCooldownRemaining('delete_account') ==
-            0) {
-      unawaited(_autoSendVerificationCode());
-    }
-  }
-
-  Future<void> _autoSendVerificationCode() async {
-    final email = widget.user.email;
-    if (email == null || email.trim().isEmpty) return;
-    try {
-      final cooldown = await widget.authController.sendEmailCode(
-        email: email,
-        purpose: 'delete_account',
-      );
-      if (mounted) {
-        setState(() {
-          _info = '确认邮件已自动发送至绑定邮箱（${cooldown}s 后可重发）';
-          _err = null;
-        });
-      }
-    } on AuthApiException catch (e) {
-      if (mounted) {
-        setState(() {
-          _info = null;
-          _err = e.message;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _info = null;
-          _err = '自动发送验证码失败，请点击「发送验证码」重试';
-        });
-      }
-    }
-  }
-
-  @override
   void dispose() {
     _pwCtrl.dispose();
-    _emailCtrl.dispose();
     _codeCtrl.dispose();
     super.dispose();
   }
@@ -1346,18 +1361,6 @@ class _DeleteAccountVerifyDialogState
                     ),
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(height: IosSpacing.s8),
-            TextField(
-              controller: _emailCtrl,
-              keyboardType: TextInputType.emailAddress,
-              onChanged: (_) => setState(() {}),
-              style: IosText.subheadline(color: p.label),
-              decoration: celstGlassInputDecoration(
-                p,
-                labelText: '确认已绑定邮箱',
-                hintText: user.email,
               ),
             ),
             const SizedBox(height: IosSpacing.s8),
@@ -1615,6 +1618,184 @@ class _UnbindEmailDialogState extends State<_UnbindEmailDialog> {
           label: Text(_submitting ? '解绑中…' : '确认解绑'),
           isDestructive: true,
           onPressed: _canSubmit ? _submit : null,
+        ),
+      ],
+    );
+  }
+}
+
+class _AvatarEditorDialog extends StatefulWidget {
+  final Uint8List sourceBytes;
+
+  const _AvatarEditorDialog({required this.sourceBytes});
+
+  @override
+  State<_AvatarEditorDialog> createState() => _AvatarEditorDialogState();
+}
+
+class _AvatarEditorDialogState extends State<_AvatarEditorDialog> {
+  ui.Image? _decoded;
+  double _scale = 1.0;
+  int _quarterTurns = 0;
+  Offset _pan = Offset.zero;
+  bool _exporting = false;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  Future<void> _decode() async {
+    try {
+      final codec = await ui.instantiateImageCodec(widget.sourceBytes);
+      final frame = await codec.getNextFrame();
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
+      setState(() => _decoded = frame.image);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _err = '无法解码所选图片，请换一张 PNG/JPG');
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _decoded?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _exportAndPop() async {
+    final img = _decoded;
+    if (img == null || _exporting) return;
+    setState(() => _exporting = true);
+    try {
+      const size = 256.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
+      canvas.clipRect(const Rect.fromLTWH(0, 0, size, size));
+      final w = img.width.toDouble();
+      final h = img.height.toDouble();
+      final rotOdd = _quarterTurns.isOdd;
+      final effW = rotOdd ? h : w;
+      final effH = rotOdd ? w : h;
+      final coverScale = (size / effW) > (size / effH) ? (size / effW) : (size / effH);
+      final totalScale = coverScale * _scale;
+      canvas.translate(size / 2 + _pan.dx * (size / 220.0), size / 2 + _pan.dy * (size / 220.0));
+      canvas.rotate(_quarterTurns * 3.141592653589793 / 2.0);
+      canvas.scale(totalScale, totalScale);
+      canvas.drawImage(
+        img,
+        Offset(-w / 2, -h / 2),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final picture = recorder.endRecording();
+      final outImg = await picture.toImage(256, 256);
+      final bd = await outImg.toByteData(format: ui.ImageByteFormat.png);
+      outImg.dispose();
+      picture.dispose();
+      if (bd == null) {
+        if (mounted) setState(() { _exporting = false; _err = '裁剪失败'; });
+        return;
+      }
+      if (mounted) Navigator.of(context).pop(bd.buffer.asUint8List());
+    } catch (_) {
+      if (mounted) setState(() { _exporting = false; _err = '裁剪失败，请重试'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    return CelstAlertDialog(
+      maxWidth: 340,
+      centered: false,
+      title: Text('编辑头像', textAlign: TextAlign.center, style: IosText.headline(color: p.label)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_err != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Text(_err!, style: IosText.footnote(color: p.red)),
+            )
+          else if (_decoded == null)
+            const SizedBox(
+              height: 220,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            GestureDetector(
+              onPanUpdate: (d) => setState(() => _pan += d.delta),
+              child: ClipOval(
+                child: Container(
+                  width: 220,
+                  height: 220,
+                  color: p.tertiaryFill,
+                  child: ClipRect(
+                    child: OverflowBox(
+                      maxWidth: 1200,
+                      maxHeight: 1200,
+                      child: Transform.translate(
+                        offset: _pan,
+                        child: Transform.rotate(
+                          angle: _quarterTurns * 3.141592653589793 / 2.0,
+                          child: Transform.scale(
+                            scale: _scale,
+                            child: RawImage(
+                              image: _decoded,
+                              width: _decoded!.width >= _decoded!.height
+                                  ? 220 * (_decoded!.width / _decoded!.height)
+                                  : 220,
+                              height: _decoded!.height >= _decoded!.width
+                                  ? 220 * (_decoded!.height / _decoded!.width)
+                                  : 220,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: IosSpacing.s12),
+            Row(
+              children: [
+                Icon(Icons.zoom_out_rounded, size: 18, color: p.secondaryLabel),
+                Expanded(
+                  child: Slider(
+                    value: _scale,
+                    min: 1.0,
+                    max: 3.0,
+                    onChanged: (v) => setState(() => _scale = v),
+                  ),
+                ),
+                Icon(Icons.zoom_in_rounded, size: 18, color: p.secondaryLabel),
+                IconButton(
+                  tooltip: '旋转 90°',
+                  icon: Icon(Icons.rotate_right_rounded, size: 20, color: p.accent),
+                  onPressed: () => setState(() => _quarterTurns = (_quarterTurns + 1) % 4),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        CelstAlertAction(
+          label: const Text('取消'),
+          onPressed: _exporting ? null : () => Navigator.of(context).pop(),
+        ),
+        CelstAlertAction(
+          label: Text(_exporting ? '上传中…' : '确认上传'),
+          isDefault: true,
+          onPressed: (_decoded == null || _exporting) ? null : _exportAndPop,
         ),
       ],
     );

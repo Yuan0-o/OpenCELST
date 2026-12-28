@@ -190,6 +190,8 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 self.assertTrue(ent["com.apple.security.network.client"])
                 self.assertTrue(ent["com.apple.security.device.audio-input"])
                 self.assertTrue(ent["com.apple.security.files.user-selected.read-only"])
+                self.assertTrue(ent["com.apple.security.files.user-selected.read-write"])
+                self.assertTrue(ent["com.apple.security.files.downloads.read-write"])
             with debug_ent.open("rb") as f:
                 d_ent = plistlib.load(f)
             self.assertTrue(d_ent["com.apple.security.network.server"])
@@ -298,6 +300,13 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", ma_txt)
             self.assertIn("Color.TRANSPARENT", ma_txt)
             self.assertIn("isNavigationBarContrastEnforced = false", ma_txt)
+            self.assertIn("cv.opencelst.app/browser", ma_txt)
+            self.assertIn("DownloadManager", ma_txt)
+            self.assertIn("MediaStore.Downloads", ma_txt)
+            self.assertIn("openExternalUrl", ma_txt)
+            self.assertIn("downloadUrl", ma_txt)
+            self.assertIn("saveBytesToDownloads", ma_txt)
+            self.assertIn("openDownloadsFolder", ma_txt)
             self.assertIn("#F2F2F7", day_bg_snap.decode("utf-8"))
             self.assertIn("#000000", night_bg_snap.decode("utf-8"))
             day_st = day_st_snap.decode("utf-8")
@@ -317,10 +326,29 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 "PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.opencelst;\n",
                 encoding="utf-8",
             )
+            ios_plist = root / "ios" / "Runner" / "Info.plist"
+            ios_plist.parent.mkdir(parents=True, exist_ok=True)
+            ios_plist.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<plist version="1.0">\n'
+                "<dict>\n"
+                "\t<key>CFBundleDisplayName</key>\n"
+                "\t<string>opencelst</string>\n"
+                "</dict>\n"
+                "</plist>\n",
+                encoding="utf-8",
+            )
             mod._configure_ios(root, "cv.opencelst.app")
             ptxt = pbx.read_text(encoding="utf-8")
             self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app;", ptxt)
             self.assertIn("IPHONEOS_DEPLOYMENT_TARGET = 13.0;", ptxt)
+            plist_txt = ios_plist.read_text(encoding="utf-8")
+            self.assertIn("<key>CFBundleDisplayName</key>\n\t<string>OpenCELST</string>", plist_txt)
+            self.assertIn("<key>UIFileSharingEnabled</key>\n\t<true/>", plist_txt)
+            self.assertIn("<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>", plist_txt)
+            ios_plist_snap = ios_plist.read_bytes()
+            mod._configure_ios(root, "cv.opencelst.app")
+            self.assertEqual(ios_plist.read_bytes(), ios_plist_snap)
 
     def test_configure_linux_application_id_and_idempotent(self) -> None:
         with tempfile.TemporaryDirectory(prefix="opencelst-linux-cfg-") as td:

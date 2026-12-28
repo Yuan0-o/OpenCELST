@@ -90,6 +90,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   @override
   void initState() {
     super.initState();
+    _inputFocus.onKeyEvent = _onKey;
     _auth?.addListener(_onAuthChanged);
     widget.historyStore?.addListener(_onHistoryChanged);
     AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
@@ -156,20 +157,44 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     setState(() => _baseModels = m);
   }
 
+  String _boundUsername = '';
+
   void _onAuthChanged() {
     final uid = _auth?.user?.userId;
+    final uname = _auth?.user?.username ?? '';
     if (uid == null || uid.isEmpty) {
       if (_boundUserId != null) {
         _stopSilently();
         setState(() {
           _boundUserId = null;
+          _boundUsername = '';
           _current = null;
         });
       }
       return;
     }
-    if (uid == _boundUserId) return;
+    if (uid == _boundUserId) {
+      // Live nickname refresh (Item #17): re-render greeting when username changes!
+      if (uname != _boundUsername) {
+        _boundUsername = uname;
+        final conv = _current;
+        if (conv != null && !conv.hasUserMessage) {
+          final greeting = _makeGreeting();
+          setState(() {
+            if (conv.messages.isEmpty) {
+              conv.messages.add(greeting);
+            } else {
+              conv.messages[0] = greeting;
+            }
+          });
+        } else {
+          setState(() {});
+        }
+      }
+      return;
+    }
     _boundUserId = uid;
+    _boundUsername = uname;
     unawaited(_initForUser(uid));
   }
 
@@ -583,11 +608,11 @@ class _AssistantTabViewState extends State<AssistantTabView> {
           children: [
             _AssistantAvatar(size: 64, palette: p),
             const SizedBox(height: IosSpacing.s16),
-            Text('登录后即可使用 AI 助手',
+            Text('登录后即可使用 Aure',
                 style: IosText.title3(color: p.label)),
             const SizedBox(height: IosSpacing.s8),
             Text(
-              '小柯会结合你的历史成绩，给出个性化的学习建议',
+              'Aure 会结合你的历史成绩，给出个性化的学习建议',
               textAlign: TextAlign.center,
               style: IosText.subheadline(color: p.secondaryLabel),
             ),
@@ -598,13 +623,14 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   Widget _buildHeader(BuildContext context, CelstPalette p, double topPad) {
-    final custom = _custom.isActive;
-    return Container(
+    final custom = _custom.isActive && _custom.model.trim().isNotEmpty;
+    final activeModelLabel = custom ? _custom.model.trim() : 'Spark-X2.6-4B';
+    return GlassSurface(
+      material: GlassMaterial.chrome,
+      sheen: true,
+      elevated: false,
+      shape: const RoundedRectangleBorder(),
       padding: EdgeInsets.fromLTRB(16, topPad + 8, 8, 8),
-      decoration: BoxDecoration(
-        color: p.canvasBg.withValues(alpha: 0.94),
-        border: Border(bottom: BorderSide(color: p.separator, width: 0.5)),
-      ),
       child: Center(
         child: ConstrainedBox(
           constraints:
@@ -618,12 +644,12 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('AI 助手',
+                    Text('Aure',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: IosText.headline(color: p.label)),
                     Text(
-                      custom ? '小柯 · 自定义模型' : '小柯 · 懂你的学习伙伴',
+                      activeModelLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: IosText.caption1(color: p.secondaryLabel),
@@ -647,10 +673,10 @@ class _AssistantTabViewState extends State<AssistantTabView> {
               ),
               _HeaderAction(
                 key: AssistantTabView.settingsButtonKey,
-                icon: Icons.tune_rounded,
-                tooltip: '高级设置',
+                icon: Icons.swap_horiz_rounded,
+                tooltip: '切换模型',
                 color: p.accent,
-                onTap: _showSettings,
+                onTap: _showModelSwitcher,
               ),
             ],
           ),
@@ -702,16 +728,18 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         const SizedBox(height: IosSpacing.s12),
                         Padding(
                           padding: const EdgeInsets.only(left: 40),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              for (final q in _quickPrompts)
+                              for (var qi = 0; qi < _quickPrompts.length; qi++) ...[
                                 _QuickChip(
-                                  label: q,
+                                  label: _quickPrompts[qi],
                                   palette: p,
-                                  onTap: () => _send(q),
+                                  onTap: () => _send(_quickPrompts[qi]),
                                 ),
+                                if (qi < _quickPrompts.length - 1)
+                                  const SizedBox(height: 8),
+                              ],
                             ],
                           ),
                         ),
@@ -743,61 +771,55 @@ class _AssistantTabViewState extends State<AssistantTabView> {
             ),
             padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: Focus(
-                    onKeyEvent: _onKey,
-                    child: TextField(
-                      controller: _input,
-                      focusNode: _inputFocus,
-                      minLines: 1,
-                      maxLines: 5,
-                      textInputAction: TextInputAction.newline,
-                      keyboardType: TextInputType.multiline,
-                      cursorColor: p.accent,
-                      style: IosText.body(color: p.label),
-                      decoration: InputDecoration(
-                        isCollapsed: true,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        hintText: '问问小柯…',
-                        hintStyle: IosText.body(color: p.tertiaryLabel),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
+                  child: TextField(
+                    controller: _input,
+                    focusNode: _inputFocus,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.newline,
+                    keyboardType: TextInputType.multiline,
+                    cursorColor: p.accent,
+                    style: IosText.body(color: p.label),
+                    decoration: InputDecoration(
+                      isCollapsed: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      hintText: '问问 Aure…',
+                      hintStyle: IosText.body(color: p.tertiaryLabel),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 4),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 0),
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _input,
-                    builder: (_, v, __) {
-                      final can = v.text.trim().isNotEmpty;
-                      if (_streaming) {
-                        return _SendButton(
-                          key: AssistantTabView.stopButtonKey,
-                          icon: Icons.stop_rounded,
-                          tooltip: '停止生成',
-                          fill: p.label,
-                          onTap: _stop,
-                        );
-                      }
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _input,
+                  builder: (_, v, __) {
+                    final can = v.text.trim().isNotEmpty;
+                    if (_streaming) {
                       return _SendButton(
-                        key: AssistantTabView.sendButtonKey,
-                        icon: Icons.arrow_upward_rounded,
-                        tooltip: '发送',
-                        fill: can ? p.accent : p.tertiaryFill,
-                        onTap: can ? () => _send(_input.text) : null,
+                        key: AssistantTabView.stopButtonKey,
+                        icon: Icons.stop_rounded,
+                        tooltip: '停止生成',
+                        fill: p.label,
+                        onTap: _stop,
                       );
-                    },
-                  ),
+                    }
+                    return _SendButton(
+                      key: AssistantTabView.sendButtonKey,
+                      icon: Icons.arrow_upward_rounded,
+                      tooltip: '发送',
+                      fill: can ? p.accent : p.tertiaryFill,
+                      onTap: can ? () => _send(_input.text) : null,
+                    );
+                  },
                 ),
               ],
             ),
@@ -811,6 +833,17 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     if (e is! KeyDownEvent || _isTouchPlatform) return KeyEventResult.ignored;
     if (e.logicalKey != LogicalKeyboardKey.enter &&
         e.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    // Web (Item #20): Enter ALWAYS inserts a newline; only Ctrl/Meta+Enter sends!
+    if (kIsWeb) {
+      if (HardwareKeyboard.instance.isControlPressed ||
+          HardwareKeyboard.instance.isMetaPressed) {
+        final comp = _input.value.composing;
+        if (comp.isValid && !comp.isCollapsed) return KeyEventResult.ignored;
+        unawaited(_send(_input.text));
+        return KeyEventResult.handled;
+      }
       return KeyEventResult.ignored;
     }
     if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
@@ -951,193 +984,92 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     );
   }
 
-  void _showSettings() {
-    final url = TextEditingController(text: _custom.baseUrl);
-    final key = TextEditingController(text: _custom.apiKey);
-    final model = TextEditingController(text: _custom.model);
-    var selectedAssistantModel = _baseModels.assistantModelId;
-    final assistantModels =
-        BaseModelCatalog.forCapability(AiCapability.assistant);
+  void _showModelSwitcher() {
+    final manualModel = _custom.model.trim();
+    final customModels = <String>[
+      ..._baseModels.selectedCustomModels,
+      if (manualModel.isNotEmpty &&
+          !_baseModels.selectedCustomModels.contains(manualModel))
+        manualModel,
+    ];
+    final hasCustomBase =
+        _custom.baseUrl.trim().isNotEmpty && _custom.apiKey.trim().isNotEmpty;
+    final isUsingCustom = _custom.isActive && manualModel.isNotEmpty;
     showCelstSheet<void>(
       context: context,
-      isScrollControlled: true,
       builder: (ctx) {
         final p = CelstColors.of(ctx);
-        InputDecoration deco(String label, String hint) => InputDecoration(
-              labelText: label,
-              hintText: hint,
-              filled: true,
-              fillColor: p.tertiaryFill,
-              labelStyle: IosText.subheadline(color: p.secondaryLabel),
-              hintStyle: IosText.body(color: p.tertiaryLabel),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(IosRadius.sm),
-                borderSide: BorderSide.none,
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Text('切换模型', style: IosText.title3(color: p.label)),
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(IosRadius.sm),
-                borderSide: BorderSide.none,
+              CelstGroupedList(
+                children: [
+                  CelstGroupedRow(
+                    icon: Icons.auto_awesome_rounded,
+                    iconBg: p.indigo,
+                    title: 'Spark-X2.6-4B',
+                    subtitle: '内置模型',
+                    trailing: !isUsingCustom
+                        ? Icon(Icons.check_circle_rounded, size: 22, color: p.accent)
+                        : null,
+                    onTap: () async {
+                      triggerIosHaptic(selection: true);
+                      final cleared = _custom.copyWith(enabled: false);
+                      final nextBase = _baseModels.selectAssistantModel(BaseModelCatalog.sparkId);
+                      await cleared.save();
+                      await nextBase.save();
+                      if (!mounted) return;
+                      setState(() {
+                        _custom = cleared;
+                        _baseModels = nextBase;
+                      });
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+                  ),
+                  if (hasCustomBase)
+                    for (final mid in customModels)
+                      CelstGroupedRow(
+                        icon: Icons.bolt_rounded,
+                        iconBg: p.teal,
+                        title: mid,
+                        subtitle: '自定义模型 · ${_custom.protocol.toUpperCase()}',
+                        trailing: (isUsingCustom && manualModel == mid)
+                            ? Icon(Icons.check_circle_rounded, size: 22, color: p.accent)
+                            : null,
+                        onTap: () async {
+                          triggerIosHaptic(selection: true);
+                          final updated = _custom.copyWith(
+                            enabled: true,
+                            model: mid,
+                          );
+                          await updated.save();
+                          if (!mounted) return;
+                          setState(() => _custom = updated);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                      ),
+                ],
               ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(IosRadius.sm),
-                borderSide: BorderSide(color: p.accent, width: 1),
-              ),
-            );
-        return Flexible(
-          child: StatefulBuilder(
-            builder: (sheetCtx, setSheet) => Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('高级设置', style: IosText.title3(color: p.label)),
-                    const SizedBox(height: IosSpacing.s12),
-                    CelstGroupedList(
-                      header: '助手底层模型 · 单选',
-                      children: [
-                        for (final m in assistantModels)
-                          CelstGroupedRow(
-                            icon: m.id == BaseModelCatalog.sparkLiteId
-                                ? Icons.bolt_rounded
-                                : Icons.auto_awesome_rounded,
-                            iconBg: m.id == BaseModelCatalog.sparkLiteId
-                                ? p.orange
-                                : p.indigo,
-                            title: m.name,
-                            subtitle: m.subtitle,
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (m.badge != null) ...[
-                                  CelstPillBadge(
-                                    label: m.badge!,
-                                    color: m.isUnverified
-                                        ? p.orangeText
-                                        : p.accent,
-                                    backgroundColor: m.isUnverified
-                                        ? p.orangeBg
-                                        : p.accentSoft,
-                                  ),
-                                  const SizedBox(width: IosSpacing.s8),
-                                ],
-                                Icon(
-                                  selectedAssistantModel == m.id
-                                      ? Icons.check_circle_rounded
-                                      : Icons.radio_button_unchecked_rounded,
-                                  size: 22,
-                                  color: selectedAssistantModel == m.id
-                                      ? p.accent
-                                      : p.tertiaryLabel,
-                                ),
-                              ],
-                            ),
-                            onTap: () {
-                              triggerIosHaptic(selection: true);
-                              setSheet(() => selectedAssistantModel = m.id);
-                            },
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: IosSpacing.s16),
-                    Text(
-                      '也可以接入自己的大模型：接口需兼容 OpenAI Chat Completions '
-                      '规范（POST {接口地址}/chat/completions，支持流式 SSE，'
-                      '必须为 https 地址）。内置提示词与默认模型完全一致，仅替换模型。'
-                      '留空接口地址即使用上方选中的底层模型。',
-                      style: IosText.footnote(color: p.secondaryLabel),
-                    ),
-                    const SizedBox(height: IosSpacing.s12),
-                    TextField(
-                      controller: url,
-                      keyboardType: TextInputType.url,
-                      autocorrect: false,
-                      style: IosText.body(color: p.label),
-                      decoration: deco('接口地址', 'https://api.example.com/v1'),
-                    ),
-                    const SizedBox(height: IosSpacing.s12),
-                    TextField(
-                      controller: key,
-                      obscureText: true,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      style: IosText.body(color: p.label),
-                      decoration: deco('API Key', 'sk-…'),
-                    ),
-                    const SizedBox(height: IosSpacing.s12),
-                    TextField(
-                      controller: model,
-                      autocorrect: false,
-                      style: IosText.body(color: p.label),
-                      decoration: deco('模型名称', '例如 deepseek-chat'),
-                    ),
-                    const SizedBox(height: IosSpacing.s20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: GlassButton(
-                            variant: GlassButtonVariant.glass,
-                            onPressed: () async {
-                              const c = AssistantCustomLlm();
-                              final nextModels =
-                                  _baseModels.selectAssistantModel(
-                                BaseModelCatalog.sparkId,
-                              );
-                              await c.save();
-                              await nextModels.save();
-                              if (!mounted) return;
-                              setState(() {
-                                _custom = c;
-                                _baseModels = nextModels;
-                              });
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('恢复默认'),
-                          ),
-                        ),
-                        const SizedBox(width: IosSpacing.s12),
-                        Expanded(
-                          child: GlassButton(
-                            onPressed: () async {
-                              final c = AssistantCustomLlm(
-                                baseUrl: url.text,
-                                apiKey: key.text,
-                                model: model.text,
-                              );
-                              final nextModels =
-                                  _baseModels.selectAssistantModel(
-                                selectedAssistantModel,
-                              );
-                              await c.save();
-                              await nextModels.save();
-                              if (!mounted) return;
-                              setState(() {
-                                _custom = c;
-                                _baseModels = nextModels;
-                              });
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('保存'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+              if (!hasCustomBase || customModels.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, left: 4, right: 4),
+                  child: Text(
+                    '可在「设置 · 高级设置」中配置自定义 API 并拉取模型列表',
+                    style: IosText.caption1(color: p.secondaryLabel),
+                  ),
                 ),
-              ),
-            ),
+            ],
           ),
         );
       },
-    ).whenComplete(() {
-      url.dispose();
-      key.dispose();
-      model.dispose();
-    });
+    );
   }
 }
 
@@ -1155,8 +1087,8 @@ class _AssistantAvatar extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
+      decoration: CelstShape.squircleDecoration(
+        radius: size >= 40 ? IosRadius.sm : 10,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,

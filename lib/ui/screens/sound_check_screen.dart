@@ -76,6 +76,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   String? _errorMsg;
   bool _exitDialogOpen = false;
   bool _exiting = false;
+  bool _transitioningOut = false;
 
   @override
   void initState() {
@@ -110,6 +111,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       if (!mounted || _phase != SoundCheckPhase.preparing) return;
       _playSample();
     });
+    // Pre-warm Welcome prompt audio so skipping SoundCheck starts immediately.
+    unawaited(rootBundle.load('assets/audio/exam_intro.mp3').then((_) {}, onError: (_) {}));
   }
 
   @override
@@ -151,11 +154,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .asUint8List();
       if (!mounted || opGen != _audioOpGen) return;
       await _player.setVolume(_volume);
-      await _player.setPlaybackRate(1.15);
+      await _player.setPlaybackRate(0.88);
       if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
-      _fallbackTimer = Timer(const Duration(seconds: 12), () {
+      _fallbackTimer = Timer(const Duration(seconds: 15), () {
         if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
         setState(() {
           _firstSampleCompleted = true;
@@ -259,15 +262,19 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _confirmAndContinue() async {
+    if (_transitioningOut) return;
     unlockAudioOnUserGesture();
+    setState(() => _transitioningOut = true);
     _audioOpGen += 1;
     _initialDelayTimer?.cancel();
     _fallbackTimer?.cancel();
     _recordTimer?.cancel();
-    if (_phase == SoundCheckPhase.recording) {
-      await _recorder.stop();
-    }
-    await _player.stop();
+    try {
+      unawaited(_player.stop().catchError((_) {}));
+      if (_phase == SoundCheckPhase.recording) {
+        await _recorder.stop().timeout(const Duration(milliseconds: 100)).then((_) {}, onError: (_) {});
+      }
+    } catch (_) {}
     if (!mounted) return;
     widget.onConfirmed(_volume, _recordVolume);
   }
@@ -333,17 +340,33 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               onExit: _exitToHome,
             ),
             Expanded(
-              child: SafeArea(
-                top: false,
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.all(desktop ? 28 : 16),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: desktop ? 1020 : 520),
-                      child: desktop ? _buildDesktopLayout() : _buildMobileLayout(),
+              child: Stack(
+                children: [
+                  SafeArea(
+                    top: false,
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.all(desktop ? 28 : 16),
+                        child: ConstrainedBox(
+                          constraints:
+                              BoxConstraints(maxWidth: desktop ? 1020 : 520),
+                          child: desktop
+                              ? _buildDesktopLayout()
+                              : _buildMobileLayout(),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (_transitioningOut)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.28),
+                        child: const Center(
+                          child: CircularProgressIndicator(),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -767,18 +790,34 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           SizedBox(
             height: 48,
             child: GlassButton(
-              onPressed: _confirmAndContinue,
+              onPressed: _transitioningOut ? null : _confirmAndContinue,
               variant: GlassButtonVariant.filled,
               size: GlassButtonSize.large,
               tintColor: p.green,
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_rounded, size: 20),
-                  SizedBox(width: 6),
-                  Text('确认完成录音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
-                ],
-              ),
+              child: _transitioningOut
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        Text('正在进入考试...', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                      ],
+                    )
+                  : const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check_rounded, size: 20),
+                        SizedBox(width: 6),
+                        Text('确认完成录音', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
             ),
           ),
         ];

@@ -54,6 +54,7 @@ class SparkConfigTests(unittest.TestCase):
             self.assertEqual(spark_config(), ("ak-test-key", base_url, model))
             self.assertEqual(active_providers(), ["spark (spark-x2.6-4b)"])
 
+        # XF_* ISE/IAT keys alone do NOT register retired Spark Lite LLM provider.
         with mock.patch.dict(
             os.environ,
             {
@@ -63,7 +64,7 @@ class SparkConfigTests(unittest.TestCase):
             },
             clear=True,
         ):
-            self.assertEqual(active_providers(), ["spark (lite)"])
+            self.assertEqual(active_providers(), [])
 
         with mock.patch.dict(
             os.environ,

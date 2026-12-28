@@ -6,6 +6,8 @@ anywhere and keeps memory bounded on 1C1G VPS instances.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import threading
 import time
@@ -138,7 +140,12 @@ def _rec_step_index(rec: dict[str, Any], step_key: str) -> Optional[int]:
 class PaperJobStore:
     """Thread-safe bounded job store with TTL eviction and monotonic progress."""
 
-    def __init__(self, max_jobs: int = 32, ttl_seconds: float = 1800.0) -> None:
+    def __init__(
+        self,
+        max_jobs: int = 128,
+        ttl_seconds: float = 86400.0,
+        persist_path: Optional[Path] = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._cancelled_paper_ids: dict[str, float] = {}
@@ -146,6 +153,43 @@ class PaperJobStore:
         self._ttl_seconds = max(1.0, float(ttl_seconds))
         self._cancelled_paper_ttl_seconds = 300.0
         self._max_cancelled_paper_ids = 128
+        self._persist_path: Optional[Path] = Path(persist_path) if persist_path else None
+        if self._persist_path is not None:
+            self._load_persisted_locked()
+
+    def _load_persisted_locked(self) -> None:
+        p = self._persist_path
+        if p is None or not p.is_file():
+            return
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                now = time.time()
+                for item in raw:
+                    if not isinstance(item, dict) or not item.get("job_id"):
+                        continue
+                    # Any in-flight job from before a server restart cannot resume execution
+                    if item.get("status") in ("queued", "running"):
+                        item["status"] = "failed"
+                        item["error"] = "服务重启导致任务中断，请重试"
+                        item["message"] = item["error"]
+                    self._jobs[str(item["job_id"])] = item
+                self._prune_locked(now)
+        except Exception:
+            pass
+
+    def _persist_locked(self) -> None:
+        p = self._persist_path
+        if p is None:
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".json.tmp")
+            payload = list(self._jobs.values())
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, p)
+        except Exception:
+            pass
 
     def prune(self) -> None:
         now = time.time()
@@ -201,6 +245,7 @@ class PaperJobStore:
         topic: str,
         client_id: str = "",
         section: str = "full",
+        user_id: str = "",
     ) -> dict[str, Any]:
         now = time.time()
         job_id = uuid.uuid4().hex
@@ -220,6 +265,7 @@ class PaperJobStore:
             "job_id": job_id,
             "paper_id": paper_id,
             "section": norm_section,
+            "user_id": (user_id or "").strip(),
             "client_id": (client_id or "").strip(),
             "difficulty": difficulty,
             "topic": topic,
@@ -238,6 +284,7 @@ class PaperJobStore:
         with self._lock:
             self._jobs[job_id] = rec
             self._prune_locked(now)
+            self._persist_locked()
             return self._snapshot_locked(rec, now)
 
     def start_step(self, job_id: str, step_key: str, detail: str = "") -> None:
@@ -386,6 +433,7 @@ class PaperJobStore:
             rec["zip_path"] = str(zip_path)
             rec["headers"] = dict(headers or {})
             rec["updated_at"] = now
+            self._persist_locked()
 
     def mark_failed(
         self,
@@ -413,6 +461,7 @@ class PaperJobStore:
             rec["message"] = clean
             rec["error"] = clean
             rec["updated_at"] = now
+            self._persist_locked()
 
     def is_cancelled(self, job_id: str) -> bool:
         with self._lock:
@@ -471,7 +520,22 @@ class PaperJobStore:
                 rec["error"] = clean
                 rec["zip_path"] = None
                 rec["updated_at"] = now
+                self._persist_locked()
             return self._snapshot_locked(rec, now)
+
+    def list_jobs_for_user(self, user_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        uid = (user_id or "").strip()
+        if not uid:
+            return []
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            matched = [
+                rec for rec in self._jobs.values()
+                if str(rec.get("user_id") or "") == uid
+            ]
+            matched.sort(key=lambda r: float(r.get("updated_at") or r.get("created_at") or 0.0), reverse=True)
+            return [self._snapshot_locked(r, now) for r in matched[: max(1, int(limit))]]
 
     def get_job(self, job_id: str) -> Optional[dict[str, Any]]:
         now = time.time()
@@ -496,12 +560,15 @@ class PaperJobStore:
             "job_id": rec["job_id"],
             "paper_id": rec["paper_id"],
             "section": rec.get("section", "full"),
+            "user_id": rec.get("user_id", ""),
             "difficulty": rec["difficulty"],
             "topic": rec["topic"],
             "status": rec["status"],
             "progress": int(rec["progress"]),
             "current_step": rec["current_step"],
             "message": rec["message"],
+            "created_at": int(rec.get("created_at") or now),
+            "updated_at": int(rec.get("updated_at") or now),
             "elapsed_sec": max(0, int(round(now - rec["created_at"]))),
             "steps": [
                 {

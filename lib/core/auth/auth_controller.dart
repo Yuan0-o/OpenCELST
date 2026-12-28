@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -173,6 +174,7 @@ class AuthController extends ChangeNotifier {
   static const String defaultApiBaseUrl = 'https://api.opencelst.cv';
   static const String clientAppVersion = kAppVersion;
   static const String _nativeTokenKey = 'oc_native_session_token_v1';
+  static const String _cachedUserKey = 'oc_cached_user_account_v1';
   static const int emailCodeResendCooldownSec = 60;
 
   static String currentClientPlatform() {
@@ -204,6 +206,7 @@ class AuthController extends ChangeNotifier {
   UserAccount? _user;
   Uint8List? _avatarBytes;
   String? _avatarBytesUrl;
+  int _avatarRevision = 0;
   String? _nativeToken;
   int _sessionGeneration = 0;
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
@@ -264,6 +267,7 @@ class AuthController extends ChangeNotifier {
   AuthStatus get status => _status;
   UserAccount? get user => _user;
   Uint8List? get avatarBytes => _avatarBytes;
+  int get avatarRevision => _avatarRevision;
   int get sessionGeneration => _sessionGeneration;
   bool get isAuthenticated =>
       _status == AuthStatus.authenticated && _user != null;
@@ -418,20 +422,48 @@ class AuthController extends ChangeNotifier {
       }
     });
 
-    if (!kIsWeb) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRaw = prefs.getString(_cachedUserKey);
+      if (!kIsWeb) {
         _nativeToken = prefs.getString(_nativeTokenKey);
-      } catch (_) {}
-      if (_nativeToken == null || _nativeToken!.isEmpty) {
-        _status = AuthStatus.unauthenticated;
-        _user = null;
-        _safeNotify();
-        return;
+        if (_nativeToken != null &&
+            _nativeToken!.isNotEmpty &&
+            cachedRaw != null &&
+            cachedRaw.isNotEmpty) {
+          final decoded = jsonDecode(cachedRaw);
+          if (decoded is Map) {
+            _user = UserAccount.fromJson(Map<String, dynamic>.from(decoded));
+            _status = AuthStatus.authenticated;
+            _safeNotify();
+          }
+        }
+      } else if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        final decoded = jsonDecode(cachedRaw);
+        if (decoded is Map) {
+          _user = UserAccount.fromJson(Map<String, dynamic>.from(decoded));
+        }
       }
+    } catch (_) {}
+    if (!kIsWeb && (_nativeToken == null || _nativeToken!.isEmpty)) {
+      _status = AuthStatus.unauthenticated;
+      _user = null;
+      _safeNotify();
+      return;
     }
 
     await refreshMe(redirectOnUnauth: isHostedWebApp);
+  }
+
+  Future<void> _persistCachedUser(UserAccount? user) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (user == null) {
+        await prefs.remove(_cachedUserKey);
+      } else {
+        await prefs.setString(_cachedUserKey, jsonEncode(user.toJson()));
+      }
+    } catch (_) {}
   }
 
   Future<void> _persistNativeToken(String? token) async {
@@ -441,6 +473,7 @@ class AuthController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       if (_nativeToken == null) {
         await prefs.remove(_nativeTokenKey);
+        await prefs.remove(_cachedUserKey);
       } else {
         await prefs.setString(_nativeTokenKey, _nativeToken!);
       }
@@ -533,37 +566,68 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> refreshMe({bool redirectOnUnauth = false}) async {
-    try {
-      final data = await _request(
-        'GET',
-        '/api/auth/me',
-        authFailureLogsOut: false,
-      );
-      final rawUser = data['user'];
-      if (rawUser is Map) {
-        final nextUser = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
-        await GlyphGuard.ensureUserAccount(nextUser);
-        if (_user?.userId != nextUser.userId ||
-            resolveAvatarUrl(nextUser.avatarUrl) != _avatarBytesUrl) {
-          _clearAvatarCache();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final data = await _request(
+          'GET',
+          '/api/auth/me',
+          authFailureLogsOut: false,
+        );
+        final rawUser = data['user'];
+        if (rawUser is Map) {
+          final nextUser =
+              UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+          await GlyphGuard.ensureUserAccount(nextUser);
+          if (_user?.userId != nextUser.userId ||
+              resolveAvatarUrl(nextUser.avatarUrl) != _avatarBytesUrl) {
+            _clearAvatarCache();
+          }
+          _user = nextUser;
+          _status = AuthStatus.authenticated;
+          unawaited(_persistCachedUser(nextUser));
+          _safeNotify();
+          unawaited(_prefetchAvatarBytes(nextUser.avatarUrl));
+          return true;
         }
-        _user = nextUser;
-        _status = AuthStatus.authenticated;
-        _safeNotify();
-        unawaited(_prefetchAvatarBytes(nextUser.avatarUrl));
-        return true;
+        break;
+      } on AuthApiException catch (e) {
+        if (e.statusCode == 401) {
+          await _persistNativeToken(null);
+          unawaited(_persistCachedUser(null));
+          _clearAvatarCache();
+          _user = null;
+          _status = AuthStatus.unauthenticated;
+          _sessionGeneration++;
+          _safeNotify();
+          if (redirectOnUnauth) redirectToLogin();
+          return false;
+        }
+        // Transient server restart (5xx) or offline (0): preserve session!
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        if (_user != null) {
+          _status = AuthStatus.authenticated;
+          _safeNotify();
+          return true;
+        }
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        if (_user != null) {
+          _status = AuthStatus.authenticated;
+          _safeNotify();
+          return true;
+        }
       }
-    } on AuthApiException catch (e) {
-      if (e.statusCode == 401) {
-        await _persistNativeToken(null);
-        _clearAvatarCache();
-        _user = null;
-        _status = AuthStatus.unauthenticated;
-        _sessionGeneration++;
-        _safeNotify();
-        if (redirectOnUnauth) redirectToLogin();
-        return false;
-      }
+    }
+    if (_user != null) {
+      _status = AuthStatus.authenticated;
+      _safeNotify();
+      return true;
     }
     _clearAvatarCache();
     _user = null;
@@ -698,6 +762,7 @@ class AuthController extends ChangeNotifier {
     _user = user;
     _status = AuthStatus.authenticated;
     _sessionGeneration++;
+    unawaited(_persistCachedUser(user));
     broadcastAuthEvent('login', userId: user.userId);
     _safeNotify();
     unawaited(_prefetchAvatarBytes(user.avatarUrl));
@@ -867,6 +932,7 @@ class AuthController extends ChangeNotifier {
     _status = AuthStatus.authenticated;
     _pendingWelcomeOnboarding = true;
     _sessionGeneration++;
+    unawaited(_persistCachedUser(user));
     broadcastAuthEvent('login', userId: user.userId);
     _safeNotify();
     unawaited(_prefetchAvatarBytes(user.avatarUrl));
@@ -915,6 +981,7 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -932,6 +999,7 @@ class AuthController extends ChangeNotifier {
     );
     _emailCodeCooldownUntil.remove('unbind_email');
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -947,6 +1015,7 @@ class AuthController extends ChangeNotifier {
     );
     await GlyphGuard.ensureUserAccount(user);
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -971,6 +1040,7 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -985,10 +1055,18 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    _avatarRevision += 1;
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
     if (_looksLikeImageBytes(bytes)) {
       _avatarBytes = bytes;
       _avatarBytesUrl = resolveAvatarUrl(user.avatarUrl);
+    } else {
+      _clearAvatarCache();
     }
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -999,7 +1077,12 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _clearAvatarCache();
+    _avatarRevision += 1;
+    try {
+      PaintingBinding.instance.imageCache.clear();
+    } catch (_) {}
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }
@@ -1173,6 +1256,7 @@ class AuthController extends ChangeNotifier {
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return (
       user: user,
@@ -1192,11 +1276,12 @@ class AuthController extends ChangeNotifier {
         'paper_id': paperId.trim(),
         'consume': consume,
       },
-    );
+    ).timeout(const Duration(seconds: 8));
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
     _user = user;
+    unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI 出卷：当前默认讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 主链路，保留 Spark Lite (lite) 备选兜底，并为未来多供应商扩展保留通道（LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON / LLM_BASE_URL）。
+"""AI 出卷：当前默认讯飞星火 Spark-X2.6-4B (spark-x2.6-4b)，并为未来多供应商扩展保留通道（LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON / LLM_BASE_URL）。
 
 输出到 --out 目录：
   manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
@@ -7,7 +7,7 @@
 
 凭证只从环境变量读取，绝不硬编码：
   1. Spark-X2.6-4B HTTP（默认主链路）：SPARK_API_KEY（可选 SPARK_BASE_URL / SPARK_MODEL，默认星辰 MaaS https://maas-api.cn-huabei-1.xf-yun.com/v2，spark-x2.6-4b）
-  2. Spark Lite HTTP/WebSocket（备选兜底）：SPARK_API_PASSWORD 或 SPARK_APP_ID/SPARK_API_KEY/SPARK_API_SECRET 或 XF_APP_ID/XF_API_KEY/XF_API_SECRET / XF_KEY_POOL_B64
+  2. 扩展 OpenAI 兼容通道：LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 或 LLM_EXTRA_PROVIDERS
   3. LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON（可选未来扩展供应商）
   4. LLM_BASE_URL + LLM_API_KEY（可选通用 OpenAI 兼容接口，如 deepseek-chat / glm-4-flash）
 
@@ -815,45 +815,22 @@ def resolve_cli_providers(env=None):
         for aid, akey, asec in ws_entries
     ]
 
-    # HTTP group: Spark-X2.6-4B (Xingchen MaaS) primary + Spark Lite HTTP password fallback
+    # Spark Lite has been retired; build ONLY Spark-X2.6-4B (Xingchen MaaS) HTTP specs.
     http_source = dict(source)
     if str(source.get("SPARK_API_SECRET", "") or "").strip():
         http_source["SPARK_API_KEY"] = ""
-    spark_pwd = normalize_bearer_token(str(source.get("SPARK_API_PASSWORD", "") or ""))
-    http_keys = resolve_indexed_keys("SPARK", http_source, aliases=("SPARK_API_PASSWORD",), strip_bearer=True)
-    for xf_k_name in ("XF_API_KEY", "XF_APIKEY", "XF_API_SECRET", "XF_APISECRET"):
-        xf_v = normalize_bearer_token(str(source.get(xf_k_name, "") or ""))
-        if ":" in xf_v and xf_v not in http_keys:
-            http_keys.append(xf_v)
+    http_keys = resolve_indexed_keys("SPARK", http_source, strip_bearer=True)
     http_group = []
     if http_keys:
         cand_models = _parse_csv_list(source.get("SPARK_MODELS", ""))
         raw_max = _parse_max_tokens(source.get("SPARK_MAX_TOKENS", ""), default=DEFAULT_SPARK_MAX_TOKENS)
         for k in http_keys:
-            is_spark_lite_pwd = (
-                (bool(spark_pwd) and k == spark_pwd and not k.lower().startswith("ak-"))
-                or (":" in k and not k.lower().startswith("ak-"))
-            )
-            if is_spark_lite_pwd:
-                if raw_base_url and LEGACY_SPARK_MAAS_HOST not in raw_base_url.lower():
-                    eff_base = raw_base_url
-                else:
-                    eff_base = DEFAULT_SPARK_LITE_BASE_URL
-                if raw_model and not raw_model.lower().startswith("spark-x2"):
-                    eff_model = raw_model
-                else:
-                    eff_model = DEFAULT_SPARK_WS_DOMAIN
-                eff_max = raw_max
-                if eff_model.lower() == "lite" and (eff_max is None or eff_max > DEFAULT_SPARK_WS_MAX_TOKENS):
-                    eff_max = DEFAULT_SPARK_WS_MAX_TOKENS
-            else:
-                eff_base = raw_base_url or DEFAULT_SPARK_BASE_URL
-                eff_model = raw_model or (cand_models[0] if cand_models else DEFAULT_SPARK_MODEL)
-                if eff_model.lower().startswith("spark-x2") and "spark-api-open.xf-yun.com" in eff_base.lower():
-                    eff_model = DEFAULT_SPARK_WS_DOMAIN
-                eff_max = raw_max
-                if eff_model.lower() == "lite" and (eff_max is None or eff_max > DEFAULT_SPARK_WS_MAX_TOKENS):
-                    eff_max = DEFAULT_SPARK_WS_MAX_TOKENS
+            eff_base = raw_base_url or DEFAULT_SPARK_BASE_URL
+            if "spark-api-open.xf-yun.com" in eff_base.lower():
+                eff_base = DEFAULT_SPARK_BASE_URL
+            eff_model = raw_model or (cand_models[0] if cand_models else DEFAULT_SPARK_MODEL)
+            if eff_model.strip().lower() in ("lite", "spark_lite", "spark-lite"):
+                eff_model = DEFAULT_SPARK_MODEL
             http_group.append({
                 "kind": "spark",
                 "provider_id": "spark",
@@ -863,15 +840,10 @@ def resolve_cli_providers(env=None):
                 "auto_discover_models": eff_model.lower() == "auto",
                 "api_key": k,
                 "base_url": eff_base,
-                "max_tokens": eff_max,
+                "max_tokens": raw_max,
             })
 
-    if protocol == "ws":
-        spark_group = ws_group
-    elif protocol == "http":
-        spark_group = http_group
-    else:
-        spark_group = http_group + ws_group
+    spark_group = http_group
 
     if len(spark_group) > 1:
         spark_group = [

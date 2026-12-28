@@ -1512,6 +1512,11 @@ $('resetForm').addEventListener('submit', async function(e){
 
 api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
   if (j && j.user) {
+    var loggedOut = /[?&]logged_out=1\b/.test(location.search);
+    if (!loggedOut && NEXT_URL) {
+      location.replace(NEXT_URL);
+      return;
+    }
     showActive(j.user);
   } else {
     checkLoginRiskStatus(false);

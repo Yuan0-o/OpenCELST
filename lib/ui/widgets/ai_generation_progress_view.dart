@@ -12,11 +12,13 @@ import '../theme/squircle.dart';
 class AiGenerationProgressView extends StatelessWidget {
   final AiGenerationProgress progress;
   final int? elapsedSecOverride;
+  final VoidCallback? onBackgroundContinue;
 
   const AiGenerationProgressView({
     super.key,
     required this.progress,
     this.elapsedSecOverride,
+    this.onBackgroundContinue,
   });
 
   @override
@@ -152,6 +154,19 @@ class AiGenerationProgressView extends StatelessWidget {
                 progress.errorMessage!,
                 style: IosText.caption1(color: p.redText)
                     .copyWith(height: 1.4, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+          if (!progress.failed &&
+              progress.progress < 1.0 &&
+              onBackgroundContinue != null) ...[
+            const SizedBox(height: IosSpacing.s12),
+            SizedBox(
+              width: double.infinity,
+              child: GlassButton(
+                variant: GlassButtonVariant.glass,
+                onPressed: onBackgroundContinue,
+                child: const Text('后台继续'),
               ),
             ),
           ],

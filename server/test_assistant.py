@@ -177,7 +177,7 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
-    def test_assistant_model_selection_routes_to_spark_lite(self) -> None:
+    def test_assistant_legacy_spark_lite_routes_to_spark(self) -> None:
         from server import assistant as server_assistant
 
         body = server_assistant.ChatBody(
@@ -186,20 +186,20 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         )
         self.assertEqual(body.model, "spark_lite")
 
-        fake_lite_spec = llm_failover.ProviderSpec(
-            name="spark_lite:lite",
-            display="spark_lite (lite)",
+        fake_spark_spec = llm_failover.ProviderSpec(
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
             kind="openai_compat",
-            api_key="lite-pass",
-            model="lite",
-            base_url="https://spark-api-open.xf-yun.com/v1",
-            provider_id="spark_lite",
+            api_key="ak-spark",
+            model="spark-x2.6-4b",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            provider_id="spark",
         )
         captured: dict = {}
 
         async def _fake_stream_compat(**kwargs):
             captured.update(kwargs)
-            yield "来自 Lite"
+            yield "来自 Spark-X2.6-4B"
 
         async def _collect():
             out = []
@@ -212,15 +212,15 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
             return out
 
         with (
-            mock.patch.object(llm_failover, "resolve_model_specs", return_value=[fake_lite_spec]) as mock_resolve,
+            mock.patch.object(llm_failover, "resolve_model_specs", return_value=[fake_spark_spec]) as mock_resolve,
             mock.patch.object(server_assistant, "_stream_openai_compat", side_effect=_fake_stream_compat),
         ):
             chunks = asyncio.run(_collect())
 
         mock_resolve.assert_called_once_with("spark_lite", capability="assistant")
-        self.assertEqual(chunks, ["来自 Lite"])
-        self.assertEqual(captured["model"], "lite")
-        self.assertEqual(captured["url"], "https://spark-api-open.xf-yun.com/v1/chat/completions")
+        self.assertEqual(chunks, ["来自 Spark-X2.6-4B"])
+        self.assertEqual(captured["model"], "spark-x2.6-4b")
+        self.assertEqual(captured["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
 
 
 if __name__ == "__main__":

@@ -56,22 +56,32 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
   @override
   void initState() {
     super.initState();
+    widget.authController.addListener(_onAuthChanged);
     _syncCooldown(notify: false);
   }
 
   @override
   void didUpdateWidget(covariant VerificationCodeButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.authController != widget.authController ||
-        oldWidget.purpose != widget.purpose) {
+    if (oldWidget.authController != widget.authController) {
+      oldWidget.authController.removeListener(_onAuthChanged);
+      widget.authController.addListener(_onAuthChanged);
+      _syncCooldown(notify: true);
+    } else if (oldWidget.purpose != widget.purpose) {
       _syncCooldown(notify: true);
     }
   }
 
   @override
   void dispose() {
+    widget.authController.removeListener(_onAuthChanged);
     _timer?.cancel();
     super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    _syncCooldown(notify: true);
   }
 
   void _syncCooldown({required bool notify}) {

@@ -171,7 +171,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
-  static const double kOfficialPromptSpeedFactor = 1.15;
+  static const double kOfficialPromptSpeedFactor = 0.95;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
 
@@ -299,6 +299,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _advanceStage();
       }
     });
+
+    // Prefetch only the relevant section's remote audio (crucial for direct Part B/C training)
+    if ((_section == ExamSection.full || _section == ExamSection.partB) &&
+        paper.partB.audioUrls.isNotEmpty) {
+      unawaited(
+        _player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')),
+      );
+    }
+    if ((_section == ExamSection.full || _section == ExamSection.partC) &&
+        paper.partC.audioUrls.isNotEmpty) {
+      unawaited(
+        _player.prefetchUrls(_withVpsPaperAudioProxy(paper.partC.audioUrls, 'partC')),
+      );
+    }
 
     final start = widget.startAtPartC
         ? ExamInitialStage.partC
@@ -578,6 +592,54 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _subtitleElapsedMs = 0;
   }
 
+  void _playPartAFallbackAudio(int epoch, {required int fallbackMs}) {
+    final startSec = paper.effectivePartAListenStartSec ?? 0;
+    final endSec = paper.effectivePartAListenEndSec ??
+        (startSec + paper.resolvedPartAListenSec);
+    final hasLocalPartA =
+        paper.audioAssets[paper.partA.modelAudio]?.isNotEmpty ?? false;
+    if (hasLocalPartA) {
+      unawaited(
+        _playPaperAudio(
+          paper.partA.modelAudio,
+          epoch,
+          fallbackMs: fallbackMs,
+        ),
+      );
+      return;
+    }
+    final pid = paper.id.trim();
+    if (RegExp(r'^20\d{2}-[A-F]$').hasMatch(pid)) {
+      unawaited(
+        _playRemoteAudioSegment(
+          epoch: epoch,
+          assetKey: paper.partA.modelAudio,
+          audioUrls: [
+            'https://api.opencelst.cv/api/media/paper-audio/${Uri.encodeComponent(pid)}/partA',
+          ],
+          startSec: startSec,
+          endSec: endSec,
+          fallbackMs: fallbackMs,
+        ),
+      );
+      return;
+    }
+    if (paper.partA.videoUrl != null && paper.partA.videoUrl!.trim().isNotEmpty) {
+      unawaited(
+        _playRemoteAudioSegment(
+          epoch: epoch,
+          assetKey: paper.partA.modelAudio,
+          audioUrls: [paper.partA.videoUrl!.trim()],
+          startSec: startSec,
+          endSec: endSec,
+          fallbackMs: fallbackMs,
+        ),
+      );
+      return;
+    }
+    _startVirtualCountdown(fallbackMs);
+  }
+
   void _activatePartAFallback() {
     if (!mounted || _partAVideoFallback) return;
     final epoch = _stageEpoch;
@@ -590,12 +652,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (paper.hasPartASubtitleTimeline) {
         _startSubtitleTicker();
       }
-      unawaited(
-        _playPaperAudio(
-          paper.partA.modelAudio,
-          epoch,
-          fallbackMs: paper.resolvedPartAListenSec * 1000,
-        ),
+      _playPartAFallbackAudio(
+        epoch,
+        fallbackMs: _measuredPartAVideoMs ?? (paper.resolvedPartAListenSec * 1000),
       );
     } else if (_stage == _Stage.aRecord) {
       if (paper.hasPartASubtitleTimeline) {
@@ -660,6 +719,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
   }
 
+  List<String> _withVpsPaperAudioProxy(List<String> rawUrls, String partName) {
+    final out = <String>[];
+    final pid = paper.id.trim();
+    final isBuiltInReal = RegExp(r'^20\d{2}-[A-F]$').hasMatch(pid);
+    // Prefer VPS cached media URLs first (reliable in mainland China vs jsDelivr/raw.githubusercontent)
+    for (final u in rawUrls) {
+      if (u.contains('opencelst.cv') && !out.contains(u)) {
+        out.add(u);
+      }
+    }
+    if (isBuiltInReal) {
+      final proxyUrl =
+          'https://api.opencelst.cv/api/media/paper-audio/${Uri.encodeComponent(pid)}/$partName';
+      if (!out.contains(proxyUrl)) out.add(proxyUrl);
+    }
+    for (final u in rawUrls) {
+      final t = u.trim();
+      if (t.isNotEmpty && !out.contains(t)) out.add(t);
+    }
+    return out;
+  }
+
   Future<void> _playRemoteAudioSegment({
     required int epoch,
     required String assetKey,
@@ -673,7 +754,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       await _playPaperAudio(assetKey, epoch, fallbackMs: fallbackMs);
       return;
     }
-    if (audioUrls.isEmpty) {
+    final lowerKey = assetKey.toLowerCase();
+    final partTag = lowerKey.contains('parta')
+        ? 'partA'
+        : (lowerKey.contains('partc') ? 'partC' : 'partB');
+    final effectiveUrls = _withVpsPaperAudioProxy(audioUrls, partTag);
+    if (effectiveUrls.isEmpty) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(fallbackMs);
       return;
@@ -691,17 +777,39 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       await _player.setPlaybackRate(_playbackSpeed);
       if (!mounted || epoch != _stageEpoch) return;
       final dur = await _player.playUrlSegment(
-        audioUrls,
+        effectiveUrls,
         startSec: startSec ?? 0,
         endSec: endSec,
       );
       if (!mounted || epoch != _stageEpoch) return;
+      if (dur == null) {
+        // Retry once after a short delay with the alternate mirror order
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!mounted || epoch != _stageEpoch) return;
+        final retryUrls = effectiveUrls.length > 1
+            ? [...effectiveUrls.sublist(1), effectiveUrls.first]
+            : effectiveUrls;
+        final retryDur = await _player.playUrlSegment(
+          retryUrls,
+          startSec: startSec ?? 0,
+          endSec: endSec,
+        );
+        if (!mounted || epoch != _stageEpoch) return;
+        if (_isPaused) await _player.pause();
+        final exactMs = (endSec != null && startSec != null && endSec > startSec)
+            ? expectedMs
+            : ((retryDur != null && retryDur.inMilliseconds >= 500)
+                ? retryDur.inMilliseconds
+                : expectedMs);
+        _startVirtualCountdown(exactMs, graceMs: 1500);
+        return;
+      }
       if (_isPaused) {
         await _player.pause();
       }
       final exactMs = (endSec != null && startSec != null && endSec > startSec)
           ? expectedMs
-          : ((dur != null && dur.inMilliseconds >= 500) ? dur.inMilliseconds : expectedMs);
+          : ((dur.inMilliseconds >= 500) ? dur.inMilliseconds : expectedMs);
       _startVirtualCountdown(exactMs, graceMs: 1500);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
@@ -828,16 +936,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           if (paper.hasPartASubtitleTimeline) {
             _startSubtitleTicker();
           }
-          unawaited(_playPaperAudio(paper.partA.modelAudio, epoch, fallbackMs: segMs));
+          _playPartAFallbackAudio(epoch, fallbackMs: segMs);
         }
       case _Stage.aPrepPrompt:
         if (paper.partB.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
         }
         unawaited(_playSystemPrompt('partA_prep', 'assets/audio/partA_prep.mp3', epoch, fallbackMs: 3523));
       case _Stage.aPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
         }
         _startVirtualCountdown(_partAPrepMs);
       case _Stage.aListenAgainPrompt:
@@ -866,7 +974,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           setState(() => _partAVideoToken += 1);
           _prepareVideoDrivenCountdown(fallbackMs: segMs);
         } else {
-          _startVirtualCountdown(segMs);
+          if (paper.hasPartASubtitleTimeline) {
+            _startSubtitleTicker();
+          }
+          _playPartAFallbackAudio(epoch, fallbackMs: segMs);
         }
       case _Stage.aRecordPrompt:
         unawaited(_playSystemPrompt('partA_record', 'assets/audio/partA_record.mp3', epoch, fallbackMs: 2973));
@@ -911,12 +1022,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       // Part B
       case _Stage.bIntro:
         if (paper.partB.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
         }
         unawaited(_playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 23373));
       case _Stage.bScenarioPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partB.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
         }
         _startVirtualCountdown(_partBScenarioPrepMs);
       case _Stage.bCountdown321:
@@ -1008,12 +1119,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       // Part C
       case _Stage.cIntro:
         if (paper.partC.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partC.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partC.audioUrls, 'partC')));
         }
         unawaited(_playSystemPrompt('partC_intro', 'assets/audio/partC_intro.mp3', epoch, fallbackMs: 11743));
       case _Stage.cPromptRead:
         if (paper.partC.audioUrls.isNotEmpty) {
-          unawaited(_player.prefetchUrls(paper.partC.audioUrls));
+          unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partC.audioUrls, 'partC')));
         }
         _startVirtualCountdown(_partCSynopsisReadMs);
       case _Stage.cListen1:
@@ -2107,6 +2218,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         child: PartAVideoPlayer(
           videoBytes: paper.partAVideoBytes,
           videoUrl: paper.partA.videoUrl,
+          apiBaseUrl: 'https://api.opencelst.cv',
           videoSource: paper.effectivePartAVideoSource,
           externalAudioBytes: paper.audioAssets[paper.partA.modelAudio],
           subtitles: paper.partA.subtitles,
@@ -2146,14 +2258,15 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             Positioned(
               left: 0,
               top: 0,
-              width: 1,
-              height: 1,
+              width: 16,
+              height: 16,
               child: IgnorePointer(
                 child: Opacity(
-                  opacity: 0.0,
+                  opacity: 0.01,
                   child: PartAVideoPlayer(
                     videoBytes: paper.partAVideoBytes,
                     videoUrl: paper.partA.videoUrl,
+                    apiBaseUrl: 'https://api.opencelst.cv',
                     videoSource: paper.effectivePartAVideoSource,
                     externalAudioBytes: paper.audioAssets[paper.partA.modelAudio],
                     subtitles: const [],
@@ -2164,6 +2277,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     showSubtitleOverlay: false,
                     startSec: paper.effectivePartAListenStartSec,
                     endSec: paper.effectivePartAListenEndSec,
+                    sourceBvid: paper.partA.sourceBvid,
+                    sourcePage: paper.partA.sourcePage,
                     playToken: _partAVideoToken,
                     onPlaybackReady: _onVideoReady,
                     onDurationMs: _onVideoDurationMs,

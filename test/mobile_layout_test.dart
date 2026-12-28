@@ -1708,7 +1708,7 @@ void main() {
         find.descendant(of: nav, matching: find.byType(BackdropFilter)),
         findsOneWidget,
       );
-      for (final label in const ['首页', '历史成绩', 'AI助手', '账号']) {
+      for (final label in const ['首页', '历史成绩', 'Aure', '账号']) {
         expect(
           find.descendant(of: nav, matching: find.text(label)),
           findsOneWidget,
@@ -1730,8 +1730,8 @@ void main() {
         expect(find.text(removed), findsNothing);
       }
 
-      // Switch to AI助手
-      await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
+      // Switch to Aure
+      await tester.tap(find.descendant(of: nav, matching: find.text('Aure')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(CelstTopBar), findsNothing);
@@ -1985,7 +1985,7 @@ void main() {
         ),
       );
       await tester.pump();
-      for (final tabLabel in const ['首页', '历史成绩', 'AI助手', '账号']) {
+      for (final tabLabel in const ['首页', '历史成绩', 'Aure', '账号']) {
         await tester.tap(
           find.descendant(
             of: find.byType(FloatingGlassNavBar),
@@ -2150,9 +2150,9 @@ void main() {
       expect(tester.takeException(), isNull, reason: '${c.label} -> 历史成绩');
       expect(find.text('暂无练习记录'), findsOneWidget, reason: c.label);
 
-      await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
+      await tester.tap(find.descendant(of: nav, matching: find.text('Aure')));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.takeException(), isNull, reason: '${c.label} -> AI助手');
+      expect(tester.takeException(), isNull, reason: '${c.label} -> Aure');
 
       await tester.tap(find.descendant(of: nav, matching: find.text('账号')));
       await tester.pump(const Duration(milliseconds: 300));
@@ -2471,7 +2471,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CelstTopBar), findsNothing);
 
-    await tester.tap(find.descendant(of: nav, matching: find.text('AI助手')));
+    await tester.tap(find.descendant(of: nav, matching: find.text('Aure')));
     await tester.pumpAndSettle();
     expect(find.byType(CelstTopBar), findsNothing);
 
@@ -3006,7 +3006,7 @@ void main() {
   });
 
   testWidgets(
-      'AccountTabView delete account flow shows Pro warning, auto-sends OTP, and verifies password + email',
+      'AccountTabView delete account flow shows Pro warning, sends OTP on tap, and verifies password + code',
       (tester) async {
     Map<String, dynamic>? deletePayload;
     bool sentDeleteOtp = false;
@@ -3087,12 +3087,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('验证身份以注销账号'), findsOneWidget);
-    expect(sentDeleteOtp, isTrue);
+    expect(sentDeleteOtp, isFalse);
     expect(find.textContaining('pro@example.com'), findsWidgets);
+    expect(find.byType(TextField), findsNWidgets(2));
+
+    await tester.tap(find.text('发送验证码'));
+    await tester.pumpAndSettle();
+    expect(sentDeleteOtp, isTrue);
 
     await tester.enterText(find.byType(TextField).at(0), 'pass1234');
-    await tester.enterText(find.byType(TextField).at(1), 'pro@example.com');
-    await tester.enterText(find.byType(TextField).at(2), '654321');
+    await tester.enterText(find.byType(TextField).at(1), '654321');
     await tester.pumpAndSettle();
     await tester.tap(find.text('确认永久注销'));
     await tester.pumpAndSettle();

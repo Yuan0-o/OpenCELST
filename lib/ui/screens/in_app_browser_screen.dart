@@ -1,10 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/browser/in_app_browser_download.dart';
+import '../../core/browser/in_app_browser_downloader.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/navigation/online_assessment_router.dart';
 import '../../core/update/external_url_opener.dart';
@@ -42,7 +44,7 @@ void returnToAppFromOnlineAssessment(
     );
 }
 
-/// Opens [url] inside OpenCELST's single-process in-app lightweight browser.
+/// Opens [url] inside OpenCELST's Chrome-style single-process in-app browser.
 /// Online evaluation URLs jump straight back into the app instead.
 Future<void> openInAppBrowser(
   BuildContext context,
@@ -65,17 +67,19 @@ Future<void> openInAppBrowser(
   );
 }
 
-/// Single-process in-app browser screen:
-/// - Android / iOS / macOS: native `webview_flutter` embedded inside this route.
-/// - Web: sandboxed `HtmlElementView` iframe.
+/// Chrome-style single-process in-app browser screen:
+/// - Android / iOS / macOS: native `webview_flutter` with Chrome UA, JS download
+///   bridge, and system/streaming download handling.
+/// - Web: sandboxed `HtmlElementView` iframe with host-level download handoff.
 /// - Windows / Linux: lightweight HTTP reader rendering headings, text & links
-///   directly inside the app window (zero extra OS background process).
+///   directly inside the app window, streaming binary/attachment responses to disk.
 class InAppBrowserScreen extends StatefulWidget {
   final String initialUrl;
   final String? initialTitle;
   final ValueChanged<String>? onReturnToApp;
   final http.Client? httpClient;
   final bool? useWebViewOverride;
+  final String? downloadDirectoryOverride;
 
   const InAppBrowserScreen({
     super.key,
@@ -84,6 +88,7 @@ class InAppBrowserScreen extends StatefulWidget {
     this.onReturnToApp,
     this.httpClient,
     this.useWebViewOverride,
+    this.downloadDirectoryOverride,
   });
 
   @override
@@ -97,6 +102,14 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   double _progress = 0.0;
   bool _loadError = false;
   bool _returnedToApp = false;
+  bool _webCanGoBack = false;
+  bool _webCanGoForward = false;
+  bool _desktopMode = false;
+
+  // Omnibox state
+  late final TextEditingController _omniboxController;
+  final FocusNode _omniboxFocus = FocusNode();
+  bool _omniboxEditing = false;
 
   // Lightweight reader state for Windows / Linux fallback
   final List<String> _readerHistory = [];
@@ -104,7 +117,45 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   bool _readerLoading = false;
   List<_ReaderBlock> _readerBlocks = const [];
 
+  // Download manager state
+  final List<BrowserDownloadItem> _downloads = [];
+  final Map<String, BrowserDownloadCancellationToken> _cancelTokens = {};
+  final ValueNotifier<int> _downloadsVersion = ValueNotifier<int>(0);
+  int _downloadSeq = 0;
+  String? _bannerDownloadId;
+
   bool get _useWebView => widget.useWebViewOverride ?? isNativeWebViewSupported;
+
+  bool get _isLoading =>
+      _readerLoading || (_progress > 0.0 && _progress < 1.0);
+
+  bool get _canGoBack =>
+      _useWebView ? _webCanGoBack : _readerHistoryIndex > 0;
+
+  bool get _canGoForward => _useWebView
+      ? _webCanGoForward
+      : (_readerHistoryIndex >= 0 &&
+          _readerHistoryIndex < _readerHistory.length - 1);
+
+  bool get _isSecureUrl =>
+      _currentUrl.trim().toLowerCase().startsWith('https://');
+
+  BrowserDownloadItem? get _activeOrBannerDownload {
+    final id = _bannerDownloadId;
+    if (id != null) {
+      for (final item in _downloads) {
+        if (item.id == id) return item;
+      }
+    }
+    return null;
+  }
+
+  BrowserDownloadItem? get _primaryActiveDownload {
+    for (final item in _downloads) {
+      if (item.isActive) return item;
+    }
+    return null;
+  }
 
   void _handleOnlineAssessmentUrl(String rawUrl) {
     if (_returnedToApp || !mounted) return;
@@ -122,7 +173,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _currentUrl = widget.initialUrl.trim();
     _title = (widget.initialTitle ?? '').trim().isNotEmpty
         ? widget.initialTitle!.trim()
-        : (Uri.tryParse(_currentUrl)?.host ?? '浏览网页');
+        : (Uri.tryParse(_currentUrl)?.host ?? '新标签页');
+    _omniboxController = TextEditingController(text: _displayUrl(_currentUrl));
+    _omniboxFocus.addListener(_handleOmniboxFocusChanged);
+
     if (isOnlineAssessmentUrl(_currentUrl)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _handleOnlineAssessmentUrl(_currentUrl);
@@ -134,9 +188,308 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _omniboxFocus.removeListener(_handleOmniboxFocusChanged);
+    _omniboxFocus.dispose();
+    _omniboxController.dispose();
+    for (final token in _cancelTokens.values) {
+      token.cancel();
+    }
+    _cancelTokens.clear();
+    _downloadsVersion.dispose();
+    super.dispose();
+  }
+
+  String _displayUrl(String raw) {
+    final clean = raw.trim();
+    final uri = Uri.tryParse(clean);
+    if (uri == null || uri.host.isEmpty) return clean;
+    final path = uri.path == '/' ? '' : uri.path;
+    final query = uri.hasQuery ? '?${uri.query}' : '';
+    return '${uri.host}$path$query';
+  }
+
+  void _syncOmniboxText({bool force = false}) {
+    if (_omniboxEditing && !force) return;
+    final nextText = _omniboxEditing ? _currentUrl : _displayUrl(_currentUrl);
+    if (_omniboxController.text != nextText) {
+      _omniboxController.text = nextText;
+    }
+  }
+
+  void _handleOmniboxFocusChanged() {
+    if (!mounted) return;
+    final focused = _omniboxFocus.hasFocus;
+    setState(() {
+      _omniboxEditing = focused;
+      if (focused) {
+        _omniboxController.text = _currentUrl;
+        _omniboxController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _omniboxController.text.length,
+        );
+      } else {
+        _omniboxController.text = _displayUrl(_currentUrl);
+      }
+    });
+  }
+
+  void _submitOmnibox(String rawInput) {
+    final normalized = normalizeBrowserInputUrl(rawInput);
+    _omniboxFocus.unfocus();
+    if (normalized.isEmpty) return;
+    unawaited(_navigateTo(normalized));
+  }
+
+  Future<void> _navigateTo(String targetUrl) async {
+    final clean = targetUrl.trim();
+    if (clean.isEmpty) return;
+    if (isOnlineAssessmentUrl(clean)) {
+      _handleOnlineAssessmentUrl(clean);
+      return;
+    }
+    if (isLikelyDownloadUrl(clean)) {
+      unawaited(
+        _startDownload(
+          BrowserDownloadRequest(url: clean, referer: _currentUrl),
+        ),
+      );
+      return;
+    }
+    if (_useWebView) {
+      if (_loadError || _webCtrl == null) {
+        setState(() {
+          _webCtrl = null;
+          _currentUrl = clean;
+          _loadError = false;
+          _progress = 0.25;
+        });
+        _syncOmniboxText(force: true);
+        return;
+      }
+      setState(() {
+        _currentUrl = clean;
+        _loadError = false;
+        _progress = 0.25;
+      });
+      _syncOmniboxText(force: true);
+      await _webCtrl!.loadUrl(clean);
+    } else {
+      await _loadReaderUrl(clean, pushHistory: true);
+    }
+  }
+
+  void _upsertDownload(BrowserDownloadItem next) {
+    final idx = _downloads.indexWhere((d) => d.id == next.id);
+    if (idx >= 0) {
+      _downloads[idx] = next;
+    } else {
+      _downloads.insert(0, next);
+    }
+    _downloadsVersion.value += 1;
+  }
+
+  BrowserDownloadItem? _findDownload(String id) {
+    for (final d in _downloads) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
+  Future<void> _startDownload(BrowserDownloadRequest request) async {
+    final clean = request.url.trim();
+    if (clean.isEmpty) return;
+    if (isOnlineAssessmentUrl(clean)) {
+      _handleOnlineAssessmentUrl(clean);
+      return;
+    }
+    _downloadSeq += 1;
+    final id = 'dl-$_downloadSeq';
+    final initialName = resolveDownloadFilename(
+      url: clean,
+      suggestedFilename: request.suggestedFilename,
+      contentType: request.mimeType,
+    );
+    final token = BrowserDownloadCancellationToken();
+    _cancelTokens[id] = token;
+    final item = BrowserDownloadItem(
+      id: id,
+      url: clean,
+      filename: initialName,
+      status: BrowserDownloadStatus.downloading,
+      startedAt: DateTime.now(),
+    );
+    if (mounted) {
+      setState(() {
+        _upsertDownload(item);
+        _bannerDownloadId = id;
+      });
+    } else {
+      return;
+    }
+
+    final result = await executeBrowserDownload(
+      request: request,
+      cancelToken: token,
+      httpClient: widget.httpClient,
+      downloadDirectoryOverride: widget.downloadDirectoryOverride,
+      onProgress: (received, total, name) {
+        if (!mounted) return;
+        final current = _findDownload(id);
+        if (current == null || !current.isActive) return;
+        setState(() {
+          _upsertDownload(
+            current.copyWith(
+              filename: name,
+              receivedBytes: received,
+              totalBytes: total,
+              clearTotalBytes: total == null,
+              status: BrowserDownloadStatus.downloading,
+            ),
+          );
+        });
+      },
+    );
+
+    _cancelTokens.remove(id);
+    if (!mounted) return;
+    final current = _findDownload(id) ?? item;
+    setState(() {
+      _upsertDownload(
+        current.copyWith(
+          filename: result.filename,
+          status: result.status,
+          receivedBytes: result.receivedBytes,
+          totalBytes: result.totalBytes,
+          savedPath: result.savedPath,
+          message: result.message,
+        ),
+      );
+      _bannerDownloadId = id;
+    });
+  }
+
+  Future<void> _saveStreamedDownload({
+    required http.StreamedResponse response,
+    required String url,
+  }) async {
+    _downloadSeq += 1;
+    final id = 'dl-$_downloadSeq';
+    final contentDisposition =
+        _lookupHeaderCaseInsensitive(response.headers, 'content-disposition');
+    final contentType =
+        _lookupHeaderCaseInsensitive(response.headers, 'content-type');
+    final initialFilename = resolveDownloadFilename(
+      url: url,
+      contentDisposition: contentDisposition,
+      contentType: contentType,
+    );
+    final totalBytes =
+        (response.contentLength != null && response.contentLength! > 0)
+            ? response.contentLength
+            : null;
+    final token = BrowserDownloadCancellationToken();
+    _cancelTokens[id] = token;
+    final started = BrowserDownloadItem(
+      id: id,
+      url: url,
+      filename: initialFilename,
+      status: BrowserDownloadStatus.downloading,
+      totalBytes: totalBytes,
+      startedAt: DateTime.now(),
+    );
+    if (mounted) {
+      setState(() {
+        _upsertDownload(started);
+        _bannerDownloadId = id;
+        _readerLoading = false;
+        _progress = 1.0;
+      });
+    } else {
+      return;
+    }
+
+    final result = await saveStreamedBrowserDownload(
+      response: response,
+      url: url,
+      cancelToken: token,
+      downloadDirectoryOverride: widget.downloadDirectoryOverride,
+      onProgress: (received, total, name) {
+        if (!mounted) return;
+        final current = _findDownload(id);
+        if (current == null || !current.isActive) return;
+        setState(() {
+          _upsertDownload(
+            current.copyWith(
+              filename: name,
+              receivedBytes: received,
+              totalBytes: total,
+              clearTotalBytes: total == null,
+              status: BrowserDownloadStatus.downloading,
+            ),
+          );
+        });
+      },
+    );
+
+    _cancelTokens.remove(id);
+    if (!mounted) return;
+    final cur = _findDownload(id) ?? started;
+    setState(() {
+      _upsertDownload(
+        cur.copyWith(
+          filename: result.filename,
+          status: result.status,
+          receivedBytes: result.receivedBytes,
+          totalBytes: result.totalBytes,
+          savedPath: result.savedPath,
+          message: result.message,
+        ),
+      );
+      _bannerDownloadId = id;
+    });
+  }
+
+  void _cancelDownload(String id) {
+    _cancelTokens[id]?.cancel();
+  }
+
+  void _retryDownload(BrowserDownloadItem item) {
+    unawaited(
+      _startDownload(
+        BrowserDownloadRequest(
+          url: item.url,
+          suggestedFilename: item.filename,
+          referer: _currentUrl,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSavedFileLocation(BrowserDownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) return;
+    final ok = await revealDownloadedFile(path);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('文件已保存至：$path')),
+      );
+    }
+  }
+
   Future<void> _loadReaderUrl(String url, {bool pushHistory = true}) async {
     if (isOnlineAssessmentUrl(url)) {
       _handleOnlineAssessmentUrl(url);
+      return;
+    }
+    if (isLikelyDownloadUrl(url)) {
+      unawaited(
+        _startDownload(
+          BrowserDownloadRequest(url: url, referer: _currentUrl),
+        ),
+      );
       return;
     }
     final uri = Uri.tryParse(url);
@@ -148,38 +501,64 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         _loadError = false;
         _progress = 0.25;
       });
+      _syncOmniboxText(force: true);
     }
+
+    final ownsClient = widget.httpClient == null;
+    final client = widget.httpClient ?? http.Client();
     try {
-      const headers = {'Accept': 'text/html,text/plain,*/*'};
-      final resp = await (widget.httpClient != null
-              ? widget.httpClient!.get(uri, headers: headers)
-              : http.get(uri, headers: headers))
-          .timeout(const Duration(seconds: 15));
+      final req = http.Request('GET', uri);
+      req.headers['Accept'] = 'text/html,text/plain,*/*';
+      final streamed =
+          await client.send(req).timeout(const Duration(seconds: 15));
       if (!mounted || _returnedToApp) return;
-      final effectiveUrl = resp.request?.url.toString() ?? url;
+
+      final effectiveUrl = streamed.request?.url.toString() ?? url;
       if (isOnlineAssessmentUrl(effectiveUrl)) {
         _handleOnlineAssessmentUrl(effectiveUrl);
         return;
       }
-      if (resp.statusCode >= 300 && resp.statusCode < 400) {
-        final locHeader = resp.headers['location']?.trim();
+      if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+        final locHeader =
+            _lookupHeaderCaseInsensitive(streamed.headers, 'location')?.trim();
         if (locHeader != null && locHeader.isNotEmpty) {
           final resolvedLoc = uri.resolve(locHeader).toString();
           if (isOnlineAssessmentUrl(resolvedLoc)) {
             _handleOnlineAssessmentUrl(resolvedLoc);
             return;
           }
+          if (isLikelyDownloadUrl(resolvedLoc)) {
+            setState(() {
+              _readerLoading = false;
+              _progress = 1.0;
+            });
+            unawaited(
+              _startDownload(
+                BrowserDownloadRequest(url: resolvedLoc, referer: url),
+              ),
+            );
+            return;
+          }
         }
       }
-      if (resp.statusCode >= 200 && resp.statusCode < 400) {
-        final raw = utf8.decode(resp.bodyBytes, allowMalformed: true);
-        final metaRefreshUrl = _extractMetaRefreshUrl(raw, uri);
+
+      if (streamed.statusCode >= 200 && streamed.statusCode < 400) {
+        if (isDownloadHttpResponse(streamed.headers, effectiveUrl)) {
+          await _saveStreamedDownload(response: streamed, url: effectiveUrl);
+          return;
+        }
+        final bytes = await streamed.stream.toBytes();
+        if (!mounted || _returnedToApp) return;
+        final raw = utf8.decode(bytes, allowMalformed: true);
+        final effectiveUri = Uri.tryParse(effectiveUrl) ?? uri;
+        final metaRefreshUrl = _extractMetaRefreshUrl(raw, effectiveUri);
         if (metaRefreshUrl != null && isOnlineAssessmentUrl(metaRefreshUrl)) {
           _handleOnlineAssessmentUrl(metaRefreshUrl);
           return;
         }
-        final parsed = _parseHtmlToBlocks(raw, uri);
-        final nextTitle = parsed.title.isNotEmpty ? parsed.title : (uri.host);
+        final parsed = _parseHtmlToBlocks(raw, effectiveUri);
+        final nextTitle =
+            parsed.title.isNotEmpty ? parsed.title : effectiveUri.host;
         await GlyphGuard.ensure(
           '$nextTitle ${parsed.blocks.take(40).map((b) => b.text).join(' ')}',
         );
@@ -214,6 +593,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         _loadError = true;
         _progress = 1.0;
       });
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
     }
   }
 
@@ -251,9 +634,17 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   Future<void> _reload() async {
-    if (_useWebView && _webCtrl != null) {
+    final wasError = _loadError;
+    if (_useWebView) {
+      if (wasError || _webCtrl == null) {
+        setState(() {
+          _webCtrl = null;
+          _loadError = false;
+          _progress = 0.2;
+        });
+        return;
+      }
       setState(() {
-        _loadError = false;
         _progress = 0.2;
       });
       await _webCtrl!.reload();
@@ -262,151 +653,1138 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
   }
 
-  Future<void> _copyLink() async {
-    await Clipboard.setData(ClipboardData(text: _currentUrl));
+  Future<void> _copyLink([String? customUrl]) async {
+    final target = (customUrl ?? _currentUrl).trim();
+    if (target.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: target));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('已复制链接')),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final p = CelstColors.of(context);
-    final host = Uri.tryParse(_currentUrl)?.host ?? _currentUrl;
-    return Scaffold(
-      backgroundColor: p.canvasBg,
-      appBar: AppBar(
-        backgroundColor: p.chromeBg,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          tooltip: '关闭',
-          icon: Icon(Icons.close_rounded, color: p.label),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.headline(color: p.label).copyWith(fontSize: 15),
-            ),
-            Text(
-              host,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.caption2(color: p.secondaryLabel),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: '返回',
-            icon: Icon(Icons.arrow_back_ios_new_rounded, size: 17, color: p.label),
-            onPressed: _goBack,
+  Future<void> _openInSystemBrowser() async {
+    final opened = await openExternalUrl(_currentUrl);
+    if (!mounted) return;
+    if (!opened) {
+      await _copyLink();
+    }
+  }
+
+  Future<void> _toggleDesktopMode() async {
+    final ctrl = _webCtrl;
+    final fn = ctrl?.setDesktopMode;
+    if (fn == null) return;
+    final next = !_desktopMode;
+    setState(() {
+      _desktopMode = next;
+      _loadError = false;
+      _progress = 0.2;
+    });
+    await fn(next);
+  }
+
+  void _showSiteInfoSheet() {
+    final uri = Uri.tryParse(_currentUrl);
+    final host = uri?.host.isNotEmpty == true ? uri!.host : _currentUrl;
+    final secure = _isSecureUrl;
+    showCelstSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            IosSpacing.s16,
+            0,
+            IosSpacing.s16,
+            IosSpacing.s20,
           ),
-          IconButton(
-            tooltip: '前进',
-            icon: Icon(Icons.arrow_forward_ios_rounded, size: 17, color: p.label),
-            onPressed: _goForward,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: CelstShape.squircleDecoration(
+                      radius: IosRadius.sm,
+                      color: secure ? p.greenBg : p.orangeBg,
+                    ),
+                    child: Icon(
+                      secure
+                          ? Icons.lock_outline_rounded
+                          : Icons.info_outline_rounded,
+                      color: secure ? p.green : p.orange,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: IosSpacing.s12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          host,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.headline(color: p.label),
+                        ),
+                        Text(
+                          secure ? '连接安全（HTTPS）' : '连接不安全（HTTP）',
+                          style: IosText.footnote(
+                            color: secure ? p.greenText : p.orangeText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: IosSpacing.s16),
+              CelstGroupedList(
+                dividerIndent: IosSpacing.s16,
+                children: [
+                  CelstGroupedRow(
+                    title: '完整网址',
+                    subtitle: _currentUrl,
+                    subtitleMaxLines: 2,
+                    trailing: Icon(
+                      Icons.copy_rounded,
+                      size: 18,
+                      color: p.accent,
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(_copyLink());
+                    },
+                  ),
+                  CelstGroupedRow(
+                    title: '在系统浏览器中打开',
+                    trailing: Icon(
+                      Icons.open_in_new_rounded,
+                      size: 18,
+                      color: p.accent,
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(_openInSystemBrowser());
+                    },
+                  ),
+                ],
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: '刷新',
-            icon: Icon(Icons.refresh_rounded, size: 20, color: p.label),
-            onPressed: _reload,
+        );
+      },
+    );
+  }
+
+  void _showDownloadsSheet() {
+    showCelstSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
           ),
-          IconButton(
-            tooltip: '复制链接',
-            icon: Icon(Icons.link_rounded, size: 20, color: p.label),
-            onPressed: _copyLink,
-          ),
-          if (kIsWeb)
-            IconButton(
-              tooltip: '外部打开',
-              icon: Icon(Icons.open_in_new_rounded, size: 19, color: p.label),
-              onPressed: () => openExternalUrl(_currentUrl),
-            ),
-        ],
-        bottom: _progress > 0 && _progress < 1.0
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(2),
-                child: LinearProgressIndicator(
-                  value: _progress,
-                  minHeight: 2,
-                  color: p.accent,
-                  backgroundColor: p.fill,
-                ),
-              )
-            : null,
-      ),
-      body: (_returnedToApp || isOnlineAssessmentUrl(_currentUrl))
-          ? const Center(child: CircularProgressIndicator())
-          : _loadError
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: GlassSurface(
-                      backdrop: false,
-                      shape: CelstShape.squircle(IosRadius.lg),
-                      padding: const EdgeInsets.all(24),
+          child: ValueListenableBuilder<int>(
+            valueListenable: _downloadsVersion,
+            builder: (context, _, __) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      IosSpacing.s16,
+                      IosSpacing.s4,
+                      IosSpacing.s8,
+                      IosSpacing.s8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.download_rounded, color: p.label, size: 22),
+                        const SizedBox(width: IosSpacing.s8),
+                        Expanded(
+                          child: Text(
+                            '下载记录',
+                            style: IosText.headline(color: p.label),
+                          ),
+                        ),
+                        if (_downloads.any((d) => !d.isActive))
+                          TextButton(
+                            onPressed: () {
+                              setState(() {
+                                _downloads.removeWhere((d) => !d.isActive);
+                                if (_bannerDownloadId != null &&
+                                    _findDownload(_bannerDownloadId!) == null) {
+                                  _bannerDownloadId = null;
+                                }
+                                _downloadsVersion.value += 1;
+                              });
+                            },
+                            child: Text(
+                              '清除已完成',
+                              style: IosText.subheadline(color: p.accent),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 0.5, thickness: 0.5, color: p.separator),
+                  if (_downloads.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(IosSpacing.s32),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.wifi_off_rounded, size: 40, color: p.secondaryLabel),
-                          const SizedBox(height: 12),
-                          Text('网页加载失败', style: IosText.headline(color: p.label)),
-                          const SizedBox(height: 16),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              GlassButton(
-                                variant: GlassButtonVariant.filled,
-                                onPressed: _reload,
-                                child: const Text('重试'),
-                              ),
-                              const SizedBox(width: 10),
-                              GlassButton(
-                                variant: GlassButtonVariant.glass,
-                                onPressed: _copyLink,
-                                child: const Text('复制链接'),
-                              ),
-                            ],
+                          Icon(
+                            Icons.download_done_rounded,
+                            size: 40,
+                            color: p.tertiaryLabel,
+                          ),
+                          const SizedBox(height: IosSpacing.s12),
+                          Text(
+                            '暂无下载内容',
+                            style: IosText.subheadline(
+                              color: p.secondaryLabel,
+                            ),
                           ),
                         ],
                       ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: IosSpacing.s16,
+                          vertical: IosSpacing.s12,
+                        ),
+                        itemCount: _downloads.length,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: IosSpacing.s8),
+                        itemBuilder: (context, idx) {
+                          final item = _downloads[idx];
+                          return _buildDownloadRow(ctx, p, item);
+                        },
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDownloadRow(
+    BuildContext sheetContext,
+    CelstPalette p,
+    BrowserDownloadItem item,
+  ) {
+    final IconData statusIcon;
+    final Color statusColor;
+    switch (item.status) {
+      case BrowserDownloadStatus.pending:
+      case BrowserDownloadStatus.downloading:
+        statusIcon = Icons.downloading_rounded;
+        statusColor = p.accent;
+      case BrowserDownloadStatus.handedOff:
+        statusIcon = Icons.open_in_new_rounded;
+        statusColor = p.accent;
+      case BrowserDownloadStatus.completed:
+        statusIcon = Icons.check_circle_rounded;
+        statusColor = p.green;
+      case BrowserDownloadStatus.failed:
+        statusIcon = Icons.error_outline_rounded;
+        statusColor = p.red;
+      case BrowserDownloadStatus.cancelled:
+        statusIcon = Icons.cancel_outlined;
+        statusColor = p.secondaryLabel;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(IosSpacing.s12),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.md,
+        color: p.secondaryGroupedBg,
+        side: BorderSide(color: p.borderSubtle, width: 0.6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(statusIcon, size: 22, color: statusColor),
+              const SizedBox(width: IosSpacing.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.filename,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: IosText.subheadline(color: p.label)
+                          .copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _downloadSubtitle(item),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: IosText.caption1(color: p.secondaryLabel).copyWith(
+                        fontFeatures: IosText.tabular,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (item.isActive)
+                IconButton(
+                  tooltip: '取消下载',
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.label),
+                  onPressed: () => _cancelDownload(item.id),
+                )
+              else if (item.status == BrowserDownloadStatus.failed ||
+                  item.status == BrowserDownloadStatus.cancelled)
+                IconButton(
+                  tooltip: '重试',
+                  icon: Icon(Icons.refresh_rounded, size: 18, color: p.accent),
+                  onPressed: () => _retryDownload(item),
+                )
+              else if (item.savedPath != null && item.savedPath!.isNotEmpty)
+                IconButton(
+                  tooltip: '打开文件夹',
+                  icon: Icon(
+                    Icons.folder_open_rounded,
+                    size: 18,
+                    color: p.accent,
+                  ),
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_openSavedFileLocation(item));
+                  },
+                ),
+              IconButton(
+                tooltip: '复制下载链接',
+                icon: Icon(
+                  Icons.link_rounded,
+                  size: 18,
+                  color: p.secondaryLabel,
+                ),
+                onPressed: () => unawaited(_copyLink(item.url)),
+              ),
+            ],
+          ),
+          if (item.isActive) ...[
+            const SizedBox(height: IosSpacing.s8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(IosRadius.capsule),
+              child: LinearProgressIndicator(
+                value: item.progress,
+                minHeight: 3,
+                color: p.accent,
+                backgroundColor: p.tertiaryFill,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _downloadSubtitle(BrowserDownloadItem item) {
+    switch (item.status) {
+      case BrowserDownloadStatus.pending:
+        return '准备下载...';
+      case BrowserDownloadStatus.downloading:
+        final rec = formatByteSize(item.receivedBytes);
+        final total = item.totalBytes;
+        if (total != null && total > 0) {
+          final pct = ((item.receivedBytes / total) * 100).clamp(0, 100).round();
+          return '$rec / ${formatByteSize(total)} ($pct%)';
+        }
+        return '已下载 $rec';
+      case BrowserDownloadStatus.handedOff:
+        return item.message ?? '已交由系统下载';
+      case BrowserDownloadStatus.completed:
+        final size = item.receivedBytes > 0
+            ? ' · ${formatByteSize(item.receivedBytes)}'
+            : '';
+        return '${item.message ?? '下载完成'}$size';
+      case BrowserDownloadStatus.failed:
+        return item.message ?? '下载失败';
+      case BrowserDownloadStatus.cancelled:
+        return '已取消';
+    }
+  }
+
+  void _showMoreMenuSheet() {
+    final canToggleDesktop = _useWebView && _webCtrl?.setDesktopMode != null;
+    showCelstSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            IosSpacing.s16,
+            0,
+            IosSpacing.s16,
+            IosSpacing.s20,
+          ),
+          child: CelstGroupedList(
+            dividerIndent: 58,
+            children: [
+              CelstGroupedRow(
+                icon: Icons.refresh_rounded,
+                iconBg: p.accent,
+                title: '重新加载',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_reload());
+                },
+              ),
+              CelstGroupedRow(
+                icon: Icons.download_rounded,
+                iconBg: p.indigo,
+                title: '下载内容',
+                subtitle: _downloads.isEmpty ? null : '共 ${_downloads.length} 项',
+                showChevron: true,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showDownloadsSheet();
+                },
+              ),
+              CelstGroupedRow(
+                icon: Icons.link_rounded,
+                iconBg: p.teal,
+                title: '复制链接',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_copyLink());
+                },
+              ),
+              CelstGroupedRow(
+                icon: Icons.open_in_new_rounded,
+                iconBg: p.green,
+                title: '在系统浏览器中打开',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_openInSystemBrowser());
+                },
+              ),
+              if (canToggleDesktop)
+                CelstGroupedRow(
+                  icon: Icons.desktop_windows_rounded,
+                  iconBg: p.purple,
+                  title: _desktopMode ? '切换为移动版网站' : '切换为桌面版网站',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    unawaited(_toggleDesktopMode());
+                  },
+                ),
+              CelstGroupedRow(
+                icon: _isSecureUrl
+                    ? Icons.lock_outline_rounded
+                    : Icons.info_outline_rounded,
+                iconBg: _isSecureUrl ? p.green : p.orange,
+                title: '网站信息',
+                subtitle: _isSecureUrl ? 'HTTPS 安全连接' : 'HTTP 未加密连接',
+                showChevron: true,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showSiteInfoSheet();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildOmnibox(CelstPalette p, {required bool compact}) {
+    final borderColor = _omniboxFocus.hasFocus ? p.accent : p.borderSubtle;
+    final bgColor = _omniboxFocus.hasFocus ? p.secondaryGroupedBg : p.tertiaryFill;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      height: 36,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(IosRadius.capsule),
+        border: Border.all(
+          color: borderColor,
+          width: _omniboxFocus.hasFocus ? 1.8 : 0.6,
+        ),
+      ),
+      child: Row(
+        children: [
+          Tooltip(
+            message: '网站信息',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(IosRadius.capsule),
+              onTap: _showSiteInfoSheet,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Icon(
+                  _isSecureUrl
+                      ? Icons.lock_outline_rounded
+                      : Icons.info_outline_rounded,
+                  size: 16,
+                  color: _isSecureUrl ? p.secondaryLabel : p.orange,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: TextField(
+              key: const Key('chrome-omnibox-input'),
+              controller: _omniboxController,
+              focusNode: _omniboxFocus,
+              textInputAction: TextInputAction.go,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: IosText.subheadline(color: p.label).copyWith(fontSize: 13.5),
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(vertical: 8),
+                hintText: '搜索或输入网址',
+              ),
+              onSubmitted: _submitOmnibox,
+            ),
+          ),
+          if (_omniboxEditing)
+            IconButton(
+              tooltip: '清除',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: p.secondaryLabel,
+              ),
+              onPressed: () {
+                _omniboxController.clear();
+              },
+            )
+          else if (compact)
+            IconButton(
+              tooltip: '刷新',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: Icon(
+                _isLoading ? Icons.close_rounded : Icons.refresh_rounded,
+                size: 17,
+                color: p.secondaryLabel,
+              ),
+              onPressed: _reload,
+            )
+          else
+            IconButton(
+              tooltip: '复制链接',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: Icon(
+                Icons.link_rounded,
+                size: 17,
+                color: p.secondaryLabel,
+              ),
+              onPressed: () => unawaited(_copyLink()),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDownloadsButton(CelstPalette p) {
+    final active = _primaryActiveDownload;
+    final hasItems = _downloads.isNotEmpty;
+    return IconButton(
+      key: const Key('chrome-downloads-button'),
+      tooltip: '下载内容',
+      onPressed: _showDownloadsSheet,
+      icon: SizedBox(
+        width: 24,
+        height: 24,
+        child: Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            if (active != null)
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  value: active.progress,
+                  strokeWidth: 2,
+                  color: p.accent,
+                  backgroundColor: p.fill,
+                ),
+              ),
+            Icon(
+              Icons.download_rounded,
+              size: active != null ? 14 : 20,
+              color: active != null ? p.accent : p.label,
+            ),
+            if (active == null && hasItems)
+              Positioned(
+                right: -1,
+                top: -1,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopChromeHeader(CelstPalette p) {
+    return GlassSurface(
+      material: GlassMaterial.chrome,
+      sheen: true,
+      elevated: false,
+      shape: const RoundedRectangleBorder(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Chrome tab strip
+          Container(
+            height: 44,
+            padding: const EdgeInsets.fromLTRB(IosSpacing.s8, 4, IosSpacing.s8, 0),
+            child: Row(
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: Container(
+                    height: 40,
+                    padding: const EdgeInsets.only(left: 12, right: 0),
+                    decoration: BoxDecoration(
+                      color: p.secondaryGroupedBg.withValues(alpha: p.isDark ? 0.72 : 0.85),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(IosRadius.sm),
+                      ),
+                      border: Border(
+                        top: BorderSide(color: p.borderSubtle, width: 0.7),
+                        left: BorderSide(color: p.borderSubtle, width: 0.7),
+                        right: BorderSide(color: p.borderSubtle, width: 0.7),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_isLoading)
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.accent,
+                            ),
+                          )
+                        else
+                          Icon(
+                            Icons.public_rounded,
+                            size: 14,
+                            color: p.accent,
+                          ),
+                        const SizedBox(width: IosSpacing.s8),
+                        Flexible(
+                          child: Text(
+                            _title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: IosText.caption1(color: p.label).copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '关闭',
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 44, minHeight: 40),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 15,
+                            color: p.secondaryLabel,
+                          ),
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                      ],
                     ),
                   ),
-                )
-              : _useWebView
-                  ? buildInAppWebView(
-                      url: _currentUrl,
-                      onTitleChanged: (t) {
-                        if (mounted && t.isNotEmpty) setState(() => _title = t);
-                      },
-                      onUrlChanged: (u) {
-                        if (u.isEmpty) return;
-                        if (isOnlineAssessmentUrl(u)) {
-                          _handleOnlineAssessmentUrl(u);
-                          return;
-                        }
-                        if (mounted) setState(() => _currentUrl = u);
-                      },
-                      onProgressChanged: (v) {
-                        if (mounted) setState(() => _progress = v);
-                      },
-                      onControllerReady: (ctrl) => _webCtrl = ctrl,
-                      onError: () {
-                        if (mounted && !_returnedToApp) {
-                          setState(() => _loadError = true);
-                        }
-                      },
-                      onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
-                    )
-                  : _buildReaderBody(p),
+                ),
+                const Spacer(),
+              ],
+            ),
+          ),
+          // Chrome navigation + omnibox toolbar
+          Container(
+            height: 52,
+            padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s8),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: '返回',
+                  icon: Icon(
+                    Icons.arrow_back_rounded,
+                    size: 20,
+                    color: _canGoBack ? p.label : p.tertiaryLabel,
+                  ),
+                  onPressed: _goBack,
+                ),
+                IconButton(
+                  tooltip: '前进',
+                  icon: Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 20,
+                    color: _canGoForward ? p.label : p.tertiaryLabel,
+                  ),
+                  onPressed: _canGoForward ? _goForward : null,
+                ),
+                IconButton(
+                  tooltip: '刷新',
+                  icon: Icon(
+                    _isLoading ? Icons.close_rounded : Icons.refresh_rounded,
+                    size: 20,
+                    color: p.label,
+                  ),
+                  onPressed: _reload,
+                ),
+                const SizedBox(width: IosSpacing.s4),
+                Expanded(child: _buildOmnibox(p, compact: false)),
+                const SizedBox(width: IosSpacing.s4),
+                _buildDownloadsButton(p),
+                IconButton(
+                  key: const Key('chrome-more-menu-button'),
+                  tooltip: '更多选项',
+                  icon: Icon(Icons.more_vert_rounded, size: 20, color: p.label),
+                  onPressed: _showMoreMenuSheet,
+                ),
+              ],
+            ),
+          ),
+          _buildToolbarProgressLine(p),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileChromeHeader(CelstPalette p) {
+    return GlassSurface(
+      material: GlassMaterial.chrome,
+      sheen: true,
+      elevated: false,
+      shape: const RoundedRectangleBorder(),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 56,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s4),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '关闭',
+                      icon: Icon(Icons.close_rounded, color: p.label),
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                    Expanded(child: _buildOmnibox(p, compact: true)),
+                    IconButton(
+                      key: const Key('chrome-more-menu-button'),
+                      tooltip: '更多选项',
+                      icon: Icon(Icons.more_vert_rounded, color: p.label),
+                      onPressed: _showMoreMenuSheet,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _buildToolbarProgressLine(p),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileChromeBottomBar(CelstPalette p) {
+    return GlassSurface(
+      material: GlassMaterial.chrome,
+      sheen: false,
+      elevated: false,
+      shape: const RoundedRectangleBorder(),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: p.separator, width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 50,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                IconButton(
+                  tooltip: '返回',
+                  icon: Icon(
+                    Icons.arrow_back_rounded,
+                    size: 21,
+                    color: _canGoBack ? p.label : p.tertiaryLabel,
+                  ),
+                  onPressed: _goBack,
+                ),
+                IconButton(
+                  tooltip: '前进',
+                  icon: Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 21,
+                    color: _canGoForward ? p.label : p.tertiaryLabel,
+                  ),
+                  onPressed: _canGoForward ? _goForward : null,
+                ),
+                IconButton(
+                  tooltip: '刷新',
+                  icon: Icon(
+                    _isLoading ? Icons.close_rounded : Icons.refresh_rounded,
+                    size: 21,
+                    color: p.label,
+                  ),
+                  onPressed: _reload,
+                ),
+                _buildDownloadsButton(p),
+                IconButton(
+                  tooltip: '复制链接',
+                  icon: Icon(Icons.link_rounded, size: 21, color: p.label),
+                  onPressed: () => unawaited(_copyLink()),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolbarProgressLine(CelstPalette p) {
+    if (_progress > 0 && _progress < 1.0) {
+      return SizedBox(
+        height: 2.5,
+        child: LinearProgressIndicator(
+          value: _progress,
+          minHeight: 2.5,
+          color: p.accent,
+          backgroundColor: Colors.transparent,
+        ),
+      );
+    }
+    return Divider(height: 0.5, thickness: 0.5, color: p.separator);
+  }
+
+  Widget _buildDownloadBanner(CelstPalette p, BrowserDownloadItem item) {
+    final IconData icon;
+    final Color iconColor;
+    switch (item.status) {
+      case BrowserDownloadStatus.pending:
+      case BrowserDownloadStatus.downloading:
+        icon = Icons.downloading_rounded;
+        iconColor = p.accent;
+      case BrowserDownloadStatus.handedOff:
+        icon = Icons.download_rounded;
+        iconColor = p.accent;
+      case BrowserDownloadStatus.completed:
+        icon = Icons.check_circle_rounded;
+        iconColor = p.green;
+      case BrowserDownloadStatus.failed:
+        icon = Icons.error_outline_rounded;
+        iconColor = p.red;
+      case BrowserDownloadStatus.cancelled:
+        icon = Icons.cancel_outlined;
+        iconColor = p.secondaryLabel;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        IosSpacing.s12,
+        0,
+        IosSpacing.s12,
+        IosSpacing.s12,
+      ),
+      child: GlassSurface(
+        key: const Key('chrome-download-banner'),
+        material: GlassMaterial.thick,
+        shape: CelstShape.squircle(
+          IosRadius.md,
+          side: BorderSide(color: p.borderSubtle, width: 0.7),
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: IosSpacing.s12,
+          vertical: IosSpacing.s8,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 22, color: iconColor),
+                const SizedBox(width: IosSpacing.s8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        item.filename,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.footnote(color: p.label).copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        _downloadSubtitle(item),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.caption2(color: p.secondaryLabel)
+                            .copyWith(fontFeatures: IosText.tabular),
+                      ),
+                    ],
+                  ),
+                ),
+                if (item.isActive)
+                  GlassButton(
+                    variant: GlassButtonVariant.plain,
+                    onPressed: () => _cancelDownload(item.id),
+                    child: Text('取消', style: IosText.footnote(color: p.red)),
+                  )
+                else if (item.status == BrowserDownloadStatus.failed ||
+                    item.status == BrowserDownloadStatus.cancelled)
+                  GlassButton(
+                    variant: GlassButtonVariant.plain,
+                    onPressed: () => _retryDownload(item),
+                    child: Text('重试', style: IosText.footnote(color: p.accent)),
+                  )
+                else if (!kIsWeb &&
+                    defaultTargetPlatform != TargetPlatform.iOS &&
+                    item.savedPath != null &&
+                    item.savedPath!.isNotEmpty)
+                  GlassButton(
+                    variant: GlassButtonVariant.plain,
+                    onPressed: () => unawaited(_openSavedFileLocation(item)),
+                    child:
+                        Text('打开目录', style: IosText.footnote(color: p.accent)),
+                  ),
+                GlassButton(
+                  variant: GlassButtonVariant.plain,
+                  onPressed: _showDownloadsSheet,
+                  child: Text('下载管理', style: IosText.footnote(color: p.accent)),
+                ),
+                IconButton(
+                  tooltip: '关闭提示',
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: p.secondaryLabel,
+                  ),
+                  onPressed: () => setState(() => _bannerDownloadId = null),
+                ),
+              ],
+            ),
+            if (item.isActive) ...[
+              const SizedBox(height: IosSpacing.s4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(IosRadius.capsule),
+                child: LinearProgressIndicator(
+                  value: item.progress,
+                  minHeight: 3,
+                  color: p.accent,
+                  backgroundColor: p.tertiaryFill,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView(CelstPalette p) {
+    final host = Uri.tryParse(_currentUrl)?.host ?? _currentUrl;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(IosSpacing.s24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: GlassSurface(
+            backdrop: false,
+            shape: CelstShape.squircle(IosRadius.lg),
+            padding: const EdgeInsets.all(IosSpacing.s24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.cloud_off_rounded,
+                  size: 44,
+                  color: p.secondaryLabel,
+                ),
+                const SizedBox(height: IosSpacing.s12),
+                Text(
+                  '无法访问此网站',
+                  style: IosText.title3(color: p.label),
+                ),
+                const SizedBox(height: IosSpacing.s8),
+                Text(
+                  host,
+                  textAlign: TextAlign.center,
+                  style: IosText.footnote(color: p.secondaryLabel),
+                ),
+                const SizedBox(height: IosSpacing.s4),
+                Text(
+                  'ERR_CONNECTION_FAILED',
+                  style: IosText.caption2(color: p.tertiaryLabel).copyWith(
+                    fontFeatures: IosText.tabular,
+                  ),
+                ),
+                const SizedBox(height: IosSpacing.s20),
+                Wrap(
+                  spacing: IosSpacing.s8,
+                  runSpacing: IosSpacing.s8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    GlassButton(
+                      variant: GlassButtonVariant.filled,
+                      onPressed: _reload,
+                      child: const Text('重新加载'),
+                    ),
+                    GlassButton(
+                      variant: GlassButtonVariant.glass,
+                      onPressed: _openInSystemBrowser,
+                      child: const Text('在系统浏览器中打开'),
+                    ),
+                    GlassButton(
+                      variant: GlassButtonVariant.plain,
+                      onPressed: () => unawaited(_copyLink()),
+                      child: const Text('复制链接'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    final isWide = MediaQuery.sizeOf(context).width >= 680;
+    final bannerItem = _activeOrBannerDownload;
+
+    final Widget mainContent;
+    if (_returnedToApp || isOnlineAssessmentUrl(_currentUrl)) {
+      mainContent = const Center(child: CircularProgressIndicator());
+    } else if (_loadError) {
+      mainContent = _buildErrorView(p);
+    } else if (_useWebView) {
+      mainContent = buildInAppWebView(
+        url: _currentUrl,
+        backgroundColor: p.secondaryGroupedBg,
+        onTitleChanged: (t) {
+          if (mounted && t.isNotEmpty) setState(() => _title = t);
+        },
+        onUrlChanged: (u) {
+          if (u.isEmpty) return;
+          if (isOnlineAssessmentUrl(u)) {
+            _handleOnlineAssessmentUrl(u);
+            return;
+          }
+          if (mounted) {
+            setState(() {
+              _currentUrl = u;
+              _syncOmniboxText();
+            });
+          }
+        },
+        onProgressChanged: (v) {
+          if (mounted) setState(() => _progress = v);
+        },
+        onHistoryChanged: (canBack, canFwd) {
+          if (mounted) {
+            setState(() {
+              _webCanGoBack = canBack;
+              _webCanGoForward = canFwd;
+            });
+          }
+        },
+        onControllerReady: (ctrl) {
+          _webCtrl = ctrl;
+        },
+        onDownloadRequested: (req) {
+          if (mounted) {
+            unawaited(_startDownload(req));
+          }
+        },
+        onError: () {
+          if (mounted && !_returnedToApp) {
+            setState(() => _loadError = true);
+          }
+        },
+        onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+      );
+    } else {
+      mainContent = _buildReaderBody(p);
+    }
+
+    return Scaffold(
+      backgroundColor: p.canvasBg,
+      body: Column(
+        children: [
+          if (isWide)
+            SafeArea(bottom: false, child: _buildDesktopChromeHeader(p))
+          else
+            _buildMobileChromeHeader(p),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(child: mainContent),
+                if (bannerItem != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _buildDownloadBanner(p, bannerItem),
+                  ),
+              ],
+            ),
+          ),
+          if (!isWide) _buildMobileChromeBottomBar(p),
+        ],
+      ),
     );
   }
 
@@ -415,12 +1793,18 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      padding: EdgeInsets.fromLTRB(
+        IosSpacing.s16,
+        IosSpacing.s16,
+        IosSpacing.s16,
+        _activeOrBannerDownload != null ? 96 : IosSpacing.s32,
+      ),
       itemCount: _readerBlocks.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, idx) {
         final b = _readerBlocks[idx];
         if (b.href != null && b.href!.isNotEmpty) {
+          final isDl = b.isDownload || isLikelyDownloadUrl(b.href!);
           return Material(
             color: p.secondaryGroupedBg,
             shape: CelstShape.squircle(
@@ -429,12 +1813,31 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
             ),
             child: InkWell(
               customBorder: CelstShape.squircle(IosRadius.sm),
-              onTap: () => _loadReaderUrl(b.href!, pushHistory: true),
+              onTap: () {
+                if (isDl && !isOnlineAssessmentUrl(b.href!)) {
+                  unawaited(
+                    _startDownload(
+                      BrowserDownloadRequest(
+                        url: b.href!,
+                        suggestedFilename: b.suggestedFilename,
+                        referer: _currentUrl,
+                      ),
+                    ),
+                  );
+                } else {
+                  unawaited(_loadReaderUrl(b.href!, pushHistory: true));
+                }
+              },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 child: Row(
                   children: [
-                    Icon(Icons.link_rounded, size: 16, color: p.accent),
+                    Icon(
+                      isDl ? Icons.download_rounded : Icons.link_rounded,
+                      size: 16,
+                      color: p.accent,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -443,7 +1846,11 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                             .copyWith(fontWeight: FontWeight.w500),
                       ),
                     ),
-                    Icon(Icons.chevron_right_rounded, size: 18, color: p.tertiaryLabel),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: p.tertiaryLabel,
+                    ),
                   ],
                 ),
               ),
@@ -461,15 +1868,29 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 }
 
+String? _lookupHeaderCaseInsensitive(Map<String, String> headers, String key) {
+  final lower = key.toLowerCase();
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == lower) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
 class _ReaderBlock {
   final String text;
   final bool isHeading;
   final String? href;
+  final bool isDownload;
+  final String? suggestedFilename;
 
   const _ReaderBlock({
     required this.text,
     this.isHeading = false,
     this.href,
+    this.isDownload = false,
+    this.suggestedFilename,
   });
 }
 
@@ -519,13 +1940,17 @@ _ParsedHtml _parseHtmlToBlocks(String rawHtml, Uri baseUri) {
       RegExp(r'<title[^>]*>([\s\S]*?)</title>', caseSensitive: false)
           .firstMatch(rawHtml);
   final title = titleMatch != null
-      ? decodeEntities(titleMatch.group(1)!.replaceAll(RegExp(r'<[^>]+>'), '')).trim()
+      ? decodeEntities(titleMatch.group(1)!.replaceAll(RegExp(r'<[^>]+>'), ''))
+          .trim()
       : '';
 
-  var cleaned = rawHtml
+  final cleaned = rawHtml
       .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
       .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
-      .replaceAll(RegExp(r'<noscript[\s\S]*?</noscript>', caseSensitive: false), ' ')
+      .replaceAll(
+        RegExp(r'<noscript[\s\S]*?</noscript>', caseSensitive: false),
+        ' ',
+      )
       .replaceAll(RegExp(r'<!--[\s\S]*?-->'), ' ');
 
   final blocks = <_ReaderBlock>[];
@@ -534,6 +1959,10 @@ _ParsedHtml _parseHtmlToBlocks(String rawHtml, Uri baseUri) {
     caseSensitive: false,
   );
   final hrefRe = RegExp(r'''href\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+  final dlAttrRe = RegExp(
+    r'''(?:^|\s)download(?:\s*=\s*["']([^"']*)["'])?(?=\s|$)''',
+    caseSensitive: false,
+  );
 
   for (final m in tokenRe.allMatches(cleaned)) {
     final tag = m.group(1)!.toLowerCase();
@@ -545,9 +1974,23 @@ _ParsedHtml _parseHtmlToBlocks(String rawHtml, Uri baseUri) {
     if (tag == 'a') {
       final hm = hrefRe.firstMatch(attrs);
       if (hm != null) {
-        final resolved = baseUri.resolve(hm.group(1)!).toString();
-        if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
-          blocks.add(_ReaderBlock(text: inner, href: resolved));
+        final rawHref = hm.group(1)!.trim();
+        final resolved = baseUri.resolve(rawHref).toString();
+        if (resolved.startsWith('http://') ||
+            resolved.startsWith('https://') ||
+            resolved.startsWith('data:')) {
+          final dlMatch = dlAttrRe.firstMatch(attrs);
+          final isDl = dlMatch != null || isLikelyDownloadUrl(resolved);
+          final suggested = dlMatch?.group(1)?.trim();
+          blocks.add(
+            _ReaderBlock(
+              text: inner,
+              href: resolved,
+              isDownload: isDl,
+              suggestedFilename:
+                  (suggested != null && suggested.isNotEmpty) ? suggested : null,
+            ),
+          );
         }
       }
       continue;
@@ -564,7 +2007,9 @@ _ParsedHtml _parseHtmlToBlocks(String rawHtml, Uri baseUri) {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (plain.isNotEmpty) {
-      blocks.add(_ReaderBlock(text: plain.substring(0, plain.length.clamp(0, 6000))));
+      blocks.add(
+        _ReaderBlock(text: plain.substring(0, plain.length.clamp(0, 6000))),
+      );
     }
   }
   return _ParsedHtml(title, blocks);

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../../core/browser/in_app_browser_download.dart';
+
 class InAppWebControllerHandle {
   final Future<void> Function() reload;
   final Future<bool> Function() canGoBack;
   final Future<void> Function() goBack;
   final Future<bool> Function() canGoForward;
   final Future<void> Function() goForward;
+  final Future<void> Function(String url) loadUrl;
+  final Future<void> Function(bool desktopMode)? setDesktopMode;
 
   const InAppWebControllerHandle({
     required this.reload,
@@ -13,6 +17,8 @@ class InAppWebControllerHandle {
     required this.canGoForward,
     required this.goBack,
     required this.goForward,
+    required this.loadUrl,
+    this.setDesktopMode,
   });
 }
 
@@ -26,6 +32,9 @@ Widget buildInAppWebView({
   required ValueChanged<InAppWebControllerHandle>? onControllerReady,
   required VoidCallback? onError,
   ValueChanged<String>? onInterceptOnlineAssessment,
+  ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
+  void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  Color? backgroundColor,
 }) {
   return const Center(
     child: Text('当前环境不支持内嵌网页视图'),

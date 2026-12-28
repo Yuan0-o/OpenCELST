@@ -232,18 +232,29 @@ class BoostedAudioPlayer {
     if (gen != _playGen) return null;
 
     final player = _ensurePlayer();
+    final targetVol = perceptualPlaybackGain(_volume);
     try {
       await player
-          .setVolume(perceptualPlaybackGain(_volume))
+          .setVolume(safeStart > 0 ? 0.0 : targetVol)
           .timeout(const Duration(milliseconds: 200));
     } catch (_) {}
     try {
       if (file != null) {
         await player.play(DeviceFileSource(file.path));
       } else {
-        final firstUrl = urls.map((e) => e.trim()).firstWhere((e) => e.isNotEmpty, orElse: () => '');
-        if (firstUrl.isEmpty) return null;
-        await player.play(UrlSource(firstUrl));
+        final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+        if (validUrls.isEmpty) return null;
+        var started = false;
+        for (final u in validUrls) {
+          try {
+            await player.play(UrlSource(u));
+            started = true;
+            break;
+          } catch (_) {
+            continue;
+          }
+        }
+        if (!started) return null;
       }
     } catch (_) {
       return null;
@@ -254,12 +265,17 @@ class BoostedAudioPlayer {
     try {
       await player
           .setPlaybackRate(_playbackRate)
-          .timeout(const Duration(milliseconds: 200));
+          .timeout(const Duration(milliseconds: 500));
     } catch (_) {}
     if (safeStart > 0) {
       try {
         await player
             .seek(Duration(milliseconds: (safeStart * 1000).round()))
+            .timeout(const Duration(milliseconds: 2500));
+      } catch (_) {}
+      try {
+        await player
+            .setVolume(targetVol)
             .timeout(const Duration(milliseconds: 200));
       } catch (_) {}
     }
@@ -270,7 +286,7 @@ class BoostedAudioPlayer {
       return dur;
     }
     try {
-      return await player.getDuration().timeout(const Duration(milliseconds: 200));
+      return await player.getDuration().timeout(const Duration(milliseconds: 1500));
     } catch (_) {
       return null;
     }

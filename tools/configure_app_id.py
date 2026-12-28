@@ -103,16 +103,43 @@ def _configure_android(root: Path, app_id: str) -> None:
                 if (
                     ext == "kt"
                     and "FlutterActivity" in new_content
-                    and "setDecorFitsSystemWindows" not in new_content
+                    and (
+                        "setDecorFitsSystemWindows" not in new_content
+                        or "cv.opencelst.app/browser" not in new_content
+                        or "cv.opencelst.app/notifications" not in new_content
+                    )
                 ):
                     new_content = (
                         f"package {app_id}\n\n"
+                        "import android.Manifest\n"
+                        "import android.app.DownloadManager\n"
+                        "import android.app.NotificationChannel\n"
+                        "import android.app.NotificationManager\n"
+                        "import android.content.ContentValues\n"
+                        "import android.content.Context\n"
+                        "import android.content.Intent\n"
+                        "import android.content.pm.PackageManager\n"
                         "import android.graphics.Color\n"
+                        "import android.net.Uri\n"
                         "import android.os.Build\n"
                         "import android.os.Bundle\n"
+                        "import android.os.Environment\n"
+                        "import android.provider.MediaStore\n"
+                        "import android.webkit.CookieManager\n"
+                        "import androidx.core.app.ActivityCompat\n"
+                        "import androidx.core.app.NotificationCompat\n"
+                        "import androidx.core.app.NotificationManagerCompat\n"
+                        "import androidx.core.content.ContextCompat\n"
                         "import androidx.core.view.WindowCompat\n"
-                        "import io.flutter.embedding.android.FlutterActivity\n\n"
+                        "import io.flutter.embedding.android.FlutterActivity\n"
+                        "import io.flutter.embedding.engine.FlutterEngine\n"
+                        "import io.flutter.plugin.common.MethodChannel\n"
+                        "import java.io.File\n\n"
                         "class MainActivity : FlutterActivity() {\n"
+                        '    private val browserChannelName = "cv.opencelst.app/browser"\n'
+                        '    private val notifyChannelName = "cv.opencelst.app/notifications"\n'
+                        '    private val notifyChanId = "opencelst_ai_jobs"\n'
+                        "    private var nextNotifyId = 2001\n\n"
                         "    override fun onCreate(savedInstanceState: Bundle?) {\n"
                         "        WindowCompat.setDecorFitsSystemWindows(window, false)\n"
                         '        @Suppress("DEPRECATION")\n'
@@ -124,6 +151,187 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            window.isNavigationBarContrastEnforced = false\n"
                         "        }\n"
                         "        super.onCreate(savedInstanceState)\n"
+                        "    }\n\n"
+                        "    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {\n"
+                        "        super.configureFlutterEngine(flutterEngine)\n"
+                        "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, browserChannelName)\n"
+                        "            .setMethodCallHandler { call, result ->\n"
+                        "                when (call.method) {\n"
+                        '                    "openExternalUrl" -> {\n'
+                        '                        val url = call.argument<String>("url")?.trim().orEmpty()\n'
+                        "                        result.success(openExternalUrl(url))\n"
+                        "                    }\n"
+                        '                    "downloadUrl" -> {\n'
+                        '                        val url = call.argument<String>("url")?.trim().orEmpty()\n'
+                        '                        val filename = call.argument<String>("filename")\n'
+                        '                        val mimeType = call.argument<String>("mimeType")\n'
+                        '                        val userAgent = call.argument<String>("userAgent")\n'
+                        '                        val referer = call.argument<String>("referer")\n'
+                        "                        result.success(enqueueDownload(url, filename, mimeType, userAgent, referer))\n"
+                        "                    }\n"
+                        '                    "saveBytesToDownloads" -> {\n'
+                        '                        val filename = call.argument<String>("filename")?.trim().orEmpty()\n'
+                        '                        val bytes = call.argument<ByteArray>("bytes")\n'
+                        '                        val mimeType = call.argument<String>("mimeType")\n'
+                        "                        if (bytes == null) {\n"
+                        "                            result.success(null)\n"
+                        "                        } else {\n"
+                        "                            result.success(saveBytesToDownloads(filename, bytes, mimeType))\n"
+                        "                        }\n"
+                        "                    }\n"
+                        '                    "openDownloadsFolder" -> {\n'
+                        "                        result.success(openDownloadsFolder())\n"
+                        "                    }\n"
+                        "                    else -> result.notImplemented()\n"
+                        "                }\n"
+                        "            }\n"
+                        "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notifyChannelName)\n"
+                        "            .setMethodCallHandler { call, result ->\n"
+                        "                when (call.method) {\n"
+                        '                    "requestPermission" -> {\n'
+                        "                        result.success(requestPostNotifications())\n"
+                        "                    }\n"
+                        '                    "show" -> {\n'
+                        '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
+                        '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
+                        "                        result.success(showLocalNotification(title, body))\n"
+                        "                    }\n"
+                        "                    else -> result.notImplemented()\n"
+                        "                }\n"
+                        "            }\n"
+                        "    }\n\n"
+                        "    private fun ensureNotifyChannel() {\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
+                        "            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return\n"
+                        '            val ch = NotificationChannel(notifyChanId, "OpenCELST 任务通知", NotificationManager.IMPORTANCE_DEFAULT)\n'
+                        "            nm.createNotificationChannel(ch)\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun requestPostNotifications(): Boolean {\n"
+                        "        ensureNotifyChannel()\n"
+                        "        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true\n"
+                        "        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED\n"
+                        "        if (!granted) {\n"
+                        "            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1042)\n"
+                        "        }\n"
+                        "        return granted\n"
+                        "    }\n\n"
+                        "    private fun showLocalNotification(title: String, body: String): Boolean {\n"
+                        "        ensureNotifyChannel()\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&\n"
+                        "            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {\n"
+                        "            return false\n"
+                        "        }\n"
+                        "        return try {\n"
+                        "            val builder = NotificationCompat.Builder(this, notifyChanId)\n"
+                        "                .setSmallIcon(applicationInfo.icon)\n"
+                        '                .setContentTitle(if (title.isEmpty()) "OpenCELST" else title)\n'
+                        "                .setContentText(body)\n"
+                        "                .setAutoCancel(true)\n"
+                        "                .setPriority(NotificationCompat.PRIORITY_DEFAULT)\n"
+                        "            NotificationManagerCompat.from(this).notify(nextNotifyId++, builder.build())\n"
+                        "            true\n"
+                        "        } catch (_: Exception) {\n"
+                        "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun sanitizeFilename(raw: String?): String {\n"
+                        '        val base = (raw ?: "").trim().replace(Regex("[/\\\\\\\\<>:\\\"|?*\\\\u0000-\\\\u001F\\\\u007F]"), "_")\n'
+                        '            .trimStart(\'.\').trim()\n'
+                        '        return if (base.isEmpty()) "download.bin" else base.take(160)\n'
+                        "    }\n\n"
+                        "    private fun openExternalUrl(rawUrl: String): Boolean {\n"
+                        "        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return false }\n"
+                        "        val scheme = uri.scheme?.lowercase().orEmpty()\n"
+                        '        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrEmpty()) return false\n'
+                        "        return try {\n"
+                        "            val intent = Intent(Intent.ACTION_VIEW, uri).apply {\n"
+                        "                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "            }\n"
+                        "            startActivity(intent)\n"
+                        "            true\n"
+                        "        } catch (_: Exception) {\n"
+                        "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun enqueueDownload(\n"
+                        "        rawUrl: String,\n"
+                        "        filename: String?,\n"
+                        "        mimeType: String?,\n"
+                        "        userAgent: String?,\n"
+                        "        referer: String?\n"
+                        "    ): Boolean {\n"
+                        "        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return false }\n"
+                        "        val scheme = uri.scheme?.lowercase().orEmpty()\n"
+                        '        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrEmpty()) return false\n'
+                        "        val safeName = sanitizeFilename(filename ?: uri.lastPathSegment)\n"
+                        "        return try {\n"
+                        "            val req = DownloadManager.Request(uri).apply {\n"
+                        "                setTitle(safeName)\n"
+                        "                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)\n"
+                        "                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)\n"
+                        "                if (!mimeType.isNullOrBlank()) {\n"
+                        "                    setMimeType(mimeType)\n"
+                        "                }\n"
+                        "                if (!userAgent.isNullOrBlank()) {\n"
+                        '                    addRequestHeader("User-Agent", userAgent)\n'
+                        "                }\n"
+                        "                if (!referer.isNullOrBlank()) {\n"
+                        '                    addRequestHeader("Referer", referer)\n'
+                        "                }\n"
+                        "                val cookie = try { CookieManager.getInstance().getCookie(rawUrl) } catch (_: Exception) { null }\n"
+                        "                if (!cookie.isNullOrBlank()) {\n"
+                        '                    addRequestHeader("Cookie", cookie)\n'
+                        "                }\n"
+                        "            }\n"
+                        "            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false\n"
+                        "            dm.enqueue(req)\n"
+                        "            true\n"
+                        "        } catch (_: SecurityException) {\n"
+                        "            openExternalUrl(rawUrl)\n"
+                        "        } catch (_: Exception) {\n"
+                        "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun saveBytesToDownloads(filename: String, bytes: ByteArray, mimeType: String?): String? {\n"
+                        "        val safeName = sanitizeFilename(filename)\n"
+                        '        val resolvedMime = if (mimeType.isNullOrBlank()) "application/octet-stream" else mimeType\n'
+                        "        return try {\n"
+                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "                val values = ContentValues().apply {\n"
+                        "                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)\n"
+                        "                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)\n"
+                        "                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)\n"
+                        "                }\n"
+                        "                val itemUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)\n"
+                        "                    ?: return null\n"
+                        "                contentResolver.openOutputStream(itemUri)?.use { out ->\n"
+                        "                    out.write(bytes)\n"
+                        "                    out.flush()\n"
+                        "                } ?: return null\n"
+                        "                itemUri.toString()\n"
+                        "            } else {\n"
+                        '                @Suppress("DEPRECATION")\n'
+                        "                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)\n"
+                        "                if (!dir.exists()) dir.mkdirs()\n"
+                        "                val target = File(dir, safeName)\n"
+                        "                target.writeBytes(bytes)\n"
+                        "                target.absolutePath\n"
+                        "            }\n"
+                        "        } catch (_: Exception) {\n"
+                        "            null\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun openDownloadsFolder(): Boolean {\n"
+                        "        return try {\n"
+                        "            val intent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {\n"
+                        "                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "            }\n"
+                        "            startActivity(intent)\n"
+                        "            true\n"
+                        "        } catch (_: Exception) {\n"
+                        "            false\n"
+                        "        }\n"
                         "    }\n"
                         "}\n"
                     )
@@ -202,7 +410,11 @@ def _configure_android(root: Path, app_id: str) -> None:
             mtxt,
         )
         perms_to_add = []
-        for perm in ("android.permission.INTERNET", "android.permission.RECORD_AUDIO"):
+        for perm in (
+            "android.permission.INTERNET",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.POST_NOTIFICATIONS",
+        ):
             if perm not in mtxt:
                 perms_to_add.append(f'    <uses-permission android:name="{perm}"/>\n')
         if perms_to_add:
@@ -281,8 +493,14 @@ def _configure_ios(root: Path, app_id: str) -> None:
             last_dict = ptxt.rfind("</dict>")
             if last_dict != -1:
                 ptxt = ptxt[:last_dict] + mic_entry + ptxt[last_dict:]
+        for bool_key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"):
+            if f"<key>{bool_key}</key>" not in ptxt:
+                entry = f"\t<key>{bool_key}</key>\n\t<true/>\n"
+                last_dict = ptxt.rfind("</dict>")
+                if last_dict != -1:
+                    ptxt = ptxt[:last_dict] + entry + ptxt[last_dict:]
         plist.write_text(ptxt, encoding="utf-8")
-        print(f"[iOS] {plist.relative_to(root)} updated (display name + mic permission)")
+        print(f"[iOS] {plist.relative_to(root)} updated (display name + mic permission + file sharing)")
 
     # 3. Bump ios/Flutter/AppFrameworkInfo.plist MinimumOSVersion if < 13.0
     fw_plist = ios_dir / "Flutter" / "AppFrameworkInfo.plist"
@@ -331,6 +549,54 @@ def _configure_ios(root: Path, app_id: str) -> None:
             )
         podfile.write_text(podtxt, encoding="utf-8")
         print(f"[iOS] {podfile.relative_to(root)} updated (platform :ios, '13.0')")
+
+    # 5. Patch ios/Runner/AppDelegate.swift with local notifications MethodChannel
+    app_delegate = ios_dir / "Runner" / "AppDelegate.swift"
+    if app_delegate.exists():
+        ad_txt = app_delegate.read_text(encoding="utf-8")
+        if "cv.opencelst.app/notifications" not in ad_txt:
+            swift_src = (
+                "import Flutter\n"
+                "import UIKit\n"
+                "import UserNotifications\n\n"
+                "@main\n"
+                "@objc class AppDelegate: FlutterAppDelegate {\n"
+                "  override func application(\n"
+                "    _ application: UIApplication,\n"
+                "    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n"
+                "  ) -> Bool {\n"
+                "    GeneratedPluginRegistrant.register(with: self)\n"
+                "    if let controller = window?.rootViewController as? FlutterViewController {\n"
+                '      let channel = FlutterMethodChannel(name: "cv.opencelst.app/notifications", binaryMessenger: controller.binaryMessenger)\n'
+                "      channel.setMethodCallHandler { call, result in\n"
+                "        switch call.method {\n"
+                '        case "requestPermission":\n'
+                "          UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in\n"
+                "            result(granted)\n"
+                "          }\n"
+                '        case "show":\n'
+                "          let args = call.arguments as? [String: Any]\n"
+                '          let title = (args?["title"] as? String) ?? "OpenCELST"\n'
+                '          let body = (args?["body"] as? String) ?? ""\n'
+                "          let content = UNMutableNotificationContent()\n"
+                "          content.title = title\n"
+                "          content.body = body\n"
+                "          content.sound = .default\n"
+                "          let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)\n"
+                "          UNUserNotificationCenter.current().add(req) { err in\n"
+                "            result(err == nil)\n"
+                "          }\n"
+                "        default:\n"
+                "          result(FlutterMethodNotImplemented)\n"
+                "        }\n"
+                "      }\n"
+                "    }\n"
+                "    return super.application(application, didFinishLaunchingWithOptions: launchOptions)\n"
+                "  }\n"
+                "}\n"
+            )
+            app_delegate.write_text(swift_src, encoding="utf-8")
+            print(f"[iOS] {app_delegate.relative_to(root)} updated (notifications channel)")
 
 
 def _parse_version_tuple(ver: str) -> tuple[int, int] | None:
@@ -427,6 +693,8 @@ def _configure_macos(root: Path, app_id: str) -> None:
         "com.apple.security.network.client": True,
         "com.apple.security.device.audio-input": True,
         "com.apple.security.files.user-selected.read-only": True,
+        "com.apple.security.files.user-selected.read-write": True,
+        "com.apple.security.files.downloads.read-write": True,
     }
     for ent_name in ("DebugProfile.entitlements", "Release.entitlements"):
         ent_path = macos_dir / "Runner" / ent_name

@@ -2,7 +2,7 @@
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
 阶段性最终规则：
-  1. 当前默认使用讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 为主链路，保留 Spark Lite (lite) 为备选兜底（已移除不稳定的 Gemini 与 CoArena）；
+  1. 当前默认使用讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 为唯一内置模型（已下线 Spark Lite 与不稳定的 Gemini/CoArena）；
      同时保留可扩展多供应商注册与分能力通道（出卷单 AI、评分支持未来多 AI 加权集成、预留 AI 助手）
   2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
@@ -53,6 +53,7 @@ from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
 from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
+from server import online_bank  # noqa: E402
 from server import online_feed  # noqa: E402
 from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
@@ -61,15 +62,18 @@ from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
 
 ONLINE_FEED_DIR = Path(os.environ.get("ONLINE_FEED_DIR", str(Path(__file__).resolve().parent / "data" / "online_feed")))
+ONLINE_BANK_DIR = Path(os.environ.get("ONLINE_BANK_DIR", str(Path(__file__).resolve().parent / "data" / "online_bank")))
 FEED_MANAGER = online_feed.OnlineFeedManager(ONLINE_FEED_DIR)
+BANK_MANAGER = online_bank.OnlineBankManager(ONLINE_BANK_DIR)
 
 _DEFAULT_FEATURED_THEME: dict[str, Any] = {
     "id": "new_year_2027",
     "name": "元旦限定主题",
     "badge": "2027 元旦",
-    "version": 1,
+    "version": 2,
     "active": True,
-    "motif": "new_year",
+    "motif": "new_year_fireworks",
+    "effects": ["lanterns", "fireworks", "embers"],
     "light": {
         "accent": "#D92D20",
         "accentDark": "#B42318",
@@ -285,7 +289,8 @@ MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "2"))
 JOB_CLIENT_STALE_SEC = max(60.0, float(os.environ.get("JOB_CLIENT_STALE_SEC", "120")))
 GEN_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_PAPER_JOBS)
 XF_SEMAPHORE = asyncio.Semaphore(4)
-PAPER_JOBS = paper_job_store.PaperJobStore()
+PAPER_JOBS_FILE = Path(os.environ.get("PAPER_JOBS_FILE", str(Path(__file__).resolve().parent / "data" / "paper_jobs.json")))
+PAPER_JOBS = paper_job_store.PaperJobStore(persist_path=PAPER_JOBS_FILE)
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
 _BACKGROUND_JOB_TASKS_BY_ID: dict[str, asyncio.Task] = {}
 _GENERATED_INDEX_LOCK = threading.Lock()
@@ -451,10 +456,7 @@ DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 
 
 def _spark_config() -> tuple[str, str, str]:
-    api_key = (
-        os.environ.get("SPARK_API_KEY", "").strip()
-        or os.environ.get("SPARK_API_PASSWORD", "").strip()
-    )
+    api_key = os.environ.get("SPARK_API_KEY", "").strip()
     base_url = os.environ.get("SPARK_BASE_URL", "").strip() or DEFAULT_SPARK_BASE_URL
     model = os.environ.get("SPARK_MODEL", "").strip() or DEFAULT_SPARK_MODEL
     return api_key, base_url, model
@@ -1029,16 +1031,152 @@ def get_video_file(filename: str):
 def get_featured_theme():
     return JSONResponse(
         {"ok": True, "theme": _load_featured_theme()},
-        headers={"Cache-Control": "public, max-age=60, s-maxage=300"},
+        headers={"Cache-Control": "no-cache, must-revalidate"},
     )
 
 
 @app.get("/api/papers/online-feed")
 def get_online_papers_feed():
+    payload = FEED_MANAGER.get_public_feed()
+    if not payload.get("items"):
+        bank_items = BANK_MANAGER.list_items(kind="full", shuffle=True, limit=20)
+        if bank_items:
+            payload = dict(payload)
+            payload["items"] = bank_items
+            payload["count"] = len(bank_items)
+            payload["source"] = "online_bank"
     return JSONResponse(
-        FEED_MANAGER.get_public_feed(),
+        payload,
         headers={"Cache-Control": "public, max-age=60, s-maxage=120"},
     )
+
+
+@app.get("/api/papers/online-bank")
+def get_online_papers_bank(
+    kind: str = Query(default="full", description="full | part_a | part_b | part_c"),
+    shuffle: int = Query(default=1),
+    limit: int = Query(default=20, ge=1, le=50),
+):
+    resp = BANK_MANAGER.get_public_response(kind=kind, shuffle=bool(shuffle), limit=limit)
+    # Merge live hourly rotated full papers if available
+    if resp["kind"] == "full":
+        seen = {str(x.get("id")) for x in resp["items"]}
+        feed_items = (FEED_MANAGER.get_public_feed().get("items") or [])
+        for fi in feed_items:
+            fid = str(fi.get("id") or "")
+            if fid and fid not in seen:
+                seen.add(fid)
+                resp["items"].append(fi)
+        if shuffle and len(resp["items"]) > 1:
+            random.shuffle(resp["items"])
+        resp["items"] = resp["items"][:limit]
+        resp["count"] = len(resp["items"])
+    return JSONResponse(resp, headers=_NO_CACHE_HEADERS)
+
+
+@app.get("/api/papers/online-bank/download/{kind}/{filename}")
+def download_online_bank_file(kind: str, filename: str):
+    target = BANK_MANAGER.zip_path_for(kind, filename)
+    if target is None:
+        raise HTTPException(status_code=404, detail="在线题库资源不存在")
+    return FileResponse(target, media_type="application/zip", filename=filename)
+
+
+@app.get("/api/media/paper-audio/{paper_id}/{part}")
+async def proxy_real_paper_audio(paper_id: str, part: str):
+    """Cached VPS audio endpoint for real papers (Part A / B / C) to avoid jsDelivr/GitHub blocks."""
+    pid = _sanitize_id(paper_id)
+    part_norm = (part or "").strip().lower()
+    if part_norm not in ("parta", "partb", "partc", "part_a", "part_b", "part_c"):
+        raise HTTPException(status_code=400, detail="不支持的音频分卷")
+    canon_part = "partA" if "a" in part_norm else ("partB" if "b" in part_norm else "partC")
+    # 1) Check pre-synced VPS media directory first
+    media_root = Path(os.environ.get("OPENCELST_MEDIA_DIR", "/var/www/opencelst-media"))
+    for ext in ("m4a", "mp3"):
+        local_candidate = media_root / "papers" / pid / f"{canon_part}.{ext}"
+        if local_candidate.is_file() and local_candidate.stat().st_size > 1024:
+            mime = "audio/mp4" if ext == "m4a" else "audio/mpeg"
+            return FileResponse(
+                local_candidate,
+                media_type=mime,
+                headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+            )
+    cache_dir = Path(os.environ.get("PAPER_AUDIO_CACHE_DIR", str(Path(__file__).resolve().parent / "data" / "paper_audio_cache")))
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_m4a = cache_dir / f"{pid}_{canon_part}.m4a"
+    cached_mp3 = cache_dir / f"{pid}_{canon_part}.mp3"
+    for cpath, mime in ((cached_mp3, "audio/mpeg"), (cached_m4a, "audio/mp4")):
+        if cpath.is_file() and cpath.stat().st_size > 1024:
+            return FileResponse(
+                cpath,
+                media_type=mime,
+                headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+            )
+    # 1b) For Part A, extract audio track from local partA.mp4 via ffmpeg if present
+    if canon_part == "partA":
+        local_mp4 = media_root / "papers" / pid / "partA.mp4"
+        if local_mp4.is_file() and local_mp4.stat().st_size > 1024:
+            import subprocess
+            tmp = cached_mp3.with_suffix(".mp3.tmp")
+            try:
+                proc = await asyncio.to_thread(
+                    subprocess.run,
+                    ["ffmpeg", "-y", "-i", str(local_mp4), "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(tmp)],
+                    capture_output=True,
+                    timeout=30,
+                )
+                if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
+                    os.replace(tmp, cached_mp3)
+                    return FileResponse(
+                        cached_mp3,
+                        media_type="audio/mpeg",
+                        headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+                    )
+            except Exception:
+                pass
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except Exception:
+                        pass
+    # 2) Lookup real paper JSON manifest for upstream audio URLs
+    paper_json = Path(__file__).resolve().parent.parent / "assets" / "papers" / f"{pid}.json"
+    if not paper_json.is_file():
+        raise HTTPException(status_code=404, detail="真题音频配置不存在")
+    try:
+        manifest = json.loads(paper_json.read_text(encoding="utf-8"))
+        urls = list((manifest.get(canon_part) or {}).get("audioUrls") or [])
+    except Exception:
+        raise HTTPException(status_code=500, detail="真题音频配置解析失败")
+    if not urls:
+        raise HTTPException(status_code=404, detail="真题暂无远程音频")
+    # 4) Fetch upstream once and cache atomically on VPS
+    import httpx  # type: ignore
+
+    for u in urls:
+        us = str(u or "").strip()
+        if not us.startswith(("https://", "http://")):
+            continue
+        if "api.opencelst.cv/api/media/paper-audio/" in us:
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+                r = await client.get(us)
+            if r.status_code == 200 and len(r.content) > 1024:
+                is_mp3 = ".mp3" in us.lower() or "mpeg" in r.headers.get("content-type", "").lower()
+                dest = cached_mp3 if is_mp3 else cached_m4a
+                tmp = dest.with_suffix(dest.suffix + ".tmp")
+                tmp.write_bytes(r.content)
+                os.replace(tmp, dest)
+                return FileResponse(
+                    dest,
+                    media_type="audio/mpeg" if is_mp3 else "audio/mp4",
+                    headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+                )
+        except Exception:
+            continue
+    raise HTTPException(status_code=503, detail="上游真题音频暂时不可达")
 
 
 @app.get("/api/papers/online-feed/{filename}")
@@ -1752,18 +1890,36 @@ async def _run_section_generation(
             if section == "part_a":
                 _emit("part_a_audio", "running", "正在合成 Part A 朗读音频与毫秒级字幕...")
                 vid_out_dir = Path(tmpdir) / "partA_audio"
-                video_meta = await part_a_video.build_part_a_audio_and_playlist(
-                    part_a_text=manifest["partA"]["text"],
-                    out_dir=vid_out_dir,
-                    prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
-                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
-                )
-                manifest["partA"]["videoSource"] = video_meta["video_source"]
-                manifest["partA"]["subtitles"] = video_meta["subtitles"]
-                manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
-                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-                    zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-                    zout.write(video_meta["audio_path"], arcname="media/partA/audio.mp3")
+                try:
+                    video_meta = await part_a_video.build_part_a_audio_and_playlist(
+                        part_a_text=manifest["partA"]["text"],
+                        out_dir=vid_out_dir,
+                        prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    )
+                    manifest["partA"]["videoSource"] = video_meta["video_source"]
+                    manifest["partA"]["subtitles"] = video_meta["subtitles"]
+                    manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+                    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                        zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+                        zout.write(video_meta["audio_path"], arcname="media/partA/audio.mp3")
+                except Exception as exc:
+                    if not (prefetched or {}).get("clips"):
+                        raise
+                    _emit("part_a_audio", "running", f"高清素材对齐降级为纯朗读音频：{exc}")
+                    fb_audio_meta = await part_a_video.build_part_a_audio_and_playlist(
+                        part_a_text=manifest["partA"]["text"],
+                        out_dir=vid_out_dir,
+                        prefetched={"clips": [], "video_source": "gradient_fallback"},
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    )
+                    manifest["partA"]["videoSource"] = fb_audio_meta["video_source"]
+                    manifest["partA"]["subtitles"] = fb_audio_meta["subtitles"]
+                    manifest["partA"]["recordSec"] = int(round(fb_audio_meta["duration_sec"]))
+                    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                        zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+                        zout.write(fb_audio_meta["audio_path"], arcname="media/partA/audio.mp3")
+                    video_meta = fb_audio_meta
                 _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕")
             else:
                 _emit("tts_packaging", "running", f"正在合成 {_section_label_zh(section)} 考试配音...")
@@ -2327,8 +2483,12 @@ def _cancel_job_id(job_id: str, reason: str = "用户已取消出卷") -> Option
 
 
 def _reap_stale_jobs() -> None:
-    for stale_id in PAPER_JOBS.find_stale_active_job_ids(JOB_CLIENT_STALE_SEC):
-        _cancel_job_id(stale_id, reason="客户端已离开页面，任务已自动中止")
+    # Background continue enabled: do NOT cancel active jobs merely because the
+    # client closed the dialog or tab. Only reap runaway jobs (> 1200s).
+    for stale_id in PAPER_JOBS.find_stale_active_job_ids(1200.0):
+        rec = PAPER_JOBS.get_job(stale_id)
+        if rec and int(rec.get("elapsed_sec") or 0) > 1200:
+            _cancel_job_id(stale_id, reason="出卷任务执行超时，已自动中止")
 
 
 async def _parse_cancel_request_body(request: Request) -> CancelPaperJobRequest:
@@ -2350,6 +2510,18 @@ async def _parse_cancel_request_body(request: Request) -> CancelPaperJobRequest:
         paper_id=str(obj.get("paper_id") or "").strip() or None,
         access_token=str(obj.get("access_token") or "").strip() or None,
     )
+
+
+@app.get("/api/generate-paper/jobs")
+async def list_user_generate_paper_jobs(
+    request: Request,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token, request=request)
+    user = auth.require_current_user(request)
+    _reap_stale_jobs()
+    jobs = PAPER_JOBS.list_jobs_for_user(str(user["user_id"]), limit=20)
+    return JSONResponse({"ok": True, "jobs": jobs}, headers=_NO_CACHE_HEADERS)
 
 
 @app.post("/api/generate-paper/jobs", status_code=202)
@@ -2412,6 +2584,7 @@ async def create_generate_paper_job(
         topic=topic,
         client_id=client_id,
         section=section,
+        user_id=str(user["user_id"]),
     )
     job_id = snapshot["job_id"]
     if pre_cancelled:
@@ -2562,7 +2735,7 @@ def download_generate_paper_job(
 
 
 # ---------------------------------------------------------------------------
-# AI 学习助手（默认走 Spark-X2.6-4B，备选 Spark Lite + 内置静默网页查阅 SSRF 防护）
+# AI 学习助手 Aure（默认走 Spark-X2.6-4B + 内置静默网页查阅 SSRF 防护）
 # ---------------------------------------------------------------------------
 
 
