@@ -57,7 +57,7 @@
 
 客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)
 
-### 1. 压缩包目录结构（Schema v3，位于 ZIP 根目录）
+### 1. 压缩包目录结构（位于 ZIP 根目录）
 
 ```text
 my-paper.zip
