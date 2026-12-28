@@ -191,6 +191,9 @@ location = /main.dart.js {
     add_header Cache-Control "no-cache, must-revalidate" always;
     add_header Cloudflare-CDN-Cache-Control "no-cache" always;
 }
+location ~* \\.(?:js\\.map|css\\.map|wasm\\.map|symbols)$ {
+    return 404;
+}
 """
     + _nginx_subpath_locations(
         ("login", "signup", "issue"),

@@ -396,6 +396,7 @@ class RiskEngineTests(unittest.TestCase):
         )
         self.assertTrue(r_proxy.require_human_verify)
         self.assertIn("proxy_headers", r_proxy.reasons)
+        self.assertNotIn("检测到检测到", r_proxy.summary)
 
         # Suspicious script UA vs OpenCELST native client exemption
         r_bot = self.engine.evaluate(
@@ -407,6 +408,7 @@ class RiskEngineTests(unittest.TestCase):
         )
         self.assertTrue(r_bot.require_human_verify)
         self.assertIn("suspicious_ua", r_bot.reasons)
+        self.assertNotIn("检测到检测到", r_bot.summary)
 
         r_native = self.engine.evaluate(
             "198.51.100.5",

@@ -176,6 +176,52 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
             [("open", "https://example.com"), ("goto", "history")],
         )
 
+    @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
+    def test_assistant_model_selection_routes_to_spark_lite(self) -> None:
+        from server import assistant as server_assistant
+
+        body = server_assistant.ChatBody(
+            messages=[server_assistant.ChatMessage(role="user", content="你好")],
+            model="spark_lite",
+        )
+        self.assertEqual(body.model, "spark_lite")
+
+        fake_lite_spec = llm_failover.ProviderSpec(
+            name="spark_lite:lite",
+            display="spark_lite (lite)",
+            kind="openai_compat",
+            api_key="lite-pass",
+            model="lite",
+            base_url="https://spark-api-open.xf-yun.com/v1",
+            provider_id="spark_lite",
+        )
+        captured: dict = {}
+
+        async def _fake_stream_compat(**kwargs):
+            captured.update(kwargs)
+            yield "来自 Lite"
+
+        async def _collect():
+            out = []
+            async for piece in server_assistant._stream_default(
+                "sys",
+                [{"role": "user", "content": "hi"}],
+                model_id="spark_lite",
+            ):
+                out.append(piece)
+            return out
+
+        with (
+            mock.patch.object(llm_failover, "resolve_model_specs", return_value=[fake_lite_spec]) as mock_resolve,
+            mock.patch.object(server_assistant, "_stream_openai_compat", side_effect=_fake_stream_compat),
+        ):
+            chunks = asyncio.run(_collect())
+
+        mock_resolve.assert_called_once_with("spark_lite", capability="assistant")
+        self.assertEqual(chunks, ["来自 Lite"])
+        self.assertEqual(captured["model"], "lite")
+        self.assertEqual(captured["url"], "https://spark-api-open.xf-yun.com/v1/chat/completions")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -785,6 +785,130 @@ def resolve_spark_provider(env: Optional[Mapping[str, str]] = None) -> Optional[
     return specs[0] if specs else None
 
 
+def is_spark_lite_spec(spec: ProviderSpec) -> bool:
+    """判断某个星火 ProviderSpec 是否属于 Spark Lite（含 WebSocket lite/general 与 spark-api-open HTTP）。"""
+    if spec.kind == "spark_ws":
+        return True
+    if (spec.model or "").strip().lower() in ("lite", "general"):
+        return True
+    return "spark-api-open.xf-yun.com" in (spec.base_url or "").strip().lower()
+
+
+def normalize_model_id(raw_id: Optional[str]) -> str:
+    """规范化前端/API 传入的底层模型 ID（兼容 spark / spark_lite 常见别名）。"""
+    cleaned = str(raw_id or "").strip().lower()
+    if not cleaned:
+        return ""
+    if cleaned in ("lite", "spark-lite", "spark_lite", "sparklite"):
+        return "spark_lite"
+    if cleaned in ("spark", "spark-x2", "spark-x2.6-4b", "spark_x2", "spark_x2_6_4b"):
+        return "spark"
+    return _normalize_provider_id(cleaned)
+
+
+def _clone_specs_with_provider_id(specs: Sequence[ProviderSpec], provider_id: str) -> list[ProviderSpec]:
+    single = len(specs) == 1
+    out: list[ProviderSpec] = []
+    for idx, spec in enumerate(specs, 1):
+        name = f"{provider_id}:{spec.model}" if single else f"{provider_id}#{idx}:{spec.model}"
+        out.append(
+            ProviderSpec(
+                name=name,
+                display=f"{provider_id} ({spec.model})",
+                kind=spec.kind,
+                api_key=spec.api_key,
+                model=spec.model,
+                base_url=spec.base_url,
+                max_tokens=spec.max_tokens,
+                provider_id=provider_id,
+                candidate_models=spec.candidate_models,
+                auto_discover_models=spec.auto_discover_models,
+                lowercase_retry=spec.lowercase_retry,
+                disable_thinking=spec.disable_thinking,
+                extra_headers=spec.extra_headers,
+                capabilities=spec.capabilities,
+                weight=spec.weight,
+                app_id=spec.app_id,
+                api_secret=spec.api_secret,
+            )
+        )
+    return out
+
+
+def resolve_model_specs(
+    model_id: str,
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    capability: Optional[str] = None,
+) -> list[ProviderSpec]:
+    """按显式模型 ID 解析对应的 ProviderSpec 列表（拆分 spark 与 spark_lite，便于单选与加权评分）。"""
+    mid = normalize_model_id(model_id)
+    if not mid:
+        return []
+    source = os.environ if env is None else env
+    if mid == "spark":
+        specs = [s for s in resolve_spark_providers(source) if not is_spark_lite_spec(s)]
+    elif mid == "spark_lite":
+        lite_raw = [s for s in resolve_spark_providers(source) if is_spark_lite_spec(s)]
+        specs = _clone_specs_with_provider_id(lite_raw, "spark_lite")
+    else:
+        groups, _ = _collect_all_provider_groups(source)
+        specs = list(groups.get(mid, ()))
+    if capability:
+        specs = [s for s in specs if capability in s.capabilities]
+    return specs
+
+
+def list_available_models(env: Optional[Mapping[str, str]] = None) -> list[dict[str, Any]]:
+    """返回供前端「高级设置 · 底层模型」展示的可用模型目录（不含任何密钥）。"""
+    source = os.environ if env is None else env
+    spark_specs = resolve_model_specs("spark", source)
+    lite_specs = resolve_model_specs("spark_lite", source)
+    lite_ready = _parse_bool(source.get("SPARK_LITE_READY", ""), default=False) and bool(lite_specs)
+
+    models: list[dict[str, Any]] = [
+        {
+            "id": "spark",
+            "name": "Spark-X2.6-4B",
+            "subtitle": "星辰 MaaS · spark-x2.6-4b",
+            "badge": "主用",
+            "configured": bool(spark_specs),
+            "status": "ready" if spark_specs else "unconfigured",
+            "capabilities": list(spark_specs[0].capabilities) if spark_specs else list(VALID_CAPABILITIES),
+        },
+        {
+            "id": "spark_lite",
+            "name": "Spark Lite",
+            "subtitle": "讯飞星火轻量版 · lite" + ("" if lite_ready else "（暂未打通）"),
+            "badge": "可用" if lite_ready else "未通",
+            "configured": bool(lite_specs),
+            "status": "ready" if lite_ready else "experimental",
+            "capabilities": list(lite_specs[0].capabilities) if lite_specs else list(VALID_CAPABILITIES),
+        },
+    ]
+
+    groups, default_order = _collect_all_provider_groups(source)
+    for pid in default_order:
+        if pid == "spark":
+            continue
+        specs = groups.get(pid) or []
+        if not specs:
+            continue
+        first = specs[0]
+        models.append(
+            {
+                "id": pid,
+                "name": first.display,
+                "subtitle": f"扩展 API · {first.model}",
+                "badge": "扩展",
+                "configured": True,
+                "status": "ready",
+                "capabilities": list(first.capabilities),
+            }
+        )
+    return models
+
+
 def resolve_spark_providers(env: Optional[Mapping[str, str]] = None) -> list[ProviderSpec]:
     """解析全部讯飞星火提供方条目（默认 Spark-X2.6-4B HTTP 优先，Spark Lite HTTP/WS 兜底）。"""
     source = os.environ if env is None else env
@@ -2131,15 +2255,25 @@ async def generate_with_failover(
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[KeyRotator] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
+    model_id: Optional[str] = None,
 ) -> FailoverResult:
-    """出卷通道（单 AI 执行）：默认使用讯飞星火 Spark-X2.6-4B（备选 Spark Lite）；如未来配置更多出卷供应商则按优先级回退。"""
+    """出卷通道（单 AI 执行）：默认使用讯飞星火 Spark-X2.6-4B（备选 Spark Lite）；如传入 model_id 则严格按指定模型执行。"""
     del keyframes_b64, rotator
     source = os.environ if env is None else env
-    chain = resolve_generation_chain(source)
-    if not chain:
-        raise NoProvidersConfiguredError(
-            "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY（或扩展供应商配置）"
-        )
+    mid = normalize_model_id(model_id)
+    if mid:
+        specs = resolve_model_specs(mid, source, capability="generation")
+        if not specs:
+            raise NoProvidersConfiguredError(
+                f"所选生卷模型「{mid}」尚未在服务器配置或暂未打通，请在高级设置中切换为其他模型"
+            )
+        chain: list[list[ProviderSpec]] = [specs]
+    else:
+        chain = resolve_generation_chain(source)
+        if not chain:
+            raise NoProvidersConfiguredError(
+                "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY（或扩展供应商配置）"
+            )
 
     logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
@@ -2202,14 +2336,24 @@ async def chat_assistant(
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
     timeout: float = 45.0,
+    model_id: Optional[str] = None,
 ) -> FailoverResult:
-    """预留 AI 助手通道：默认使用支持 assistant 能力的星火单链路，未来可由 LLM_ASSISTANT_ORDER 切换。"""
+    """AI 助手通道：默认使用支持 assistant 能力的星火单链路；如传入 model_id 则严格按指定模型执行。"""
     source = os.environ if env is None else env
-    chain = resolve_assistant_chain(source)
-    if not chain:
-        raise NoProvidersConfiguredError(
-            "服务器尚未配置 AI 助手大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY"
-        )
+    mid = normalize_model_id(model_id)
+    if mid:
+        specs = resolve_model_specs(mid, source, capability="assistant")
+        if not specs:
+            raise NoProvidersConfiguredError(
+                f"所选助手模型「{mid}」尚未在服务器配置或暂未打通，请在高级设置中切换为其他模型"
+            )
+        chain: list[list[ProviderSpec]] = [specs]
+    else:
+        chain = resolve_assistant_chain(source)
+        if not chain:
+            raise NoProvidersConfiguredError(
+                "服务器尚未配置 AI 助手大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY"
+            )
 
     logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
@@ -2324,17 +2468,136 @@ async def grade_open_weighted(
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[KeyRotator] = None,
+    model_weights: Optional[Mapping[str, float]] = None,
 ) -> WeightedGradeResult:
-    """开放题评分通道：默认单 AI（星火 Spark-X2.6-4B，备选 Spark Lite）；开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
+    """开放题评分通道：默认单 AI（星火 Spark-X2.6-4B，备选 Spark Lite）；传入 model_weights 或开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
     del rotator
     source = os.environ if env is None else env
+    logger = log_fn or (lambda msg: print(msg, flush=True))
+
+    requested_weights: dict[str, float] = {}
+    if model_weights:
+        for raw_pid, raw_w in model_weights.items():
+            pid = normalize_model_id(str(raw_pid))
+            w = _parse_weight(raw_w, default=-1.0)
+            if pid and w > 0.0:
+                requested_weights[pid] = requested_weights.get(pid, 0.0) + w
+
+    if requested_weights:
+        selected_groups: list[tuple[str, list[ProviderSpec], float]] = []
+        missing_errors: list[str] = []
+        for pid, w in requested_weights.items():
+            specs = resolve_model_specs(pid, source, capability="grading")
+            if specs:
+                selected_groups.append((pid, specs, w))
+            else:
+                missing_errors.append(f"{pid}: 评分模型尚未在服务器配置或暂未打通")
+        if not selected_groups:
+            raise NoProvidersConfiguredError(
+                "所选评分模型均未在服务器配置：" + " | ".join(missing_errors)
+            )
+
+        all_secrets = _collect_all_secrets([g for _, g, _ in selected_groups])
+        if len(selected_groups) >= 2:
+            tasks = [
+                _try_openai_compat_group(
+                    specs=specs,
+                    prompt_text=prompt_text,
+                    system_text=system_text,
+                    parse_fn=parse_fn,
+                    temperature=temperature,
+                    all_secrets=all_secrets,
+                    logger=logger,
+                    timeout=35.0,
+                )
+                for _, specs, _ in selected_groups
+            ]
+            results = await asyncio.gather(*tasks)
+            errors: list[str] = list(missing_errors)
+            succeeded: list[tuple[str, FailoverResult, float]] = []
+            for (pid, _, w), (res, grp_errors, _) in zip(selected_groups, results):
+                if grp_errors:
+                    errors.extend(grp_errors)
+                if res is not None:
+                    succeeded.append((pid, res, w))
+
+            if len(succeeded) >= 2:
+                combined, norm_weights = combine_weighted_grades(
+                    [(pid, res.parsed, w) for pid, res, w in succeeded],
+                    full_score=full_score,
+                    key_points=key_points,
+                )
+                components = {
+                    pid: {"provider": res.provider, "score": float(res.parsed.get("score", 0.0) or 0.0)}
+                    for pid, res, _ in succeeded
+                }
+                label_parts = [f"{pid}({int(round(norm_weights[pid] * 100))}%)" for pid, _, _ in succeeded]
+                return WeightedGradeResult(
+                    score=float(combined["score"]),
+                    hit=list(combined["hit"]),
+                    missed=list(combined["missed"]),
+                    feedback=str(combined["feedback"]),
+                    provider="ensemble:" + "+".join(label_parts),
+                    strategy="weighted_ensemble",
+                    weights=norm_weights,
+                    components=components,
+                    errors=errors,
+                )
+            if len(succeeded) == 1:
+                pid, res, _ = succeeded[0]
+                parsed = res.parsed
+                return WeightedGradeResult(
+                    score=float(parsed["score"]),
+                    hit=list(parsed.get("hit") or []),
+                    missed=list(parsed.get("missed") or []),
+                    feedback=str(parsed.get("feedback") or "已按要点完成评估"),
+                    provider=res.provider,
+                    strategy=f"{pid}_fallback",
+                    weights={pid: 1.0},
+                    components={pid: {"provider": res.provider, "score": float(parsed.get("score", 0.0) or 0.0)}},
+                    errors=errors,
+                )
+            raise AllProvidersFailedError(
+                "所有选定评分模型调用失败：" + " | ".join(errors),
+                errors=errors,
+            )
+
+        pid, specs, _ = selected_groups[0]
+        res, grp_errors, _ = await _try_openai_compat_group(
+            specs=specs,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            parse_fn=parse_fn,
+            temperature=temperature,
+            all_secrets=all_secrets,
+            logger=logger,
+            timeout=35.0,
+        )
+        errors = list(missing_errors) + list(grp_errors)
+        if res is not None:
+            parsed = res.parsed
+            return WeightedGradeResult(
+                score=float(parsed["score"]),
+                hit=list(parsed.get("hit") or []),
+                missed=list(parsed.get("missed") or []),
+                feedback=str(parsed.get("feedback") or "已按要点完成评估"),
+                provider=res.provider,
+                strategy=f"{pid}_fallback" if missing_errors else f"{pid}_primary",
+                weights={pid: 1.0},
+                components={pid: {"provider": res.provider, "score": float(parsed.get("score", 0.0) or 0.0)}},
+                errors=errors,
+            )
+        raise AllProvidersFailedError(
+            "评分模型调用失败：" + " | ".join(errors),
+            errors=errors,
+        )
+
     chain = resolve_grading_chain(source)
     if not chain:
         raise NoProvidersConfiguredError(
             "服务器尚未配置任何大模型 Key，请编辑 server/.env 填入 SPARK_API_KEY（或扩展供应商配置）"
         )
 
-    logger = log_fn or (lambda msg: print(msg, flush=True))
     all_secrets = _collect_all_secrets(chain)
     ensemble_enabled = _parse_bool(source.get("LLM_GRADING_ENSEMBLE", ""), default=False)
     weight_overrides = _parse_grading_weights(str(source.get("LLM_GRADING_WEIGHTS", "") or ""))

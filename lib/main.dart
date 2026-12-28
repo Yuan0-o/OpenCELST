@@ -32,6 +32,9 @@ import 'ui/widgets/pro_redeem_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   try {
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||

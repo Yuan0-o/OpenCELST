@@ -52,6 +52,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   String? _captchaToken;
   String? _signupHumanToken;
   String? _loginHumanToken;
+  bool _checkingLoginRisk = true;
   bool _requireLoginHvGate = false;
   String? _loginHvSummary;
   bool _busy = false;
@@ -88,6 +89,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     final pendingLogout = widget.authController.consumePendingLogoutRisk();
     if (pendingLogout.required) {
       setState(() {
+        _checkingLoginRisk = false;
         _requireLoginHvGate = true;
         _loginHvSummary = pendingLogout.summary ?? '检测到短时间内多次退出登录，请先完成人机验证。';
       });
@@ -95,15 +97,19 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     }
     try {
       final status = await widget.authController.fetchRiskStatus(scene: 'login');
-      if (!mounted || !status.requireHumanVerify || _mode != _AuthMode.login) {
-        return;
-      }
+      if (!mounted) return;
       setState(() {
-        _requireLoginHvGate = true;
-        _loginHvSummary = status.riskSummary;
+        _checkingLoginRisk = false;
+        if (status.requireHumanVerify) {
+          _requireLoginHvGate = true;
+          _loginHvSummary = status.riskSummary;
+        } else {
+          _requireLoginHvGate = false;
+        }
       });
     } catch (_) {
       // Quietly ignore offline/mock 401 responses on initial risk check.
+      if (mounted) setState(() => _checkingLoginRisk = false);
     }
   }
 
@@ -651,7 +657,19 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       ),
                       const SizedBox(height: 18),
                       if (_mode == _AuthMode.login) ...[
-                        if (_requireLoginHvGate &&
+                        if (_checkingLoginRisk) ...[
+                          const SizedBox(height: 16),
+                          const Center(
+                            child: CircularProgressIndicator.adaptive(),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '正在进行安全风险评估…',
+                            textAlign: TextAlign.center,
+                            style: IosText.footnote(color: p.secondaryLabel),
+                          ),
+                          const SizedBox(height: 16),
+                        ] else if (_requireLoginHvGate &&
                             (_loginHumanToken == null ||
                                 _loginHumanToken!.isEmpty)) ...[
                           Text(

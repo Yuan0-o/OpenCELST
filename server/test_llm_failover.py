@@ -905,6 +905,170 @@ class LlmFailoverTests(unittest.TestCase):
         specs_colon = lf.resolve_spark_providers(env_colon)
         self.assertTrue(any(s.kind == "openai_compat" and s.api_key == "part1:part2" for s in specs_colon))
 
+    def test_resolve_model_specs_and_list_available_models(self) -> None:
+        env = {
+            "SPARK_API_KEY": "ak-x2-test-key",
+            "SPARK_API_PASSWORD": "lite-http-password",
+            "LLM_EXTRA_PROVIDERS": "deepseek",
+            "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
+            "DEEPSEEK_API_KEY": "sk-ds-test",
+            "DEEPSEEK_MODEL": "deepseek-chat",
+        }
+        spark_specs = lf.resolve_model_specs("spark", env)
+        lite_specs = lf.resolve_model_specs("spark_lite", env)
+        ds_specs = lf.resolve_model_specs("deepseek", env)
+
+        self.assertEqual(len(spark_specs), 1)
+        self.assertEqual(spark_specs[0].provider_id, "spark")
+        self.assertFalse(lf.is_spark_lite_spec(spark_specs[0]))
+
+        self.assertEqual(len(lite_specs), 1)
+        self.assertEqual(lite_specs[0].provider_id, "spark_lite")
+        self.assertTrue(lf.is_spark_lite_spec(lite_specs[0]))
+
+        self.assertEqual(len(ds_specs), 1)
+        self.assertEqual(ds_specs[0].provider_id, "deepseek")
+
+        # Alias normalization
+        self.assertEqual(lf.normalize_model_id("lite"), "spark_lite")
+        self.assertEqual(lf.normalize_model_id("spark-lite"), "spark_lite")
+        self.assertEqual(lf.normalize_model_id("spark-x2.6-4b"), "spark")
+
+        catalog = lf.list_available_models(env)
+        ids = [item["id"] for item in catalog]
+        self.assertEqual(ids, ["spark", "spark_lite", "deepseek"])
+        self.assertEqual(catalog[0]["status"], "ready")
+        self.assertEqual(catalog[1]["status"], "experimental")
+        self.assertEqual(catalog[1]["badge"], "未通")
+        self.assertEqual(catalog[2]["badge"], "扩展")
+
+        # SPARK_LITE_READY promotes spark_lite status to ready
+        env_ready = {**env, "SPARK_LITE_READY": "true"}
+        catalog_ready = lf.list_available_models(env_ready)
+        self.assertEqual(catalog_ready[1]["status"], "ready")
+        self.assertEqual(catalog_ready[1]["badge"], "可用")
+
+    def test_generate_with_failover_explicit_model_id(self) -> None:
+        env_both = {
+            "SPARK_API_KEY": "ak-x2-key",
+            "SPARK_API_PASSWORD": "lite-password-key",
+        }
+        seen_urls: list[str] = []
+
+        async def handler(url, body, headers):
+            seen_urls.append(url)
+            self.assertEqual(headers["Authorization"], "Bearer lite-password-key")
+            self.assertEqual(body["model"], "lite")
+            return _FakeResponse(
+                200,
+                {"choices": [{"message": {"content": '{"ok": true, "model": "lite"}'}}]},
+            )
+
+        fake_httpx, _ = _install_fake_httpx(handler)
+        lf.reset_provider_caches()
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=_parse_json_obj,
+                    env=env_both,
+                    model_id="spark_lite",
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(res.provider, "spark_lite:lite")
+        self.assertEqual(seen_urls, ["https://spark-api-open.xf-yun.com/v1/chat/completions"])
+
+        # Raises NoProvidersConfiguredError when explicitly selected model is not configured
+        env_only_spark = {"SPARK_API_KEY": "ak-x2-key"}
+        with self.assertRaises(lf.NoProvidersConfiguredError):
+            asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=_parse_json_obj,
+                    env=env_only_spark,
+                    model_id="spark_lite",
+                    log_fn=lambda _m: None,
+                )
+            )
+
+    def test_grade_open_weighted_with_explicit_model_weights_and_fallback(self) -> None:
+        env_both = {
+            "SPARK_API_KEY": "ak-x2-key",
+            "SPARK_API_PASSWORD": "lite-password-key",
+        }
+
+        def parse_grade(raw: str) -> dict:
+            return json.loads(raw)
+
+        async def handler_both_ok(url, _body, _headers):
+            if "spark-api-open.xf-yun.com" in url:
+                return _FakeResponse(
+                    200,
+                    {"choices": [{"message": {"content": json.dumps({"score": 10.0, "hit": ["k2"], "missed": [], "feedback": "lite"})}}]},
+                )
+            return _FakeResponse(
+                200,
+                {"choices": [{"message": {"content": json.dumps({"score": 20.0, "hit": ["k1"], "missed": ["k2"], "feedback": "spark"})}}]},
+            )
+
+        fake_httpx, _ = _install_fake_httpx(handler_both_ok)
+        lf.reset_provider_caches()
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            weighted = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="grade",
+                    system_text="sys",
+                    parse_fn=parse_grade,
+                    full_score=24.0,
+                    key_points=["k1", "k2"],
+                    env=env_both,
+                    model_weights={"spark": 0.7, "spark_lite": 0.3},
+                    log_fn=lambda _m: None,
+                )
+            )
+        # 20.0 * 0.7 + 10.0 * 0.3 = 17.0
+        self.assertEqual(weighted.strategy, "weighted_ensemble")
+        self.assertEqual(weighted.score, 17.0)
+        self.assertEqual(weighted.weights, {"spark": 0.7, "spark_lite": 0.3})
+        self.assertIn("spark", weighted.components)
+        self.assertIn("spark_lite", weighted.components)
+        self.assertEqual(weighted.components["spark"]["score"], 20.0)
+        self.assertEqual(weighted.components["spark_lite"]["score"], 10.0)
+        self.assertEqual(weighted.hit, ["k1", "k2"])
+        self.assertEqual(weighted.missed, [])
+
+        # Graceful fallback when spark_lite fails
+        async def handler_lite_fail(url, _body, _headers):
+            if "spark-api-open.xf-yun.com" in url:
+                return _FakeResponse(503, {"error": {"message": "lite unavailable"}})
+            return _FakeResponse(
+                200,
+                {"choices": [{"message": {"content": json.dumps({"score": 18.5, "hit": ["k1"], "missed": ["k2"], "feedback": "spark ok"})}}]},
+            )
+
+        fake_httpx_fb, _ = _install_fake_httpx(handler_lite_fail)
+        lf.reset_provider_caches()
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx_fb}):
+            fb = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="grade",
+                    system_text="sys",
+                    parse_fn=parse_grade,
+                    full_score=24.0,
+                    key_points=["k1", "k2"],
+                    env=env_both,
+                    model_weights={"spark": 0.7, "spark_lite": 0.3},
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(fb.strategy, "spark_fallback")
+        self.assertEqual(fb.score, 18.5)
+        self.assertEqual(fb.weights, {"spark": 1.0})
+        self.assertTrue(any("spark_lite" in e for e in fb.errors))
+
 
 if __name__ == "__main__":
     unittest.main()

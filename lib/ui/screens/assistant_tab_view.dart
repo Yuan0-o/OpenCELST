@@ -6,8 +6,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/ai/ai_provider_channel.dart';
 import '../../core/ai/assistant_service.dart';
 import '../../core/ai/assistant_store.dart';
+import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/history/exam_history_store.dart';
@@ -65,6 +67,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   AssistantService? _service;
   AssistantCustomLlm _custom = const AssistantCustomLlm();
+  BaseModelSettings _baseModels = const BaseModelSettings();
   AssistantConversation? _current;
   String? _boundUserId;
 
@@ -90,7 +93,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     _auth?.addListener(_onAuthChanged);
     widget.historyStore?.addListener(_onHistoryChanged);
     AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
+    BaseModelSettings.changes.addListener(_onBaseModelsChanged);
     unawaited(_loadCustom());
+    unawaited(_loadBaseModels());
     _onAuthChanged();
   }
 
@@ -112,6 +117,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   @override
   void dispose() {
     AssistantCustomLlm.changes.removeListener(_onCustomLlmChanged);
+    BaseModelSettings.changes.removeListener(_onBaseModelsChanged);
     _auth?.removeListener(_onAuthChanged);
     widget.historyStore?.removeListener(_onHistoryChanged);
     _sub?.cancel();
@@ -134,10 +140,20 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     unawaited(_loadCustom());
   }
 
+  void _onBaseModelsChanged() {
+    unawaited(_loadBaseModels());
+  }
+
   Future<void> _loadCustom() async {
     final c = await AssistantCustomLlm.load();
     if (!mounted) return;
     setState(() => _custom = c);
+  }
+
+  Future<void> _loadBaseModels() async {
+    final m = await BaseModelSettings.load();
+    if (!mounted) return;
+    setState(() => _baseModels = m);
   }
 
   void _onAuthChanged() {
@@ -255,7 +271,12 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     );
     _sub?.cancel();
     _sub = svc
-        .streamChat(history: history, context: ctx, custom: _custom)
+        .streamChat(
+          history: history,
+          context: ctx,
+          custom: _custom,
+          modelId: _baseModels.assistantModelId,
+        )
         .listen(
       (d) {
         _pending += d;
@@ -934,6 +955,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     final url = TextEditingController(text: _custom.baseUrl);
     final key = TextEditingController(text: _custom.apiKey);
     final model = TextEditingController(text: _custom.model);
+    var selectedAssistantModel = _baseModels.assistantModelId;
+    final assistantModels =
+        BaseModelCatalog.forCapability(AiCapability.assistant);
     showCelstSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -960,90 +984,153 @@ class _AssistantTabViewState extends State<AssistantTabView> {
               ),
             );
         return Flexible(
-          child: Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('高级设置', style: IosText.title3(color: p.label)),
-                const SizedBox(height: IosSpacing.s8),
-                Text(
-                  '默认使用内置 Spark-X2.6-4B 大模型，无需任何配置。'
-                  '你也可以接入自己的大模型：接口需兼容 OpenAI Chat Completions '
-                  '规范（POST {接口地址}/chat/completions，支持流式 SSE，'
-                  '必须为 https 地址）。内置提示词与默认模型完全一致，仅替换模型。'
-                  '留空接口地址即恢复默认。',
-                  style: IosText.footnote(color: p.secondaryLabel),
-                ),
-                const SizedBox(height: IosSpacing.s16),
-                TextField(
-                  controller: url,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  style: IosText.body(color: p.label),
-                  decoration:
-                      deco('接口地址', 'https://api.example.com/v1'),
-                ),
-                const SizedBox(height: IosSpacing.s12),
-                TextField(
-                  controller: key,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  style: IosText.body(color: p.label),
-                  decoration: deco('API Key', 'sk-…'),
-                ),
-                const SizedBox(height: IosSpacing.s12),
-                TextField(
-                  controller: model,
-                  autocorrect: false,
-                  style: IosText.body(color: p.label),
-                  decoration: deco('模型名称', '例如 deepseek-chat'),
-                ),
-                const SizedBox(height: IosSpacing.s20),
-                Row(
+          child: StatefulBuilder(
+            builder: (sheetCtx, setSheet) => Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: GlassButton(
-                        variant: GlassButtonVariant.glass,
-                        onPressed: () async {
-                          const c = AssistantCustomLlm();
-                          await c.save();
-                          if (!mounted) return;
-                          setState(() => _custom = c);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        child: const Text('恢复默认'),
-                      ),
+                    Text('高级设置', style: IosText.title3(color: p.label)),
+                    const SizedBox(height: IosSpacing.s12),
+                    CelstGroupedList(
+                      header: '助手底层模型 · 单选',
+                      children: [
+                        for (final m in assistantModels)
+                          CelstGroupedRow(
+                            icon: m.id == BaseModelCatalog.sparkLiteId
+                                ? Icons.bolt_rounded
+                                : Icons.auto_awesome_rounded,
+                            iconBg: m.id == BaseModelCatalog.sparkLiteId
+                                ? p.orange
+                                : p.indigo,
+                            title: m.name,
+                            subtitle: m.subtitle,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (m.badge != null) ...[
+                                  CelstPillBadge(
+                                    label: m.badge!,
+                                    color: m.isUnverified
+                                        ? p.orangeText
+                                        : p.accent,
+                                    backgroundColor: m.isUnverified
+                                        ? p.orangeBg
+                                        : p.accentSoft,
+                                  ),
+                                  const SizedBox(width: IosSpacing.s8),
+                                ],
+                                Icon(
+                                  selectedAssistantModel == m.id
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 22,
+                                  color: selectedAssistantModel == m.id
+                                      ? p.accent
+                                      : p.tertiaryLabel,
+                                ),
+                              ],
+                            ),
+                            onTap: () {
+                              triggerIosHaptic(selection: true);
+                              setSheet(() => selectedAssistantModel = m.id);
+                            },
+                          ),
+                      ],
                     ),
-                    const SizedBox(width: IosSpacing.s12),
-                    Expanded(
-                      child: GlassButton(
-                        onPressed: () async {
-                          final c = AssistantCustomLlm(
-                            baseUrl: url.text,
-                            apiKey: key.text,
-                            model: model.text,
-                          );
-                          await c.save();
-                          if (!mounted) return;
-                          setState(() => _custom = c);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                        child: const Text('保存'),
-                      ),
+                    const SizedBox(height: IosSpacing.s16),
+                    Text(
+                      '也可以接入自己的大模型：接口需兼容 OpenAI Chat Completions '
+                      '规范（POST {接口地址}/chat/completions，支持流式 SSE，'
+                      '必须为 https 地址）。内置提示词与默认模型完全一致，仅替换模型。'
+                      '留空接口地址即使用上方选中的底层模型。',
+                      style: IosText.footnote(color: p.secondaryLabel),
+                    ),
+                    const SizedBox(height: IosSpacing.s12),
+                    TextField(
+                      controller: url,
+                      keyboardType: TextInputType.url,
+                      autocorrect: false,
+                      style: IosText.body(color: p.label),
+                      decoration: deco('接口地址', 'https://api.example.com/v1'),
+                    ),
+                    const SizedBox(height: IosSpacing.s12),
+                    TextField(
+                      controller: key,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      style: IosText.body(color: p.label),
+                      decoration: deco('API Key', 'sk-…'),
+                    ),
+                    const SizedBox(height: IosSpacing.s12),
+                    TextField(
+                      controller: model,
+                      autocorrect: false,
+                      style: IosText.body(color: p.label),
+                      decoration: deco('模型名称', '例如 deepseek-chat'),
+                    ),
+                    const SizedBox(height: IosSpacing.s20),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: GlassButton(
+                            variant: GlassButtonVariant.glass,
+                            onPressed: () async {
+                              const c = AssistantCustomLlm();
+                              final nextModels =
+                                  _baseModels.selectAssistantModel(
+                                BaseModelCatalog.sparkId,
+                              );
+                              await c.save();
+                              await nextModels.save();
+                              if (!mounted) return;
+                              setState(() {
+                                _custom = c;
+                                _baseModels = nextModels;
+                              });
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                            child: const Text('恢复默认'),
+                          ),
+                        ),
+                        const SizedBox(width: IosSpacing.s12),
+                        Expanded(
+                          child: GlassButton(
+                            onPressed: () async {
+                              final c = AssistantCustomLlm(
+                                baseUrl: url.text,
+                                apiKey: key.text,
+                                model: model.text,
+                              );
+                              final nextModels =
+                                  _baseModels.selectAssistantModel(
+                                selectedAssistantModel,
+                              );
+                              await c.save();
+                              await nextModels.save();
+                              if (!mounted) return;
+                              setState(() {
+                                _custom = c;
+                                _baseModels = nextModels;
+                              });
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                            child: const Text('保存'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
         );
       },
     ).whenComplete(() {

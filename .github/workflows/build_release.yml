@@ -159,7 +159,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons \
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons --no-source-maps \
             --base-href="/" \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -375,7 +375,7 @@ jobs:
           HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons \
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons --no-source-maps \
             --base-href="/" \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -688,6 +688,7 @@ jobs:
       - name: Build Release APK
         run: |
           flutter build apk --release --split-per-abi \
+            --obfuscate \
             --split-debug-info=build/symbols/android \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -762,6 +763,7 @@ jobs:
       - name: Build Windows Release EXE
         run: |
           flutter build windows --release `
+            --obfuscate `
             --split-debug-info=build/symbols/windows `
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" `
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" `
@@ -794,6 +796,9 @@ jobs:
           if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
           New-Item -ItemType Directory -Force -Path build/windows/installer | Out-Null
           $src = (Resolve-Path "build/windows/x64/runner/Release").Path
+          Get-ChildItem -Path $src -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
+          $leftPdb = @(Get-ChildItem -Path $src -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue)
+          if ($leftPdb.Count -gt 0) { throw "PDB files still present in Windows release dir: $($leftPdb.FullName -join ', ')" }
           $out = (Resolve-Path "build/windows/installer").Path
           & $iscc "/DSourceDir=$src" "/DOutputDir=$out" "/DAppVersion=${{ needs.lint-and-test.outputs.app_version }}" "/DAppNumericVersion=${{ needs.lint-and-test.outputs.numeric_version }}" "/DBuildNumber=${{ needs.lint-and-test.outputs.build_number }}" "tools\OpenCELST.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
@@ -1031,6 +1036,7 @@ jobs:
       - name: Build Linux Release Bundle
         run: |
           flutter build linux --release \
+            --obfuscate \
             --split-debug-info=build/symbols/linux \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -1138,6 +1144,7 @@ jobs:
       - name: Build iOS Release (--no-codesign)
         run: |
           flutter build ios --release --no-codesign \
+            --obfuscate \
             --split-debug-info=build/symbols/ios \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -1154,6 +1161,8 @@ jobs:
           rm -rf build/ios/ipa /tmp/prev-ios
           mkdir -p build/ios/ipa/Payload /tmp/prev-ios
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          DSYM_COUNT=$(find build/ios/ipa/Payload/Runner.app -name "*.dSYM" | wc -l | tr -d ' ')
+          if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside Runner.app"; exit 1; fi
           (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
           ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
 
@@ -1186,6 +1195,7 @@ jobs:
       - name: Build macOS Release (Universal Binary)
         run: |
           flutter build macos --release \
+            --obfuscate \
             --split-debug-info=build/symbols/macos \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
@@ -1213,6 +1223,8 @@ jobs:
           rm -rf build/macos/dmg-stage build/macos/dmg
           mkdir -p build/macos/dmg-stage build/macos/dmg
           ditto "$APP_BUNDLE" "build/macos/dmg-stage/OpenCELST.app"
+          DSYM_COUNT=$(find build/macos/dmg-stage/OpenCELST.app -name "*.dSYM" | wc -l | tr -d ' ')
+          if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside OpenCELST.app"; exit 1; fi
           ln -s /Applications "build/macos/dmg-stage/Applications"
           hdiutil create \
             -volname "OpenCELST" \
@@ -1716,6 +1728,13 @@ jobs:
           print("[vault API gate OK] secret_vault enabled+oidc_required, bogus route=404, docs/openapi=404")
           gen_strategy = str(health_data.get("generation_strategy", ""))
           assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
+          st_models, _hdr_models, body_models = fetch("https://api.opencelst.cv/api/llm/models")
+          assert st_models == 200, f"llm models status={st_models}"
+          models_data = json.loads(body_models)
+          assert models_data.get("ok") is True, f"llm models ok!=True: {models_data!r}"
+          model_ids = {str(m.get("id") or "") for m in (models_data.get("models") or [])}
+          assert {"spark", "spark_lite"}.issubset(model_ids), f"missing expected model ids: {model_ids!r}"
+          print(f"[llm models API OK] ids={sorted(model_ids)}")
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"
@@ -1877,6 +1896,9 @@ jobs:
               elif url == "https://app.opencelst.cv/login":
                   assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
                   assert "app.opencelst.cv/signup" in text_u, "app.opencelst.cv/login missing signup link"
+                  assert 'id="loginChecking"' in text_u, "app.opencelst.cv/login missing loginChecking state"
+                  assert 'id="loginForm" novalidate hidden' in text_u, "app.opencelst.cv/login loginForm must start hidden"
+                  assert "[hidden]{display:none !important}" in text_u, "app.opencelst.cv/login missing [hidden] CSS guard"
               elif url == "https://app.opencelst.cv/signup":
                   assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
                   assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/signup missing login link"
@@ -1918,6 +1940,12 @@ jobs:
               assert st == 301, f"expected 301 from {src_url}, got {st} (loc={hdr.get('location')!r})"
               loc = hdr.get("location", "")
               assert loc == expected_loc, f"unexpected Location for {src_url}: got {loc!r}, expected {expected_loc!r}"
+          try:
+              fetch("https://app.opencelst.cv/main.dart.js.map")
+              raise AssertionError("Expected 404 for /main.dart.js.map")
+          except urllib.error.HTTPError as he:
+              assert he.code == 404, f"Expected 404 for /main.dart.js.map, got {he.code}"
+          print(f"[anti-re OK] /main.dart.js.map returned 404")
           print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 7 canonical pages 200, legacy 301 redirects verified")
           PY
             then

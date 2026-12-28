@@ -13,6 +13,12 @@ import sys
 from pathlib import Path
 
 _MAIN_JS_PATH_RE = re.compile(r'("mainJsPath"\s*:\s*")main\.dart\.js(?:\?[^"]*)?(")')
+_SOURCE_MAP_COMMENT_RE = re.compile(
+    r'(?:^|\n)[ \t]*(?://[#@][ \t]*sourceMappingURL=[^\r\n]*|/\*[#@][ \t]*sourceMappingURL=.*?\*/)[ \t]*(?=\r?\n|$)',
+    re.DOTALL,
+)
+_WEB_DEBUG_SUFFIXES: tuple[str, ...] = (".map", ".symbols")
+_SOURCE_MAP_CHECK_FILES: tuple[str, ...] = ("main.dart.js", "flutter_bootstrap.js", "flutter.js")
 _BOOTSTRAP_SRC_RE = re.compile(r'''(src\s*=\s*["'])flutter_bootstrap\.js(?:\?[^"']*)?(["'])''')
 _CACHE_CONTROL_META_RE = re.compile(r'http-equiv\s*=\s*["\']Cache-Control["\']', re.IGNORECASE)
 _HEAD_OPEN_RE = re.compile(r'(<head\b[^>]*>)', re.IGNORECASE)
@@ -340,7 +346,29 @@ def compute_web_token(web_dir: Path, build_number: int) -> str:
     return f"b{build_number}-{digest}"
 
 
+def strip_web_debug_artifacts(web_dir: Path) -> list[str]:
+    """Delete *.map / *.symbols files and scrub sourceMappingURL directives from web JS."""
+    removed: list[str] = []
+    for path in sorted(web_dir.rglob("*")):
+        if path.is_file() and path.name.lower().endswith(_WEB_DEBUG_SUFFIXES):
+            path.unlink()
+            removed.append(path.relative_to(web_dir).as_posix())
+    for rel in _SOURCE_MAP_CHECK_FILES:
+        js_path = web_dir / rel
+        if not js_path.is_file():
+            continue
+        text = js_path.read_text(encoding="utf-8", errors="surrogateescape")
+        if "sourceMappingURL=" not in text:
+            continue
+        cleaned = _SOURCE_MAP_COMMENT_RE.sub("", text)
+        if cleaned != text:
+            js_path.write_text(cleaned, encoding="utf-8", errors="surrogateescape")
+            removed.append(f"{rel}#sourceMappingURL")
+    return removed
+
+
 def stamp_web_bundle(web_dir: Path, build_number: int) -> str:
+    strip_web_debug_artifacts(web_dir)
     token = compute_web_token(web_dir, build_number)
 
     bootstrap_path = web_dir / "flutter_bootstrap.js"
@@ -402,6 +430,19 @@ def verify_stamped_web_bundle(web_dir: Path, build_number: int) -> str:
     for rel_href, _mime in _FONT_PRELOAD_ASSETS:
         if (web_dir / rel_href).is_file() and f'href="{rel_href}"' not in index_text:
             raise ValueError(f"{index_path} is missing preload link for {rel_href}")
+    leftover_maps = [
+        p.relative_to(web_dir).as_posix()
+        for p in sorted(web_dir.rglob("*"))
+        if p.is_file() and p.name.lower().endswith(_WEB_DEBUG_SUFFIXES)
+    ]
+    if leftover_maps:
+        raise ValueError(f"{web_dir} still contains debug/map artifacts: {leftover_maps}")
+    for rel in _SOURCE_MAP_CHECK_FILES:
+        js_path = web_dir / rel
+        if js_path.is_file():
+            js_text = js_path.read_text(encoding="utf-8", errors="ignore")
+            if "sourceMappingURL=" in js_text:
+                raise ValueError(f"{js_path} still contains sourceMappingURL directive")
     return token
 
 

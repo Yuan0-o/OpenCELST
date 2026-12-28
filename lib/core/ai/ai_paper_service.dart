@@ -16,6 +16,7 @@ import '../papers/paper_repository.dart';
 import '../xfyun/xf_spark_grader.dart';
 import 'ai_provider_channel.dart';
 import 'azure_tts_client.dart';
+import 'base_model_settings.dart';
 import 'openai_compat_client.dart';
 import 'web_job_exit_guard.dart';
 
@@ -1483,11 +1484,13 @@ class AiPaperService {
       if (authTok != null) 'Authorization': 'Bearer $authTok',
     };
     final clientId = await _getOrCreateClientId();
+    final modelSettings = await BaseModelSettings.load();
     final body = jsonEncode({
       'paper_id': paperId,
       'difficulty': difficulty.code,
       'section': section.code,
       'client_id': clientId,
+      'model': modelSettings.paperModelId,
     });
     final exitGuard = installWebJobExitGuard(
       cancelUrl: '$base/api/generate-paper/jobs/cancel',

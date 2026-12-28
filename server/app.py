@@ -250,6 +250,15 @@ _NO_CACHE_HEADERS = {
 }
 
 
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception):
     origin = (request.headers.get("origin") or "").strip()
@@ -331,6 +340,7 @@ class GenerateRequest(BaseModel):
     difficulty: str = "standard"
     section: str = "full"
     client_id: Optional[str] = None
+    model: Optional[str] = None
 
 
 class CancelPaperJobRequest(BaseModel):
@@ -346,6 +356,7 @@ class GradeOpenRequest(BaseModel):
     key_points: list[str] = []
     full_score: float = 2.0
     reference_answer: str = ""
+    grading_weights: Optional[dict[str, float]] = None
 
 
 class XfIseRequest(BaseModel):
@@ -706,6 +717,7 @@ async def _generate_with_failover(
     system_text: Optional[str] = None,
     parse_fn=None,
     on_progress: Optional[Callable[[float, str], None]] = None,
+    model: Optional[str] = None,
 ) -> llm_failover.FailoverResult:
     prompt_text = override_prompt or _build_user_prompt(topic, paper_id, difficulty, prefetched)
     keyframes_b64 = None
@@ -718,6 +730,7 @@ async def _generate_with_failover(
             keyframes_b64=keyframes_b64,
             parse_fn=parse_fn,
             on_progress=on_progress,
+            model_id=model,
         )
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
@@ -745,6 +758,8 @@ async def _adjust_part_a_text_length(
     topic: str,
     paper_id: str,
     difficulty: str,
+    *,
+    model: Optional[str] = None,
 ) -> str:
     """Rewrites Part A narration if outside 94~115 words while staying faithful to the video clips (up to 3 attempts)."""
     def _distance(wc_val: int) -> int:
@@ -782,6 +797,7 @@ async def _adjust_part_a_text_length(
             f"第 {attempt + 1} 次改写要求：{direction}\n视频素材：\n{clip_desc}\n\n原稿：{current}"
         )
         try:
+            gen_kwargs = {"model": model} if model else {}
             res = await _generate_with_failover(
                 topic,
                 paper_id,
@@ -789,6 +805,7 @@ async def _adjust_part_a_text_length(
                 override_prompt=prompt,
                 system_text="You are an expert English editor. Output only valid JSON with key \"text\".",
                 parse_fn=_parse_adjusted_text,
+                **gen_kwargs,
             )
             candidate = res.parsed
             if not candidate:
@@ -812,6 +829,8 @@ async def _adjust_part_c_story_length(
     topic: str,
     paper_id: str,
     difficulty: str,
+    *,
+    model: Optional[str] = None,
 ) -> str:
     """Rewrites Part C story transcript if outside 160~240 words (up to 3 attempts)."""
     def _distance(wc_val: int) -> int:
@@ -851,6 +870,7 @@ async def _adjust_part_c_story_length(
             f"第 {attempt + 1} 次改写要求：{direction}\n原稿：{current}"
         )
         try:
+            gen_kwargs = {"model": model} if model else {}
             res = await _generate_with_failover(
                 topic,
                 paper_id,
@@ -858,6 +878,7 @@ async def _adjust_part_c_story_length(
                 override_prompt=prompt,
                 system_text="You are an expert English editor. Output only valid JSON with key \"storyTranscript\".",
                 parse_fn=_parse_adjusted_story,
+                **gen_kwargs,
             )
             candidate = res.parsed
             if not candidate:
@@ -938,6 +959,18 @@ async def probe_llm_providers(
             "grading_strategy": llm_failover.describe_grading_strategy(),
             "assistant_strategy": llm_failover.describe_assistant_strategy(),
             "providers": results,
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.get("/api/llm/models")
+async def list_llm_models():
+    """Return available base models for Advanced Settings (contains no secrets)."""
+    return JSONResponse(
+        {
+            "status": "ok",
+            "models": llm_failover.list_available_models(),
         },
         headers=_NO_CACHE_HEADERS,
     )
@@ -1122,6 +1155,7 @@ async def grade_open(
             parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
             full_score=req.full_score,
             key_points=req.key_points,
+            model_weights=req.grading_weights,
         )
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
@@ -1579,6 +1613,7 @@ async def _run_section_generation(
     topic: str,
     on_step=None,
     is_cancelled: Optional[Callable[[], bool]] = None,
+    model: Optional[str] = None,
 ) -> tuple[Path, dict[str, str]]:
     def _check_cancelled() -> None:
         if is_cancelled is not None and is_cancelled():
@@ -1637,6 +1672,7 @@ async def _run_section_generation(
                 )
 
             _emit("llm_script", "running", f"正在按「{label}」命制 {_section_label_zh(section)}...")
+            gen_kwargs = {"model": model} if model else {}
             llm_result = await _generate_with_failover(
                 topic,
                 paper_id,
@@ -1646,6 +1682,7 @@ async def _run_section_generation(
                 system_text=_SECTION_SYSTEM_PROMPTS[section],
                 parse_fn=lambda raw: _parse_section_response(raw, section),
                 on_progress=lambda frac, msg: _emit_prog("llm_script", frac, msg),
+                **gen_kwargs,
             )
             _check_cancelled()
             provider = llm_result.provider
@@ -1670,7 +1707,9 @@ async def _run_section_generation(
                 cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_txt)).strip()
                 if not (95 <= count_english_words(cleaned) <= 115):
                     _emit_prog("contract_check", 0.55, "正在精调 Part A 词数...")
-                    cleaned = await _adjust_part_a_text_length(cleaned, prefetched or {}, topic, paper_id, difficulty)
+                    cleaned = await _adjust_part_a_text_length(
+                        cleaned, prefetched or {}, topic, paper_id, difficulty, **({"model": model} if model else {})
+                    )
                 manifest["partA"]["text"] = cleaned
                 manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
                 sents = part_a_video.split_sentences(cleaned)
@@ -1697,7 +1736,9 @@ async def _run_section_generation(
                 cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_story)).strip()
                 if not (160 <= count_english_words(cleaned) <= 240):
                     _emit_prog("contract_check", 0.55, "正在精调 Part C 词数...")
-                    cleaned = await _adjust_part_c_story_length(cleaned, topic, paper_id, difficulty)
+                    cleaned = await _adjust_part_c_story_length(
+                        cleaned, topic, paper_id, difficulty, **({"model": model} if model else {})
+                    )
                 manifest["partC"]["storyTranscript"] = cleaned
                 manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
                 manifest["partC"]["recordSec"] = 120
@@ -1798,6 +1839,7 @@ async def _run_paper_generation(
     on_step=None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     prefetched_override: Optional[dict[str, Any]] = None,
+    model: Optional[str] = None,
 ) -> tuple[Path, dict[str, str]]:
     if section in ("part_a", "part_b", "part_c"):
         return await _run_section_generation(
@@ -1807,6 +1849,7 @@ async def _run_paper_generation(
             topic=topic,
             on_step=on_step,
             is_cancelled=is_cancelled,
+            model=model,
         )
     def _check_cancelled() -> None:
         if is_cancelled is not None and is_cancelled():
@@ -1864,6 +1907,7 @@ async def _run_paper_generation(
 
             current_step = "llm_script"
             _emit(current_step, "running", f"正在按「{DIFFICULTY_GUIDANCE[difficulty][0]}」命制全卷剧本...")
+            gen_kwargs = {"model": model} if model else {}
             llm_result = await _generate_with_failover(
                 topic,
                 paper_id,
@@ -1871,6 +1915,7 @@ async def _run_paper_generation(
                 prefetched=prefetched,
                 parse_fn=_parse_paper_response,
                 on_progress=lambda frac, msg: _emit_prog("llm_script", frac, msg),
+                **gen_kwargs,
             )
             _check_cancelled()
             provider = llm_result.provider
@@ -1926,10 +1971,10 @@ async def _run_paper_generation(
                 _emit_prog(current_step, 0.50, "正在精调 Part A 与 Part C 词数...")
                 adjusted_a, adjusted_c = await asyncio.gather(
                     _adjust_part_a_text_length(
-                        part_a_text, prefetched, topic, paper_id, difficulty
+                        part_a_text, prefetched, topic, paper_id, difficulty, **({"model": model} if model else {})
                     ),
                     _adjust_part_c_story_length(
-                        part_c_story, topic, paper_id, difficulty
+                        part_c_story, topic, paper_id, difficulty, **({"model": model} if model else {})
                     ),
                 )
                 _check_cancelled()
@@ -1942,7 +1987,7 @@ async def _run_paper_generation(
                 _check_cancelled()
                 _emit_prog(current_step, 0.55, "正在精调 Part A 词数...")
                 adjusted = await _adjust_part_a_text_length(
-                    part_a_text, prefetched, topic, paper_id, difficulty
+                    part_a_text, prefetched, topic, paper_id, difficulty, **({"model": model} if model else {})
                 )
                 _check_cancelled()
                 manifest["partA"]["text"] = adjusted
@@ -1953,7 +1998,7 @@ async def _run_paper_generation(
                 _check_cancelled()
                 _emit_prog(current_step, 0.55, "正在精调 Part C 词数...")
                 manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
-                    part_c_story, topic, paper_id, difficulty
+                    part_c_story, topic, paper_id, difficulty, **({"model": model} if model else {})
                 )
                 _check_cancelled()
 
@@ -2160,6 +2205,7 @@ async def generate_paper(
             topic=topic,
             section=section,
             is_cancelled=lambda: disconnected,
+            model=req.model,
         )
     )
 
@@ -2208,6 +2254,7 @@ async def _execute_paper_job(
     topic: str,
     section: str = "full",
     ai_gen_id: Optional[int] = None,
+    model: Optional[str] = None,
 ) -> None:
     last_step = "llm_script" if section in ("part_b", "part_c") else "video_clips"
 
@@ -2241,6 +2288,7 @@ async def _execute_paper_job(
             section=section,
             on_step=_on_step,
             is_cancelled=lambda: PAPER_JOBS.is_cancelled(job_id),
+            model=model,
         )
         if PAPER_JOBS.is_cancelled(job_id):
             await asyncio.to_thread(_unpublish_generated_paper, paper_id)
@@ -2378,6 +2426,7 @@ async def create_generate_paper_job(
             topic=topic,
             section=section,
             ai_gen_id=ai_gen_id,
+            model=req.model,
         )
     )
     _BACKGROUND_JOB_TASKS.add(task)

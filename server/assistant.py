@@ -64,6 +64,7 @@ class ChatBody(BaseModel):
     messages: list[ChatMessage] = Field(default_factory=list)
     context: str = ""
     custom: Optional[CustomLlm] = None
+    model: Optional[str] = None
 
 
 def _rate_limited(user_id: str) -> bool:
@@ -259,11 +260,23 @@ def _fallback_prompt(messages: list[dict[str, str]]) -> str:
     return "以下是此前的对话：\n" + "\n".join(lines) + f"\n\n学生最新消息：{last}\n请直接回答最新消息。"
 
 
-async def _stream_default(system_text: str, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+async def _stream_default(
+    system_text: str,
+    messages: list[dict[str, str]],
+    *,
+    model_id: Optional[str] = None,
+) -> AsyncIterator[str]:
     """默认通道：优先 OpenAI 兼容真流式，失败/不支持则回退 chat_assistant 整段切片。"""
-    chain = llm_failover.resolve_assistant_chain()
-    if not chain:
-        raise RuntimeError("服务器尚未配置 AI 助手大模型，请联系管理员")
+    mid = llm_failover.normalize_model_id(model_id)
+    if mid:
+        specs = llm_failover.resolve_model_specs(mid, capability="assistant")
+        if not specs:
+            raise RuntimeError(f"所选助手模型「{mid}」尚未在服务器配置或暂未打通，请在高级设置中切换为其他模型")
+        chain = [specs]
+    else:
+        chain = llm_failover.resolve_assistant_chain()
+        if not chain:
+            raise RuntimeError("服务器尚未配置 AI 助手大模型，请联系管理员")
     last_err = ""
     for group in chain:
         for spec in group:
@@ -295,7 +308,9 @@ async def _stream_default(system_text: str, messages: list[dict[str, str]]) -> A
     result = await llm_failover.chat_assistant(
         prompt_text=_fallback_prompt(messages),
         system_text=system_text,
+        messages=messages,
         timeout=60.0,
+        model_id=model_id,
     )
     text = llm_failover.strip_thinking_tags(result.raw_text or "").strip()
     if not text:
@@ -321,7 +336,7 @@ async def _event_stream(body: ChatBody, request: Request) -> AsyncIterator[str]:
                 messages=msgs,
             )
         else:
-            source = _stream_default(system_text, msgs)
+            source = _stream_default(system_text, msgs, model_id=body.model)
         async for piece in source:
             if await request.is_disconnected():
                 return

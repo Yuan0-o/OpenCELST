@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/ai/ai_provider_channel.dart';
 import '../../core/ai/assistant_service.dart';
+import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/history/exam_history_store.dart';
@@ -111,11 +115,13 @@ class SettingsPage extends StatelessWidget {
                             icon: Icons.tune_rounded,
                             iconBg: p.teal,
                             title: '高级设置',
-                            subtitle: 'AI 助学大模型接口配置',
+                            subtitle: '底层模型、评分占比与自定义接口',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => const AdvancedSettingsPage(),
+                                builder: (_) => AdvancedSettingsPage(
+                                  apiBaseUrl: authController.apiBaseUrl,
+                                ),
                               ),
                             ),
                           ),
@@ -298,7 +304,20 @@ class ArchivedHistoryPage extends StatelessWidget {
 }
 
 class AdvancedSettingsPage extends StatefulWidget {
-  const AdvancedSettingsPage({super.key});
+  static const Key gradingEqualizeKey = ValueKey('adv-grading-equalize');
+
+  static Key paperModelRowKey(String id) => ValueKey('adv-paper-model-$id');
+  static Key gradingModelRowKey(String id) => ValueKey('adv-grading-model-$id');
+  static Key gradingSliderKey(String id) => ValueKey('adv-grading-slider-$id');
+  static Key assistantModelRowKey(String id) =>
+      ValueKey('adv-assistant-model-$id');
+
+  final String? apiBaseUrl;
+
+  const AdvancedSettingsPage({
+    super.key,
+    this.apiBaseUrl,
+  });
 
   @override
   State<AdvancedSettingsPage> createState() => _AdvancedSettingsPageState();
@@ -309,6 +328,8 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   final TextEditingController _apiKeyCtrl = TextEditingController();
   final TextEditingController _modelCtrl = TextEditingController();
 
+  List<BaseModelInfo> _catalog = BaseModelCatalog.builtinModels;
+  BaseModelSettings _baseModels = const BaseModelSettings();
   bool _useCustom = false;
   bool _obscureKey = true;
   bool _loading = true;
@@ -329,15 +350,412 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   }
 
   Future<void> _load() async {
-    final cfg = await AssistantCustomLlm.load();
+    final results = await Future.wait<Object>([
+      AssistantCustomLlm.load(),
+      BaseModelSettings.load(),
+    ]);
+    final cfg = results[0] as AssistantCustomLlm;
+    final models = results[1] as BaseModelSettings;
     if (!mounted) return;
     setState(() {
       _useCustom = cfg.isActive;
       _baseUrlCtrl.text = cfg.baseUrl;
       _apiKeyCtrl.text = cfg.apiKey;
       _modelCtrl.text = cfg.model;
+      _baseModels = models;
       _loading = false;
     });
+    final baseUrl = widget.apiBaseUrl?.trim() ?? '';
+    if (baseUrl.isNotEmpty) {
+      unawaited(_refreshCatalog(baseUrl));
+    }
+  }
+
+  Future<void> _refreshCatalog(String baseUrl) async {
+    final remote = await BaseModelCatalog.fetchCatalog(baseUrl);
+    if (!mounted) return;
+    setState(() => _catalog = remote);
+  }
+
+  Color _modelColor(CelstPalette p, BaseModelInfo info, int index) {
+    if (info.id == BaseModelCatalog.sparkId) return p.accent;
+    if (info.id == BaseModelCatalog.sparkLiteId) return p.orange;
+    final palette = [p.accent, p.indigo, p.teal, p.orange, p.green, p.purple];
+    return palette[index % palette.length];
+  }
+
+  IconData _modelIcon(BaseModelInfo info) {
+    if (info.id == BaseModelCatalog.sparkId) return Icons.auto_awesome_rounded;
+    if (info.id == BaseModelCatalog.sparkLiteId) return Icons.bolt_rounded;
+    return Icons.hub_rounded;
+  }
+
+  void _selectPaperModel(String id) {
+    if (_baseModels.paperModelId == id) return;
+    triggerIosHaptic(selection: true);
+    final next = _baseModels.selectPaperModel(id);
+    setState(() => _baseModels = next);
+    unawaited(next.save());
+  }
+
+  void _selectAssistantModel(String id) {
+    if (_baseModels.assistantModelId == id) return;
+    triggerIosHaptic(selection: true);
+    final next = _baseModels.selectAssistantModel(id);
+    setState(() => _baseModels = next);
+    unawaited(next.save());
+  }
+
+  void _toggleGradingModel(String id) {
+    final isSelected = _baseModels.isGradingModelSelected(id);
+    if (isSelected && _baseModels.gradingWeights.length <= 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('至少需要保留一个评分模型')),
+      );
+      return;
+    }
+    triggerIosHaptic(selection: true);
+    final next = _baseModels.toggleGradingModel(id);
+    setState(() => _baseModels = next);
+    unawaited(next.save());
+  }
+
+  void _equalizeGradingWeights() {
+    triggerIosHaptic(selection: true);
+    final next = _baseModels.equalizeGradingWeights();
+    setState(() => _baseModels = next);
+    unawaited(next.save());
+  }
+
+  Widget _buildModelBadge(CelstPalette p, BaseModelInfo info) {
+    final badge = info.badge;
+    if (badge == null || badge.isEmpty) return const SizedBox.shrink();
+    return CelstPillBadge(
+      label: badge,
+      color: info.isUnverified ? p.orangeText : p.accent,
+      backgroundColor: info.isUnverified ? p.orangeBg : p.accentSoft,
+    );
+  }
+
+  Widget _buildSingleSelectSection({
+    required CelstPalette p,
+    required String header,
+    required String footer,
+    required List<BaseModelInfo> models,
+    required String selectedId,
+    required Key Function(String id) rowKeyBuilder,
+    required ValueChanged<String> onSelect,
+  }) {
+    return CelstGroupedList(
+      header: header,
+      footer: footer,
+      children: [
+        for (var i = 0; i < models.length; i++)
+          CelstGroupedRow(
+            key: rowKeyBuilder(models[i].id),
+            icon: _modelIcon(models[i]),
+            iconBg: _modelColor(p, models[i], i),
+            title: models[i].name,
+            subtitle: models[i].subtitle,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (models[i].badge != null) ...[
+                  _buildModelBadge(p, models[i]),
+                  const SizedBox(width: IosSpacing.s8),
+                ],
+                Icon(
+                  selectedId == models[i].id
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 22,
+                  color: selectedId == models[i].id
+                      ? p.accent
+                      : p.tertiaryLabel,
+                ),
+              ],
+            ),
+            onTap: () => onSelect(models[i].id),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGradingSection(
+    CelstPalette p,
+    List<BaseModelInfo> models,
+  ) {
+    final selectedCount = _baseModels.gradingWeights.length;
+    final selectedModels = [
+      for (var i = 0; i < models.length; i++)
+        if (_baseModels.isGradingModelSelected(models[i].id)) (i, models[i]),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            IosSpacing.s16,
+            0,
+            IosSpacing.s16,
+            IosSpacing.s8,
+          ),
+          child: Text(
+            '评分模型（开放题评分） · 可多选',
+            style: IosText.footnote(color: p.secondaryLabel)
+                .copyWith(letterSpacing: 0.4),
+          ),
+        ),
+        GlassSurface(
+          material: GlassMaterial.regular,
+          shape: CelstShape.squircle(
+            IosRadius.md,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
+          ),
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selectedCount >= 2) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    IosSpacing.s16,
+                    IosSpacing.s12,
+                    IosSpacing.s16,
+                    IosSpacing.s12,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '评分占比预览',
+                            style: IosText.caption1(color: p.secondaryLabel)
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: InkWell(
+                              key: AdvancedSettingsPage.gradingEqualizeKey,
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                              onTap: _equalizeGradingWeights,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: IosSpacing.s12,
+                                  vertical: IosSpacing.s4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accentSoft,
+                                  borderRadius:
+                                      BorderRadius.circular(IosRadius.capsule),
+                                ),
+                                child: CelstOpticalText(
+                                  '均分比例',
+                                  style: IosText.caption1(color: p.accent)
+                                      .copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: IosSpacing.s8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(IosRadius.capsule),
+                        child: SizedBox(
+                          height: IosSpacing.s8,
+                          child: Row(
+                            children: [
+                              for (var j = 0;
+                                  j < selectedModels.length;
+                                  j++) ...[
+                                if (j > 0) const SizedBox(width: 2),
+                                Expanded(
+                                  flex: _baseModels
+                                      .gradingPercentFor(selectedModels[j].$2.id)
+                                      .clamp(1, 100),
+                                  child: ColoredBox(
+                                    color: _modelColor(
+                                      p,
+                                      selectedModels[j].$2,
+                                      selectedModels[j].$1,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 0.5, thickness: 0.5, color: p.separator),
+              ],
+              for (var i = 0; i < models.length; i++) ...[
+                _buildGradingModelItem(
+                  p: p,
+                  info: models[i],
+                  color: _modelColor(p, models[i], i),
+                  selectedCount: selectedCount,
+                ),
+                if (i < models.length - 1)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 52),
+                    child: Divider(
+                      height: 0.5,
+                      thickness: 0.5,
+                      color: p.separator,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            IosSpacing.s16,
+            IosSpacing.s8,
+            IosSpacing.s16,
+            0,
+          ),
+          child: Text(
+            '用于 Part B（三问/五答）与 Part C（故事复述）开放题评分；勾选多个模型后可手动拖动滑块调节评分占比（总计 100%）。',
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGradingModelItem({
+    required CelstPalette p,
+    required BaseModelInfo info,
+    required Color color,
+    required int selectedCount,
+  }) {
+    final isSelected = _baseModels.isGradingModelSelected(info.id);
+    final pct = _baseModels.gradingPercentFor(info.id);
+    final maxPct = (100 - (selectedCount - 1)).clamp(1, 99).toDouble();
+    final divisions = (100 - selectedCount).clamp(1, 99);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: InkWell(
+            key: AdvancedSettingsPage.gradingModelRowKey(info.id),
+            onTap: () => _toggleGradingModel(info.id),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: IosSpacing.s16,
+                  vertical: IosSpacing.s12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isSelected
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 22,
+                      color: isSelected ? color : p.tertiaryLabel,
+                    ),
+                    const SizedBox(width: IosSpacing.s12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  info.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: IosText.subheadline(color: p.label)
+                                      .copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              if (info.badge != null) ...[
+                                const SizedBox(width: IosSpacing.s8),
+                                _buildModelBadge(p, info),
+                              ],
+                            ],
+                          ),
+                          if (info.subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              info.subtitle,
+                              style: IosText.footnote(color: p.secondaryLabel),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: IosSpacing.s8),
+                    CelstPillBadge(
+                      label: isSelected ? '$pct%' : '未启用',
+                      color: isSelected ? color : p.secondaryLabel,
+                      backgroundColor: isSelected
+                          ? color.withValues(alpha: p.isDark ? 0.22 : 0.12)
+                          : p.tertiaryFill,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: IosSpacing.s8,
+                        vertical: IosSpacing.s4,
+                      ),
+                      tabular: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (isSelected && selectedCount >= 2)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              48,
+              0,
+              IosSpacing.s16,
+              IosSpacing.s12,
+            ),
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: color,
+                overlayColor: color.withValues(alpha: 0.12),
+              ),
+              child: Slider(
+                key: AdvancedSettingsPage.gradingSliderKey(info.id),
+                min: 1.0,
+                max: maxPct,
+                divisions: divisions,
+                value: pct.toDouble().clamp(1.0, maxPct),
+                onChanged: (val) {
+                  setState(() {
+                    _baseModels =
+                        _baseModels.setGradingWeight(info.id, val.round());
+                  });
+                },
+                onChangeEnd: (_) => unawaited(_baseModels.save()),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   Future<void> _save() async {
@@ -365,14 +783,19 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
           )
         : const AssistantCustomLlm();
     await cfg.save();
+    await _baseModels.save();
     if (!mounted) return;
     setState(() => _saving = false);
+    final assistantName = BaseModelCatalog.displayNameFor(
+      _baseModels.assistantModelId,
+      _catalog,
+    );
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           cfg.isActive
-              ? '已保存自定义模型：${cfg.model.isEmpty ? "默认模型" : cfg.model}'
-              : '已切换为默认 Spark-X2.6-4B 大模型',
+              ? '已保存模型配置（助手自定义：${cfg.model.isEmpty ? "默认模型" : cfg.model}）'
+              : '已保存底层模型配置（助手：$assistantName）',
         ),
       ),
     );
@@ -380,24 +803,37 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
 
   Future<void> _resetDefault() async {
     await const AssistantCustomLlm().save();
+    final defaults = await BaseModelSettings.reset();
     if (!mounted) return;
     setState(() {
+      _baseModels = defaults;
       _useCustom = false;
       _baseUrlCtrl.clear();
       _apiKeyCtrl.clear();
       _modelCtrl.clear();
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已恢复默认内置 Spark-X2.6-4B 大模型')),
+      const SnackBar(content: Text('已恢复默认 Spark-X2.6-4B 模型配置')),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
+    final paperModels =
+        BaseModelCatalog.forCapability(AiCapability.paperGeneration, _catalog);
+    final gradingModels =
+        BaseModelCatalog.forCapability(AiCapability.openGrading, _catalog);
+    final assistantModels =
+        BaseModelCatalog.forCapability(AiCapability.assistant, _catalog);
+    final assistantLabel = BaseModelCatalog.displayNameFor(
+      _baseModels.assistantModelId,
+      _catalog,
+    );
     final activeSubtitle = _useCustom
         ? '自定义 OpenAI 兼容接口'
-        : '当前使用内置 Spark-X2.6-4B 大模型（默认）';
+        : '当前使用内置 $assistantLabel 大模型';
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Column(
@@ -408,16 +844,82 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                 ? const Center(child: CircularProgressIndicator())
                 : SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+                    padding: const EdgeInsets.fromLTRB(
+                      IosSpacing.s16,
+                      IosSpacing.s16,
+                      IosSpacing.s16,
+                      36,
+                    ),
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 640),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                IosSpacing.s4,
+                                0,
+                                IosSpacing.s4,
+                                IosSpacing.s12,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.layers_rounded,
+                                        size: 20,
+                                        color: p.accent,
+                                      ),
+                                      const SizedBox(width: IosSpacing.s8),
+                                      Text(
+                                        '底层模型',
+                                        style: IosText.headline(color: p.label),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: IosSpacing.s4),
+                                  Text(
+                                    '为生卷、开放题评分与 AI 助手分别配置底层大模型，后续将持续接入更多 API 模型。',
+                                    style: IosText.footnote(
+                                      color: p.secondaryLabel,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _buildSingleSelectSection(
+                              p: p,
+                              header: '生卷模型 · 单选',
+                              footer: 'AI 生成模拟卷与板块特训时仅使用当前选中的底层模型。',
+                              models: paperModels,
+                              selectedId: _baseModels.paperModelId,
+                              rowKeyBuilder:
+                                  AdvancedSettingsPage.paperModelRowKey,
+                              onSelect: _selectPaperModel,
+                            ),
+                            const SizedBox(height: IosSpacing.s20),
+                            _buildGradingSection(p, gradingModels),
+                            const SizedBox(height: IosSpacing.s20),
+                            _buildSingleSelectSection(
+                              p: p,
+                              header: '助手底层模型 · 单选',
+                              footer: _useCustom
+                                  ? '当前已开启下方自定义大模型 API，AI 助手将优先使用自定义接口；关闭后自动回落到此选择。'
+                                  : 'AI 学习助手（小柯）对话时仅使用当前选中的底层模型。',
+                              models: assistantModels,
+                              selectedId: _baseModels.assistantModelId,
+                              rowKeyBuilder:
+                                  AdvancedSettingsPage.assistantModelRowKey,
+                              onSelect: _selectAssistantModel,
+                            ),
+                            const SizedBox(height: IosSpacing.s24),
                             CelstGroupedList(
                               header: 'AI 助学大模型接口',
-                              footer: '默认走内置 Spark-X2.6-4B 大模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
+                              footer:
+                                  '默认走上方所选底层模型。替换自定义模型后，仍共享完全相同的内置提示词与学习档案上下文。',
                               children: [
                                 CelstGroupedRow(
                                   icon: Icons.smart_toy_rounded,
@@ -435,7 +937,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                               ],
                             ),
                             if (_useCustom) ...[
-                              const SizedBox(height: 16),
+                              const SizedBox(height: IosSpacing.s16),
                               GlassSurface(
                                 material: GlassMaterial.regular,
                                 backdrop: false,
@@ -448,7 +950,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                     width: 0.6,
                                   ),
                                 ),
-                                padding: const EdgeInsets.all(16),
+                                padding: const EdgeInsets.all(IosSpacing.s16),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -459,9 +961,10 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         color: p.secondaryLabel,
                                       ).copyWith(fontWeight: FontWeight.w600),
                                     ),
-                                    const SizedBox(height: 8),
+                                    const SizedBox(height: IosSpacing.s8),
                                     Container(
-                                      padding: const EdgeInsets.all(12),
+                                      padding:
+                                          const EdgeInsets.all(IosSpacing.s12),
                                       decoration: CelstShape.squircleDecoration(
                                         radius: IosRadius.xs,
                                         color: p.tertiaryFill,
@@ -472,7 +975,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         '• 鉴权方式：Authorization: Bearer <API Key>\n'
                                         '• 流式协议：stream: true（SSE 逐段返回）\n'
                                         '• 安全要求：接口地址须为公网 https:// 地址\n'
-                                        '• 提示词：与内置 Spark-X2.6-4B 大模型完全一致',
+                                        '• 提示词：与内置大模型完全一致',
                                         style: IosText.caption1(
                                           color: p.secondaryLabel,
                                         ).copyWith(
@@ -481,7 +984,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: 14),
+                                    const SizedBox(height: IosSpacing.s16),
                                     TextField(
                                       controller: _baseUrlCtrl,
                                       keyboardType: TextInputType.url,
@@ -493,7 +996,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         hintText: 'https://api.example.com/v1',
                                       ),
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: IosSpacing.s12),
                                     TextField(
                                       controller: _apiKeyCtrl,
                                       obscureText: _obscureKey,
@@ -518,7 +1021,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: IosSpacing.s12),
                                     TextField(
                                       controller: _modelCtrl,
                                       autocorrect: false,
@@ -529,7 +1032,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         hintText: '例如 deepseek-chat / gpt-4o-mini',
                                       ),
                                     ),
-                                    const SizedBox(height: 16),
+                                    const SizedBox(height: IosSpacing.s16),
                                     SizedBox(
                                       height: IosSpacing.s44,
                                       child: GlassButton(
@@ -544,22 +1047,22 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                 ),
                               ),
                             ] else ...[
-                              const SizedBox(height: 16),
+                              const SizedBox(height: IosSpacing.s16),
                               SizedBox(
                                 height: IosSpacing.s44,
                                 child: GlassButton(
                                   variant: GlassButtonVariant.filled,
                                   onPressed: _saving ? null : _save,
-                                  child: const CelstOpticalText('保存默认配置'),
+                                  child: const CelstOpticalText('保存配置'),
                                 ),
                               ),
                             ],
-                            const SizedBox(height: 12),
+                            const SizedBox(height: IosSpacing.s12),
                             Center(
                               child: GlassButton(
                                 variant: GlassButtonVariant.plain,
                                 onPressed: _resetDefault,
-                                child: const CelstOpticalText('恢复默认 (Lite)'),
+                                child: const CelstOpticalText('恢复默认模型配置'),
                               ),
                             ),
                           ],

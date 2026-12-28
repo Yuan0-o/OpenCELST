@@ -246,10 +246,13 @@ footer a.cur{color:var(--text)}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 
 
+[hidden]{display:none !important}
 .auth-wrap{max-width:460px;margin:12px auto 0}
 .auth-card{padding:28px 24px;border-radius:28px;border:1px solid var(--glass-border);background:var(--surface);backdrop-filter:saturate(180%) blur(30px);-webkit-backdrop-filter:saturate(180%) blur(30px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 20px 54px -22px rgba(0,0,0,.38)}
 .auth-card h2{font-size:21px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px;text-align:center}
 .auth-sub{font-size:13.5px;color:var(--muted);text-align:center;margin-bottom:20px;line-height:1.55}
+.auth-checking{display:grid;gap:12px;justify-items:center;text-align:center;padding:12px 0}
+.auth-checking[hidden],.auth-form[hidden],.auth-hv-gate[hidden],.auth-row[hidden]{display:none !important}
 .auth-form{display:grid;gap:14px}
 .auth-field label{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text)}
 .auth-field label small{font-weight:400;color:var(--dim)}

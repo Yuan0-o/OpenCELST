@@ -1204,6 +1204,9 @@ class AuthRiskEngine:
                 env_pairs,
                 external_risk,
             )
+            summary_str = str(summary)
+            if summary_str.startswith("检测到检测到"):
+                summary_str = summary_str[len("检测到"):]
             return RiskAssessment(
                 score=int(score),
                 level=str(level),
@@ -1211,7 +1214,7 @@ class AuthRiskEngine:
                 reasons=tuple(str(r) for r in reasons),
                 is_risk_ip=bool(is_risk_ip),
                 is_behavioral_anomaly=bool(is_beh),
-                summary=str(summary),
+                summary=summary_str,
             )
         t = time.monotonic() if now is None else now
         reasons: list[str] = []
@@ -1368,8 +1371,12 @@ class AuthRiskEngine:
         elif norm_scene == "register" and not reasons:
             summary = "注册前请完成人机验证和 4 位图形验证码"
         elif reasons:
-            primary_label = REASON_LABELS.get(reasons[0], "检测到异常网络或操作")
-            summary = f"检测到{primary_label}，请先完成人机验证"
+            primary_label = REASON_LABELS.get(reasons[0], "异常网络或操作")
+            summary = (
+                f"{primary_label}，请先完成人机验证"
+                if primary_label.startswith("检测到")
+                else f"检测到{primary_label}，请先完成人机验证"
+            )
         else:
             summary = "检测到当前网络或操作存在风险，请先完成人机验证"
 

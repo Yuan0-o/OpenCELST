@@ -12,7 +12,18 @@ import sys
 from pathlib import Path
 
 PROGUARD_RULES = """# OpenCELST R8 / ProGuard keep rules
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-renamesourcefileattribute SourceFile
+-repackageclasses 'o'
+-allowaccessmodification
+
+# Strip verbose/debug/info logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
 # Flutter embedding & plugins
 -keep class io.flutter.app.** { *; }
@@ -119,10 +130,42 @@ def _ensure_packaging_groovy(text: str) -> str:
     return text[: m.start()] + block + text[m.start() :]
 
 
+def _harden_manifest(root: Path) -> bool:
+    manifest_path = root / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+    if not manifest_path.is_file():
+        return False
+    text = manifest_path.read_text(encoding="utf-8")
+    updated = text
+    # Remove any explicit android:debuggable="true"
+    updated = re.sub(r'\s+android:debuggable\s*=\s*"true"', "", updated)
+    # Enforce android:allowBackup="false" on <application ...>
+    if re.search(r'<application\b[^>]*android:allowBackup\s*=', updated, flags=re.DOTALL):
+        updated = re.sub(
+            r'(<application\b[^>]*?android:allowBackup\s*=\s*")[^"]*(")',
+            r'\g<1>false\g<2>',
+            updated,
+            count=1,
+            flags=re.DOTALL,
+        )
+    else:
+        updated = re.sub(
+            r"(<application\b)",
+            r'\g<1>\n        android:allowBackup="false"',
+            updated,
+            count=1,
+        )
+    if updated != text:
+        manifest_path.write_text(updated, encoding="utf-8")
+        print(f"[r8] Hardened AndroidManifest.xml (allowBackup=false) at {manifest_path.relative_to(root)}")
+        return True
+    return False
+
+
 def configure_android_release(root: Path) -> Path:
     proguard_path = root / "android" / "app" / "proguard-rules.pro"
     proguard_path.parent.mkdir(parents=True, exist_ok=True)
     proguard_path.write_text(PROGUARD_RULES, encoding="utf-8")
+    _harden_manifest(root)
 
     kts = root / "android" / "app" / "build.gradle.kts"
     groovy = root / "android" / "app" / "build.gradle"

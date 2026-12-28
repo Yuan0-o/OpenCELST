@@ -423,6 +423,22 @@ server {
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)
         )
         self.assertEqual(build_count, 7)
+        # Anti-reverse-engineering gates: web --no-source-maps + all 5 native --obfuscate
+        web_builds = re.findall(r"flutter build web[^\n]*(?:\n[ \t]+--[^\n]*)*", wf)
+        self.assertEqual(len(web_builds), 2)
+        for wb in web_builds:
+            self.assertIn("--no-source-maps", wb)
+        for plat in ("apk", "windows", "linux", "ios", "macos"):
+            m_nat = re.search(
+                rf"flutter build {plat}(?!.*--config-only)[^\n]*(?:\n[ \t]+--[^\n]*)*",
+                wf,
+            )
+            self.assertIsNotNone(m_nat, f"Missing native release build for {plat}")
+            block = m_nat.group(0)
+            self.assertIn("--obfuscate", block, f"{plat} build missing --obfuscate")
+            self.assertIn("--split-debug-info=", block, f"{plat} build missing --split-debug-info=")
+        self.assertIn("js\\.map", cwch.APP_NOCACHE_NGINX_SNIPPET)
+        self.assertIn("return 404;", cwch.APP_NOCACHE_NGINX_SNIPPET)
         # Release channel separation invariants
         self.assertIn("tools/release_channel.py", wf)
         self.assertIn("--prerelease", wf)
@@ -947,6 +963,9 @@ server {{
             "/api/auth/me",
             "/api/auth/logout",
             "/api/auth/password-reset",
+            'id="loginChecking"',
+            'id="loginForm" novalidate hidden',
+            "[hidden]{display:none !important}",
             "safeNextUrl",
             "BroadcastChannel('oc-auth')",
             "https://app.opencelst.cv/signup",

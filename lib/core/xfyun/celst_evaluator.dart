@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../ai/ai_provider_channel.dart';
+import '../ai/base_model_settings.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
 import '../audio/pcm_wav_utils.dart';
@@ -424,6 +425,7 @@ class CelstEvaluator {
     if (backendBase.isNotEmpty) {
       final token = _backendToken;
       final authTok = _activeAuthToken;
+      final modelSettings = await BaseModelSettings.load();
       try {
         final uri = Uri.parse('$backendBase/api/grade-open');
         final ownedClient = httpClient == null;
@@ -444,6 +446,7 @@ class CelstEvaluator {
                   'key_points': keyPoints,
                   'full_score': fullScore,
                   'reference_answer': referenceAnswer,
+                  'grading_weights': modelSettings.normalizedGradingWeights,
                 }),
               )
               .timeout(const Duration(seconds: 50));

@@ -283,6 +283,7 @@ class AssistantService {
     required List<AssistantMessage> history,
     required String context,
     AssistantCustomLlm? custom,
+    String? modelId,
   }) {
     final ctl = StreamController<String>();
     final client = clientFactory();
@@ -324,12 +325,14 @@ class AssistantService {
         if (!kIsWeb && token != null && token.isNotEmpty) {
           req.headers['Authorization'] = 'Bearer $token';
         }
+        final trimmedModelId = modelId?.trim() ?? '';
         req.body = jsonEncode({
           'messages': [
             for (final m in history.where((m) => !m.isGreeting && !m.isError))
               {'role': m.role, 'content': m.content},
           ],
           'context': context,
+          if (trimmedModelId.isNotEmpty) 'model': trimmedModelId,
           if (custom != null && custom.isActive) 'custom': custom.toJson(),
         });
 

@@ -813,11 +813,27 @@ def pack_appimage(appdir: Path, output: Path, appimagetool_arg: str | None) -> P
     env = os.environ.copy()
     env["ARCH"] = "x86_64"
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-    # Strip unneeded symbols from bundled shared libraries to shrink AppImage size
+    # Remove stray debug/symbol files before packing
+    for dbg_file in list(appdir.rglob("*.debug")) + list(appdir.rglob("*.symbols")):
+        if dbg_file.is_file():
+            try:
+                dbg_file.unlink()
+            except OSError:
+                pass
+    # Strip unneeded symbols from runner binary and bundled shared libraries
+    # while NEVER touching Flutter AOT binaries (libapp.so / libflutter_linux_gtk.so).
     strip_bin = shutil.which("strip")
     if strip_bin:
+        protected_flutter_libs = {"libapp.so", "libflutter_linux_gtk.so"}
+        runner_bin = appdir / "usr" / "bin" / "opencelst"
+        if runner_bin.is_file() and not runner_bin.is_symlink():
+            subprocess.run([strip_bin, "--strip-unneeded", str(runner_bin)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for so_file in appdir.rglob("*.so*"):
-            if so_file.is_file() and not so_file.is_symlink():
+            if (
+                so_file.is_file()
+                and not so_file.is_symlink()
+                and so_file.name not in protected_flutter_libs
+            ):
                 subprocess.run([strip_bin, "--strip-unneeded", str(so_file)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     cmd = [str(tool), "--no-appstream", str(appdir), str(output)]

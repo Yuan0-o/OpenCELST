@@ -644,10 +644,13 @@ load();
 # ---------------------------------------------------------------------------
 
 AUTH_CSS = r"""
+[hidden]{display:none !important}
 .auth-wrap{max-width:460px;margin:12px auto 0}
 .auth-card{padding:28px 24px;border-radius:28px;border:1px solid var(--glass-border);background:var(--surface);backdrop-filter:saturate(180%) blur(30px);-webkit-backdrop-filter:saturate(180%) blur(30px);box-shadow:inset 0 1px 0 var(--glass-sheen),0 20px 54px -22px rgba(0,0,0,.38)}
 .auth-card h2{font-size:21px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px;text-align:center}
 .auth-sub{font-size:13.5px;color:var(--muted);text-align:center;margin-bottom:20px;line-height:1.55}
+.auth-checking{display:grid;gap:12px;justify-items:center;text-align:center;padding:12px 0}
+.auth-checking[hidden],.auth-form[hidden],.auth-hv-gate[hidden],.auth-row[hidden]{display:none !important}
 .auth-form{display:grid;gap:14px}
 .auth-field label{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text)}
 .auth-field label small{font-weight:400;color:var(--dim)}
@@ -1151,13 +1154,19 @@ LOGIN_BODY = r"""<main>
           </div>
         </div>
 
+        <div class="auth-checking" id="loginChecking" role="status" aria-live="polite">
+          <div class="auth-spin" id="loginCheckSpin" aria-hidden="true"></div>
+          <p class="auth-sub" id="loginCheckMsg" style="margin:0">正在进行安全风险评估…</p>
+          <button class="btn btn-ghost" type="button" id="loginCheckRetry" hidden>重新检测</button>
+        </div>
+
         <div class="auth-hv-gate" id="loginHvGate" hidden>
           <h2>安全人机验证</h2>
           <p class="auth-sub" id="loginHvGateDesc" style="margin:0">请先完成人机验证后再进入登录页面。</p>
           <div id="loginHvInline"></div>
         </div>
 
-        <form class="auth-form" id="loginForm" novalidate>
+        <form class="auth-form" id="loginForm" novalidate hidden>
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
           <div class="auth-field">
@@ -1274,7 +1283,6 @@ function refreshResetCaptcha(clearInput){
   if (clearInput) $('rsCaptchaCode').value = '';
   return loadGraphicCaptcha('rsCaptchaBtn', 'rsCaptchaImg', function(t){ rsCaptchaToken = t; });
 }
-refreshLoginCaptcha(false);
 var loginHvSlider = null;
 (function setupBackGuardForLogin(){
   try {
@@ -1291,38 +1299,78 @@ var loginHvSlider = null;
   } catch (e) {}
 })();
 
+function showChecking(msg, showRetry){
+  $('activeBox').hidden = true;
+  $('loginHvGate').hidden = true;
+  $('loginForm').hidden = true;
+  $('resetForm').hidden = true;
+  $('loginChecking').hidden = false;
+  $('loginCheckSpin').hidden = !!showRetry;
+  $('loginCheckRetry').hidden = !showRetry;
+  $('loginCheckMsg').textContent = msg || '正在进行安全风险评估…';
+}
+
+function revealLoginForm(){
+  $('loginChecking').hidden = true;
+  $('activeBox').hidden = true;
+  $('loginHvGate').hidden = true;
+  $('resetForm').hidden = true;
+  $('loginForm').hidden = false;
+  if (!loginCaptchaToken) refreshLoginCaptcha(false);
+}
+
+function showHvGate(summary, initialChallenge){
+  $('loginChecking').hidden = true;
+  $('activeBox').hidden = true;
+  $('loginForm').hidden = true;
+  $('resetForm').hidden = true;
+  $('loginHvGate').hidden = false;
+  $('loginHvGateDesc').textContent = summary || '检测到异常行为或风险网络，请先完成人机验证后再进入登录页面。';
+  if (!loginHvSlider) {
+    loginHvSlider = mountHumanSlider($('loginHvInline'), {
+      purpose: 'login',
+      initialChallenge: initialChallenge || null,
+      onVerified: function(tok){
+        pendingHumanProof = { humanToken: tok };
+        revealLoginForm();
+      },
+      onReset: function(){ pendingHumanProof = null; }
+    });
+  } else {
+    loginHvSlider.reset(initialChallenge || null);
+  }
+}
+
+$('loginCheckRetry').addEventListener('click', function(){
+  checkLoginRiskStatus(false);
+});
+
 async function checkLoginRiskStatus(forcePrompt){
   if (checkingRisk) return;
   checkingRisk = true;
+  showChecking('正在进行安全风险评估…', false);
   try {
     var st = await api('/api/auth/risk-status?scene=login', { credentials:'include', cache:'no-store' });
     if (st && st.require_human_verify && (forcePrompt || !pendingHumanProof)) {
-      $('loginForm').hidden = true;
-      $('resetForm').hidden = true;
-      $('loginHvGate').hidden = false;
-      $('loginHvGateDesc').textContent = st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证后再进入登录页面。';
-      if (!loginHvSlider) {
-        loginHvSlider = mountHumanSlider($('loginHvInline'), {
-          purpose: 'login',
-          initialChallenge: st.human_challenge || null,
-          onVerified: function(tok){
-            pendingHumanProof = { humanToken: tok };
-            $('loginHvGate').hidden = true;
-            $('loginForm').hidden = false;
-          },
-          onReset: function(){ pendingHumanProof = null; }
-        });
-      } else {
-        loginHvSlider.reset(st.human_challenge || null);
-      }
+      showHvGate(
+        st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证后再进入登录页面。',
+        st.human_challenge || null
+      );
+    } else if (st && st.ok) {
+      revealLoginForm();
+    } else {
+      showChecking('安全环境检测失败，请检查网络后重试。', true);
     }
   } catch (e) {
+    showChecking('安全环境检测失败，请检查网络后重试。', true);
   } finally {
     checkingRisk = false;
   }
 }
 
 function showActive(user){
+  $('loginChecking').hidden = true;
+  $('loginHvGate').hidden = true;
   $('loginForm').hidden = true;
   $('resetForm').hidden = true;
   $('activeBox').hidden = false;
@@ -1331,9 +1379,7 @@ function showActive(user){
   renderAvatarNode($('activeAvatar'), user);
 }
 function showLogin(){
-  $('activeBox').hidden = true;
-  $('resetForm').hidden = true;
-  $('loginForm').hidden = false;
+  revealLoginForm();
 }
 
 $('toReset').addEventListener('click', function(){
@@ -1358,15 +1404,14 @@ $('logoutBtn').addEventListener('click', async function(){
   broadcastAuth('logout', '');
   btn.disabled = false; btn.textContent = '退出当前账号';
   pendingHumanProof = null;
-  showLogin();
-  refreshLoginCaptcha(true);
+  loginCaptchaToken = '';
+  $('loginCaptchaCode').value = '';
   toast('<span class="ck">✓</span><span>已退出登录</span>');
   if (logoutRes && logoutRes.require_human_verify) {
-    var proof = await openHumanVerifyModal({
-      purpose: 'login',
-      summary: logoutRes.risk_summary || '检测到短时间内多次退出登录，请先完成人机验证。'
-    });
-    if (proof && proof.humanToken) pendingHumanProof = proof;
+    showHvGate(
+      logoutRes.risk_summary || '检测到短时间内多次退出登录，请先完成人机验证后再进入登录页面。',
+      logoutRes.human_challenge || null
+    );
   } else {
     checkLoginRiskStatus(false);
   }

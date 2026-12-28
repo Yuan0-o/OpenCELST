@@ -43,7 +43,7 @@ fn reason_label(reason: &str) -> &'static str {
         "multi_account_switch" => "当前网络短时间内切换了多个账号",
         "high_auth_velocity" => "当前网络认证操作过于频繁",
         "password_reset_abuse" => "近期密码重置尝试异常",
-        _ => "检测到异常网络或操作",
+        _ => "异常网络或操作",
     }
 }
 
@@ -657,7 +657,12 @@ impl AuthRiskEngine {
         } else if norm_scene == "register" && reasons.is_empty() {
             "注册前请完成人机验证和 4 位图形验证码".to_string()
         } else if let Some(first) = reasons.first() {
-            format!("检测到{}，请先完成人机验证", reason_label(first))
+            let label = reason_label(first);
+            if label.starts_with("检测到") {
+                format!("{}，请先完成人机验证", label)
+            } else {
+                format!("检测到{}，请先完成人机验证", label)
+            }
         } else {
             "检测到当前网络或操作存在风险，请先完成人机验证".to_string()
         };

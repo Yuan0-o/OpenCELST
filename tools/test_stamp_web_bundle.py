@@ -278,6 +278,36 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertEqual(index_html2.count("data-oc-font-preload"), 3)
             mod.verify_stamped_web_bundle(web_dir, 100)
 
+    def test_strips_source_maps_and_verifies_none_remain(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            js_with_map = (
+                b"console.log('clean');\n"
+                b"//# sourceMappingURL=main.dart.js.map\n"
+            )
+            web_dir = self._create_web_dir(td, js_with_map)
+            (web_dir / "main.dart.js.map").write_text('{"version":3}', encoding="utf-8")
+            (web_dir / "styles.css.map").write_text('{"version":3}', encoding="utf-8")
+            (web_dir / "app.symbols").write_text("sym", encoding="utf-8")
+            (web_dir / "flutter.js").write_text(
+                "var x=1;\n/*# sourceMappingURL=flutter.js.map */\n",
+                encoding="utf-8",
+            )
+
+            expected_clean = hashlib.sha256(b"console.log('clean');\n").hexdigest()[:8]
+            token = mod.stamp_web_bundle(web_dir, 120)
+            self.assertEqual(token, f"b120-{expected_clean}")
+            self.assertFalse((web_dir / "main.dart.js.map").exists())
+            self.assertFalse((web_dir / "styles.css.map").exists())
+            self.assertFalse((web_dir / "app.symbols").exists())
+            self.assertNotIn("sourceMappingURL=", (web_dir / "main.dart.js").read_text(encoding="utf-8"))
+            self.assertNotIn("sourceMappingURL=", (web_dir / "flutter.js").read_text(encoding="utf-8"))
+            mod.verify_stamped_web_bundle(web_dir, 120)
+
+            # Reintroducing a .map file must fail verify
+            (web_dir / "main.dart.js.map").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "debug/map artifacts"):
+                mod.verify_stamped_web_bundle(web_dir, 120)
+
 
 if __name__ == "__main__":
     unittest.main()
