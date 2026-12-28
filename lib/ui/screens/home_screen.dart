@@ -15,6 +15,7 @@ import '../../core/fonts/glyph_guard.dart';
 import '../../core/history/exam_history_store.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/navigation/online_assessment_router.dart';
 import '../../core/papers/paper_repository.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
@@ -144,6 +145,7 @@ class _HomeScreenState extends State<HomeScreen> {
   ExamSection _trainingSection = ExamSection.partA;
   int _trainingDetailSeq = 0;
   ExamHistoryStore? _localHistoryStore;
+  int _lastOnlineReturnSeq = OnlineAssessmentRouter.instance.seq;
   final double _volume = 1.0;
 
   ExamHistoryStore get _effectiveHistoryStore =>
@@ -178,6 +180,29 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _onAuthChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _onOnlineAssessmentReturn() {
+    final evt = OnlineAssessmentRouter.instance.lastEvent;
+    if (evt == null || evt.seq == _lastOnlineReturnSeq || !mounted) return;
+    _lastOnlineReturnSeq = evt.seq;
+    if (evt.target == OnlineAssessmentTarget.issue &&
+        widget.authController != null) {
+      setState(() => _activeTab = HomeTab.account);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.authController == null) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => IssueScreen(
+              authController: widget.authController!,
+              initialTicket: evt.ticket,
+            ),
+          ),
+        );
+      });
+      return;
+    }
+    setState(() => _activeTab = HomeTab.home);
   }
 
   Future<void> _promptUpgrade([String? reason]) async {
@@ -281,6 +306,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _activeTab = widget.initialTab;
     widget.authController?.addListener(_onAuthChanged);
+    OnlineAssessmentRouter.instance.addListener(_onOnlineAssessmentReturn);
     unawaited(
       (widget.aiPaperService ?? AiPaperService(widget.keyPool))
           .cancelOrphanedJobIfAny(),
@@ -312,6 +338,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    OnlineAssessmentRouter.instance.removeListener(_onOnlineAssessmentReturn);
     widget.authController?.removeListener(_onAuthChanged);
     _localHistoryStore?.dispose();
     _aiCancelToken?.cancel();

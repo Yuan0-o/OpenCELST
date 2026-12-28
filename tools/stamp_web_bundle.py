@@ -69,6 +69,7 @@ _AUTH_GATE_SCRIPT_TAG = (
     '(function(){'
     'var h=(location.hostname||"").toLowerCase();'
     'if(h!=="app.opencelst.cv"&&!h.endsWith(".opencelst.cv"))return;'
+    'if(window.self!==window.top){try{if(window.parent.location.origin===location.origin){window.parent.postMessage({type:"oc-in-app-browser-return-app",url:location.href},location.origin);return;}}catch(e){}}'
     'var p=(location.pathname||"/").replace(/\\/+$/,"")||"/";'
     'if(p==="/login"||p==="/signup")return;'
     'window.addEventListener("pageshow",function(e){if(e.persisted)location.reload();});'

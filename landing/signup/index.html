@@ -680,6 +680,80 @@ document.addEventListener('keydown', function(e){
     if ((k === 'c' || k === 'x' || k === 'a') && !isCopyAllowed(document.activeElement)) e.preventDefault();
   }
 });
+(function(){
+  var STATIC_PREFIXES = ['/media/', '/papers/', '/assets/', '/fonts/', '/canvaskit/', '/icons/'];
+  var STATIC_EXT_RE = /\.(json|js|css|png|jpg|jpeg|webp|gif|svg|ico|mp4|mp3|m4a|wav|zip|wasm|otf|ttf|woff|woff2|txt|xml|map|bin)$/i;
+  function isAssessmentUrl(u){
+    if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return false;
+    var host = (u.hostname || '').toLowerCase();
+    if (/^(login|signup|issue)\.opencelst\.cv$/i.test(host)) return true;
+    if (host !== 'app.opencelst.cv') return false;
+    var p = (u.pathname || '').toLowerCase();
+    for (var i = 0; i < STATIC_PREFIXES.length; i++) {
+      if (p.indexOf(STATIC_PREFIXES[i]) === 0) return false;
+    }
+    return !STATIC_EXT_RE.test(p);
+  }
+  function isAllowedHostOrigin(origin){
+    if (!origin) return false;
+    try {
+      var u = new URL(origin);
+      var h = (u.hostname || '').toLowerCase();
+      if (u.protocol === 'https:' && h === 'app.opencelst.cv') return true;
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && (h === 'localhost' || h === '127.0.0.1')) return true;
+    } catch (e) {}
+    return false;
+  }
+  var ocHostOrigin = '';
+  try {
+    if (window.self !== window.top) {
+      if (location.ancestorOrigins && location.ancestorOrigins.length && isAllowedHostOrigin(location.ancestorOrigins[0])) {
+        ocHostOrigin = location.ancestorOrigins[0];
+      } else if (document.referrer) {
+        var ro = new URL(document.referrer).origin;
+        if (isAllowedHostOrigin(ro)) ocHostOrigin = ro;
+      }
+    }
+  } catch (e) {}
+  window.addEventListener('message', function(ev){
+    try {
+      if (ev && ev.data && ev.data.type === 'oc-in-app-browser-host' && isAllowedHostOrigin(ev.origin)) {
+        ocHostOrigin = ev.origin;
+      }
+    } catch (e) {}
+  });
+  try {
+    if (window.self !== window.top && location.hostname.toLowerCase() === 'app.opencelst.cv') {
+      if (window.parent && window.parent.location.origin === location.origin) {
+        window.parent.postMessage({ type: 'oc-in-app-browser-return-app', url: location.href }, location.origin);
+      }
+    }
+  } catch (e) {}
+  document.addEventListener('click', function(e){
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || a.hasAttribute('download')) return;
+    var u;
+    try { u = new URL(a.href, location.href); } catch (err) { return; }
+    if (!isAssessmentUrl(u)) return;
+    try {
+      if (window.OpenCelstInAppBrowser && typeof window.OpenCelstInAppBrowser.postMessage === 'function') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.OpenCelstInAppBrowser.postMessage(u.toString());
+        return;
+      }
+    } catch (err) {}
+    try {
+      if (window.self !== window.top && ocHostOrigin) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.parent.postMessage({ type: 'oc-in-app-browser-return-app', url: u.toString() }, ocHostOrigin);
+        return;
+      }
+    } catch (err) {}
+  }, true);
+})();
 var nav = $('nav');
 function onScroll(){ nav.classList.toggle('scrolled', scrollY > 8); }
 onScroll(); addEventListener('scroll', onScroll, {passive:true});

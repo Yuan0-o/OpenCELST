@@ -25,6 +25,7 @@ Widget buildInAppWebView({
   required ValueChanged<double>? onProgressChanged,
   required ValueChanged<InAppWebControllerHandle>? onControllerReady,
   required VoidCallback? onError,
+  ValueChanged<String>? onInterceptOnlineAssessment,
 }) {
   return const Center(
     child: Text('当前环境不支持内嵌网页视图'),

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/fonts/glyph_guard.dart';
+import '../../core/navigation/online_assessment_router.dart';
 import '../../core/update/external_url_opener.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
@@ -13,7 +14,36 @@ import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/in_app_web_view.dart';
 
+/// Returns from the in-app browser back to the root OpenCELST app when
+/// navigating to the online evaluation site (`app.opencelst.cv` or its legacy
+/// auth/issue redirect subdomains).
+void returnToAppFromOnlineAssessment(
+  BuildContext context,
+  String url, {
+  ValueChanged<String>? onReturnToApp,
+}) {
+  final evt = OnlineAssessmentRouter.instance.requestReturn(url);
+  onReturnToApp?.call(url);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final nav = Navigator.maybeOf(context);
+  if (nav != null && nav.canPop()) {
+    nav.popUntil((route) => route.isFirst);
+  }
+  messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          evt.target == OnlineAssessmentTarget.issue
+              ? '已返回应用内问题反馈'
+              : '已返回应用内测评',
+        ),
+      ),
+    );
+}
+
 /// Opens [url] inside OpenCELST's single-process in-app lightweight browser.
+/// Online evaluation URLs jump straight back into the app instead.
 Future<void> openInAppBrowser(
   BuildContext context,
   String url, {
@@ -21,6 +51,10 @@ Future<void> openInAppBrowser(
 }) async {
   final clean = url.trim();
   if (clean.isEmpty) return;
+  if (isOnlineAssessmentUrl(clean)) {
+    returnToAppFromOnlineAssessment(context, clean);
+    return;
+  }
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => InAppBrowserScreen(
@@ -39,11 +73,17 @@ Future<void> openInAppBrowser(
 class InAppBrowserScreen extends StatefulWidget {
   final String initialUrl;
   final String? initialTitle;
+  final ValueChanged<String>? onReturnToApp;
+  final http.Client? httpClient;
+  final bool? useWebViewOverride;
 
   const InAppBrowserScreen({
     super.key,
     required this.initialUrl,
     this.initialTitle,
+    this.onReturnToApp,
+    this.httpClient,
+    this.useWebViewOverride,
   });
 
   @override
@@ -56,6 +96,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   late String _title;
   double _progress = 0.0;
   bool _loadError = false;
+  bool _returnedToApp = false;
 
   // Lightweight reader state for Windows / Linux fallback
   final List<String> _readerHistory = [];
@@ -63,7 +104,17 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   bool _readerLoading = false;
   List<_ReaderBlock> _readerBlocks = const [];
 
-  bool get _useWebView => isNativeWebViewSupported;
+  bool get _useWebView => widget.useWebViewOverride ?? isNativeWebViewSupported;
+
+  void _handleOnlineAssessmentUrl(String rawUrl) {
+    if (_returnedToApp || !mounted) return;
+    _returnedToApp = true;
+    returnToAppFromOnlineAssessment(
+      context,
+      rawUrl,
+      onReturnToApp: widget.onReturnToApp,
+    );
+  }
 
   @override
   void initState() {
@@ -72,12 +123,22 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _title = (widget.initialTitle ?? '').trim().isNotEmpty
         ? widget.initialTitle!.trim()
         : (Uri.tryParse(_currentUrl)?.host ?? '浏览网页');
+    if (isOnlineAssessmentUrl(_currentUrl)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _handleOnlineAssessmentUrl(_currentUrl);
+      });
+      return;
+    }
     if (!_useWebView) {
       _loadReaderUrl(_currentUrl, pushHistory: true);
     }
   }
 
   Future<void> _loadReaderUrl(String url, {bool pushHistory = true}) async {
+    if (isOnlineAssessmentUrl(url)) {
+      _handleOnlineAssessmentUrl(url);
+      return;
+    }
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasScheme) return;
     if (mounted) {
@@ -89,18 +150,40 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       });
     }
     try {
-      final resp = await http
-          .get(uri, headers: const {'Accept': 'text/html,text/plain,*/*'})
+      const headers = {'Accept': 'text/html,text/plain,*/*'};
+      final resp = await (widget.httpClient != null
+              ? widget.httpClient!.get(uri, headers: headers)
+              : http.get(uri, headers: headers))
           .timeout(const Duration(seconds: 15));
-      if (!mounted) return;
+      if (!mounted || _returnedToApp) return;
+      final effectiveUrl = resp.request?.url.toString() ?? url;
+      if (isOnlineAssessmentUrl(effectiveUrl)) {
+        _handleOnlineAssessmentUrl(effectiveUrl);
+        return;
+      }
+      if (resp.statusCode >= 300 && resp.statusCode < 400) {
+        final locHeader = resp.headers['location']?.trim();
+        if (locHeader != null && locHeader.isNotEmpty) {
+          final resolvedLoc = uri.resolve(locHeader).toString();
+          if (isOnlineAssessmentUrl(resolvedLoc)) {
+            _handleOnlineAssessmentUrl(resolvedLoc);
+            return;
+          }
+        }
+      }
       if (resp.statusCode >= 200 && resp.statusCode < 400) {
         final raw = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        final metaRefreshUrl = _extractMetaRefreshUrl(raw, uri);
+        if (metaRefreshUrl != null && isOnlineAssessmentUrl(metaRefreshUrl)) {
+          _handleOnlineAssessmentUrl(metaRefreshUrl);
+          return;
+        }
         final parsed = _parseHtmlToBlocks(raw, uri);
         final nextTitle = parsed.title.isNotEmpty ? parsed.title : (uri.host);
         await GlyphGuard.ensure(
           '$nextTitle ${parsed.blocks.take(40).map((b) => b.text).join(' ')}',
         );
-        if (!mounted) return;
+        if (!mounted || _returnedToApp) return;
         setState(() {
           _title = nextTitle;
           _readerBlocks = parsed.blocks;
@@ -125,7 +208,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         });
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _returnedToApp) return;
       setState(() {
         _readerLoading = false;
         _loadError = true;
@@ -260,60 +343,70 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
               )
             : null,
       ),
-      body: _loadError
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: GlassSurface(
-                  backdrop: false,
-                  shape: CelstShape.squircle(IosRadius.lg),
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.wifi_off_rounded, size: 40, color: p.secondaryLabel),
-                      const SizedBox(height: 12),
-                      Text('网页加载失败', style: IosText.headline(color: p.label)),
-                      const SizedBox(height: 16),
-                      Row(
+      body: (_returnedToApp || isOnlineAssessmentUrl(_currentUrl))
+          ? const Center(child: CircularProgressIndicator())
+          : _loadError
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: GlassSurface(
+                      backdrop: false,
+                      shape: CelstShape.squircle(IosRadius.lg),
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          GlassButton(
-                            variant: GlassButtonVariant.filled,
-                            onPressed: _reload,
-                            child: const Text('重试'),
-                          ),
-                          const SizedBox(width: 10),
-                          GlassButton(
-                            variant: GlassButtonVariant.glass,
-                            onPressed: _copyLink,
-                            child: const Text('复制链接'),
+                          Icon(Icons.wifi_off_rounded, size: 40, color: p.secondaryLabel),
+                          const SizedBox(height: 12),
+                          Text('网页加载失败', style: IosText.headline(color: p.label)),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GlassButton(
+                                variant: GlassButtonVariant.filled,
+                                onPressed: _reload,
+                                child: const Text('重试'),
+                              ),
+                              const SizedBox(width: 10),
+                              GlassButton(
+                                variant: GlassButtonVariant.glass,
+                                onPressed: _copyLink,
+                                child: const Text('复制链接'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            )
-          : _useWebView
-              ? buildInAppWebView(
-                  url: _currentUrl,
-                  onTitleChanged: (t) {
-                    if (mounted && t.isNotEmpty) setState(() => _title = t);
-                  },
-                  onUrlChanged: (u) {
-                    if (mounted && u.isNotEmpty) setState(() => _currentUrl = u);
-                  },
-                  onProgressChanged: (v) {
-                    if (mounted) setState(() => _progress = v);
-                  },
-                  onControllerReady: (ctrl) => _webCtrl = ctrl,
-                  onError: () {
-                    if (mounted) setState(() => _loadError = true);
-                  },
                 )
-              : _buildReaderBody(p),
+              : _useWebView
+                  ? buildInAppWebView(
+                      url: _currentUrl,
+                      onTitleChanged: (t) {
+                        if (mounted && t.isNotEmpty) setState(() => _title = t);
+                      },
+                      onUrlChanged: (u) {
+                        if (u.isEmpty) return;
+                        if (isOnlineAssessmentUrl(u)) {
+                          _handleOnlineAssessmentUrl(u);
+                          return;
+                        }
+                        if (mounted) setState(() => _currentUrl = u);
+                      },
+                      onProgressChanged: (v) {
+                        if (mounted) setState(() => _progress = v);
+                      },
+                      onControllerReady: (ctrl) => _webCtrl = ctrl,
+                      onError: () {
+                        if (mounted && !_returnedToApp) {
+                          setState(() => _loadError = true);
+                        }
+                      },
+                      onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+                    )
+                  : _buildReaderBody(p),
     );
   }
 
@@ -385,6 +478,31 @@ class _ParsedHtml {
   final List<_ReaderBlock> blocks;
 
   const _ParsedHtml(this.title, this.blocks);
+}
+
+String? _extractMetaRefreshUrl(String rawHtml, Uri baseUri) {
+  final metaRe = RegExp(
+    r'''<meta[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+  final altMetaRe = RegExp(
+    r'''<meta[^>]*content\s*=\s*["']([^"']+)["'][^>]*http-equiv\s*=\s*["']?refresh["']?''',
+    caseSensitive: false,
+  );
+  final match = metaRe.firstMatch(rawHtml) ?? altMetaRe.firstMatch(rawHtml);
+  if (match == null) return null;
+  final content = match.group(1) ?? '';
+  final urlMatch =
+      RegExp(r'''url\s*=\s*['"]?([^'">\s]+)''', caseSensitive: false)
+          .firstMatch(content);
+  if (urlMatch == null) return null;
+  final rawTarget = urlMatch.group(1)?.trim() ?? '';
+  if (rawTarget.isEmpty) return null;
+  try {
+    return baseUri.resolve(rawTarget).toString();
+  } catch (_) {
+    return null;
+  }
 }
 
 _ParsedHtml _parseHtmlToBlocks(String rawHtml, Uri baseUri) {

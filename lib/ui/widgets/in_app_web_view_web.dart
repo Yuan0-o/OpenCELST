@@ -4,6 +4,8 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import '../../core/navigation/online_assessment_router.dart';
+
 class InAppWebControllerHandle {
   final Future<void> Function() reload;
   final Future<bool> Function() canGoBack;
@@ -31,11 +33,13 @@ Widget buildInAppWebView({
   required ValueChanged<double>? onProgressChanged,
   required ValueChanged<InAppWebControllerHandle>? onControllerReady,
   required VoidCallback? onError,
+  ValueChanged<String>? onInterceptOnlineAssessment,
 }) {
   return _WebIframeHost(
     url: url,
     onProgressChanged: onProgressChanged,
     onControllerReady: onControllerReady,
+    onInterceptOnlineAssessment: onInterceptOnlineAssessment,
   );
 }
 
@@ -43,11 +47,13 @@ class _WebIframeHost extends StatefulWidget {
   final String url;
   final ValueChanged<double>? onProgressChanged;
   final ValueChanged<InAppWebControllerHandle>? onControllerReady;
+  final ValueChanged<String>? onInterceptOnlineAssessment;
 
   const _WebIframeHost({
     required this.url,
     this.onProgressChanged,
     this.onControllerReady,
+    this.onInterceptOnlineAssessment,
   });
 
   @override
@@ -57,29 +63,85 @@ class _WebIframeHost extends StatefulWidget {
 class _WebIframeHostState extends State<_WebIframeHost> {
   late final String _viewType;
   late final web.HTMLIFrameElement _iframe;
+  bool _intercepted = false;
+  JSFunction? _loadListener;
+  JSFunction? _messageListener;
+
+  void _triggerIntercept(String targetUrl) {
+    if (_intercepted || !mounted) return;
+    _intercepted = true;
+    try {
+      _iframe.src = 'about:blank';
+    } catch (_) {}
+    widget.onInterceptOnlineAssessment?.call(targetUrl);
+  }
 
   @override
   void initState() {
     super.initState();
     _iframeCounter += 1;
     _viewType = 'oc-in-app-browser-$_iframeCounter';
+    final initialIsAssessment = isOnlineAssessmentUrl(widget.url);
     _iframe = web.HTMLIFrameElement()
-      ..src = widget.url
+      ..src = initialIsAssessment ? 'about:blank' : widget.url
       ..style.border = '0'
       ..style.width = '100%'
       ..style.height = '100%'
       ..setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
-    _iframe.addEventListener(
-      'load',
-      ((web.Event _) {
+
+    _messageListener = ((web.Event event) {
+      if (_intercepted || !mounted) return;
+      try {
+        if (!event.isA<web.MessageEvent>()) return;
+        final me = event as web.MessageEvent;
+        final JSAny? src = me.source;
+        final JSAny? win = _iframe.contentWindow;
+        if (win != null && src != null && src != win) return;
+        final data = me.data.dartify();
+        if (data is Map &&
+            data['type']?.toString() == 'oc-in-app-browser-return-app') {
+          final u = data['url']?.toString() ?? '';
+          if (isOnlineAssessmentUrl(u)) {
+            _triggerIntercept(u);
+          }
+        }
+      } catch (_) {}
+    }).toJS;
+    web.window.addEventListener('message', _messageListener);
+
+    _loadListener = ((web.Event _) {
+      if (_intercepted || !mounted) return;
+      try {
+        final href = _iframe.contentWindow?.location.href;
+        if (href != null && isOnlineAssessmentUrl(href)) {
+          _triggerIntercept(href);
+          return;
+        }
+      } catch (_) {
+        // Cross-origin access throws SecurityError; ignore and send handshake.
+      }
+      try {
+        _iframe.contentWindow?.postMessage(
+          <String, Object?>{'type': 'oc-in-app-browser-host'}.jsify(),
+          '*'.toJS,
+        );
+      } catch (_) {}
+      if (!_intercepted) {
         widget.onProgressChanged?.call(1.0);
-      }).toJS,
-    );
+      }
+    }).toJS;
+    _iframe.addEventListener('load', _loadListener);
+
     ui_web.platformViewRegistry.registerViewFactory(
       _viewType,
       (int viewId) => _iframe,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (initialIsAssessment) {
+        _triggerIntercept(widget.url);
+        return;
+      }
       widget.onProgressChanged?.call(0.4);
       widget.onControllerReady?.call(
         InAppWebControllerHandle(
@@ -93,6 +155,25 @@ class _WebIframeHostState extends State<_WebIframeHost> {
         ),
       );
     });
+  }
+
+  @override
+  void dispose() {
+    final ml = _messageListener;
+    _messageListener = null;
+    if (ml != null) {
+      try {
+        web.window.removeEventListener('message', ml);
+      } catch (_) {}
+    }
+    final ll = _loadListener;
+    _loadListener = null;
+    if (ll != null) {
+      try {
+        _iframe.removeEventListener('load', ll);
+      } catch (_) {}
+    }
+    super.dispose();
   }
 
   @override

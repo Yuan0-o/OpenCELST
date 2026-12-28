@@ -213,6 +213,8 @@ class StampWebBundleTests(unittest.TestCase):
             self.assertIn("https://app.opencelst.cv/login", gate_match.group(0))
             self.assertNotIn("login.opencelst.cv", gate_match.group(0))
             self.assertIn('p==="/login"||p==="/signup"', gate_match.group(0))
+            self.assertIn("oc-in-app-browser-return-app", gate_match.group(0))
+            self.assertIn("window.self!==window.top", gate_match.group(0))
             mod.verify_stamped_web_bundle(web_dir, 90)
 
             # Re-stamp must be 100% idempotent (counts remain exactly 1)
