@@ -3309,6 +3309,7 @@ void main() {
       await setViewport(tester, spec.size);
       await tester.pumpWidget(
         MaterialApp(
+          key: ValueKey('history-${spec.label}'),
           theme: spec.theme,
           home: Scaffold(body: HistoryTabView(historyStore: store)),
         ),
@@ -3321,6 +3322,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          key: ValueKey('training-${spec.label}'),
           theme: spec.theme,
           home: Scaffold(
             body: SectionTrainingTabView(
