@@ -289,8 +289,13 @@ async def _verify_human_proof(
     return False
 
 
-def _check_graphic_captcha(payload: dict[str, Any], iph: str) -> Optional[JSONResponse]:
-    """校验四位图形数字字母验证码（始终启用，一次性消费防爆破）。"""
+def _check_graphic_captcha(payload: dict[str, Any], iph: str, *, proof_purpose: str = "register") -> Optional[JSONResponse]:
+    """校验四位图形数字字母验证码（始终启用，一次性消费防爆破；也接受同目的签名 proof）。"""
+    captcha_proof = str(payload.get("captcha_proof") or "").strip()
+    if captcha_proof and sec.verify_captcha_proof(
+        _auth_secret(), iph, captcha_proof, expected_purpose=proof_purpose
+    ):
+        return None
     if not LIMIT_CAPTCHA_VERIFY_IP_10M.hit(iph):
         return _err("图形验证码尝试过于频繁，请稍后再试", 429)
     captcha_ok, captcha_err = sec.verify_graphic_captcha(
@@ -423,8 +428,31 @@ def _schedule_welcome_email(to_email: str, nickname: str, user_id: str) -> None:
         pass
 
 
-def _schedule_account_deleted_email(to_email: str, nickname: str, user_id: str) -> None:
-    subject, html_body, text_body = core.render_account_deleted_email(nickname, user_id, to_email)
+def _schedule_email_changed_email(to_email: str, nickname: str, user_id: str) -> None:
+    subject, html_body, text_body = core.render_email_changed_email(nickname, user_id, to_email)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+def _schedule_premium_thank_you_email(
+    to_email: str,
+    nickname: str,
+    user_id: str,
+    *,
+    duration_days: int = 0,
+    expires_at: Optional[int] = None,
+) -> None:
+    subject, html_body, text_body = core.render_premium_thank_you_email(
+        nickname, user_id, duration_days=duration_days, expires_at=expires_at
+    )
 
     async def _run() -> None:
         await send_email(to_email, subject, html_body, text_body)
@@ -504,6 +532,26 @@ async def auth_graphic_captcha(request: Request, theme: str = Query("light")):
     dark = str(theme or "").strip().lower() == "dark"
     cap = sec.issue_graphic_captcha(_auth_secret(), dark=dark)
     return _json({"ok": True, **cap})
+
+
+@router.post("/api/auth/captcha/verify")
+async def auth_graphic_captcha_verify(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    purpose = str(payload.get("purpose") or "register").strip()
+    if purpose not in sec.VALID_HUMAN_PURPOSES:
+        purpose = "register"
+    err = _check_graphic_captcha(payload, iph, proof_purpose=purpose)
+    if err is not None:
+        return err
+    proof = sec.issue_captcha_proof(_auth_secret(), iph, purpose=purpose)
+    return _json({"ok": True, "captcha_proof": proof, "expires_in": 600})
 
 
 @router.get("/api/auth/human-verify/challenge")
@@ -615,7 +663,7 @@ async def send_email_code(request: Request):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     purpose = str(payload.get("purpose") or "bind_signup").strip()
-    if purpose not in ("bind_signup", "bind_account", "unbind_email", "reset_password", "delete_account"):
+    if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account"):
         return _err("无效的验证码用途", 400)
 
     store = get_store()
@@ -648,7 +696,7 @@ async def send_email_code(request: Request):
             nickname = str(user_row["username"])
         else:
             email = core.validate_email(payload.get("email"))
-            if purpose == "bind_account":
+            if purpose in ("bind_account", "change_email"):
                 if not current_user:
                     return _err("请先登录后再绑定邮箱", 401)
                 target_uid = str(current_user["user_id"])
@@ -677,6 +725,24 @@ async def send_email_code(request: Request):
                 nickname = str(found["username"])
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
+
+    issued_captcha_proof = ""
+    if purpose == "bind_signup":
+        cap_tok = str(payload.get("captcha_token") or "").strip()
+        cap_code = str(payload.get("captcha_code") or "").strip()
+        cap_proof = str(payload.get("captcha_proof") or "").strip()
+        if not cap_proof and (not cap_tok or not cap_code):
+            return _err(
+                "请先通过图形验证码验证后再发送验证码邮件",
+                400,
+                {"code": "captcha_required", "field": "captcha"},
+            )
+        cap_err = _check_graphic_captcha(payload, iph, proof_purpose="register")
+        if cap_err is not None:
+            return cap_err
+        issued_captcha_proof = cap_proof or sec.issue_captcha_proof(
+            _auth_secret(), iph, purpose="register"
+        )
 
     if purpose in ("bind_signup", "reset_password"):
         risk = await _evaluate_request_risk(
@@ -734,13 +800,14 @@ async def send_email_code(request: Request):
     if not sent:
         LIMIT_OTP_EMAIL_60S.release_last(email)
         return _err("验证码邮件发送失败，请稍后重试", 503)
-    return _json(
-        {
-            "ok": True,
-            "expires_in": core.EMAIL_CODE_TTL_SEC,
-            "resend_cooldown": core.EMAIL_CODE_RESEND_COOLDOWN_SEC,
-        }
-    )
+    resp_body: dict[str, Any] = {
+        "ok": True,
+        "expires_in": core.EMAIL_CODE_TTL_SEC,
+        "resend_cooldown": core.EMAIL_CODE_RESEND_COOLDOWN_SEC,
+    }
+    if issued_captcha_proof:
+        resp_body["captcha_proof"] = issued_captcha_proof
+    return _json(resp_body)
 
 
 @router.post("/api/auth/register")
@@ -811,6 +878,7 @@ async def register(request: Request):
             password=str(payload.get("password") or ""),
             email=payload.get("email"),
             email_code=payload.get("email_code"),
+            invite_code=payload.get("invite_code"),
         )
     except core.AuthError as exc:
         _release_reg_limiters(include_10m=True)
@@ -1015,6 +1083,7 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
         return _err("请求格式错误", 400)
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
+    had_email = bool(str(user.get("email") or "").strip())
     try:
         row = get_store().bind_email(
             user_id=str(user["user_id"]),
@@ -1025,8 +1094,8 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
         return _err(str(exc), exc.status_code, exc.extra)
 
     updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
-    if updated.get("email"):
-        _schedule_welcome_email(str(updated["email"]), str(updated["username"]), str(updated["user_id"]))
+    if updated.get("email") and had_email:
+        _schedule_email_changed_email(str(updated["email"]), str(updated["username"]), str(updated["user_id"]))
     return _json({"ok": True, "user": updated})
 
 
@@ -1139,13 +1208,7 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
     except Exception:  # noqa: BLE001
         log.warning("failed to purge feedback records for deleted user")
 
-    if deleted_info.get("email"):
-        _schedule_account_deleted_email(
-            str(deleted_info["email"]),
-            str(deleted_info.get("username") or ""),
-            str(deleted_info.get("user_id") or uid),
-        )
-
+    # 注销账号完成后不再发送确认邮件（仅注销前发送验证码邮件）
     resp = _json({"ok": True, "deleted": True})
     _clear_auth_cookies(resp, request)
     return resp
@@ -1234,6 +1297,12 @@ async def account_delete_history(record_id: str, user: dict[str, Any] = Depends(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/api/account/invites")
+async def account_list_invites(user: dict[str, Any] = Depends(require_current_user)):
+    data = get_store().list_user_invite_codes(str(user["user_id"]))
+    return _json({"ok": True, **data}, cache="private, no-store")
+
+
 @router.post("/api/account/pro/redeem")
 async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depends(require_current_user)):
     try:
@@ -1255,6 +1324,14 @@ async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depen
         return _err(str(exc), exc.status_code, exc.extra)
 
     updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    if updated.get("email"):
+        _schedule_premium_thank_you_email(
+            str(updated["email"]),
+            str(updated["username"]),
+            str(updated["user_id"]),
+            duration_days=int(info.get("duration_days") or 0),
+            expires_at=info.get("pro_expires_at"),
+        )
     return _json(
         {
             "ok": True,

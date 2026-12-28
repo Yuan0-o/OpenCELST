@@ -137,6 +137,29 @@ def _load_cjk_sc_font(ttc_path: Path) -> TTFont:
     raise RuntimeError(f"Could not locate Noto Sans CJK SC inside {ttc_path}")
 
 
+def _normalize_cjk_vertical_metrics(font: TTFont) -> None:
+    """Center Latin capitals and CJK glyphs symmetrically inside the line box.
+
+    Noto Sans CJK ships with hhea ascent/descent = 1160/-288 (mid +436) and
+    USE_TYPO_METRICS unset, pushing single-line text ~6-7% em downward across
+    Flutter widgets (avatar initials, chips, badges, buttons).
+    Keep usWinAscent/usWinDescent untouched so Windows GDI never clips tall glyphs.
+    """
+    if "OS/2" in font:
+        os2 = font["OS/2"]
+        if os2.version < 4:
+            os2.version = 4
+        os2.fsSelection |= 0x0080  # USE_TYPO_METRICS
+        os2.sTypoAscender = 900
+        os2.sTypoDescender = -160
+        os2.sTypoLineGap = 0
+    if "hhea" in font:
+        hhea = font["hhea"]
+        hhea.ascent = 900
+        hhea.descent = -160
+        hhea.lineGap = 0
+
+
 def _subset_font(font: TTFont, unicodes: set[int], out_path: Path) -> set[int]:
     opts = Options()
     opts.layout_features = ["*"]
@@ -147,6 +170,7 @@ def _subset_font(font: TTFont, unicodes: set[int], out_path: Path) -> set[int]:
     subsetter = Subsetter(options=opts)
     subsetter.populate(unicodes=sorted(unicodes))
     subsetter.subset(font)
+    _normalize_cjk_vertical_metrics(font)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     font.save(str(out_path))
     return set(font.getBestCmap().keys())

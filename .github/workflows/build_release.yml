@@ -622,10 +622,12 @@ jobs:
           print(f"Wrote {props_path} (values redacted)")
           PY
           python3 tools/configure_android_signing.py --root .
+          python3 tools/configure_android_release.py --root .
       - run: flutter pub get
       - name: Build Release APK
         run: |
           flutter build apk --release --split-per-abi \
+            --split-debug-info=build/symbols/android \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
@@ -699,6 +701,7 @@ jobs:
       - name: Build Windows Release EXE
         run: |
           flutter build windows --release `
+            --split-debug-info=build/symbols/windows `
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" `
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" `
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" `
@@ -967,6 +970,7 @@ jobs:
       - name: Build Linux Release Bundle
         run: |
           flutter build linux --release \
+            --split-debug-info=build/symbols/linux \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
@@ -1072,6 +1076,7 @@ jobs:
       - name: Build iOS Release (--no-codesign)
         run: |
           flutter build ios --release --no-codesign \
+            --split-debug-info=build/symbols/ios \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
@@ -1119,6 +1124,7 @@ jobs:
       - name: Build macOS Release (Universal Binary)
         run: |
           flutter build macos --release \
+            --split-debug-info=build/symbols/macos \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
@@ -1150,7 +1156,7 @@ jobs:
             -volname "OpenCELST" \
             -srcfolder build/macos/dmg-stage \
             -ov \
-            -format UDZO \
+            -format ULMO \
             build/macos/dmg/OpenCELST-macOS-Universal.dmg
           ls -lh build/macos/dmg/OpenCELST-macOS-Universal.dmg
 

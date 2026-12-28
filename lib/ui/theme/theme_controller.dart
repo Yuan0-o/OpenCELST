@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/theme_sync.dart';
 import 'celst_theme.dart';
+import 'featured_theme.dart';
 import 'ios_tokens.dart';
 
 /// Persisted cross-platform theme mode controller.
@@ -16,15 +20,26 @@ import 'ios_tokens.dart';
 /// `prefers-reduced-transparency`) automatically without an in-app switch.
 class ThemeController extends ChangeNotifier {
   static const String prefsKey = 'opencelst_theme_mode';
+  static const String featuredEnabledPrefsKey =
+      'opencelst_featured_theme_enabled';
+  static const String featuredCachePrefsKey = 'opencelst_featured_theme_cache';
 
   ThemeMode _mode;
+  bool _featuredThemeEnabled = true;
+  FeaturedThemeConfig? _featuredTheme = FeaturedThemeConfig.newYear2027;
   Brightness? _lastChromeBrightness;
 
   ThemeController({
     ThemeMode initialMode = ThemeMode.system,
-  }) : _mode = initialMode;
+    bool initialFeaturedThemeEnabled = true,
+  })  : _mode = initialMode,
+        _featuredThemeEnabled = initialFeaturedThemeEnabled;
 
   ThemeMode get mode => _mode;
+  bool get featuredThemeEnabled => _featuredThemeEnabled;
+  FeaturedThemeConfig? get featuredTheme => _featuredTheme;
+  FeaturedThemeConfig? get activeFeaturedTheme =>
+      _featuredThemeEnabled ? _featuredTheme : null;
 
   /// Resolves whether frosted glass should render full backdrop blur or reduced tint
   /// strictly following OS-level accessibility preferences.
@@ -56,6 +71,22 @@ class ThemeController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
 
+      final savedFeat = prefs.getBool(featuredEnabledPrefsKey);
+      if (savedFeat != null && savedFeat != _featuredThemeEnabled) {
+        _featuredThemeEnabled = savedFeat;
+        notified = true;
+      }
+      final cachedThemeJson = prefs.getString(featuredCachePrefsKey);
+      if (cachedThemeJson != null && cachedThemeJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cachedThemeJson);
+          if (decoded is Map<String, dynamic>) {
+            _featuredTheme = FeaturedThemeConfig.fromJson(decoded);
+            notified = true;
+          }
+        } catch (_) {}
+      }
+
       final webPref = readInitialWebThemePreference();
       if (webPref != null) {
         final next = decodeMode(webPref);
@@ -71,6 +102,7 @@ class ThemeController extends ChangeNotifier {
       }
 
       if (kIsWeb) {
+        if (notified) notifyListeners();
         return;
       }
 
@@ -88,6 +120,49 @@ class ThemeController extends ChangeNotifier {
     } catch (_) {}
 
     if (notified) notifyListeners();
+  }
+
+  Future<void> setFeaturedThemeEnabled(bool enabled) async {
+    if (_featuredThemeEnabled == enabled) return;
+    _featuredThemeEnabled = enabled;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(featuredEnabledPrefsKey, enabled);
+    } catch (_) {}
+  }
+
+  Future<void> refreshFeaturedTheme(String apiBaseUrl) async {
+    final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return;
+    try {
+      final uri = Uri.parse('$base/api/theme/featured');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return;
+      final obj = jsonDecode(resp.body);
+      if (obj is! Map<String, dynamic>) return;
+      final rawTheme = obj['theme'];
+      FeaturedThemeConfig? next;
+      if (rawTheme is Map<String, dynamic>) {
+        next = FeaturedThemeConfig.fromJson(rawTheme);
+      } else if (rawTheme == null) {
+        next = null;
+      } else {
+        return;
+      }
+      final prevId = _featuredTheme?.id;
+      final prevVer = _featuredTheme?.version;
+      _featuredTheme = next;
+      if (prevId != next?.id || prevVer != next?.version) {
+        notifyListeners();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (next == null) {
+        await prefs.remove(featuredCachePrefsKey);
+      } else {
+        await prefs.setString(featuredCachePrefsKey, jsonEncode(next.toJson()));
+      }
+    } catch (_) {}
   }
 
   Future<void> setMode(ThemeMode next) async {

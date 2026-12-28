@@ -215,7 +215,7 @@ class _GraphicCaptchaFieldState extends State<GraphicCaptchaField> {
                     _loadCaptcha(isDark: p.isDark, clearInput: true),
                   ),
                   child: Container(
-                    width: 136,
+                    width: 120,
                     height: 46,
                     decoration: CelstShape.squircleDecoration(
                       radius: IosRadius.sm,
@@ -223,11 +223,8 @@ class _GraphicCaptchaFieldState extends State<GraphicCaptchaField> {
                       side: BorderSide(color: p.borderSubtle, width: 0.7),
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (imgBytes != null && imgBytes.isNotEmpty)
-                          Opacity(
+                    child: imgBytes != null && imgBytes.isNotEmpty
+                        ? Opacity(
                             opacity: _loading ? 0.35 : 1.0,
                             child: Image.memory(
                               imgBytes,
@@ -235,58 +232,45 @@ class _GraphicCaptchaFieldState extends State<GraphicCaptchaField> {
                               gaplessPlayback: true,
                             ),
                           )
-                        else if (_loading)
-                          Center(
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: p.accent,
-                              ),
-                            ),
-                          )
-                        else
-                          Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
+                        : _loading
+                            ? Center(
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: p.accent,
+                                  ),
+                                ),
+                              )
+                            : Center(
+                                child: Icon(
                                   Icons.refresh_rounded,
-                                  size: 16,
+                                  size: 18,
                                   color: p.accent,
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '点击重试',
-                                  style: IosText.caption2(color: p.accent),
-                                ),
-                              ],
-                            ),
-                          ),
-                        Positioned(
-                          right: 4,
-                          bottom: 4,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: ShapeDecoration(
-                              shape: const StadiumBorder(),
-                              color: p.isDark
-                                  ? Colors.black.withValues(alpha: 0.56)
-                                  : Colors.black.withValues(alpha: 0.44),
-                            ),
-                            child: Text(
-                              '换一张',
-                              style: IosText.caption2(color: Colors.white)
-                                  .copyWith(fontSize: 10),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                              ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: IosSpacing.s4),
+            SizedBox(
+              height: 46,
+              child: TextButton(
+                onPressed: () => unawaited(
+                  _loadCaptcha(isDark: p.isDark, clearInput: true),
+                ),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(44, 46),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  '换一张',
+                  style: IosText.caption1(color: p.accent).copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.0,
                   ),
                 ),
               ),

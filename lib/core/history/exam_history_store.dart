@@ -93,6 +93,8 @@ class ExamHistoryEntry {
   final ExamSection section;
   final String paperId;
   final String paperTitle;
+  final String? paperSourceType;
+  final String? paperSourceLabel;
   final double score20;
   final double score60;
   final double partA;
@@ -107,12 +109,15 @@ class ExamHistoryEntry {
   final int elapsedMs;
   final DateTime createdAt;
   final bool synced;
+  final bool archived;
 
   const ExamHistoryEntry({
     required this.id,
     this.section = ExamSection.full,
     required this.paperId,
     required this.paperTitle,
+    this.paperSourceType,
+    this.paperSourceLabel,
     required this.score20,
     required this.score60,
     required this.partA,
@@ -127,7 +132,25 @@ class ExamHistoryEntry {
     this.elapsedMs = 0,
     required this.createdAt,
     this.synced = false,
+    this.archived = false,
   });
+
+  String get displaySourceLabel {
+    if (paperSourceLabel != null && paperSourceLabel!.trim().isNotEmpty) {
+      return paperSourceLabel!.trim();
+    }
+    return switch (paperSourceType) {
+      'real' => '历年真题',
+      'online_feed' => '在线精选',
+      'ai' => 'AI 生成',
+      'custom_zip' => '自定义导入',
+      _ => paperId.startsWith('online-')
+          ? '在线精选'
+          : (paperId.startsWith('ai-') || paperId.startsWith('gen-')
+              ? 'AI 生成'
+              : (RegExp(r'^20\d{2}-[A-Z]$').hasMatch(paperId) ? '历年真题' : '本地试卷')),
+    };
+  }
 
   double get effectiveScore => switch (section) {
         ExamSection.full => score60.clamp(0, 60),
@@ -149,11 +172,19 @@ class ExamHistoryEntry {
   double get displayScore20 =>
       section == ExamSection.full ? score20 : (ratio * 20.0);
 
-  ExamHistoryEntry copyWith({bool? synced}) => ExamHistoryEntry(
+  ExamHistoryEntry copyWith({
+    bool? synced,
+    bool? archived,
+    String? paperSourceType,
+    String? paperSourceLabel,
+  }) =>
+      ExamHistoryEntry(
         id: id,
         section: section,
         paperId: paperId,
         paperTitle: paperTitle,
+        paperSourceType: paperSourceType ?? this.paperSourceType,
+        paperSourceLabel: paperSourceLabel ?? this.paperSourceLabel,
         score20: score20,
         score60: score60,
         partA: partA,
@@ -168,6 +199,7 @@ class ExamHistoryEntry {
         elapsedMs: elapsedMs,
         createdAt: createdAt,
         synced: synced ?? this.synced,
+        archived: archived ?? this.archived,
       );
 
   factory ExamHistoryEntry.fromExamRecord(
@@ -185,6 +217,8 @@ class ExamHistoryEntry {
       section: record.section,
       paperId: record.paperId,
       paperTitle: record.paperTitle,
+      paperSourceType: record.paperSourceType,
+      paperSourceLabel: record.paperSourceLabel,
       score20: record.gaokaoScore20.toDouble(),
       score60: record.rawTotal60,
       partA: record.partA.score20,
@@ -231,6 +265,8 @@ class ExamHistoryEntry {
       section: section,
       paperId: (j['paper_id'] ?? '').toString(),
       paperTitle: (j['paper_title'] ?? '').toString(),
+      paperSourceType: details['paper_source_type']?.toString(),
+      paperSourceLabel: details['paper_source_label']?.toString(),
       score20: (j['score_20'] as num?)?.toDouble() ?? 0.0,
       score60: (j['score_60'] as num?)?.toDouble() ?? 0.0,
       partA: (j['part_a'] as num?)?.toDouble() ?? 0.0,
@@ -245,6 +281,7 @@ class ExamHistoryEntry {
       elapsedMs: (details['elapsed_ms'] as num?)?.toInt() ?? 0,
       createdAt: parsedDt,
       synced: j['synced'] is bool ? (j['synced'] as bool) : true,
+      archived: details['archived'] == true,
     );
   }
 
@@ -252,6 +289,11 @@ class ExamHistoryEntry {
     final details = <String, dynamic>{
       'section': section.code,
       'elapsed_ms': elapsedMs,
+      if (paperSourceType != null && paperSourceType!.isNotEmpty)
+        'paper_source_type': paperSourceType,
+      if (paperSourceLabel != null && paperSourceLabel!.isNotEmpty)
+        'paper_source_label': paperSourceLabel,
+      if (archived) 'archived': true,
       if (partAAccuracy > 0) 'part_a_acc': partAAccuracy,
       if (partAFluency > 0) 'part_a_flu': partAFluency,
       if (partAIntegrity > 0) 'part_a_int': partAIntegrity,
@@ -471,12 +513,16 @@ class ExamHistoryStore extends ChangeNotifier {
   ExamHistoryStore({AuthController? authController}) : _auth = authController;
 
   List<ExamHistoryEntry> get entries => _entries;
+  List<ExamHistoryEntry> get activeEntries =>
+      _entries.where((e) => !e.archived).toList();
+  List<ExamHistoryEntry> get archivedEntries =>
+      _entries.where((e) => e.archived).toList();
   bool get syncing => _syncing;
   bool get loaded => _loaded;
   String? get lastError => _lastError;
   String get boundUserId => _boundUserId;
 
-  HistorySummaryStats get summary => HistorySummaryStats.compute(_entries);
+  HistorySummaryStats get summary => HistorySummaryStats.compute(activeEntries);
 
   String get _storageKey => '$_prefsPrefix$_boundUserId';
 
@@ -488,9 +534,13 @@ class ExamHistoryStore extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  List<ExamHistoryEntry> filteredBy(ExamSection? filter) {
-    if (filter == null) return _entries;
-    return _entries.where((e) => e.section == filter).toList();
+  List<ExamHistoryEntry> filteredBy(
+    ExamSection? filter, {
+    bool archived = false,
+  }) {
+    final base = archived ? archivedEntries : activeEntries;
+    if (filter == null) return base;
+    return base.where((e) => e.section == filter).toList();
   }
 
   void clearInMemory() {
@@ -629,6 +679,31 @@ class ExamHistoryStore extends ChangeNotifier {
           final updated = List<ExamHistoryEntry>.from(_entries);
           updated[idx] = updated[idx].copyWith(synced: true);
           _entries = updated;
+          await _persistLocal();
+          _safeNotify();
+        }
+      }
+    }
+  }
+
+  Future<void> setArchived(String id, bool archived) async {
+    final idx = _entries.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final updatedEntry = _entries[idx].copyWith(archived: archived, synced: false);
+    final next = List<ExamHistoryEntry>.from(_entries);
+    next[idx] = updatedEntry;
+    _entries = next;
+    _safeNotify();
+    await _persistLocal();
+    final auth = _auth;
+    if (auth != null && auth.isAuthenticated) {
+      final ok = await auth.saveExamHistoryPayload(updatedEntry.toServerPayload());
+      if (ok && !_disposed) {
+        final curIdx = _entries.indexWhere((e) => e.id == id);
+        if (curIdx != -1) {
+          final syncedList = List<ExamHistoryEntry>.from(_entries);
+          syncedList[curIdx] = syncedList[curIdx].copyWith(synced: true);
+          _entries = syncedList;
           await _persistLocal();
           _safeNotify();
         }

@@ -944,6 +944,54 @@ async def _load_thread(rec: dict, *, force_refresh: bool = False) -> dict:
     return view
 
 
+@router.get("/feedback/export")
+async def export_my_feedback(user: dict[str, Any] = Depends(auth.require_current_user)):
+    """导出当前登录账号的全部工单（含完整消息记录）。"""
+    uid = str(user["user_id"])
+    items: list[dict[str, Any]] = []
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("owner_user_id") or "") != uid:
+            continue
+        snap = rec.get("github_snapshot") if isinstance(rec.get("github_snapshot"), dict) else None
+        issue = snap.get("issue") if snap else None
+        comments = snap.get("comments") if snap else None
+        items.append(core.thread_view(rec, issue, comments))
+    items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return _json(
+        {"ok": True, "exported_at": _now_iso(), "count": len(items), "items": items},
+        cache="private, no-store",
+    )
+
+
+@router.delete("/feedback")
+async def clear_my_feedback(user: dict[str, Any] = Depends(auth.require_current_user)):
+    """清空当前登录账号的全部本地工单记录。"""
+    uid = str(user["user_id"])
+    removed = purge_user_feedback(uid)
+    return _json({"ok": True, "deleted": removed}, cache="private, no-store")
+
+
+@router.delete("/feedback/{ticket}")
+async def delete_my_feedback_ticket(
+    request: Request,
+    ticket: str,
+    user: dict[str, Any] = Depends(auth.require_current_user),
+):
+    rec, err = _auth_record(request, ticket, user)
+    if err:
+        return err
+    t = str(rec.get("ticket") or ticket).strip()
+    _thread_cache.pop(t, None)
+    try:
+        _feedback_path(t).unlink(missing_ok=True)
+    except OSError:
+        return _err("删除失败，请稍后重试", 500)
+    return _json({"ok": True, "ticket": t}, cache="private, no-store")
+
+
 @router.get("/feedback/{ticket}")
 async def get_feedback(
     request: Request,

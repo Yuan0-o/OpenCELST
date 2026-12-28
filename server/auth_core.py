@@ -50,6 +50,8 @@ FREE_DAILY_EXAM_LIMIT = 2
 AI_GEN_RUNNING_STALE_SEC = 15 * 60  # 15 分钟超时释放僵死 running 占坑
 REDEEM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _REDEEM_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
+INVITE_CODE_COUNT_DEFAULT = 5
+_INVITE_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 
 # 常见一次性/临时邮箱域名（防滥注册）
 DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset(
@@ -239,6 +241,23 @@ def normalize_redeem_code(raw: Any) -> str:
     if len(cleaned) < 8 or len(cleaned) > 32:
         raise AuthError("兑换码格式无效，请核对后重试")
     return cleaned
+
+
+def generate_invite_code() -> str:
+    chars = "".join(secrets.choice(REDEEM_CODE_ALPHABET) for _ in range(8))
+    return f"INV-{chars[0:4]}-{chars[4:8]}"
+
+
+def normalize_invite_code(raw: Any) -> str:
+    cleaned = _INVITE_CODE_CLEAN_RE.sub("", str(raw or "").strip().upper())
+    if not cleaned:
+        return ""
+    if cleaned.startswith("INV") and len(cleaned) == 11:
+        body = cleaned[3:]
+        return f"INV-{body[0:4]}-{body[4:8]}"
+    if len(cleaned) == 8:
+        return f"INV-{cleaned[0:4]}-{cleaned[4:8]}"
+    return str(raw or "").strip().upper()
 
 
 def generate_redeem_code() -> str:
@@ -1156,40 +1175,24 @@ def _email_styles() -> str:
   }}
   .oc-copy-btn {{
     color: {lt["accent"]};
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    font-family: inherit;
     -webkit-tap-highlight-color: transparent !important;
     outline: none !important;
   }}
-  @supports (-webkit-background-clip: text) {{
-    .oc-code-value {{
-      background-image: linear-gradient(110deg, {lt["accent"]} 0%, {lt["accent_2"]} 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }}
-  }}
   @media (prefers-reduced-motion: no-preference) {{
-    @keyframes oc-sheen {{
-      0% {{ background-position: 200% 0; }}
-      100% {{ background-position: -200% 0; }}
-    }}
     @keyframes oc-mesh-drift {{
       0%, 100% {{ background-position: 0 0, 0% 0%, 100% 100%; }}
       50% {{ background-position: 0 0, 8% 6%, 92% 94%; }}
-    }}
-    @supports (-webkit-background-clip: text) {{
-      .oc-code-sheen {{
-        background-image: linear-gradient(110deg, {lt["accent"]} 0%, {lt["accent"]} 38%, #8AC4FF 50%, {lt["accent_2"]} 62%, {lt["accent_2"]} 100%);
-        background-size: 240% 100%;
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        animation: oc-sheen 1.2s ease-out 0.25s 1 both;
-      }}
     }}
     .oc-hero {{
       animation: oc-mesh-drift 18s ease-in-out infinite;
     }}
   }}
   @media (prefers-reduced-motion: reduce) {{
-    .oc-code-sheen, .oc-hero {{
+    .oc-hero {{
       animation: none !important;
       transition: none !important;
     }}
@@ -1256,13 +1259,6 @@ def _email_styles() -> str:
     .oc-muted {{ color: {dk["tertiary"]} !important; }}
     .oc-accent, .oc-link {{ color: {dk["accent"]} !important; }}
     .oc-code-value {{ color: {dk["accent"]} !important; }}
-    @supports (-webkit-background-clip: text) {{
-      .oc-code-value {{
-        background-image: linear-gradient(110deg, {dk["accent_top"]} 0%, {dk["accent_2"]} 100%) !important;
-        -webkit-background-clip: text !important;
-        -webkit-text-fill-color: transparent !important;
-      }}
-    }}
     .oc-btn-primary-td {{
       background-color: {dk["accent"]} !important;
       background-image: linear-gradient(180deg, {dk["accent_top"]} 0%, {dk["accent"]} 100%) !important;
@@ -1362,12 +1358,13 @@ def _email_code_card(
     *,
     label: str = "验证码",
     badge_text: str = "30 分钟内有效",
-    hint: str = "长按或双击即可复制",
+    hint: str = "双击数字或点击上方按钮一键复制",
     animate: bool = True,
     font_size: int = 40,
-    letter_spacing: str = "0.18em",
+    letter_spacing: str = "0.14em",
     copy_url: str = "",
-    copy_label: str = "点击复制验证码",
+    copy_label: str = "一键复制验证码",
+    show_copy_button: bool = False,
 ) -> str:
     lt = _EMAIL_TOKENS["light"]
     mono = _EMAIL_TOKENS["font_mono"]
@@ -1383,9 +1380,21 @@ def _email_code_card(
             f'line-height:1.2;white-space:nowrap;">{_html.escape(badge_text, quote=True)}</span>'
             "</td>"
         )
+    copy_js_snippet = (
+        "(function(btn,txt){"
+        "var done=function(){if(btn){var old=btn.getAttribute('data-label')||btn.textContent;"
+        "btn.setAttribute('data-label',old);btn.textContent='已复制';"
+        "setTimeout(function(){btn.textContent=old;},1800);}};"
+        "if(navigator.clipboard&&navigator.clipboard.writeText){"
+        "navigator.clipboard.writeText(txt).then(done).catch(function(){"
+        "var t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);"
+        "t.select();try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(t);});"
+        "}else{var t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);"
+        "t.select();try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(t);}"
+        "})"
+    )
     copy_btn_html = ""
-    if copy_url:
-        safe_copy_url = _safe_mail_url(copy_url)
+    if show_copy_button:
         safe_copy_label = _html.escape(copy_label, quote=True)
         copy_btn_html = (
             '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" '
@@ -1393,19 +1402,20 @@ def _email_code_card(
             "<tr>"
             f'<td align="center" bgcolor="#E5F1FF" class="oc-copy-btn-td" '
             f'style="background-color:#E5F1FF;border:1px solid {lt["accent_border"]};border-radius:999px;text-align:center;">'
-            f'<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" '
-            f'xmlns:w="urn:schemas-microsoft-com:office:word" href="{safe_copy_url}" '
-            f'style="height:44px;v-text-anchor:middle;width:196px;" arcsize="50%" '
-            f'strokecolor="{lt["accent"]}" strokeweight="1pt" fillcolor="#E5F1FF">'
-            f'<w:anchorlock/><center style="color:{lt["accent"]};font-family:sans-serif;font-size:14px;font-weight:bold;">'
-            f"{safe_copy_label}</center></v:roundrect><![endif]-->"
-            f'<!--[if !mso]><!--><a class="oc-copy-btn" href="{safe_copy_url}" target="_blank" rel="noopener noreferrer" '
+            f'<button type="button" class="oc-copy-btn" data-code="{safe_val}" '
+            f'onclick="{copy_js_snippet}(this,this.getAttribute(\'data-code\'));return false;" '
             f'style="display:inline-block;padding:0 22px;font-size:14px;font-weight:600;line-height:44px;min-height:44px;'
-            f'color:{lt["accent"]};text-decoration:none;border-radius:999px;white-space:nowrap;{_EMAIL_LINK_RESET}">'
-            f"{safe_copy_label}</a><!--<![endif]-->"
+            f'color:{lt["accent"]};background:transparent;border:0;text-decoration:none;border-radius:999px;'
+            f'white-space:nowrap;cursor:pointer;{_EMAIL_LINK_RESET}">'
+            f"{safe_copy_label}</button>"
             "</td></tr></table>"
         )
-    code_cls = "oc-code-value oc-code-sheen" if animate else "oc-code-value"
+    dbl_js = (
+        "var r=document.createRange();r.selectNodeContents(this);"
+        "var s=window.getSelection();s.removeAllRanges();s.addRange(r);"
+        "if(navigator.clipboard&&navigator.clipboard.writeText){"
+        "navigator.clipboard.writeText(this.getAttribute('data-code')||'').catch(function(){});}"
+    )
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" '
         f'class="oc-code-card" style="width:100%;background-color:{lt["grouped"]};'
@@ -1419,10 +1429,12 @@ def _email_code_card(
         f"{badge_html}"
         "</tr></table>"
         f'<div style="padding:16px 0 12px;text-align:center;-webkit-user-select:all;user-select:all;">'
-        f'<span class="{code_cls}" style="display:inline-block;font-family:{mono};font-size:{font_size}px;'
+        f'<code class="oc-code-value" data-code="{safe_val}" ondblclick="{dbl_js}" '
+        f'style="display:inline-block;font-family:{mono};font-size:{font_size}px;'
         f'line-height:1.15;font-weight:700;letter-spacing:{letter_spacing};padding-left:{letter_spacing};'
-        f'color:{lt["accent"]};font-variant-numeric:tabular-nums;-webkit-user-select:all;user-select:all;">'
-        f"{safe_val}</span></div>"
+        f'color:{lt["accent"]};font-variant-numeric:tabular-nums;background:transparent;'
+        f'-webkit-user-select:all;user-select:all;cursor:text;">'
+        f"{safe_val}</code></div>"
         f"{copy_btn_html}"
         f'<div class="oc-muted" style="font-size:13px;line-height:1.45;color:{lt["tertiary"]};text-align:center;margin:0;">'
         f"{safe_hint}</div>"
@@ -1621,12 +1633,22 @@ def render_verification_email(
         cta_url = "https://app.opencelst.cv/"
         existing_account = True
         is_password_reset = False
+    elif purpose == "change_email":
+        conservative_subject = "确认更换 OpenCELST 绑定邮箱"
+        badge = "换绑邮箱验证"
+        headline = "确认更换你的绑定邮箱"
+        action_label = "更换绑定邮箱"
+        lead = "我们收到了更换 OpenCELST 账号绑定邮箱的请求。完成本次验证后，新邮箱将替代原邮箱用于登录、找回密码及接收安全通知。"
+        cta_label = "管理账号安全"
+        cta_url = "https://app.opencelst.cv/"
+        existing_account = True
+        is_password_reset = False
     elif purpose == "unbind_email":
         conservative_subject = "确认解绑你的 OpenCELST 邮箱"
         badge = "邮箱解绑验证"
         headline = "确认解绑你的邮箱"
         action_label = "解绑邮箱"
-        lead = "我们收到了将此邮箱与你的 OpenCELST 账号解除绑定的请求。解绑后，你将无法再通过该邮箱登录账号或找回密码；你的账号本身、历史成绩与 Pro 权益不会受到影响。请先确认是你本人操作。"
+        lead = "我们收到了将此邮箱与你的 OpenCELST 账号解除绑定的请求。解绑后，你将无法再通过该邮箱登录账号或找回密码；你的账号本身、历史成绩与 Premium 权益不会受到影响。请先确认是你本人操作。"
         cta_label = "管理账号安全"
         cta_url = "https://app.opencelst.cv/"
         existing_account = True
@@ -1648,7 +1670,7 @@ def render_verification_email(
         action_label = "永久注销账号"
         lead = (
             "我们收到了你注销 OpenCELST 账号的申请。一经验证确认，账号身份、云端练习档案、"
-            "AI 模拟卷记录与关联的 Pro 权益都将被永久清除，无法找回。若这确是你深思熟虑后的决定，"
+            "AI 模拟卷记录与关联的 Premium 权益都将被永久清除，无法找回。若这确是你深思熟虑后的决定，"
             "请使用下方验证码完成最后一步确认。"
         )
         cta_label = "管理账号安全"
@@ -1748,8 +1770,6 @@ def render_verification_email(
         else ""
     )
 
-    copy_url = _build_mail_copy_url(clean_code)
-
     text_lines = [
         headline,
         "",
@@ -1759,7 +1779,6 @@ def render_verification_email(
         instruction,
         "",
         f"验证码：{clean_code}",
-        *([f"一键复制：{copy_url}"] if copy_url else []),
         expiry_note,
         "",
         "账号信息",
@@ -1792,12 +1811,12 @@ def render_verification_email(
         clean_code,
         label="验证码",
         badge_text="30 分钟内有效",
-        hint="点击上方按钮一键复制，也可双击或长按数字选中复制" if copy_url else "长按或双击即可复制",
-        animate=True,
+        hint="双击数字或点击上方按钮一键复制",
+        animate=False,
         font_size=40,
-        letter_spacing="0.18em",
-        copy_url=copy_url,
-        copy_label="点击复制验证码",
+        letter_spacing="0.14em",
+        copy_label="一键复制验证码",
+        show_copy_button=bool(_MAIL_OTP_CODE_RE.match(clean_code)),
     )
     rows_table_html = _email_grouped_rows(account_rows)
     btn_primary_html = _email_btn(cta_label, cta_url, variant="primary", full_width=True)
@@ -1845,8 +1864,12 @@ def render_verification_email(
               </table>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">
                 <tr>
-                  <td style="width:24px;vertical-align:top;padding-top:2px;">
-                    <div style="width:18px;height:18px;line-height:18px;text-align:center;border-radius:999px;background-color:{lt["accent"]};color:#FFFFFF;font-size:11px;font-weight:700;">i</div>
+                  <td style="width:26px;vertical-align:top;padding-top:1px;">
+                    <table role="presentation" width="18" height="18" cellpadding="0" cellspacing="0" border="0" style="width:18px;height:18px;border-radius:999px;background-color:{lt["accent"]};border-collapse:separate;">
+                      <tr>
+                        <td width="18" height="18" align="center" valign="middle" style="width:18px;height:18px;padding:0;margin:0;border-radius:999px;color:#FFFFFF;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:700;line-height:1;mso-line-height-rule:exactly;text-align:center;vertical-align:middle;">!</td>
+                      </tr>
+                    </table>
                   </td>
                   <td class="oc-muted" style="vertical-align:top;font-size:13px;line-height:1.55;color:{lt["tertiary"]};">{safe_tip}</td>
                 </tr>
@@ -2333,7 +2356,7 @@ def render_email_unbound_email(
     preheader = f"账号 {clean_nick}（ID {clean_uid}）已与 {clean_email} 解除绑定，账号数据仍安全保留。"
     p_lead = (
         "按你的验证请求，此邮箱已与对应的 OpenCELST 账号解除绑定。"
-        "此后你将无法再通过该邮箱登录或重置密码；你的账号身份、云端成绩记录与 Pro 权益均保持不变，"
+        "此后你将无法再通过该邮箱登录或重置密码；你的账号身份、云端成绩记录与 Premium 权益均保持不变，"
         "仍可使用用户名或 8 位用户 ID 登录。"
     )
     support_link = (
@@ -2419,6 +2442,222 @@ def render_email_unbound_email(
         subject=subject,
         preheader=preheader,
         badge="安全通知",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_email_changed_email(
+    nickname: str,
+    user_id: str,
+    new_email: str,
+    *,
+    changed_ts: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """成功更换绑定邮箱后自动发送的安全通知邮件。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    clean_email = _clean_email_field(new_email, 120)
+    ts = now_ts() if changed_ts is None else int(changed_ts)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+
+    subject = "你的 OpenCELST 绑定邮箱已更新"
+    preheader = f"账号 {clean_nick}（ID {clean_uid}）的绑定邮箱已更换为 {clean_email}。"
+    p_lead = (
+        "你的 OpenCELST 账号已完成绑定邮箱更换。此后你将可以使用新邮箱登录、找回密码及接收账号安全通知，"
+        "原邮箱将不再关联此账号。历史成绩、账号设置与 Premium 权益均保持不变。"
+    )
+    support_link = (
+        f'<a class="oc-link" href="{_safe_mail_url("mailto:support@opencelst.cv")}" '
+        f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
+    )
+    p_not_you = (
+        "若此次更换邮箱并非由你本人操作，请立即登录账号修改密码，"
+        "或写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+    )
+    rows: list[tuple[str, str, bool, str]] = [
+        ("操作状态", "绑定邮箱已更换", False, ""),
+        ("用户名", clean_nick, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("用户 ID", clean_uid, True, ""))
+    if clean_email:
+        rows.append(("新绑定邮箱", clean_email, False, ""))
+    rows.append(("更换时间", when_label, True, ""))
+
+    text = "\n".join(
+        [
+            "绑定邮箱已更新",
+            "",
+            f"你好，{clean_nick}：",
+            p_lead,
+            "",
+            "更换回执",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            "若非本人操作",
+            p_not_you,
+            "",
+            "管理账号安全：https://app.opencelst.cv/",
+            "联系支持团队：mailto:support@opencelst.cv",
+            "",
+            "OpenCELST, Shantou, Guangdong",
+            "https://opencelst.cv · support@opencelst.cv",
+            "这是一封因更换绑定邮箱而自动发送的系统安全通知，无需回复。",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_primary_html = _email_btn("管理账号安全", "https://app.opencelst.cv/", variant="primary", full_width=True)
+    btn_secondary_html = _email_btn("联系支持团队", "mailto:support@opencelst.cv", variant="secondary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 18px;font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">绑定邮箱已更新</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">更换回执</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">&#9888;&#65039;&nbsp;若非本人操作</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">若此次更换邮箱并非由你本人操作，请立即登录账号修改密码，或写信至 {support_link} 并附上你的用户 ID，我们会第一时间协助核查。</p>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">
+                <tr><td style="padding:0 0 12px 0;">{btn_primary_html}</td></tr>
+                <tr><td>{btn_secondary_html}</td></tr>
+              </table>
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因更换绑定邮箱而自动发送的系统安全通知，无需回复。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="安全通知",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_premium_thank_you_email(
+    nickname: str,
+    user_id: str,
+    *,
+    duration_days: int = 0,
+    expires_at: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """已绑定邮箱的用户成功兑换 OpenCELST Premium 后发送的感谢邮件。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    exp_label = f"{format_shanghai_time(expires_at)} (北京时间)" if expires_at else "已生效"
+    subject = "感谢支持 OpenCELST Premium！"
+    preheader = f"{clean_nick}，你的 OpenCELST Premium 权益已激活，由衷感谢你的支持。"
+    p_lead = (
+        "你的 OpenCELST Premium 兑换已成功生效！作为非营利开源项目，每一份支持都直接用于维持服务器、"
+        "语音评测接口与题库更新，让我们能继续把安静、纯粹的听说练习工具交到更多同学手里。"
+    )
+    p_sign = "愿你在每一次开口练习里都更从容笃定，祝备考顺利。"
+    rows: list[tuple[str, str, bool, str]] = [
+        ("会员状态", "OpenCELST Premium 生效中", False, ""),
+        ("用户名", clean_nick, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("用户 ID", clean_uid, True, ""))
+    if duration_days > 0:
+        rows.append(("本次增加时长", f"{int(duration_days)} 天", True, ""))
+    rows.append(("当前有效期", exp_label, True, ""))
+
+    founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
+    founder2_url = _html.escape(f"{_mail_asset_base()}/founder2.jpg", quote=True)
+    founders = (
+        ("Evander Y. Zhao", "OpenCELST 创始人", founder1_url, lt["accent"]),
+        ("Kevin Lin", "OpenCELST 创始人", founder2_url, lt["accent_2"]),
+    )
+    text = "\n".join(
+        [
+            "感谢支持 OpenCELST Premium！",
+            "",
+            f"你好，{clean_nick}：",
+            p_lead,
+            "",
+            "权益信息",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            p_sign,
+            *[f"{name} · {role}" for name, role, _, _ in founders],
+            "",
+            "开始练习：https://app.opencelst.cv",
+            "OpenCELST, Shantou, Guangdong",
+            "https://opencelst.cv · support@opencelst.cv",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_html = _email_btn("开始练习", "https://app.opencelst.cv/", variant="primary", full_width=True)
+    founder_rows_parts = [
+        f"""<tr>
+          <td valign="middle" style="padding-right:12px;{'padding-bottom:12px;' if idx == 0 else ''}white-space:nowrap;">
+            <img class="oc-avatar-ring" src="{f_url}" width="40" height="40" alt="{_html.escape(f_name, quote=True)}" style="display:block;width:40px;height:40px;border-radius:999px;object-fit:cover;background-color:{f_bg};color:#FFFFFF;font-size:12px;font-weight:700;line-height:40px;text-align:center;border:2px solid {lt["grouped"]};outline:none;text-decoration:none;">
+          </td>
+          <td valign="middle" style="{'padding-bottom:12px;' if idx == 0 else ''}">
+            <div class="oc-title" style="font-size:15px;line-height:1.35;font-weight:700;color:{lt["label"]};">{_html.escape(f_name, quote=True)}</div>
+            <div class="oc-muted" style="font-size:13px;line-height:1.4;color:{lt["tertiary"]};margin-top:2px;">{_html.escape(f_role, quote=True)}</div>
+          </td>
+        </tr>"""
+        for idx, (f_name, f_role, f_url, f_bg) in enumerate(founders)
+    ]
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <table role="presentation" width="52" height="52" cellpadding="0" cellspacing="0" border="0" style="width:52px;height:52px;border-radius:999px;background-color:{lt["accent"]};margin:0 0 18px;border-collapse:separate;">
+                <tr>
+                  <td width="52" height="52" align="center" valign="middle" style="width:52px;height:52px;padding:0;margin:0;border-radius:999px;color:#FFFFFF;font-family:Arial,Helvetica,sans-serif;font-size:26px;font-weight:700;line-height:1;mso-line-height-rule:exactly;text-align:center;vertical-align:middle;">&#10003;</td>
+                </tr>
+              </table>
+              <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">感谢支持 OpenCELST Premium</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">权益信息</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-letter-card" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-left:3px solid {lt["accent"]};border-radius:16px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:20px 22px 22px;text-align:left;">
+                    <p class="oc-text" style="margin:0 0 18px;font-size:15px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_sign, quote=True)}</p>
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+{chr(10).join(founder_rows_parts)}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因你激活 OpenCELST Premium 权益而自动发送的感谢邮件，无需回复。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="Premium 权益",
         hero_extra_html="",
         body_html=body_html,
         footer_html=footer_html,
@@ -2596,6 +2835,17 @@ class AccountStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_email_codes_lookup ON email_codes(email_lower, purpose, created_at DESC);
 
+                CREATE TABLE IF NOT EXISTS invite_codes (
+                    code TEXT PRIMARY KEY,
+                    owner_user_id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    used_by TEXT,
+                    used_at INTEGER,
+                    FOREIGN KEY (owner_user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+                    FOREIGN KEY (used_by) REFERENCES users(user_id) ON DELETE SET NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_invite_codes_owner ON invite_codes(owner_user_id);
+
                 CREATE TABLE IF NOT EXISTS exam_records (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
@@ -2628,6 +2878,15 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN pro_expires_at INTEGER")
             # 迁移旧库：将用户名唯一约束从 username_lower 切换为区分大小写的 username
             self._migrate_users_username_case_sensitive_locked()
+            # 迁移后再次确保 invited_by / invite_code_used 列存在
+            user_cols_post = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "invited_by" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN invited_by TEXT")
+            if "invite_code_used" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN invite_code_used TEXT")
             # 确保测试账号（ZZY、LZD）始终为永久 Pro（严格区分大小写）
             if PERMANENT_PRO_USERNAMES:
                 placeholders = ",".join("?" for _ in PERMANENT_PRO_USERNAMES)
@@ -2906,7 +3165,7 @@ class AccountStore:
         user_id: Optional[str] = None,
         current_ts: Optional[int] = None,
     ) -> str:
-        if purpose not in ("bind_signup", "bind_account", "unbind_email", "reset_password", "delete_account"):
+        if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account"):
             raise AuthError("无效的验证码用途")
         clean_email = validate_email(email)
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -2918,7 +3177,7 @@ class AccountStore:
                     "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
                 ).fetchone():
                     raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
-            elif purpose == "bind_account":
+            elif purpose in ("bind_account", "change_email"):
                 if user_id:
                     self.check_email_bind_allowed(user_id, clean_email, current_ts=ts)
                 elif self._conn.execute(
@@ -3032,6 +3291,87 @@ class AccountStore:
                 extra={"code": "email_taken", "field": "email"},
             )
 
+    def _ensure_user_invite_codes_locked(
+        self,
+        user_id: str,
+        *,
+        count: int = INVITE_CODE_COUNT_DEFAULT,
+        current_ts: Optional[int] = None,
+    ) -> list[str]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        existing_rows = self._conn.execute(
+            "SELECT code FROM invite_codes WHERE owner_user_id = ?",
+            (uid,),
+        ).fetchall()
+        need = max(0, int(count) - len(existing_rows))
+        created: list[str] = []
+        for _ in range(need):
+            for _attempt in range(16):
+                code = generate_invite_code()
+                try:
+                    self._conn.execute(
+                        "INSERT INTO invite_codes (code, owner_user_id, created_at) VALUES (?, ?, ?)",
+                        (code, uid, ts),
+                    )
+                    created.append(code)
+                    break
+                except sqlite3.IntegrityError:
+                    continue
+        return created
+
+    def ensure_user_invite_codes(
+        self,
+        user_id: str,
+        *,
+        count: int = INVITE_CODE_COUNT_DEFAULT,
+        current_ts: Optional[int] = None,
+    ) -> list[str]:
+        with self._lock:
+            row = self._conn.execute("SELECT email_lower FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
+            if not row or not row["email_lower"]:
+                return []
+            created = self._ensure_user_invite_codes_locked(str(user_id), count=count, current_ts=current_ts)
+            if created:
+                self._conn.commit()
+            return created
+
+    def list_user_invite_codes(self, user_id: str) -> dict[str, Any]:
+        uid = str(user_id)
+        with self._lock:
+            user = self._conn.execute("SELECT email_lower FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise UnauthorizedError()
+            email_bound = bool(user["email_lower"])
+            if not email_bound:
+                return {"email_bound": False, "codes": [], "invited_count": 0}
+            created = self._ensure_user_invite_codes_locked(uid)
+            if created:
+                self._conn.commit()
+            rows = self._conn.execute(
+                """
+                SELECT ic.code, ic.created_at, ic.used_by, ic.used_at, u.username AS used_by_username
+                FROM invite_codes ic
+                LEFT JOIN users u ON u.user_id = ic.used_by
+                WHERE ic.owner_user_id = ?
+                ORDER BY ic.used_at IS NOT NULL ASC, ic.created_at ASC, ic.code ASC
+                """,
+                (uid,),
+            ).fetchall()
+            codes = [
+                {
+                    "code": str(r["code"]),
+                    "created_at": int(r["created_at"]),
+                    "used": r["used_by"] is not None,
+                    "used_by": str(r["used_by"]) if r["used_by"] else None,
+                    "used_by_username": str(r["used_by_username"]) if r["used_by_username"] else None,
+                    "used_at": int(r["used_at"]) if r["used_at"] is not None else None,
+                }
+                for r in rows
+            ]
+            invited_count = sum(1 for c in codes if c["used"])
+            return {"email_bound": True, "codes": codes, "invited_count": invited_count}
+
     def register_user(
         self,
         *,
@@ -3039,6 +3379,7 @@ class AccountStore:
         password: str,
         email: Optional[str] = None,
         email_code: Optional[str] = None,
+        invite_code: Optional[str] = None,
         current_ts: Optional[int] = None,
     ) -> sqlite3.Row:
         clean_name = validate_username(username)
@@ -3046,6 +3387,7 @@ class AccountStore:
         ts = now_ts() if current_ts is None else int(current_ts)
         clean_email: Optional[str] = None
         clean_code: Optional[str] = None
+        clean_invite = normalize_invite_code(invite_code) if invite_code and str(invite_code).strip() else ""
         if email and str(email).strip():
             clean_email = validate_email(email)
             if not email_code or not str(email_code).strip():
@@ -3054,9 +3396,25 @@ class AccountStore:
         # 在执行高开销密码哈希前先检查唯一性冲突，避免 1C1G VPS 浪费内存/CPU
         with self._lock:
             self._check_register_conflicts_locked(clean_name, clean_email)
+            if clean_invite:
+                inv_row = self._conn.execute(
+                    "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
+                    (clean_invite,),
+                ).fetchone()
+                if not inv_row or inv_row["used_by"] is not None:
+                    raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
         pw_hash = hash_password(clean_pw)
         with self._lock:
             self._check_register_conflicts_locked(clean_name, clean_email)
+            inviter_uid: Optional[str] = None
+            if clean_invite:
+                inv_row = self._conn.execute(
+                    "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
+                    (clean_invite,),
+                ).fetchone()
+                if not inv_row or inv_row["used_by"] is not None:
+                    raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                inviter_uid = str(inv_row["owner_user_id"])
             if clean_email:
                 self._consume_email_code_locked(
                     email_lower=clean_email,
@@ -3074,8 +3432,9 @@ class AccountStore:
                         user_id, username, username_lower, password_hash,
                         email, email_lower, email_bound_at, password_changed_at,
                         avatar_file, avatar_version, pro_permanent, pro_expires_at,
+                        invited_by, invite_code_used,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
                     """,
                     (
                         user_id,
@@ -3086,18 +3445,29 @@ class AccountStore:
                         clean_email,
                         ts if clean_email else None,
                         pro_perm,
+                        inviter_uid,
+                        clean_invite or None,
                         ts,
                         ts,
                     ),
                 )
+                if clean_invite:
+                    cur = self._conn.execute(
+                        "UPDATE invite_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL",
+                        (user_id, ts, clean_invite),
+                    )
+                    if cur.rowcount != 1:
+                        self._conn.rollback()
+                        raise AuthError("邀请码无效或已被使用", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
                 if clean_email:
                     self._conn.execute(
                         """
                         UPDATE email_codes SET consumed_at = ?
-                        WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account') AND consumed_at IS NULL
+                        WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account', 'change_email') AND consumed_at IS NULL
                         """,
                         (ts, clean_email),
                     )
+                    self._ensure_user_invite_codes_locked(user_id, current_ts=ts)
                 self._conn.commit()
             except sqlite3.IntegrityError as exc:
                 self._conn.rollback()
@@ -3214,14 +3584,33 @@ class AccountStore:
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
+            prev_row = self._conn.execute(
+                "SELECT email_lower FROM users WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            had_email = bool(prev_row and prev_row["email_lower"])
+            expected_purpose = "change_email" if had_email else "bind_account"
             clean_email = self.check_email_bind_allowed(user_id, email, current_ts=ts)
-            self._consume_email_code_locked(
-                email_lower=clean_email,
-                purpose="bind_account",
-                code=code,
-                user_id=str(user_id),
-                current_ts=ts,
-            )
+            try:
+                self._consume_email_code_locked(
+                    email_lower=clean_email,
+                    purpose=expected_purpose,
+                    code=code,
+                    user_id=str(user_id),
+                    current_ts=ts,
+                )
+            except AuthError:
+                if had_email:
+                    # Fallback compatibility for older clients that still send bind_account
+                    self._consume_email_code_locked(
+                        email_lower=clean_email,
+                        purpose="bind_account",
+                        code=code,
+                        user_id=str(user_id),
+                        current_ts=ts,
+                    )
+                else:
+                    raise
             try:
                 self._conn.execute(
                     """
@@ -3234,10 +3623,11 @@ class AccountStore:
                 self._conn.execute(
                     """
                     UPDATE email_codes SET consumed_at = ?
-                    WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account') AND consumed_at IS NULL
+                    WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account', 'change_email') AND consumed_at IS NULL
                     """,
                     (ts, clean_email),
                 )
+                self._ensure_user_invite_codes_locked(str(user_id), current_ts=ts)
                 self._conn.commit()
             except sqlite3.IntegrityError:
                 self._conn.rollback()
@@ -3777,7 +4167,7 @@ class AccountStore:
                 raise UnauthorizedError()
             _, is_permanent, raw_exp = self.is_row_pro(user, current_ts=ts)
             if is_permanent:
-                raise ConflictError("当前账号已是永久 Pro，无需使用兑换码")
+                raise ConflictError("当前账号已是永久 Premium，无需使用兑换码")
             code_row = self._conn.execute(
                 "SELECT * FROM pro_redeem_codes WHERE code_hash = ?",
                 (code_h,),
@@ -3830,7 +4220,7 @@ class AccountStore:
             cur_exp = int(user["pro_expires_at"]) if user["pro_expires_at"] is not None else None
             if clear:
                 if str(user["username"] or "") in PERMANENT_PRO_USERNAMES:
-                    raise AuthError("测试账号 ZZY/LZD 为内置永久 Pro，不可清除")
+                    raise AuthError("测试账号 ZZY/LZD 为内置永久 Premium，不可清除")
                 new_perm = 0
                 new_exp: Optional[int] = None
             else:
@@ -3881,7 +4271,7 @@ class AccountStore:
                 if used >= FREE_AI_GEN_LIMIT:
                     self._conn.commit()
                     raise ProRequiredError(
-                        "非 Pro 账号仅支持 1 次 AI 生成模拟卷，升级 Pro 即可无限次 AI 生卷",
+                        "非 Premium 账号仅支持 1 次 AI 生成模拟卷，升级 Premium 即可无限次 AI 生卷",
                         code="pro_required_ai_gen",
                     )
             cur = self._conn.execute(
@@ -3931,7 +4321,7 @@ class AccountStore:
                 raise UnauthorizedError()
             is_pro, _, _ = self.is_row_pro(user, current_ts=ts)
             if not is_pro:
-                allowed = pid in FREE_REAL_PAPER_IDS
+                allowed = (pid in FREE_REAL_PAPER_IDS) or pid.startswith("online-")
                 if not allowed:
                     own_ai = self._conn.execute(
                         """
@@ -3944,7 +4334,7 @@ class AccountStore:
                     allowed = own_ai is not None
                 if not allowed:
                     raise ProRequiredError(
-                        "非 Pro 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Pro 解锁全部 48 套历年真题",
+                        "非 Premium 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Premium 解锁全部 48 套历年真题",
                         code="pro_required_paper",
                     )
                 cnt_row = self._conn.execute(
@@ -3957,7 +4347,7 @@ class AccountStore:
                 used = int(cnt_row["c"]) if cnt_row else 0
                 if used >= FREE_DAILY_EXAM_LIMIT:
                     raise ProRequiredError(
-                        "非 Pro 账号每天最多进行 2 次模考，今日次数已用完，升级 Pro 享无限次模考",
+                        "非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次模考",
                         code="pro_required_daily_limit",
                     )
             if consume:

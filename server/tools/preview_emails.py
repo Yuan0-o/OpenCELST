@@ -86,6 +86,41 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
             ),
         ),
         (
+            "verification_change_email",
+            "验证码 · 更换邮箱 (change_email)",
+            ac.render_verification_email(
+                "694572",
+                nickname="Yuan123abc",
+                purpose="change_email",
+                email="new-yuan@example.com",
+                user_id="10002026",
+                ip="162.120.201.60",
+                device="Android 客户端",
+                location="CN, Shantou, Guangdong",
+                request_ts=fixed_ts,
+            ),
+        ),
+        (
+            "email_changed",
+            "绑定邮箱已更新通知 (email_changed)",
+            ac.render_email_changed_email(
+                "Yuan123abc",
+                "10002026",
+                "new-yuan@example.com",
+                changed_ts=fixed_ts,
+            ),
+        ),
+        (
+            "premium_thank_you",
+            "OpenCELST Premium 感谢邮件",
+            ac.render_premium_thank_you_email(
+                "Yuan123abc",
+                "10002026",
+                duration_days=90,
+                expires_at=fixed_ts + 90 * 86400,
+            ),
+        ),
+        (
             "verification_unbind_email",
             "验证码 · 解绑邮箱 (unbind_email)",
             ac.render_verification_email(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenCELST Pro 会员与一次性兑换码管理 CLI（纯标准库）。
+"""OpenCELST Premium 会员与兑换码管理 CLI（纯标准库）。
 
 用法示例：
   python3 server/manage_pro.py generate --days 30 --count 5 --note "内测赠送"
@@ -70,7 +70,7 @@ def _cmd_generate(store: core.AccountStore, args: argparse.Namespace) -> int:
         duration_days=args.days,
         note=args.note,
     )
-    print(f"已生成 {len(codes)} 个一次性 Pro 兑换码（有效期 +{args.days} 天）:")
+    print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天）:")
     for item in codes:
         note_part = f"  [{item['note']}]" if item["note"] else ""
         print(f"  {item['code']}  (hash={item['code_hash_prefix']}){note_part}")
@@ -110,9 +110,9 @@ def _cmd_revoke_code(store: core.AccountStore, args: argparse.Namespace) -> int:
 def _format_user_summary(pub: dict) -> str:
     status = pub["pro_status"]
     if status == "permanent":
-        pro_desc = "永久 Pro"
+        pro_desc = "永久 Premium"
     elif status == "active":
-        pro_desc = f"限时 Pro（到期：{core.format_shanghai_time(pub['pro_expires_at'])} UTC+8）"
+        pro_desc = f"限时 Premium（到期：{core.format_shanghai_time(pub['pro_expires_at'])} UTC+8）"
     elif status == "expired":
         pro_desc = f"已到期（原到期：{core.format_shanghai_time(pub['pro_expires_at'])} UTC+8）"
     else:
@@ -140,7 +140,7 @@ def _cmd_grant(store: core.AccountStore, args: argparse.Namespace) -> int:
         add_days=args.days,
         clear=bool(args.clear),
     )
-    print("已更新用户 Pro 权益：")
+    print("已更新用户 Premium 权益：")
     print(_format_user_summary(store.public_user_dict(row)))
     return 0
 
@@ -155,12 +155,12 @@ def _cmd_show_user(store: core.AccountStore, args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="OpenCELST Pro 会员与兑换码管理 CLI")
+    parser = argparse.ArgumentParser(description="OpenCELST Premium 会员与兑换码管理 CLI")
     parser.add_argument("--db", default=None, help="accounts.db 路径（默认读取 server/.env 或 server/data/accounts.db）")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_gen = sub.add_parser("generate", help="批量生成一次性 Pro 兑换码")
-    p_gen.add_argument("--days", type=int, required=True, help="每个兑换码增加的 Pro 天数（1–3650）")
+    p_gen = sub.add_parser("generate", help="批量生成 Premium 兑换码")
+    p_gen.add_argument("--days", type=int, required=True, help="每个兑换码增加的 Premium 天数（1–3650）")
     p_gen.add_argument("--count", type=int, default=1, help="生成数量（默认 1，最多 500）")
     p_gen.add_argument("--note", default="", help="可选备注")
 
@@ -171,13 +171,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev = sub.add_parser("revoke-code", help="作废未使用的兑换码（支持明文码或哈希前缀）")
     p_rev.add_argument("code", help="兑换码明文或至少 8 位哈希前缀")
 
-    p_grant = sub.add_parser("grant", help="手动授予、续期、设为永久或清除用户 Pro")
+    p_grant = sub.add_parser("grant", help="手动授予、续期、设为永久或清除用户 Premium")
     p_grant.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
-    p_grant.add_argument("--days", type=int, default=None, help="增加 Pro 天数")
-    p_grant.add_argument("--permanent", action="store_true", help="设为永久 Pro")
-    p_grant.add_argument("--clear", action="store_true", help="清除 Pro 权益")
+    p_grant.add_argument("--days", type=int, default=None, help="增加 Premium 天数")
+    p_grant.add_argument("--permanent", action="store_true", help="设为永久 Premium")
+    p_grant.add_argument("--clear", action="store_true", help="清除 Premium 权益")
 
-    p_show = sub.add_parser("show-user", help="查看用户 Pro 状态与配额")
+    p_show = sub.add_parser("show-user", help="查看用户 Premium 状态与配额")
     p_show.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
 
     return parser

@@ -280,14 +280,18 @@ footer a.cur{color:var(--text)}
 .auth-reset[hidden]{display:none}
 .hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
 #ts{min-height:0;display:flex;justify-content:center}
-.auth-captcha-row{display:flex;gap:10px;align-items:center}
+.auth-captcha-row{display:flex;gap:8px;align-items:center}
 .auth-captcha-row .auth-input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.18em;font-variant-numeric:tabular-nums;font-weight:600;text-align:center}
 .auth-captcha-btn{position:relative;flex:none;width:136px;height:46px;padding:0;border-radius:14px;border:1px solid var(--glass-border);background:var(--bg2);overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
 .auth-captcha-btn:hover{border-color:var(--blue)}
 .auth-captcha-btn:active{transform:scale(.96)}
 .auth-captcha-btn img{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none;user-select:none}
-.auth-captcha-btn .cap-hint{position:absolute;right:5px;bottom:4px;padding:1px 5px;border-radius:999px;font-size:10px;font-weight:600;color:#fff;background:rgba(0,0,0,.46);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none;line-height:1.3}
+.auth-captcha-refresh{flex:none;height:46px;padding:0 11px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 12px inherit;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
+.auth-captcha-refresh:hover{border-color:var(--blue)}
+.auth-captcha-refresh:active{transform:scale(.96)}
 .auth-captcha-btn.is-loading img{opacity:.35}
+.auth-hv-gate{display:grid;gap:14px}
+.auth-hv-gate h2{margin:0;font-size:20px}
 .hv-box{padding:12px 14px;border-radius:18px;border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-2) 72%,transparent);display:grid;gap:9px;transition:border-color .2s,background .2s}
 .hv-box.is-ok{border-color:color-mix(in srgb,var(--green,#34c759) 55%,transparent);background:color-mix(in srgb,var(--green,#34c759) 9%,transparent)}
 .hv-box.is-err{border-color:color-mix(in srgb,var(--red) 62%,transparent)}
@@ -384,6 +388,12 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
           </div>
         </div>
 
+        <div class="auth-hv-gate" id="loginHvGate" hidden>
+          <h2>安全人机验证</h2>
+          <p class="auth-sub" id="loginHvGateDesc" style="margin:0">请先完成人机验证后再进入登录页面。</p>
+          <div id="loginHvInline"></div>
+        </div>
+
         <form class="auth-form" id="loginForm" novalidate>
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
@@ -396,13 +406,13 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
             <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="loginCaptchaCode">图形验证码<small>4 位数字或字母，点击图片刷新</small></label>
+            <label for="loginCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="loginCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
               <button class="auth-captcha-btn" type="button" id="loginCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
                 <img id="loginCaptchaImg" alt="4 位图形验证码">
-                <span class="cap-hint">换一张</span>
               </button>
+              <button class="auth-captcha-refresh" type="button" id="loginCaptchaRefresh">换一张</button>
             </div>
           </div>
           <div class="auth-err" id="err" role="alert"></div>
@@ -432,13 +442,13 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
             <input class="auth-input" type="password" id="rsPw" autocomplete="new-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="rsCaptchaCode">图形验证码<small>4 位数字或字母，点击图片刷新</small></label>
+            <label for="rsCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="rsCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
               <button class="auth-captcha-btn" type="button" id="rsCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
                 <img id="rsCaptchaImg" alt="4 位图形验证码">
-                <span class="cap-hint">换一张</span>
               </button>
+              <button class="auth-captcha-refresh" type="button" id="rsCaptchaRefresh">换一张</button>
             </div>
           </div>
           <div class="auth-err" id="rsErr" role="alert"></div>
@@ -475,7 +485,7 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
     <nav class="foot-grid" aria-label="页脚导航">
       <div class="foot-col">
         <h4>产品</h4>
-        <a href="https://app.opencelst.cv" target="_blank" rel="noopener">在线测评</a>
+        <a href="https://app.opencelst.cv">在线测评</a>
         <a href="https://opencelst.cv/download">下载</a>
         <a href="https://opencelst.cv/changelog">更新日志</a>
       </div>
@@ -1090,8 +1100,25 @@ function refreshResetCaptcha(clearInput){
   return loadGraphicCaptcha('rsCaptchaBtn', 'rsCaptchaImg', function(t){ rsCaptchaToken = t; });
 }
 $('loginCaptchaBtn').addEventListener('click', function(){ refreshLoginCaptcha(true); });
+$('loginCaptchaRefresh').addEventListener('click', function(){ refreshLoginCaptcha(true); });
 $('rsCaptchaBtn').addEventListener('click', function(){ refreshResetCaptcha(true); });
+$('rsCaptchaRefresh').addEventListener('click', function(){ refreshResetCaptcha(true); });
 refreshLoginCaptcha(false);
+var loginHvSlider = null;
+(function setupBackGuardForLogin(){
+  try {
+    if (history.length <= 1) {
+      var prevDest = (document.referrer && !/\/login(\/|$|\?)/i.test(document.referrer)) ? document.referrer : 'https://opencelst.cv/';
+      history.replaceState({ ocLoginGuard: 'root' }, '', location.href);
+      history.pushState({ ocLoginGuard: 'page' }, '', location.href);
+      window.addEventListener('popstate', function(ev){
+        if (ev.state && ev.state.ocLoginGuard === 'root') {
+          location.replace(prevDest);
+        }
+      });
+    }
+  } catch (e) {}
+})();
 try {
   new MutationObserver(function(muts){
     for (var i = 0; i < muts.length; i++) {
@@ -1110,13 +1137,23 @@ async function checkLoginRiskStatus(forcePrompt){
   try {
     var st = await api('/api/auth/risk-status?scene=login', { credentials:'include', cache:'no-store' });
     if (st && st.require_human_verify && (forcePrompt || !pendingHumanProof)) {
-      var proof = await openHumanVerifyModal({
-        purpose: 'login',
-        summary: st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证。',
-        initialChallenge: st.human_challenge || null
-      });
-      if (proof && proof.humanToken) {
-        pendingHumanProof = proof;
+      $('loginForm').hidden = true;
+      $('resetForm').hidden = true;
+      $('loginHvGate').hidden = false;
+      $('loginHvGateDesc').textContent = st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证后再进入登录页面。';
+      if (!loginHvSlider) {
+        loginHvSlider = mountHumanSlider($('loginHvInline'), {
+          purpose: 'login',
+          initialChallenge: st.human_challenge || null,
+          onVerified: function(tok){
+            pendingHumanProof = { humanToken: tok };
+            $('loginHvGate').hidden = true;
+            $('loginForm').hidden = false;
+          },
+          onReset: function(){ pendingHumanProof = null; }
+        });
+      } else {
+        loginHvSlider.reset(st.human_challenge || null);
       }
     }
   } catch (e) {

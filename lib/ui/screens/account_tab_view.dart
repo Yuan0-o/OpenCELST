@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_version.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/history/exam_history_store.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -17,6 +18,7 @@ import '../widgets/verification_code_button.dart';
 import 'about_screen.dart';
 import 'issue_screen.dart';
 import 'pro_membership_page.dart';
+import 'settings_pages.dart';
 
 /// Circular iOS Liquid Glass light/dark theme toggle button used exclusively
 /// in the top-right corner of the Account tab.
@@ -104,12 +106,16 @@ class AccountTabView extends StatelessWidget {
   final AuthController authController;
   final ScrollController? scrollController;
   final bool? isWebOverride;
+  final ExamHistoryStore? historyStore;
+  final ThemeController? themeController;
 
   const AccountTabView({
     super.key,
     required this.authController,
     this.scrollController,
     this.isWebOverride,
+    this.historyStore,
+    this.themeController,
   });
 
   bool get _isWeb => isWebOverride ?? kIsWeb;
@@ -124,117 +130,6 @@ class AccountTabView extends StatelessWidget {
       return NetworkImage(resolvedUrl);
     }
     return null;
-  }
-
-  Future<void> _onAvatarTap(BuildContext context) async {
-    final user = authController.user;
-    if (user == null) return;
-    final hasCustomAvatar =
-        (user.avatarUrl != null && user.avatarUrl!.isNotEmpty) ||
-            (authController.avatarBytes?.isNotEmpty == true);
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final p = CelstColors.of(ctx);
-        return CelstAlertDialog(
-          title: Text('头像设置', style: IosText.headline(color: p.label)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '支持 PNG、JPEG 或 WebP（不超过 2 MB）。',
-                textAlign: TextAlign.center,
-                style: IosText.footnote(color: p.secondaryLabel),
-              ),
-              if (hasCustomAvatar) ...[
-                const SizedBox(height: IosSpacing.s12),
-                TextButton.icon(
-                  onPressed: () => Navigator.of(ctx).pop('reset'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: p.red,
-                    minimumSize: const Size(44, 40),
-                  ),
-                  icon: Icon(Icons.restore_rounded, size: 17, color: p.red),
-                  label: const Text('恢复默认首字母头像'),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            CelstAlertAction(
-              label: const Text('取消'),
-              onPressed: () => Navigator.of(ctx).pop(),
-            ),
-            CelstAlertAction(
-              label: const Text('上传头像'),
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop('upload'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (!context.mounted) return;
-    if (action == 'upload') {
-      try {
-        final file = await FilePicker.pickFile(type: FileType.image);
-        if (file == null) return;
-        final bytes = await file.readAsBytes();
-        if (bytes.isEmpty) return;
-        await authController.uploadAvatar(bytes);
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('头像已更新')),
-          );
-        }
-      } on AuthApiException catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message)),
-          );
-        }
-      } catch (_) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('选择或上传头像失败')),
-          );
-        }
-      }
-    } else if (action == 'reset') {
-      try {
-        await authController.removeAvatar();
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已恢复默认首字母头像')),
-          );
-        }
-      } on AuthApiException catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message)),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _openChangeNicknameDialog(BuildContext context) async {
-    final user = authController.user;
-    if (user == null) return;
-    final updated = await showDialog<bool>(
-      context: context,
-      builder: (_) => _ChangeNicknameDialog(
-        authController: authController,
-        currentUsername: user.username,
-      ),
-    );
-    if (updated == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('昵称已更新')),
-      );
-    }
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -290,19 +185,6 @@ class AccountTabView extends StatelessWidget {
     );
   }
 
-  String _proSubtitle(UserAccount user) {
-    if (user.isProActive) {
-      if (user.proPermanent || user.proExpiresAt == null) {
-        return 'Pro 权益生效中 · 查看会员状态与权益';
-      }
-      return 'Pro 权益生效中 · ${formatProRemaining(user.proExpiresAt!)}';
-    }
-    if (user.proStatus == 'expired') {
-      return '已到期 · ¥12 续费至 2027.3.31';
-    }
-    return '解锁全部 48 套真题与无限 AI 模考 · ¥12 至 2027.3.31';
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -331,19 +213,12 @@ class AccountTabView extends StatelessWidget {
                         image: avatarImage,
                         initial: user?.avatarInitial,
                         seedKey: user?.userId,
-                        onTap: () => _onAvatarTap(context),
                       ),
                       title: user?.username ?? '账号',
-                      onTitleTap: user != null
-                          ? () => _openChangeNicknameDialog(context)
-                          : null,
-                      showTitleEditIcon: user != null,
                       badge: user == null
                           ? null
-                          : (user.isProActive ? 'Pro' : '免费版'),
-                      subtitle: user != null
-                          ? 'ID: ${user.userId} · ${user.hasEmail ? user.email : '未绑定邮箱'}'
-                          : '未登录',
+                          : (user.isProActive ? 'Premium' : '免费版'),
+                      subtitle: user != null ? 'ID: ${user.userId}' : '未登录',
                       trailing: const AccountThemeToggleButton(
                         buttonKey: themeToggleKey,
                       ),
@@ -355,8 +230,7 @@ class AccountTabView extends StatelessWidget {
                           CelstGroupedRow(
                             icon: Icons.workspace_premium_rounded,
                             iconBg: user.isProActive ? p.orange : p.accent,
-                            title: 'OpenCELST Pro',
-                            subtitle: _proSubtitle(user),
+                            title: 'OpenCELST Premium',
                             trailing: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,
@@ -383,6 +257,7 @@ class AccountTabView extends StatelessWidget {
                                       : p.orangeText,
                                 ).copyWith(
                                   fontWeight: FontWeight.w600,
+                                  height: 1.0,
                                   fontFeatures: IosText.tabular,
                                 ),
                               ),
@@ -408,7 +283,6 @@ class AccountTabView extends StatelessWidget {
                           icon: Icons.verified_user_outlined,
                           iconBg: p.indigo,
                           title: '账号与安全',
-                          subtitle: '昵称、绑定邮箱与登录密码',
                           showChevron: true,
                           onTap: () {
                             Navigator.of(context).push(
@@ -420,11 +294,44 @@ class AccountTabView extends StatelessWidget {
                             );
                           },
                         ),
+                        if (user != null && user.hasEmail)
+                          CelstGroupedRow(
+                            icon: Icons.card_giftcard_rounded,
+                            iconBg: p.pink,
+                            title: '邀请码',
+                            showChevron: true,
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => InviteCodesPage(
+                                    authController: authController,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        CelstGroupedRow(
+                          icon: Icons.settings_outlined,
+                          iconBg: p.secondaryLabel,
+                          title: '设置',
+                          showChevron: true,
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => SettingsPage(
+                                  authController: authController,
+                                  historyStore: historyStore,
+                                  themeController: themeController,
+                                  isWeb: _isWeb,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                         CelstGroupedRow(
                           icon: Icons.forum_outlined,
                           iconBg: p.green,
                           title: '反馈与支持',
-                          subtitle: '提交工单或查看官方回复',
                           showChevron: true,
                           onTap: () {
                             Navigator.of(context).push(
@@ -441,7 +348,6 @@ class AccountTabView extends StatelessWidget {
                             icon: Icons.info_outline_rounded,
                             iconBg: p.teal,
                             title: '关于 OpenCELST',
-                            subtitle: '版本信息与检查更新',
                             trailing: Text(
                               'v$kAppVersion',
                               style: IosText.caption1(color: p.secondaryLabel)
@@ -463,9 +369,6 @@ class AccountTabView extends StatelessWidget {
                     ),
                     SizedBox(height: desktop ? 16 : 14),
                     CelstGroupedList(
-                      footer: user != null
-                          ? '注销后账号、云端与本地成绩记录及 Pro 权益将被永久清除且无法恢复。'
-                          : null,
                       children: [
                         CelstGroupedRow(
                           icon: Icons.logout_rounded,
@@ -478,9 +381,6 @@ class AccountTabView extends StatelessWidget {
                             icon: Icons.person_remove_outlined,
                             iconBg: p.red,
                             title: '注销账号',
-                            subtitle: user.hasEmail
-                                ? '需验证密码与已绑定邮箱'
-                                : '需验证登录密码',
                             showChevron: true,
                             onTap: () => _openDeleteAccountFlow(context),
                           ),
@@ -556,12 +456,6 @@ class AccountSecurityPage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '每个邮箱仅可对应一个账号与 ID；验证码将由 support@opencelst.cv 发送，30 分钟内有效，每 15 天可换绑一次。',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption1(color: p.secondaryLabel),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: emailCtrl,
                   keyboardType: TextInputType.emailAddress,
@@ -590,7 +484,7 @@ class AccountSecurityPage extends StatelessWidget {
                     const SizedBox(width: 8),
                     VerificationCodeButton(
                       authController: authController,
-                      purpose: 'bind_account',
+                      purpose: user.hasEmail ? 'change_email' : 'bind_account',
                       emailProvider: () => emailCtrl.text,
                       onBeforeSend: () => setLocal(() {
                         err = null;
@@ -717,12 +611,6 @@ class AccountSecurityPage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '需验证原密码，每 7 天仅可修改一次，且不能与原密码相同。',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption1(color: p.secondaryLabel),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: oldCtrl,
                   obscureText: true,
@@ -808,6 +696,87 @@ class AccountSecurityPage extends StatelessWidget {
     confirmCtrl.dispose();
   }
 
+  Future<void> _openAvatarDialog(BuildContext context) async {
+    final user = authController.user;
+    if (user == null) return;
+    final hasCustomAvatar =
+        (user.avatarUrl != null && user.avatarUrl!.isNotEmpty) ||
+            (authController.avatarBytes?.isNotEmpty == true);
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('修改头像', style: IosText.headline(color: p.label)),
+          content: hasCustomAvatar
+              ? TextButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop('reset'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: p.red,
+                    minimumSize: const Size(44, 40),
+                  ),
+                  icon: Icon(Icons.restore_rounded, size: 17, color: p.red),
+                  label: const Text('恢复默认首字母头像'),
+                )
+              : null,
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+            CelstAlertAction(
+              label: const Text('上传头像'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop('upload'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!context.mounted) return;
+    if (action == 'upload') {
+      try {
+        final file = await FilePicker.pickFile(type: FileType.image);
+        if (file == null) return;
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) return;
+        await authController.uploadAvatar(bytes);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('头像已更新')),
+          );
+        }
+      } on AuthApiException catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message)),
+          );
+        }
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('选择或上传头像失败')),
+          );
+        }
+      }
+    } else if (action == 'reset') {
+      try {
+        await authController.removeAvatar();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已恢复默认首字母头像')),
+          );
+        }
+      } on AuthApiException catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message)),
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -841,13 +810,18 @@ class AccountSecurityPage extends StatelessWidget {
                       child: ConstrainedBox(
                         constraints: BoxConstraints(maxWidth: maxW),
                         child: CelstGroupedList(
-                          header: '资料与登录安全',
                           children: [
+                            CelstGroupedRow(
+                              icon: Icons.photo_camera_outlined,
+                              iconBg: p.pink,
+                              title: '修改头像',
+                              showChevron: true,
+                              onTap: () => _openAvatarDialog(context),
+                            ),
                             CelstGroupedRow(
                               icon: Icons.badge_outlined,
                               iconBg: p.teal,
                               title: '修改昵称',
-                              subtitle: user?.username ?? '',
                               showChevron: true,
                               onTap: () => _openChangeNicknameDialog(context),
                             ),
@@ -855,9 +829,6 @@ class AccountSecurityPage extends StatelessWidget {
                               icon: Icons.mail_outline_rounded,
                               iconBg: p.accent,
                               title: user?.hasEmail == true ? '换绑邮箱' : '绑定邮箱',
-                              subtitle: user?.hasEmail == true
-                                  ? user!.email!
-                                  : '未绑定（忘记密码将无法找回）',
                               showChevron: true,
                               onTap: () => _openBindEmailDialog(context),
                             ),
@@ -866,7 +837,6 @@ class AccountSecurityPage extends StatelessWidget {
                                 icon: Icons.link_off_rounded,
                                 iconBg: p.orange,
                                 title: '解绑邮箱',
-                                subtitle: '解绑需验证当前绑定邮箱',
                                 showChevron: true,
                                 onTap: () => _openUnbindEmailDialog(context),
                               ),
@@ -874,9 +844,6 @@ class AccountSecurityPage extends StatelessWidget {
                               icon: Icons.lock_outline_rounded,
                               iconBg: p.indigo,
                               title: '修改密码',
-                              subtitle: user != null && !user.canChangePassword
-                                  ? '${_formatAccountDate(user.passwordChangeAvailableAt!)} 后可再次修改'
-                                  : '每 7 天可修改一次',
                               showChevron: true,
                               onTap: () => _openChangePasswordDialog(context),
                             ),
@@ -961,12 +928,6 @@ class _ChangeNicknameDialogState extends State<_ChangeNicknameDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '2–24 个字符，区分大小写，支持中英文、数字、空格、下划线、短横线与点号。',
-            textAlign: TextAlign.center,
-            style: IosText.caption1(color: p.secondaryLabel),
-          ),
-          const SizedBox(height: 12),
           TextField(
             controller: _ctrl,
             maxLength: 24,
@@ -1087,7 +1048,7 @@ class _DeleteAccountWarningDialogState
                   '• 账号身份永久清除，注销后无法找回或恢复；',
                   '• 云端及本机模考历史记录、头像、AI 模拟卷记录与问题反馈工单将全部删除；',
                   '• 已绑定邮箱与昵称将解除绑定并释放；',
-                  '• 若当前包含 Pro 权益，注销后将立即失效且不予恢复或退还。',
+                  '• 若当前包含 Premium 权益，注销后将立即失效且不予恢复或退还。',
                 ])
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
@@ -1110,20 +1071,12 @@ class _DeleteAccountWarningDialogState
                 side: BorderSide(color: p.orangeBorder, width: 0.8),
               ),
               child: Text(
-                '提醒：当前账号拥有${user.proPermanent || user.proExpiresAt == null ? ' Pro ' : '有效期至 ${widget.formatDate(user.proExpiresAt!)} 的 Pro '}权益，注销后将立即永久失效。',
+                '提醒：当前账号拥有${user.proPermanent || user.proExpiresAt == null ? ' Premium ' : '有效期至 ${widget.formatDate(user.proExpiresAt!)} 的 Premium '}权益，注销后将立即永久失效。',
                 style: IosText.caption1(color: p.orangeText)
                     .copyWith(height: 1.45, fontFeatures: IosText.tabular),
               ),
             ),
           ],
-          const SizedBox(height: IosSpacing.s12),
-          Text(
-            user.hasEmail
-                ? '下一步将自动发送确认邮件至已绑定邮箱（${user.email}），需同时验证密码、邮箱与 6 位验证码。'
-                : '下一步需验证当前登录密码以确认本人操作。',
-            style: IosText.caption1(color: p.secondaryLabel)
-                .copyWith(height: 1.45),
-          ),
           const SizedBox(height: IosSpacing.s8),
           InkWell(
             borderRadius: BorderRadius.circular(IosRadius.xs),
@@ -1536,7 +1489,7 @@ class _UnbindEmailDialogState extends State<_UnbindEmailDialog> {
               side: BorderSide(color: p.orangeBorder, width: 0.8),
             ),
             child: Text(
-              '解绑后将无法使用此邮箱登录或找回密码；若忘记密码，将无法通过邮箱重置。你的账号、成绩记录与 Pro 权益不受影响。',
+              '解绑后将无法使用此邮箱登录或找回密码；若忘记密码，将无法通过邮箱重置。你的账号、成绩记录与 Premium 权益不受影响。',
               style: IosText.caption1(color: p.orangeText)
                   .copyWith(height: 1.45),
             ),

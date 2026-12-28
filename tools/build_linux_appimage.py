@@ -813,9 +813,21 @@ def pack_appimage(appdir: Path, output: Path, appimagetool_arg: str | None) -> P
     env = os.environ.copy()
     env["ARCH"] = "x86_64"
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-    cmd = [str(tool), "--no-appstream", str(appdir), str(output)]
+    # Strip unneeded symbols from bundled shared libraries to shrink AppImage size
+    strip_bin = shutil.which("strip")
+    if strip_bin:
+        for so_file in appdir.rglob("*.so*"):
+            if so_file.is_file() and not so_file.is_symlink():
+                subprocess.run([strip_bin, "--strip-unneeded", str(so_file)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    cmd = [str(tool), "--no-appstream", "--comp", "xz", str(appdir), str(output)]
     print(f"[pack] Running: {' '.join(cmd)}")
     proc = subprocess.run(cmd, env=env, check=False)
+    if proc.returncode != 0:
+        # Fallback without --comp xz if older appimagetool rejects flag
+        cmd = [str(tool), "--no-appstream", str(appdir), str(output)]
+        print(f"[pack] Retrying without --comp xz: {' '.join(cmd)}")
+        proc = subprocess.run(cmd, env=env, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"appimagetool failed with exit code {proc.returncode}")
     if not output.is_file():

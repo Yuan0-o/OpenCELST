@@ -39,16 +39,21 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   final TextEditingController _regPw2Ctrl = TextEditingController();
   final TextEditingController _regEmailCtrl = TextEditingController();
   final TextEditingController _regCodeCtrl = TextEditingController();
+  final TextEditingController _regInviteCtrl = TextEditingController();
   final TextEditingController _captchaCtrl = TextEditingController();
   final GraphicCaptchaController _captchaController =
       GraphicCaptchaController();
   final HumanVerifySliderController _signupSliderController =
+      HumanVerifySliderController();
+  final HumanVerifySliderController _loginGateSliderController =
       HumanVerifySliderController();
 
   String? _loginCaptchaToken;
   String? _captchaToken;
   String? _signupHumanToken;
   String? _loginHumanToken;
+  bool _requireLoginHvGate = false;
+  String? _loginHvSummary;
   bool _busy = false;
   String? _error;
 
@@ -71,24 +76,21 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     _regPw2Ctrl.dispose();
     _regEmailCtrl.dispose();
     _regCodeCtrl.dispose();
+    _regInviteCtrl.dispose();
     _captchaCtrl.dispose();
     _captchaController.dispose();
     _signupSliderController.dispose();
+    _loginGateSliderController.dispose();
     super.dispose();
   }
 
   Future<void> _checkInitialLoginRisk() async {
     final pendingLogout = widget.authController.consumePendingLogoutRisk();
     if (pendingLogout.required) {
-      final token = await showHumanVerifyDialog(
-        context,
-        authController: widget.authController,
-        purpose: 'login',
-        riskSummary: pendingLogout.summary ?? '检测到短时间内多次退出登录，请先完成人机验证。',
-      );
-      if (mounted && token != null && token.isNotEmpty) {
-        _loginHumanToken = token;
-      }
+      setState(() {
+        _requireLoginHvGate = true;
+        _loginHvSummary = pendingLogout.summary ?? '检测到短时间内多次退出登录，请先完成人机验证。';
+      });
       return;
     }
     try {
@@ -96,16 +98,10 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
       if (!mounted || !status.requireHumanVerify || _mode != _AuthMode.login) {
         return;
       }
-      final token = await showHumanVerifyDialog(
-        context,
-        authController: widget.authController,
-        purpose: 'login',
-        riskSummary: status.riskSummary,
-        initialChallenge: status.humanChallenge,
-      );
-      if (mounted && token != null && token.isNotEmpty) {
-        _loginHumanToken = token;
-      }
+      setState(() {
+        _requireLoginHvGate = true;
+        _loginHvSummary = status.riskSummary;
+      });
     } catch (_) {
       // Quietly ignore offline/mock 401 responses on initial risk check.
     }
@@ -254,6 +250,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
         password: _regPwCtrl.text,
         email: _regEmailCtrl.text.trim(),
         emailCode: _regCodeCtrl.text.trim(),
+        inviteCode: _regInviteCtrl.text.trim(),
         captchaToken: _captchaToken ?? _captchaController.token,
         captchaCode: _captchaCtrl.text.trim().toUpperCase(),
         humanToken: _signupHumanToken,
@@ -568,8 +565,18 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
+    final isAtRootLogin = _mode == _AuthMode.login && !_requireLoginHvGate;
     return PopScope(
-      canPop: false,
+      canPop: isAtRootLogin,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_mode == _AuthMode.signup) {
+          setState(() {
+            _mode = _AuthMode.login;
+            _error = null;
+          });
+        }
+      },
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
@@ -638,42 +645,94 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       ),
                       const SizedBox(height: 18),
                       if (_mode == _AuthMode.login) ...[
-                        _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
-                        const SizedBox(height: 10),
-                        _iosField(p, _loginPwCtrl, '密码', obscureText: true),
-                        const SizedBox(height: 10),
-                        GraphicCaptchaField(
-                          authController: widget.authController,
-                          textController: _loginCaptchaCtrl,
-                          captchaController: _loginCaptchaController,
-                          onTokenChanged: (tok) => _loginCaptchaToken = tok,
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 10),
+                        if (_requireLoginHvGate &&
+                            (_loginHumanToken == null ||
+                                _loginHumanToken!.isEmpty)) ...[
                           Text(
-                            _error!,
+                            _loginHvSummary ?? '请先完成人机验证后再进入登录页面',
                             textAlign: TextAlign.center,
-                            style: IosText.caption1(color: p.red),
+                            style: IosText.footnote(color: p.secondaryLabel),
                           ),
-                        ],
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          height: 48,
-                          child: GlassButton(
-                            variant: GlassButtonVariant.filled,
-                            onPressed: _busy ? null : _submitLogin,
-                            child: Text(_busy ? '登录中...' : '登录'),
+                          const SizedBox(height: 12),
+                          HumanVerifySliderCard(
+                            authController: widget.authController,
+                            purpose: 'login',
+                            controller: _loginGateSliderController,
+                            onVerified: (tok) {
+                              if (mounted) {
+                                setState(() {
+                                  _loginHumanToken = tok;
+                                  _requireLoginHvGate = false;
+                                  _error = null;
+                                });
+                              }
+                            },
+                            onReset: () {
+                              _loginHumanToken = null;
+                            },
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Center(
-                          child: TextButton(
-                            onPressed: _openResetPasswordDialog,
-                            child: Text(
-                              '忘记密码？',
-                              style: IosText.footnote(color: p.accent),
+                        ] else ...[
+                          _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
+                          const SizedBox(height: 10),
+                          _iosField(p, _loginPwCtrl, '密码', obscureText: true),
+                          const SizedBox(height: 10),
+                          GraphicCaptchaField(
+                            authController: widget.authController,
+                            textController: _loginCaptchaCtrl,
+                            captchaController: _loginCaptchaController,
+                            onTokenChanged: (tok) => _loginCaptchaToken = tok,
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: IosText.caption1(color: p.red),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: 48,
+                            child: GlassButton(
+                              variant: GlassButtonVariant.filled,
+                              onPressed: _busy ? null : _submitLogin,
+                              child: Text(_busy ? '登录中...' : '登录'),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          Center(
+                            child: TextButton(
+                              onPressed: _openResetPasswordDialog,
+                              child: Text(
+                                '忘记密码？',
+                                style: IosText.footnote(color: p.accent),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ] else if (_signupHumanToken == null ||
+                          _signupHumanToken!.isEmpty) ...[
+                        Text(
+                          '请先完成人机验证后再进入注册页面',
+                          textAlign: TextAlign.center,
+                          style: IosText.footnote(color: p.secondaryLabel),
+                        ),
+                        const SizedBox(height: 12),
+                        HumanVerifySliderCard(
+                          authController: widget.authController,
+                          purpose: 'register',
+                          controller: _signupSliderController,
+                          onVerified: (tok) {
+                            if (mounted) {
+                              setState(() {
+                                _signupHumanToken = tok;
+                                _error = null;
+                              });
+                            }
+                          },
+                          onReset: () {
+                            _signupHumanToken = null;
+                          },
                         ),
                       ] else ...[
                         _iosField(p, _regNameCtrl, '用户名（昵称，2–24 位，区分大小写）', maxLength: 24),
@@ -681,6 +740,16 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         _iosField(p, _regPwCtrl, '密码（6–72 位）', obscureText: true, maxLength: 72),
                         const SizedBox(height: 10),
                         _iosField(p, _regPw2Ctrl, '确认密码', obscureText: true, maxLength: 72),
+                        const SizedBox(height: 12),
+                        GraphicCaptchaField(
+                          authController: widget.authController,
+                          textController: _captchaCtrl,
+                          captchaController: _captchaController,
+                          onTokenChanged: (tok) {
+                            _captchaToken = tok;
+                            widget.authController.clearLastCaptchaProof();
+                          },
+                        ),
                         const SizedBox(height: 12),
                         Container(
                           padding: const EdgeInsets.all(12),
@@ -726,6 +795,17 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                     purpose: 'bind_signup',
                                     emailProvider: () => _regEmailCtrl.text,
                                     usernameProvider: () => _regNameCtrl.text,
+                                    requireCaptchaBeforeSend: true,
+                                    captchaTokenProvider: () =>
+                                        _captchaToken ??
+                                        _captchaController.token ??
+                                        '',
+                                    captchaCodeProvider: () =>
+                                        _captchaCtrl.text,
+                                    onCaptchaInvalid: () {
+                                      _captchaCtrl.clear();
+                                      _captchaController.refresh();
+                                    },
                                     onBeforeSend: () =>
                                         setState(() => _error = null),
                                     onSent: (cooldown) {
@@ -750,28 +830,11 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        GraphicCaptchaField(
-                          authController: widget.authController,
-                          textController: _captchaCtrl,
-                          captchaController: _captchaController,
-                          onTokenChanged: (tok) => _captchaToken = tok,
-                        ),
-                        const SizedBox(height: 10),
-                        HumanVerifySliderCard(
-                          authController: widget.authController,
-                          purpose: 'register',
-                          controller: _signupSliderController,
-                          onVerified: (tok) {
-                            if (mounted) {
-                              setState(() {
-                                _signupHumanToken = tok;
-                                _error = null;
-                              });
-                            }
-                          },
-                          onReset: () {
-                            _signupHumanToken = null;
-                          },
+                        _iosField(
+                          p,
+                          _regInviteCtrl,
+                          '邀请码（可选，非 Premium 兑换码）',
+                          maxLength: 20,
                         ),
                         if (_error != null) ...[
                           const SizedBox(height: 10),

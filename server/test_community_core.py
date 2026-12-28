@@ -323,6 +323,36 @@ class FeedbackTests(unittest.TestCase):
             "not_planned",
         )
 
+    def test_thread_view_user_followup_reverts_replied_to_open(self):
+        rec = core.validate_feedback(self._payload())
+        rec.update(ticket="OC-FOLLOWUP", created_at="2026-12-26T01:00:00Z", local_replies=[])
+        dev1 = {
+            "body": "首次回复",
+            "body_text": "首次回复",
+            "user": {"type": "User"},
+            "author_association": "OWNER",
+            "created_at": "2026-12-26T02:00:00Z",
+        }
+        user_followup = {
+            "body": core.format_user_reply(rec, "追问一个细节"),
+            "user": {"type": "Bot"},
+            "author_association": "NONE",
+            "created_at": "2026-12-26T03:00:00Z",
+        }
+        dev2 = {
+            "body": "二次回复",
+            "body_text": "二次回复",
+            "user": {"type": "User"},
+            "author_association": "OWNER",
+            "created_at": "2026-12-26T04:00:00Z",
+        }
+        self.assertEqual(core.thread_view(rec, {"state": "open"}, [dev1])["status"], "replied")
+        self.assertEqual(core.thread_view(rec, {"state": "open"}, [dev1, user_followup])["status"], "open")
+        self.assertEqual(
+            core.thread_view(rec, {"state": "open"}, [dev1, user_followup, dev2])["status"],
+            "replied",
+        )
+
     def test_extract_ticket_ids_and_find_matching_issue(self):
         self.assertEqual(
             core.extract_ticket_ids("测试功能 (OC-R8BAQV9R) 与 OC-R8BAQV9R 和 XOC-R8BAQV9R / OC-R8BAQV9RX"),
@@ -385,7 +415,7 @@ class CommunityContractTests(unittest.TestCase):
                         elif dec.func.attr == "post":
                             post_routes.add(dec.args[0].value)
 
-        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/{ticket}", "/release"})
+        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/export", "/feedback/{ticket}", "/release"})
         self.assertNotIn("/issues", get_routes)
         self.assertEqual(post_routes, {"/feedback", "/feedback/{ticket}/reply", "/webhook"})
         self.assertIn("require_current_user", src)

@@ -144,6 +144,8 @@ class CelstEvaluator {
       section: section,
       paperId: paper.id,
       paperTitle: paper.title,
+      paperSourceType: paper.sourceType,
+      paperSourceLabel: paper.sourceLabel,
       candidateNo: candidateNo,
       finishedAt: DateTime.now(),
       elapsedMs: elapsedMs,

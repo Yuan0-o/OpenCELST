@@ -14,6 +14,10 @@ class VerificationCodeButton extends StatefulWidget {
   final String purpose;
   final String Function() emailProvider;
   final String Function()? usernameProvider;
+  final String Function()? captchaTokenProvider;
+  final String Function()? captchaCodeProvider;
+  final bool requireCaptchaBeforeSend;
+  final VoidCallback? onCaptchaInvalid;
   final String emptyEmailMessage;
   final String idleLabel;
   final String resendLabel;
@@ -27,6 +31,10 @@ class VerificationCodeButton extends StatefulWidget {
     required this.purpose,
     required this.emailProvider,
     this.usernameProvider,
+    this.captchaTokenProvider,
+    this.captchaCodeProvider,
+    this.requireCaptchaBeforeSend = false,
+    this.onCaptchaInvalid,
     this.emptyEmailMessage = '请先输入邮箱地址',
     this.idleLabel = '发送验证码',
     this.resendLabel = '重新发送',
@@ -110,6 +118,15 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
       widget.onError?.call(widget.emptyEmailMessage);
       return;
     }
+    final capProof = widget.authController.lastCaptchaProof;
+    final capTok = widget.captchaTokenProvider?.call().trim() ?? '';
+    final capCode = widget.captchaCodeProvider?.call().trim().toUpperCase() ?? '';
+    if (widget.requireCaptchaBeforeSend &&
+        (capProof == null || capProof.isEmpty) &&
+        !RegExp(r'^[A-Z0-9]{4}$').hasMatch(capCode)) {
+      widget.onError?.call('请先通过 4 位图形验证码验证后再发送验证码邮件');
+      return;
+    }
     widget.onBeforeSend?.call();
     setState(() => _sending = true);
     try {
@@ -118,6 +135,13 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         email: email,
         purpose: widget.purpose,
         username: (username != null && username.isNotEmpty) ? username : null,
+        captchaToken: (capProof == null || capProof.isEmpty) && capTok.isNotEmpty
+            ? capTok
+            : null,
+        captchaCode: (capProof == null || capProof.isEmpty) && capCode.isNotEmpty
+            ? capCode
+            : null,
+        captchaProof: (capProof != null && capProof.isNotEmpty) ? capProof : null,
         humanToken: humanTokenOverride,
       );
       if (!mounted) return;
@@ -160,6 +184,12 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         _remaining = left;
       });
       if (left > 0) _ensureTimer();
+      if (e.field == 'captcha' ||
+          e.code == 'captcha_invalid' ||
+          e.code == 'captcha_required') {
+        widget.authController.clearLastCaptchaProof();
+        widget.onCaptchaInvalid?.call();
+      }
       widget.onError?.call(e.message);
     } catch (_) {
       if (!mounted) return;

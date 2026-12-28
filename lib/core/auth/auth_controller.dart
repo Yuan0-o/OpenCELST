@@ -202,8 +202,40 @@ class AuthController extends ChangeNotifier {
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
   bool _pendingLogoutRisk = false;
   String? _pendingLogoutRiskSummary;
+  bool _pendingWelcomeOnboarding = false;
+  String? _lastCaptchaProof;
   void Function()? _cancelWebListener;
   bool _disposed = false;
+
+  /// Consumes whether a newly registered user should see the welcome screen.
+  bool consumePendingWelcome() {
+    final flag = _pendingWelcomeOnboarding;
+    _pendingWelcomeOnboarding = false;
+    return flag;
+  }
+
+  /// Last signed graphic CAPTCHA proof obtained (e.g. during send-code).
+  String? get lastCaptchaProof => _lastCaptchaProof;
+
+  void clearLastCaptchaProof() {
+    _lastCaptchaProof = null;
+  }
+
+  Future<bool> hasSeenWelcome(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool('oc_welcome_seen_$userId') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> markWelcomeSeen(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('oc_welcome_seen_$userId', true);
+    } catch (_) {}
+  }
 
   /// Consumes whether the immediately preceding logout flagged human verification.
   ({bool required, String? summary}) consumePendingLogoutRisk() {
@@ -680,10 +712,35 @@ class AuthController extends ChangeNotifier {
     _emailCodeCooldownUntil[purpose] = current.add(Duration(seconds: seconds));
   }
 
+  Future<String?> verifyGraphicCaptcha({
+    required String captchaToken,
+    required String captchaCode,
+    String purpose = 'register',
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/captcha/verify',
+      body: {
+        'captcha_token': captchaToken.trim(),
+        'captcha_code': captchaCode.trim().toUpperCase(),
+        'purpose': purpose,
+      },
+      authFailureLogsOut: false,
+    );
+    final proof = data['captcha_proof']?.toString();
+    if (proof != null && proof.isNotEmpty) {
+      _lastCaptchaProof = proof;
+    }
+    return proof;
+  }
+
   Future<int> sendEmailCode({
     required String email,
     required String purpose,
     String? username,
+    String? captchaToken,
+    String? captchaCode,
+    String? captchaProof,
     String? humanToken,
     String? turnstileToken,
   }) async {
@@ -697,6 +754,12 @@ class AuthController extends ChangeNotifier {
           'client_platform': currentClientPlatform(),
           if (username != null && username.trim().isNotEmpty)
             'username': username.trim(),
+          if (captchaToken != null && captchaToken.trim().isNotEmpty)
+            'captcha_token': captchaToken.trim(),
+          if (captchaCode != null && captchaCode.trim().isNotEmpty)
+            'captcha_code': captchaCode.trim().toUpperCase(),
+          if (captchaProof != null && captchaProof.trim().isNotEmpty)
+            'captcha_proof': captchaProof.trim(),
           if (humanToken != null && humanToken.trim().isNotEmpty)
             'human_token': humanToken.trim(),
           if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
@@ -704,9 +767,14 @@ class AuthController extends ChangeNotifier {
         },
         authFailureLogsOut:
             purpose == 'bind_account' ||
+            purpose == 'change_email' ||
             purpose == 'unbind_email' ||
             purpose == 'delete_account',
       );
+      final returnedProof = data['captcha_proof']?.toString();
+      if (returnedProof != null && returnedProof.isNotEmpty) {
+        _lastCaptchaProof = returnedProof;
+      }
       final rawCooldown = (data['resend_cooldown'] as num?)?.toInt();
       final cooldown = (rawCooldown != null && rawCooldown > 0)
           ? rawCooldown
@@ -726,8 +794,10 @@ class AuthController extends ChangeNotifier {
     required String password,
     String? email,
     String? emailCode,
+    String? inviteCode,
     String? captchaToken,
     String? captchaCode,
+    String? captchaProof,
     String? humanToken,
     String? turnstileToken,
   }) async {
@@ -742,6 +812,10 @@ class AuthController extends ChangeNotifier {
       throw const AuthApiException('安全校验获取失败，请稍后重试');
     }
     final nonce = await solveChallenge(challenge, difficulty);
+    final effectiveProof =
+        (captchaProof != null && captchaProof.trim().isNotEmpty)
+            ? captchaProof.trim()
+            : (_lastCaptchaProof ?? '');
     final data = await _request(
       'POST',
       '/api/auth/register',
@@ -751,10 +825,13 @@ class AuthController extends ChangeNotifier {
         if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
         if (emailCode != null && emailCode.trim().isNotEmpty)
           'email_code': emailCode.trim(),
+        if (inviteCode != null && inviteCode.trim().isNotEmpty)
+          'invite_code': inviteCode.trim(),
         if (captchaToken != null && captchaToken.trim().isNotEmpty)
           'captcha_token': captchaToken.trim(),
         if (captchaCode != null && captchaCode.trim().isNotEmpty)
           'captcha_code': captchaCode.trim().toUpperCase(),
+        if (effectiveProof.isNotEmpty) 'captcha_proof': effectiveProof,
         if (humanToken != null && humanToken.trim().isNotEmpty)
           'human_token': humanToken.trim(),
         if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
@@ -764,6 +841,7 @@ class AuthController extends ChangeNotifier {
       },
       authFailureLogsOut: false,
     );
+    _lastCaptchaProof = null;
     final token = data['token']?.toString();
     await _persistNativeToken(token);
     final user = UserAccount.fromJson(
@@ -773,6 +851,7 @@ class AuthController extends ChangeNotifier {
     _clearAvatarCache();
     _user = user;
     _status = AuthStatus.authenticated;
+    _pendingWelcomeOnboarding = true;
     _sessionGeneration++;
     broadcastAuthEvent('login', userId: user.userId);
     _safeNotify();
@@ -1025,6 +1104,30 @@ class AuthController extends ChangeNotifier {
       body: {'text': text.trim()},
     );
     return FeedbackThread.fromJson(data);
+  }
+
+  Future<List<FeedbackThread>> exportIssues() async {
+    final data = await _request('GET', '/api/community/feedback/export');
+    final raw = data['items'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => FeedbackThread.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<int> clearIssues() async {
+    final data = await _request('DELETE', '/api/community/feedback');
+    return (data['deleted'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<void> deleteIssue(String ticket) async {
+    await _request('DELETE', '/api/community/feedback/$ticket');
+  }
+
+  Future<InviteSummary> fetchInvites() async {
+    final data = await _request('GET', '/api/account/invites');
+    return InviteSummary.fromJson(data);
   }
 
   Future<AppReleaseInfo> checkLatestRelease({

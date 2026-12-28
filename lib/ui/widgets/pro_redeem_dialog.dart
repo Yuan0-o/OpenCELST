@@ -73,8 +73,8 @@ Future<void> showProThankYouDialog(
               ),
               child: Text(
                 durationDays > 0
-                    ? 'Pro 已增加 $durationDays 天 · $expText'
-                    : 'Pro 权益 · $expText',
+                    ? 'Premium 已增加 $durationDays 天 · $expText'
+                    : 'Premium 权益 · $expText',
                 style: IosText.caption2(color: p.greenText).copyWith(
                   fontWeight: FontWeight.w600,
                   fontFeatures: IosText.tabular,
@@ -180,7 +180,7 @@ Future<bool> showProRedeemDialog(
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  isRenew ? '续费 OpenCELST Pro' : '开通 OpenCELST Pro',
+                  isRenew ? '续费 OpenCELST Premium' : '开通 OpenCELST Premium',
                   style: IosText.headline(color: p.label),
                 ),
               ],
@@ -240,7 +240,7 @@ Future<bool> showProRedeemDialog(
                   child: Text(
                     '非营利项目分摊服务器与 API 成本：¥12 / 有效期至 2027.3.31\n'
                     '联系获取兑换码：support@opencelst.cv\n'
-                    '开发者微信：13417147621 / Kevin：13417093336',
+                    '开发者微信：13417147621 /13417093336',
                     textAlign: TextAlign.center,
                     style: IosText.caption2(color: p.orangeText).copyWith(
                       height: 1.5,
@@ -262,15 +262,9 @@ Future<bool> showProRedeemDialog(
                   ),
                   decoration: celstGlassInputDecoration(
                     p,
-                    labelText: '一次性 Pro 兑换码',
+                    labelText: 'Premium 兑换码',
                     hintText: 'PRO-XXXX-XXXX-XXXX',
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '兑换码按时长累加有效期，一码仅限使用一次。',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption2(color: p.secondaryLabel),
                 ),
                 if (errorText != null) ...[
                   const SizedBox(height: 8),
@@ -297,7 +291,7 @@ Future<bool> showProRedeemDialog(
                     : () async {
                         final rawCode = codeCtrl.text.trim().toUpperCase();
                         if (rawCode.isEmpty) {
-                          setLocal(() => errorText = '请输入 Pro 兑换码');
+                          setLocal(() => errorText = '请输入 Premium 兑换码');
                           return;
                         }
                         setLocal(() {

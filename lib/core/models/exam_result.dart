@@ -151,6 +151,8 @@ class ExamRecord {
   final ExamSection section;
   final String paperId;
   final String paperTitle;
+  final String? paperSourceType;
+  final String? paperSourceLabel;
   final String candidateNo;
   final DateTime finishedAt;
   final int elapsedMs;
@@ -166,6 +168,8 @@ class ExamRecord {
     this.section = ExamSection.full,
     required this.paperId,
     required this.paperTitle,
+    this.paperSourceType,
+    this.paperSourceLabel,
     required this.candidateNo,
     required this.finishedAt,
     this.elapsedMs = 0,
@@ -179,6 +183,8 @@ class ExamRecord {
 
   ExamRecord copyWith({
     ExamSection? section,
+    String? paperSourceType,
+    String? paperSourceLabel,
     PartAResult? partA,
     List<OpenQuestionResult>? partBQuestions,
     OpenQuestionResult? partC,
@@ -190,6 +196,8 @@ class ExamRecord {
       section: section ?? this.section,
       paperId: paperId,
       paperTitle: paperTitle,
+      paperSourceType: paperSourceType ?? this.paperSourceType,
+      paperSourceLabel: paperSourceLabel ?? this.paperSourceLabel,
       candidateNo: candidateNo,
       finishedAt: finishedAt,
       elapsedMs: elapsedMs,

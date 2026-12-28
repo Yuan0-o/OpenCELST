@@ -3,6 +3,8 @@ enum VideoProvider {
   youtube('youtube'),
   pexels('pexels'),
   coverr('coverr'),
+  vimeo('vimeo'),
+  europeana('europeana'),
   pixabay('pixabay'),
   wikimedia('wikimedia'),
   stockPlaylist('stock_playlist'),

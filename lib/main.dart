@@ -25,6 +25,7 @@ import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/score_report_screen.dart';
 import 'ui/screens/sound_check_screen.dart';
+import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/pro_redeem_dialog.dart';
@@ -106,6 +107,8 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   _AppRoute _route = _AppRoute.home;
   ExamStartConfig? _activeConfig;
   ExamRecord? _lastRecord;
+  bool _showWelcome = false;
+  bool _welcomeCheckedForGen = false;
 
   @override
   void initState() {
@@ -118,6 +121,10 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       _aiPaperService.loadConfig(),
       _themeController.load(),
     ]).then((_) async {
+      final apiBase = _aiPaperService.config.apiBaseUrl;
+      if (apiBase.isNotEmpty) {
+        unawaited(_themeController.refreshFeaturedTheme(apiBase));
+      }
       await _authController.initialize();
       if (mounted) setState(() {});
     });
@@ -129,6 +136,13 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       _activeConfig = null;
       _lastRecord = null;
       _route = _AppRoute.home;
+      _welcomeCheckedForGen = false;
+      if (_authController.consumePendingWelcome()) {
+        _showWelcome = true;
+        _welcomeCheckedForGen = true;
+      } else {
+        _showWelcome = false;
+      }
       final uid = _authController.user?.userId;
       if (uid != null && uid.isNotEmpty) {
         unawaited(_historyStore.bindUser(uid, syncRemote: true));
@@ -197,8 +211,12 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         navigatorKey: _navigatorKey,
         title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
         debugShowCheckedModeBanner: false,
-        theme: CelstColors.theme(),
-        darkTheme: CelstColors.darkTheme(),
+        theme: CelstColors.theme(
+          featuredTheme: _themeController.activeFeaturedTheme,
+        ),
+        darkTheme: CelstColors.darkTheme(
+          featuredTheme: _themeController.activeFeaturedTheme,
+        ),
         themeMode: _themeController.mode,
         builder: (context, child) {
           final brightness = Theme.of(context).brightness;
@@ -253,22 +271,35 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
     }
 
     final shouldOpenIssue = !_deepLinkConsumed && _deepLink.tab == 'issue';
+    final shouldShowWelcomeDeepLink = !_welcomeCheckedForGen && _deepLink.welcome;
     if (shouldOpenIssue) {
       _deepLinkConsumed = true;
+    }
+    if (shouldShowWelcomeDeepLink) {
+      _welcomeCheckedForGen = true;
+      _showWelcome = true;
+    }
+    if (_showWelcome) {
+      return KeyedSubtree(
+        key: ValueKey('welcome-${user.userId}-${_authController.sessionGeneration}'),
+        child: WelcomeOnboardingScreen(
+          username: user.username,
+          onContinue: () {
+            unawaited(_authController.markWelcomeSeen(user.userId));
+            setState(() => _showWelcome = false);
+          },
+        ),
+      );
     }
 
     return KeyedSubtree(
       key: ValueKey('session-${user.userId}-${_authController.sessionGeneration}'),
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 280),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
+        switchOutCurve: const Interval(0.55, 1.0, curve: Curves.easeInCubic),
         transitionBuilder: (child, anim) {
-          final scale = Tween<double>(begin: 0.985, end: 1.0).animate(anim);
-          return FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(scale: scale, child: child),
-          );
+          return FadeTransition(opacity: anim, child: child);
         },
         child: KeyedSubtree(
           key: ValueKey(_route),

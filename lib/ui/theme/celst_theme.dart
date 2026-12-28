@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'featured_theme.dart';
 import 'ios_tokens.dart';
 import 'squircle.dart';
 
@@ -158,6 +159,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final Color glassShadow;
   final Color glassActiveFg;
   final Color glassInactiveFg;
+  final Color? ambientBlob1;
+  final Color? ambientBlob2;
+  final Color? ambientBlob3;
+  final Color? ambientBlob4;
+  final String? featuredThemeId;
 
   const CelstPalette({
     required this.isDark,
@@ -222,6 +228,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     required this.glassShadow,
     required this.glassActiveFg,
     required this.glassInactiveFg,
+    this.ambientBlob1,
+    this.ambientBlob2,
+    this.ambientBlob3,
+    this.ambientBlob4,
+    this.featuredThemeId,
   });
 
   static const CelstPalette light = CelstPalette(
@@ -418,6 +429,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     Color? glassShadow,
     Color? glassActiveFg,
     Color? glassInactiveFg,
+    Color? ambientBlob1,
+    Color? ambientBlob2,
+    Color? ambientBlob3,
+    Color? ambientBlob4,
+    String? featuredThemeId,
   }) {
     return CelstPalette(
       isDark: isDark ?? this.isDark,
@@ -482,6 +498,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       glassShadow: glassShadow ?? this.glassShadow,
       glassActiveFg: glassActiveFg ?? this.glassActiveFg,
       glassInactiveFg: glassInactiveFg ?? this.glassInactiveFg,
+      ambientBlob1: ambientBlob1 ?? this.ambientBlob1,
+      ambientBlob2: ambientBlob2 ?? this.ambientBlob2,
+      ambientBlob3: ambientBlob3 ?? this.ambientBlob3,
+      ambientBlob4: ambientBlob4 ?? this.ambientBlob4,
+      featuredThemeId: featuredThemeId ?? this.featuredThemeId,
     );
   }
 
@@ -552,6 +573,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       glassShadow: l(glassShadow, other.glassShadow),
       glassActiveFg: l(glassActiveFg, other.glassActiveFg),
       glassInactiveFg: l(glassInactiveFg, other.glassInactiveFg),
+      ambientBlob1: t < 0.5 ? ambientBlob1 : other.ambientBlob1,
+      ambientBlob2: t < 0.5 ? ambientBlob2 : other.ambientBlob2,
+      ambientBlob3: t < 0.5 ? ambientBlob3 : other.ambientBlob3,
+      ambientBlob4: t < 0.5 ? ambientBlob4 : other.ambientBlob4,
+      featuredThemeId: t < 0.5 ? featuredThemeId : other.featuredThemeId,
     );
   }
 }
@@ -820,15 +846,19 @@ class CelstColors {
         checkmarkColor: Colors.white,
         showCheckmark: false,
         padding: EdgeInsets.zero,
-        labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         side: BorderSide.none,
         shape: const StadiumBorder(),
         labelStyle: IosText.footnote(color: p.label).copyWith(
           fontWeight: FontWeight.w600,
+          height: 1.0,
+          leadingDistribution: TextLeadingDistribution.even,
           fontFeatures: IosText.tabular,
         ),
         secondaryLabelStyle: IosText.footnote(color: Colors.white).copyWith(
           fontWeight: FontWeight.w600,
+          height: 1.0,
+          leadingDistribution: TextLeadingDistribution.even,
           fontFeatures: IosText.tabular,
         ),
       ),
@@ -892,9 +922,31 @@ class CelstColors {
     );
   }
 
-  static ThemeData theme() => _buildTheme(CelstPalette.light);
+  static CelstPalette _applyFeatured(
+    CelstPalette base,
+    FeaturedThemeConfig? featured,
+  ) {
+    if (featured == null) return base;
+    final c = base.isDark ? featured.dark : featured.light;
+    return base.copyWith(
+      accent: c.accent,
+      accentDark: c.accentDark,
+      accentSoft: c.accentSoft,
+      accentBorder: c.accentBorder,
+      canvasBg: c.canvasBg,
+      ambientBlob1: c.blob1,
+      ambientBlob2: c.blob2,
+      ambientBlob3: c.blob3,
+      ambientBlob4: c.blob4,
+      featuredThemeId: featured.id,
+    );
+  }
 
-  static ThemeData darkTheme() => _buildTheme(CelstPalette.dark);
+  static ThemeData theme({FeaturedThemeConfig? featuredTheme}) =>
+      _buildTheme(_applyFeatured(CelstPalette.light, featuredTheme));
+
+  static ThemeData darkTheme({FeaturedThemeConfig? featuredTheme}) =>
+      _buildTheme(_applyFeatured(CelstPalette.dark, featuredTheme));
 }
 
 String formatMmSs(int seconds) {
@@ -930,6 +982,7 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
       curve: Curves.linearToEaseOut,
       reverseCurve: Curves.easeInToLinear,
     );
+    final p = CelstColors.of(context);
     return SlideTransition(
       position: Tween<Offset>(
         begin: Offset.zero,
@@ -940,7 +993,19 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
           begin: const Offset(1.0, 0.0),
           end: Offset.zero,
         ).animate(primaryCurve),
-        child: child,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.canvasBg,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: p.isDark ? 0.38 : 0.14),
+                blurRadius: 24,
+                offset: const Offset(-6, 0),
+              ),
+            ],
+          ),
+          child: child,
+        ),
       ),
     );
   }

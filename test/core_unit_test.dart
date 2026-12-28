@@ -31,6 +31,7 @@ import 'package:opencelst/core/video/video_source_resolver.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
+import 'package:opencelst/ui/theme/featured_theme.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
 
 import 'test_fixtures.dart';
@@ -4037,6 +4038,95 @@ Welcome to CELST.
         throwsA(isA<AuthApiException>()),
       );
       expect(auth.isAuthenticated, isTrue);
+    });
+  });
+
+  group('Featured theme, history archive, and invite models', () {
+    test('FeaturedThemeConfig round-trips JSON and handles inactive payload', () {
+      const preset = FeaturedThemeConfig.newYear2027;
+      final parsed = FeaturedThemeConfig.fromJson(preset.toJson());
+      expect(parsed, isNotNull);
+      expect(parsed!.id, 'new_year_2027');
+      expect(parsed.motif, 'new_year');
+      expect(parsed.light.accent, preset.light.accent);
+      expect(parsed.dark.accent, preset.dark.accent);
+      expect(
+        FeaturedThemeConfig.fromJson({'id': 'off', 'active': false}),
+        isNull,
+      );
+    });
+
+    test('ThemeController defaults featuredThemeEnabled to true and persists toggle', () async {
+      SharedPreferences.setMockInitialValues({});
+      final ctrl = ThemeController();
+      expect(ctrl.featuredThemeEnabled, isTrue);
+      expect(ctrl.activeFeaturedTheme?.id, 'new_year_2027');
+
+      await ctrl.setFeaturedThemeEnabled(false);
+      expect(ctrl.featuredThemeEnabled, isFalse);
+      expect(ctrl.activeFeaturedTheme, isNull);
+
+      final reloaded = ThemeController();
+      await reloaded.load();
+      expect(reloaded.featuredThemeEnabled, isFalse);
+    });
+
+    test('ExamHistoryStore archives and restores entries with source metadata', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = ExamHistoryStore();
+      await store.bindUser('u-archive', syncRemote: false);
+      await store.recordExam(ExamRecord(
+        id: 'arch-1',
+        section: ExamSection.full,
+        paperId: 'custom-1',
+        paperTitle: '自定义模拟卷',
+        paperSourceType: 'custom_zip',
+        paperSourceLabel: '自定义导入',
+        candidateNo: '12345678',
+        finishedAt: DateTime.now(),
+        elapsedMs: 600000,
+        partA: const PartAResult(score20: 16, accuracy: 85, fluency: 84, integrity: 90),
+        partBQuestions: const [],
+        partC: const OpenQuestionResult(
+          label: 'Part C',
+          prompt: 'p',
+          transcript: 't',
+          score: 18,
+          fullScore: 24,
+        ),
+      ));
+      expect(store.activeEntries.length, 1);
+      expect(store.archivedEntries, isEmpty);
+      expect(store.activeEntries.first.displaySourceLabel, '自定义导入');
+
+      await store.setArchived('arch-1', true);
+      expect(store.activeEntries, isEmpty);
+      expect(store.archivedEntries.length, 1);
+      expect(store.archivedEntries.first.archived, isTrue);
+
+      await store.setArchived('arch-1', false);
+      expect(store.activeEntries.length, 1);
+      expect(store.archivedEntries, isEmpty);
+    });
+
+    test('InviteSummary.fromJson parses codes and invitedCount', () {
+      final summary = InviteSummary.fromJson({
+        'email_bound': true,
+        'codes': [
+          {'code': 'INV-AAAA-1111', 'used': false, 'created_at': 1760000000},
+          {
+            'code': 'INV-BBBB-2222',
+            'used': true,
+            'used_by': '10000002',
+            'used_by_username': 'Bob',
+            'used_at': 1760000100,
+          },
+        ],
+      });
+      expect(summary.emailBound, isTrue);
+      expect(summary.codes.length, 2);
+      expect(summary.invitedCount, 1);
+      expect(summary.codes[1].usedByUsername, 'Bob');
     });
   });
 }

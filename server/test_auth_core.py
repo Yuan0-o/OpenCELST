@@ -390,15 +390,18 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertIn("https://opencelst.cv/mail/noise.png", html_b)
                 self.assertIn("694572", txt)
                 self.assertIn("694572", html_b)
-                self.assertIn("点击复制验证码", html_b)
-                self.assertIn("https://opencelst.cv/mail/copy.html?code=694572", html_b)
-                self.assertIn("一键复制：https://opencelst.cv/mail/copy.html?code=694572", txt)
+                self.assertIn("一键复制验证码", html_b)
+                self.assertNotIn("copy.html", html_b)
+                self.assertNotIn("copy.html", txt)
+                self.assertIn("ondblclick=", html_b)
                 self.assertNotIn("oc-banner", html_b)
+                self.assertIn('valign="middle"', html_b)
+                self.assertIn(">!</td>", html_b)
 
-            # 非 6 位数字或含特殊字符时不生成一键复制链接，避免 XSS / 放宽 allowlist
+            # 非 6 位数字或含特殊字符时不生成一键复制按钮
             _, bad_html, bad_txt = ac.render_verification_email('12<34"56', nickname="ZZY", purpose="bind_signup")
             self.assertNotIn("copy.html", bad_html)
-            self.assertNotIn("点击复制验证码", bad_html)
+            self.assertNotIn("一键复制验证码", bad_html)
             self.assertNotIn("copy.html", bad_txt)
             self.assertEqual(ac._safe_mail_url("https://opencelst.cv/mail/copy.html?code=123456"), "https://opencelst.cv/mail/copy.html?code=123456")
             for invalid_url in (
@@ -522,7 +525,7 @@ class AuthCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
             manifest = preview_emails.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 8)
+            self.assertEqual(len(manifest), 11)
             self.assertTrue((out_dir / "index.html").is_file())
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
             self.assertTrue((out_dir / "assets" / "noise.png").is_file())
@@ -535,8 +538,11 @@ class AuthCoreTests(unittest.TestCase):
             self.assertNotIn("https://opencelst.cv/mail/founder1.jpg", welcome_light)
             self.assertNotIn("https://opencelst.cv/mail/founder2.jpg", welcome_light)
             verify_light = (out_dir / "verification_bind_signup.light.html").read_text(encoding="utf-8")
-            self.assertIn("assets/copy.html?code=694572", verify_light)
-            self.assertNotIn("https://opencelst.cv/mail/copy.html?code=694572", verify_light)
+            self.assertIn("一键复制验证码", verify_light)
+            self.assertNotIn("copy.html", verify_light)
+            self.assertTrue((out_dir / "verification_change_email.light.html").is_file())
+            self.assertTrue((out_dir / "email_changed.light.html").is_file())
+            self.assertTrue((out_dir / "premium_thank_you.light.html").is_file())
             for item in manifest:
                 self.assertTrue((out_dir / item["light"]).is_file())
                 self.assertTrue((out_dir / item["dark"]).is_file())
@@ -1117,12 +1123,12 @@ class AuthCoreTests(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 self.assertEqual(manage_pro.main(["--db", str(cli_db), "grant", "--user", "CliUser", "--days", "10"]), 0)
-            self.assertIn("限时 Pro", buf.getvalue())
+            self.assertIn("限时 Premium", buf.getvalue())
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 self.assertEqual(manage_pro.main(["--db", str(cli_db), "show-user", "--user", u["user_id"]]), 0)
-            self.assertIn("限时 Pro", buf.getvalue())
+            self.assertIn("限时 Premium", buf.getvalue())
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -1452,7 +1458,7 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("LIMIT_DELETE_FAIL_USER", auth_src)
         self.assertIn("LIMIT_DELETE_FAIL_IP", auth_src)
         self.assertIn('"delete_account"', auth_src)
-        self.assertIn("_schedule_account_deleted_email", auth_src)
+        self.assertNotIn("_schedule_account_deleted_email", auth_src)
         self.assertIn("_clear_auth_cookies(resp, request)", auth_src)
         self.assertIn('"Cross-Origin-Resource-Policy": "cross-origin"', auth_src)
 
@@ -1676,6 +1682,99 @@ class AuthCoreTests(unittest.TestCase):
         ctrl_dart = (ROOT_DIR / "lib" / "core" / "auth" / "auth_controller.dart").read_text(encoding="utf-8")
         self.assertIn("502 || 503 || 504 => '服务响应异常，请稍后重试'", ctrl_dart)
         self.assertIn("409 => '用户名或邮箱已被占用，请更换后重试'", ctrl_dart)
+
+    def test_new_email_templates_and_captcha_proof(self) -> None:
+        from server import auth_security as sec
+
+        subj_chg, html_chg, txt_chg = ac.render_email_changed_email(
+            "Alice",
+            "10000001",
+            "new@example.com",
+            changed_ts=1_760_000_000,
+        )
+        self.assertIn("邮箱", subj_chg)
+        self.assertIn("new@example.com", txt_chg)
+        self.assertIn("new@example.com", html_chg)
+        self.assertNotIn("copy.html", html_chg)
+
+        subj_prem, html_prem, txt_prem = ac.render_premium_thank_you_email(
+            "Alice",
+            "10000001",
+            duration_days=90,
+            expires_at=1_768_000_000,
+        )
+        self.assertIn("Premium", subj_prem)
+        self.assertIn("Premium", txt_prem)
+        self.assertIn("Premium", html_prem)
+        self.assertNotIn("OpenCELST Pro", html_prem)
+
+        # Distinct verification email for change_email
+        s_reg, h_reg, _ = ac.render_verification_email("123456", purpose="bind_signup")
+        s_chg, h_chg, _ = ac.render_verification_email("654321", purpose="change_email")
+        self.assertNotEqual(s_reg, s_chg)
+        self.assertNotIn("copy.html", h_reg)
+        self.assertIn("一键复制验证码", h_chg)
+        self.assertIn('valign="middle"', h_chg)
+
+        # Captcha proof issue/verify round-trip
+        proof = sec.issue_captcha_proof("secret-k", "iphash1", purpose="register", ttl_sec=300, current_ts=1000)
+        self.assertTrue(sec.verify_captcha_proof("secret-k", "iphash1", proof, expected_purpose="register", current_ts=1100))
+        self.assertFalse(sec.verify_captcha_proof("secret-k", "iphash2", proof, expected_purpose="register", current_ts=1100))
+        self.assertFalse(sec.verify_captcha_proof("secret-k", "iphash1", proof, expected_purpose="login", current_ts=1100))
+        self.assertFalse(sec.verify_captcha_proof("secret-k", "iphash1", proof, expected_purpose="register", current_ts=1400))
+
+    def test_invite_codes_generated_on_email_bind_and_redeemed_on_signup(self) -> None:
+        t0 = 1_760_000_000
+        # Unbound user has no invite codes yet
+        inviter = self.store.register_user(username="Inviter", password="password1", current_ts=t0)
+        empty_info = self.store.list_user_invite_codes(inviter["user_id"])
+        self.assertFalse(empty_info["email_bound"])
+        self.assertEqual(empty_info["codes"], [])
+
+        # Binding email auto-generates invite codes
+        bind_code = self.store.create_email_code(email="inviter@example.com", purpose="bind_account", user_id=inviter["user_id"], current_ts=t0 + 1)
+        self.store.bind_email(user_id=inviter["user_id"], email="inviter@example.com", code=bind_code, current_ts=t0 + 2)
+        info = self.store.list_user_invite_codes(inviter["user_id"])
+        self.assertTrue(info["email_bound"])
+        self.assertGreaterEqual(len(info["codes"]), 1)
+        first_code = info["codes"][0]["code"]
+
+        # Changing email via change_email purpose also works (after 15-day rebind cooldown)
+        chg_code = self.store.create_email_code(email="inviter2@example.com", purpose="change_email", user_id=inviter["user_id"], current_ts=t0 + 16 * 86400)
+        self.assertEqual(len(chg_code), 6)
+
+        # New user registers with optional invite code
+        invitee = self.store.register_user(
+            username="Invitee",
+            password="password2",
+            invite_code=first_code,
+            current_ts=t0 + 5,
+        )
+        self.assertTrue(invitee["user_id"])
+        after = self.store.list_user_invite_codes(inviter["user_id"])
+        used_item = next(c for c in after["codes"] if c["code"] == first_code)
+        self.assertTrue(used_item["used"])
+        self.assertEqual(used_item["used_by"], invitee["user_id"])
+
+        # Re-using the same invite code fails
+        with self.assertRaises(ac.AuthError):
+            self.store.register_user(
+                username="Invitee2",
+                password="password3",
+                invite_code=first_code,
+                current_ts=t0 + 10,
+            )
+
+    def test_online_feed_paper_allowed_and_mail_hooks_contracts(self) -> None:
+        t0 = 1_760_000_000
+        u = self.store.register_user(username="FeedUser", password="password1", current_ts=t0)
+        # online- papers bypass free-tier real-paper lock
+        self.store.check_and_record_exam_start(user_id=u["user_id"], paper_id="online-20261228-10-01", current_ts=t0 + 1)
+
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertNotIn("_schedule_account_deleted_email", auth_src)
+        self.assertIn("render_email_changed_email", auth_src)
+        self.assertIn("render_premium_thank_you_email", auth_src)
 
 
 if __name__ == "__main__":

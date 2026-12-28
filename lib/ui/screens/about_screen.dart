@@ -5,11 +5,11 @@ import 'package:flutter/services.dart';
 import '../../core/app_version.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
-import '../../core/update/external_url_opener.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import 'in_app_browser_screen.dart';
 
 /// Client-only About & Update screen styled with modern iOS Liquid Glass.
 ///
@@ -62,35 +62,27 @@ class _AboutScreenState extends State<AboutScreen> {
         buildNumber: widget.currentBuildNumber,
       );
 
-  String _platformLabel() {
-    if (_isWeb) return 'Web';
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.android => 'Android 客户端',
-      TargetPlatform.iOS => 'iOS 客户端',
-      TargetPlatform.windows => 'Windows 客户端',
-      TargetPlatform.macOS => 'macOS 客户端',
-      TargetPlatform.linux => 'Linux 客户端',
-      TargetPlatform.fuchsia => 'Fuchsia 客户端',
-    };
-  }
-
-  Future<void> _openOrCopyUrl(String url) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final opener = widget.urlOpener ?? openExternalUrl;
-    var opened = false;
-    try {
-      opened = await opener(url);
-    } catch (_) {
-      opened = false;
-    }
-    if (!opened) {
+  Future<void> _openOrCopyUrl(String url, {String? title}) async {
+    final opener = widget.urlOpener;
+    if (opener != null) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      var opened = false;
       try {
-        await Clipboard.setData(ClipboardData(text: url));
-      } catch (_) {}
-      messenger?.showSnackBar(
-        SnackBar(content: Text('已复制链接，请在浏览器中打开：$url')),
-      );
+        opened = await opener(url);
+      } catch (_) {
+        opened = false;
+      }
+      if (!opened) {
+        try {
+          await Clipboard.setData(ClipboardData(text: url));
+        } catch (_) {}
+        messenger?.showSnackBar(
+          SnackBar(content: Text('已复制链接，请在浏览器中打开：$url')),
+        );
+      }
+      return;
     }
+    await openInAppBrowser(context, url, title: title);
   }
 
   Future<void> _copyUrl(String url) async {
@@ -240,24 +232,6 @@ class _AboutScreenState extends State<AboutScreen> {
     }
   }
 
-  String _updateRowSubtitle() {
-    if (_checking) return '正在检查新版本…';
-    if (_errorMessage != null && _errorMessage!.isNotEmpty) {
-      return _errorMessage!;
-    }
-    if (_updateAvailable && _latest != null) {
-      final latestLabel = formatAppVersionLabel(
-        version: _latest!.version,
-        buildNumber: _latest!.buildNumber,
-      );
-      return '发现新版本 $latestLabel';
-    }
-    if (_checkedOnce) {
-      return '已是最新版本（$_currentLabel）';
-    }
-    return '点击检查是否有可用更新';
-  }
-
   Widget? _updateRowTrailing(CelstPalette p) {
     if (_checking) {
       return SizedBox(
@@ -380,12 +354,6 @@ class _AboutScreenState extends State<AboutScreen> {
                             'OpenCELST',
                             style: IosText.title2(color: p.label),
                           ),
-                          const SizedBox(height: IosSpacing.s4),
-                          Text(
-                            '广东高考英语听说全真模拟与训练系统',
-                            textAlign: TextAlign.center,
-                            style: IosText.footnote(color: p.secondaryLabel),
-                          ),
                           if (!_isWeb) ...[
                             const SizedBox(height: IosSpacing.s12),
                             Wrap(
@@ -434,14 +402,11 @@ class _AboutScreenState extends State<AboutScreen> {
                     if (!_isWeb) ...[
                       SizedBox(height: desktop ? 16 : 14),
                       CelstGroupedList(
-                        header: '版本与更新',
                         children: [
                           CelstGroupedRow(
                             icon: Icons.verified_outlined,
                             iconBg: p.accent,
                             title: '当前版本',
-                            subtitle:
-                                '${_platformLabel()} · ${_isPreviewChannel ? '预览版通道' : '稳定版通道'}',
                             trailing: Text(
                               _currentLabel,
                               style: IosText.footnote(color: p.secondaryLabel)
@@ -453,7 +418,6 @@ class _AboutScreenState extends State<AboutScreen> {
                             icon: Icons.system_update_alt_rounded,
                             iconBg: p.green,
                             title: '检查新版本',
-                            subtitle: _updateRowSubtitle(),
                             trailing: _updateRowTrailing(p),
                             showChevron: showChevron,
                             onTap: _checking ? null : _checkForUpdates,
@@ -474,34 +438,30 @@ class _AboutScreenState extends State<AboutScreen> {
                     ],
                     SizedBox(height: desktop ? 16 : 14),
                     CelstGroupedList(
-                      header: '项目信息',
-                      footer: _isWeb
-                          ? null
-                          : '保持同包名安装即可无缝覆盖升级，本地练习记录与账号状态均会保留。',
                       children: [
                         CelstGroupedRow(
                           icon: Icons.public_rounded,
                           iconBg: p.indigo,
                           title: '官方网站',
-                          subtitle: 'opencelst.cv',
                           showChevron: true,
-                          onTap: () => _openOrCopyUrl(_officialSiteUrl),
+                          onTap: () =>
+                              _openOrCopyUrl(_officialSiteUrl, title: '官方网站'),
                         ),
                         CelstGroupedRow(
                           icon: Icons.history_rounded,
                           iconBg: p.teal,
                           title: '更新日志',
-                          subtitle: '查看新功能、修复与体验优化',
                           showChevron: true,
-                          onTap: () => _openOrCopyUrl(_changelogUrl),
+                          onTap: () =>
+                              _openOrCopyUrl(_changelogUrl, title: '更新日志'),
                         ),
                         CelstGroupedRow(
                           icon: Icons.description_outlined,
                           iconBg: p.secondaryLabel,
                           title: '开源许可',
-                          subtitle: 'MIT License',
                           showChevron: true,
-                          onTap: () => _openOrCopyUrl(_licenseUrl),
+                          onTap: () =>
+                              _openOrCopyUrl(_licenseUrl, title: '开源许可'),
                         ),
                       ],
                     ),

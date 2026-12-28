@@ -341,7 +341,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   void _setPaused(bool nextPaused) {
-    if (_stage == _Stage.grading || _isPaused == nextPaused) return;
+    if (widget.config.strictExamMode ||
+        _stage == _Stage.grading ||
+        _isPaused == nextPaused) {
+      return;
+    }
     setState(() {
       _isPaused = nextPaused;
       if (!nextPaused) {
@@ -369,6 +373,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }
 
   void _setPlaybackSpeed(double speed) {
+    if (widget.config.strictExamMode) return;
     unlockAudioOnUserGesture();
     final clamped = speed.clamp(0.5, 2.0);
     setState(() {
@@ -1378,6 +1383,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final (fState, fTitle, fStageText) = _footerMeta();
     final elapsedSec = (_totalSec - _remainSec).clamp(0, _totalSec);
 
+    final strict = widget.config.strictExamMode;
     return BackNavigationGuard(
       onBackRequested: _requestExitExam,
       enableWebBeforeUnload: true,
@@ -1391,11 +1397,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               volume: _volume,
               showExit: true,
               onExit: _requestExitExam,
-              playbackSpeed: _stage == _Stage.grading ? null : _playbackSpeed,
-              onPlaybackSpeedChanged: _stage == _Stage.grading ? null : _setPlaybackSpeed,
-              isPaused: _stage == _Stage.grading ? null : _isPaused,
-              onTogglePause: _stage == _Stage.grading ? null : _togglePause,
-              onSkipStep: _stage == _Stage.grading ? null : _advanceStage,
+              playbackSpeed:
+                  (_stage == _Stage.grading || strict) ? null : _playbackSpeed,
+              onPlaybackSpeedChanged: (_stage == _Stage.grading || strict)
+                  ? null
+                  : _setPlaybackSpeed,
+              isPaused: (_stage == _Stage.grading || strict) ? null : _isPaused,
+              onTogglePause:
+                  (_stage == _Stage.grading || strict) ? null : _togglePause,
+              onSkipStep:
+                  (_stage == _Stage.grading || strict) ? null : _advanceStage,
               showVolumeControl: _stage != _Stage.grading,
               onVolumeChanged: _stage == _Stage.grading
                   ? null

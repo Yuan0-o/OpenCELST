@@ -37,6 +37,7 @@ class ExamStartConfig {
   final String candidateNo;
   final String candidateName;
   final bool practiceMode;
+  final bool strictExamMode;
   final double volume;
   final double recordVolume;
   final CelstPaper paper;
@@ -46,6 +47,7 @@ class ExamStartConfig {
     required this.candidateNo,
     required this.candidateName,
     required this.practiceMode,
+    this.strictExamMode = false,
     required this.volume,
     this.recordVolume = 0.85,
     required this.paper,
@@ -55,12 +57,14 @@ class ExamStartConfig {
   ExamStartConfig copyWith({
     double? volume,
     double? recordVolume,
+    bool? strictExamMode,
     ExamSection? section,
   }) {
     return ExamStartConfig(
       candidateNo: candidateNo,
       candidateName: candidateName,
       practiceMode: practiceMode,
+      strictExamMode: strictExamMode ?? this.strictExamMode,
       volume: volume ?? this.volume,
       recordVolume: recordVolume ?? this.recordVolume,
       paper: paper,
@@ -150,6 +154,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, CelstPaper> _localPaperCache = {};
   final Set<String> _sessionGeneratedAiPaperIds = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
+  List<OnlinePaperEntry> _onlineFeedPapers = const [];
+  int _visibleFeedCount = 6;
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
   bool _userPickedPaper = false;
@@ -336,6 +342,265 @@ class _HomeScreenState extends State<HomeScreen> {
     if (autoSelect != null) {
       await _selectOnlinePaper(autoSelect!, fromUser: false);
     }
+    unawaited(_loadOnlineScrapedFeed());
+  }
+
+  Future<void> _loadOnlineScrapedFeed() async {
+    final apiBase = widget.aiPaperService.config.apiBaseUrl;
+    if (apiBase.trim().isEmpty) return;
+    final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
+    if (!mounted || feed.isEmpty) return;
+    setState(() {
+      _onlineFeedPapers = feed.take(20).toList();
+      _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
+    });
+  }
+
+  Future<String?> _askCustomZipName(String defaultName) async {
+    final ctrl = TextEditingController(text: defaultName);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('命名导入试卷', style: IosText.headline(color: p.label)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            maxLength: 60,
+            style: IosText.subheadline(color: p.label),
+            decoration: celstGlassInputDecoration(
+              p,
+              labelText: '试卷名称（可重复）',
+              counterText: '',
+            ),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+            CelstAlertAction(
+              label: const Text('确定导入'),
+              isDefault: true,
+              onPressed: () {
+                final trimmed = ctrl.text.trim();
+                Navigator.of(ctx).pop(
+                  trimmed.isEmpty ? defaultName : trimmed,
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+    ctrl.dispose();
+    return result;
+  }
+
+  Future<bool?> _askExamModeDialog() async {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('是否进入考试模式？', style: IosText.headline(color: p.label)),
+          content: Text(
+            '考试模式中禁止跳步、禁止调节倍速、禁止暂停（可随时退出）；自由练习模式允许跳步与倍速调整。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel)
+                .copyWith(height: 1.5),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('自由练习'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('进入考试模式'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _startOnlineFeedPaper(OnlinePaperEntry entry) async {
+    setState(() => _loadingPaper = true);
+    try {
+      final cached = _localPaperCache[entry.id];
+      final rawPaper =
+          cached ?? await widget.paperRepository.downloadOnlinePaper(entry);
+      final tagged = rawPaper.copyWith(
+        sourceType: 'online_feed',
+        sourceLabel: entry.sourceLabel ?? '在线精选',
+      );
+      _localPaperCache[entry.id] = tagged;
+      if (!mounted) return;
+      setState(() {
+        _selectedPaper = tagged;
+        _selectedOnline = entry;
+        _loadingPaper = false;
+      });
+      await _enterSoundCheck();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPaper = false;
+        _statusMessage = '加载在线试卷失败';
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('加载在线试卷失败，请稍后重试')),
+      );
+    }
+  }
+
+  Widget _buildOnlineFeedSection({required bool desktop}) {
+    if (_onlineFeedPapers.isEmpty) return const SizedBox.shrink();
+    final p = CelstColors.of(context);
+    final shown = _onlineFeedPapers.take(_visibleFeedCount).toList();
+    final hasMore = shown.length < _onlineFeedPapers.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: IosSpacing.s24),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '在线精选模拟卷',
+                style: IosText.headline(color: p.label),
+              ),
+            ),
+            Text(
+              '${shown.length}/${_onlineFeedPapers.length}',
+              style: IosText.caption1(color: p.secondaryLabel)
+                  .copyWith(fontFeatures: IosText.tabular),
+            ),
+          ],
+        ),
+        const SizedBox(height: IosSpacing.s12),
+        if (desktop)
+          Wrap(
+            spacing: IosSpacing.s12,
+            runSpacing: IosSpacing.s12,
+            children: shown.map((entry) {
+              return SizedBox(
+                width: 340,
+                child: _buildFeedCard(p, entry),
+              );
+            }).toList(),
+          )
+        else
+          ...shown.map(
+            (entry) => Padding(
+              padding: const EdgeInsets.only(bottom: IosSpacing.s8),
+              child: _buildFeedCard(p, entry),
+            ),
+          ),
+        if (hasMore) ...[
+          const SizedBox(height: IosSpacing.s8),
+          Center(
+            child: GlassButton.glass(
+              onPressed: () {
+                setState(() {
+                  _visibleFeedCount = (_visibleFeedCount + 6)
+                      .clamp(6, _onlineFeedPapers.length);
+                });
+              },
+              child: const Text('继续下拉加载更多'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFeedCard(CelstPalette p, OnlinePaperEntry entry) {
+    final source = (entry.sourceLabel ?? '在线精选').trim();
+    return GestureDetector(
+      onTap: _loadingPaper ? null : () => _startOnlineFeedPaper(entry),
+      child: GlassSurface(
+        backdrop: false,
+        radius: IosRadius.md,
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.sm,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [p.accent, p.teal],
+                ),
+              ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                size: 24,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: IosText.subheadline(color: p.label)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.accentSoft,
+                          borderRadius: BorderRadius.circular(IosRadius.xs),
+                        ),
+                        child: Text(
+                          source,
+                          style: IosText.caption2(color: p.accentDark)
+                              .copyWith(height: 1.0),
+                        ),
+                      ),
+                      if (entry.topic != null && entry.topic!.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            entry.topic!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: IosText.caption2(color: p.secondaryLabel),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: p.tertiaryLabel,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _addAndSelectLocalPaper(CelstPaper paper, {String? status}) {
@@ -413,7 +678,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _importZipPaper() async {
     if (_enforcePro && !_isPro) {
-      await _promptUpgrade('导入本地 .zip 试卷为 Pro 会员专属权益，非 Pro 仅可使用 2026 年 A/B 真题与 1 套 AI 生成模拟卷。');
+      await _promptUpgrade('导入本地 .zip 试卷为 Premium 会员专属权益，非 Premium 仅可使用 2026 年 A/B 真题与 1 套 AI 生成模拟卷。');
       return;
     }
     try {
@@ -433,9 +698,20 @@ class _HomeScreenState extends State<HomeScreen> {
         fileName = file.name;
         bytes = await file.readAsBytes();
       }
-      final paper = PaperRepository.importFromZipBytes(
+      final rawPaper = PaperRepository.importFromZipBytes(
         bytes,
         fileName: fileName,
+      );
+      await GlyphGuard.ensurePaper(rawPaper);
+      if (!mounted) return;
+      final customName = await _askCustomZipName(rawPaper.title);
+      if (customName == null || !mounted) return;
+      final uniqueId = 'custom-${DateTime.now().millisecondsSinceEpoch}';
+      final paper = rawPaper.copyWith(
+        id: uniqueId,
+        title: customName,
+        sourceType: 'custom_zip',
+        sourceLabel: '自定义导入',
       );
       await GlyphGuard.ensurePaper(paper);
       if (!mounted) return;
@@ -458,7 +734,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }) async {
     if (fromUser && _isPaperLocked(entry)) {
       await _promptUpgrade(
-        '非 Pro 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Pro 解锁全部 48 套历年真题。',
+        '非 Premium 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Premium 解锁全部 48 套历年真题。',
       );
       return;
     }
@@ -781,7 +1057,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _enterSoundCheck() {
+  Future<void> _enterSoundCheck() async {
     final paper = _selectedPaper;
     if (paper == null) return;
     if (_enforcePro && !_isPro) {
@@ -791,7 +1067,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!allowedPaper) {
         unawaited(
           _promptUpgrade(
-            '非 Pro 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Pro 解锁全部 48 套历年真题。',
+            '非 Premium 账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成模拟卷，升级 Premium 解锁全部 48 套历年真题。',
           ),
         );
         return;
@@ -799,19 +1075,22 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!_currentUser!.hasDailyExamRemaining) {
         unawaited(
           _promptUpgrade(
-            '非 Pro 账号每天最多进行 2 次模考，今日次数已用完，升级 Pro 享无限次模考。',
+            '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次模考。',
           ),
         );
         return;
       }
     }
+    final strictMode = await _askExamModeDialog();
+    if (strictMode == null || !mounted) return;
     unlockAudioOnUserGesture();
     final user = widget.authController?.user;
     widget.onEnterSoundCheck(
       ExamStartConfig(
         candidateNo: user?.userId ?? '202700010088',
         candidateName: user?.username ?? '考生',
-        practiceMode: false,
+        practiceMode: !strictMode,
+        strictExamMode: strictMode,
         volume: _volume,
         recordVolume: 0.85,
         paper: paper,
@@ -839,6 +1118,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     SectionTrainingTabView(
                       scrollController: _tabScrollCtrls[1],
                       catalogPapers: _onlinePapers,
+                      onlineFeedPapers: _onlineFeedPapers,
                       paperCache: _localPaperCache,
                       sessionGeneratedAiPaperIds: _sessionGeneratedAiPaperIds,
                       paperRepository: widget.paperRepository,
@@ -881,6 +1161,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? AccountTabView(
                             authController: widget.authController!,
                             scrollController: _tabScrollCtrls[3],
+                            historyStore: _effectiveHistoryStore,
                           )
                         : AccountPlaceholderView(
                             scrollController: _tabScrollCtrls[3],
@@ -940,8 +1221,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
-      physics: const NeverScrollableScrollPhysics(),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (_visibleFeedCount < _onlineFeedPapers.length &&
+              n.metrics.pixels >= n.metrics.maxScrollExtent - 160) {
+            setState(() {
+              _visibleFeedCount = (_visibleFeedCount + 6)
+                  .clamp(6, _onlineFeedPapers.length);
+            });
+          }
+          return false;
+        },
+        child: SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -1336,9 +1628,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
+              _buildOnlineFeedSection(desktop: true),
             ],
           ),
         ),
+      ),
       ),
       ),
     );
@@ -1441,7 +1735,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(width: 2),
                       Text(
-                        'Pro',
+                        'Premium',
                         style: IosText.caption2(color: p.orangeText).copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -1465,8 +1759,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-      child: SingleChildScrollView(
-      physics: const NeverScrollableScrollPhysics(),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (_visibleFeedCount < _onlineFeedPapers.length &&
+              n.metrics.pixels >= n.metrics.maxScrollExtent - 160) {
+            setState(() {
+              _visibleFeedCount = (_visibleFeedCount + 6)
+                  .clamp(6, _onlineFeedPapers.length);
+            });
+          }
+          return false;
+        },
+        child: SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -1500,9 +1805,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              _buildOnlineFeedSection(desktop: false),
             ],
           ),
         ),
+      ),
       ),
       ),
     );
@@ -2005,7 +2312,7 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
                                               ),
                                               const SizedBox(width: 2),
                                               Text(
-                                                'Pro',
+                                                'Premium',
                                                 style: IosText.caption2(
                                                   color: p.orangeText,
                                                 ).copyWith(

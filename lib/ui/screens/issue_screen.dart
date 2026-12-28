@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
@@ -175,6 +176,86 @@ class _IssueScreenState extends State<IssueScreen> {
         _ => '已收到',
       };
 
+  Future<void> _exportAllIssues() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final threads = await widget.authController.exportIssues();
+      if (threads.isEmpty) {
+        messenger?.showSnackBar(const SnackBar(content: Text('暂无可输出的工单')));
+        return;
+      }
+      final buf = StringBuffer();
+      for (final t in threads) {
+        buf.writeln('【${t.categoryLabel}】${t.title} (${t.ticket})');
+        buf.writeln('状态：${_statusLabel(t.status)}  创建时间：${t.createdAt}');
+        for (final m in t.messages) {
+          final who = m.role == 'maintainer' ? '官方' : '我';
+          buf.writeln('  [$who] ${m.text}');
+        }
+        buf.writeln('---');
+      }
+      await Clipboard.setData(ClipboardData(text: buf.toString().trim()));
+      messenger?.showSnackBar(
+        SnackBar(content: Text('已输出 ${threads.length} 条工单并复制到剪贴板')),
+      );
+    } on AuthApiException catch (e) {
+      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger?.showSnackBar(const SnackBar(content: Text('输出工单失败，请稍后重试')));
+    }
+  }
+
+  Future<void> _confirmClearIssues() async {
+    if (_tab == _IssueTab.create) {
+      setState(() {
+        _titleCtrl.clear();
+        _paperCtrl.clear();
+        _bodyCtrl.clear();
+        _formError = null;
+      });
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('清空全部工单？', style: IosText.headline(color: p.label)),
+          content: Text(
+            '确认清空当前账号下的所有本地工单记录？清空后无法恢复。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('清空'),
+              isDestructive: true,
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final deleted = await widget.authController.clearIssues();
+      await _loadList();
+      messenger?.showSnackBar(
+        SnackBar(content: Text('已清空 $deleted 条工单')),
+      );
+    } on AuthApiException catch (e) {
+      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger?.showSnackBar(const SnackBar(content: Text('清空工单失败，请稍后重试')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -192,11 +273,27 @@ class _IssueScreenState extends State<IssueScreen> {
         title: Text('问题反馈', style: IosText.headline(color: p.label)),
         centerTitle: true,
         actions: [
-          if (_tab == _IssueTab.list)
+          if (_tab == _IssueTab.list) ...[
+            IconButton(
+              icon: Icon(Icons.ios_share_rounded, size: 20, color: p.accent),
+              onPressed: _exportAllIssues,
+              tooltip: '输出',
+            ),
+            IconButton(
+              icon: Icon(Icons.delete_sweep_outlined, size: 21, color: p.red),
+              onPressed: _confirmClearIssues,
+              tooltip: '清空',
+            ),
             IconButton(
               icon: Icon(Icons.refresh_rounded, color: p.accent),
               onPressed: _loadList,
               tooltip: '刷新',
+            ),
+          ] else
+            IconButton(
+              icon: Icon(Icons.cleaning_services_outlined, size: 20, color: p.secondaryLabel),
+              onPressed: _confirmClearIssues,
+              tooltip: '清空',
             ),
         ],
       ),
@@ -338,7 +435,32 @@ class _IssueScreenState extends State<IssueScreen> {
                 children: _categories.map((entry) {
                   final selected = _category == entry.$1;
                   return ChoiceChip(
-                    label: Text(entry.$2),
+                    label: Text(
+                      entry.$2,
+                      textHeightBehavior: const TextHeightBehavior(
+                        applyHeightToFirstAscent: false,
+                        applyHeightToLastDescent: false,
+                        leadingDistribution: TextLeadingDistribution.even,
+                      ),
+                      strutStyle: const StrutStyle(
+                        fontSize: 13,
+                        height: 1.0,
+                        forceStrutHeight: true,
+                      ),
+                      style: IosText.footnote(
+                        color: selected ? Colors.white : p.label,
+                      ).copyWith(
+                        fontWeight: FontWeight.w600,
+                        height: 1.0,
+                        leadingDistribution: TextLeadingDistribution.even,
+                      ),
+                    ),
+                    labelPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    padding: EdgeInsets.zero,
+                    visualDensity: const VisualDensity(vertical: -1),
                     selected: selected,
                     onSelected: (_) => setState(() => _category = entry.$1),
                   );
@@ -390,12 +512,6 @@ class _IssueScreenState extends State<IssueScreen> {
                   onPressed: _submitting ? null : _submitIssue,
                   child: Text(_submitting ? '提交中...' : '提交反馈'),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '每个工单生成唯一工单号，直接绑定当前登录账号，无需额外查看密钥。',
-                textAlign: TextAlign.center,
-                style: IosText.caption2(color: p.secondaryLabel),
               ),
             ],
           ),
@@ -522,6 +638,27 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
         ),
         centerTitle: true,
         actions: [
+          if (t != null)
+            IconButton(
+              icon: Icon(Icons.ios_share_rounded, size: 20, color: p.accent),
+              tooltip: '输出',
+              onPressed: () async {
+                final buf = StringBuffer()
+                  ..writeln('【${t.categoryLabel}】${t.title} (${t.ticket})')
+                  ..writeln('创建时间：${t.createdAt}');
+                for (final m in t.messages) {
+                  final who = m.role == 'maintainer' ? '官方' : '我';
+                  buf.writeln('  [$who] ${m.text}');
+                }
+                await Clipboard.setData(
+                  ClipboardData(text: buf.toString().trim()),
+                );
+                if (!context.mounted) return;
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  const SnackBar(content: Text('已输出当前工单并复制到剪贴板')),
+                );
+              },
+            ),
           IconButton(
             icon: Icon(Icons.refresh_rounded, color: p.accent),
             onPressed: () => _load(refresh: true),

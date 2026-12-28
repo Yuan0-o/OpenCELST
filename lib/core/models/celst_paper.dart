@@ -120,6 +120,8 @@ class CelstPaper {
   final String id;
   final String title;
   final String? description;
+  final String? sourceType;
+  final String? sourceLabel;
   final CelstFlowConfig flow;
   final Map<String, String> prompts;
   final PartAData partA;
@@ -135,6 +137,8 @@ class CelstPaper {
     required this.id,
     required this.title,
     this.description,
+    this.sourceType,
+    this.sourceLabel,
     this.flow = const CelstFlowConfig(),
     this.prompts = const {},
     required this.partA,
@@ -142,6 +146,28 @@ class CelstPaper {
     required this.partC,
     this.audioAssets = const {},
   });
+
+  CelstPaper copyWith({
+    String? id,
+    String? title,
+    String? description,
+    String? sourceType,
+    String? sourceLabel,
+  }) =>
+      CelstPaper(
+        section: section,
+        id: id ?? this.id,
+        title: title ?? this.title,
+        description: description ?? this.description,
+        sourceType: sourceType ?? this.sourceType,
+        sourceLabel: sourceLabel ?? this.sourceLabel,
+        flow: flow,
+        prompts: prompts,
+        partA: partA,
+        partB: partB,
+        partC: partC,
+        audioAssets: audioAssets,
+      );
 
   Uint8List? get partAVideoBytes {
     final key = partA.videoAsset;
@@ -903,6 +929,9 @@ class OnlinePaperEntry {
   final String? assetPath;
   final String? topic;
   final String? category;
+  final String? sourceType;
+  final String? sourceLabel;
+  final String? posterUrl;
   final int? year;
   final String? set;
   final bool hasPartAVideo;
@@ -916,6 +945,9 @@ class OnlinePaperEntry {
     this.assetPath,
     this.topic,
     this.category,
+    this.sourceType,
+    this.sourceLabel,
+    this.posterUrl,
     this.year,
     this.set,
     this.hasPartAVideo = false,
@@ -931,6 +963,9 @@ class OnlinePaperEntry {
         assetPath: j['assetPath'] as String?,
         topic: j['topic'] as String?,
         category: j['category'] as String?,
+        sourceType: j['sourceType'] as String?,
+        sourceLabel: j['sourceLabel'] as String?,
+        posterUrl: j['posterUrl'] as String?,
         year: (j['year'] as num?)?.toInt(),
         set: j['set'] as String?,
         hasPartAVideo: j['hasPartAVideo'] as bool? ?? false,

@@ -82,10 +82,10 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
                   t: _ctrl.value,
                   isDark: p.isDark,
                   baseBg: p.canvasBg,
-                  blue: p.accent,
-                  indigo: p.indigo,
-                  teal: p.teal,
-                  accent4: p.isDark ? IosColors.brandBlue : p.pink,
+                  blue: p.ambientBlob1 ?? p.accent,
+                  indigo: p.ambientBlob2 ?? p.indigo,
+                  teal: p.ambientBlob3 ?? p.teal,
+                  accent4: p.ambientBlob4 ?? (p.isDark ? IosColors.brandBlue : p.pink),
                 ),
                 isComplex: true,
                 willChange: widget.animate && _ctrl.isAnimating,
@@ -226,6 +226,9 @@ class _AmbientMeshPainter extends CustomPainter {
     return oldDelegate.t != t ||
         oldDelegate.isDark != isDark ||
         oldDelegate.baseBg != baseBg ||
-        oldDelegate.blue != blue;
+        oldDelegate.blue != blue ||
+        oldDelegate.indigo != indigo ||
+        oldDelegate.teal != teal ||
+        oldDelegate.accent4 != accent4;
   }
 }

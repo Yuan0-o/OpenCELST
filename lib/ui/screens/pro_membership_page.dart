@@ -83,7 +83,7 @@ class AccountSubpageHeader extends StatelessWidget {
   }
 }
 
-/// Secondary page for OpenCELST Pro membership (free pitch + active status/remaining time).
+/// Secondary page for OpenCELST Premium membership (free pitch + active status/remaining time).
 class ProMembershipPage extends StatelessWidget {
   final AuthController authController;
 
@@ -101,24 +101,21 @@ class ProMembershipPage extends StatelessWidget {
   }
 
   Widget _buildBenefitCard(CelstPalette p) {
-    final items = <(IconData, Color, String, String)>[
+    final items = <(IconData, Color, String)>[
       (
         Icons.library_books_rounded,
         p.accent,
         '全部 48 套历年真题与 .zip 导入',
-        '2016–2026 真题全量开放，支持导入自定义试卷包',
       ),
       (
         Icons.auto_awesome_rounded,
         p.indigo,
         '无限次 AI 模拟卷与专项特训',
-        '自由选择难度梯度，按弱项随时生成新题',
       ),
       (
         Icons.all_inclusive_rounded,
         p.green,
         '每日无限次全真模考与练习',
-        '告别每日次数限制，保持连贯备考节奏',
       ),
     ];
 
@@ -136,13 +133,13 @@ class ProMembershipPage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Pro 权益',
+            'Premium 权益',
             style: IosText.headline(color: p.label),
           ),
           const SizedBox(height: IosSpacing.s12),
           for (var i = 0; i < items.length; i++) ...[
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Container(
                   width: 32,
@@ -156,20 +153,10 @@ class ProMembershipPage extends StatelessWidget {
                 ),
                 const SizedBox(width: IosSpacing.s12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        items[i].$3,
-                        style: IosText.subheadline(color: p.label)
-                            .copyWith(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        items[i].$4,
-                        style: IosText.caption1(color: p.secondaryLabel),
-                      ),
-                    ],
+                  child: Text(
+                    items[i].$3,
+                    style: IosText.subheadline(color: p.label)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -188,7 +175,6 @@ class ProMembershipPage extends StatelessWidget {
   Widget _buildContactList(BuildContext context, CelstPalette p) {
     return CelstGroupedList(
       header: '联系获取兑换码',
-      footer: '点击任意一行即可复制联系方式，备注「OpenCELST Pro」即可。',
       children: [
         CelstGroupedRow(
           icon: Icons.mail_outline_rounded,
@@ -201,7 +187,7 @@ class ProMembershipPage extends StatelessWidget {
         CelstGroupedRow(
           icon: Icons.chat_bubble_outline_rounded,
           iconBg: p.green,
-          title: '开发者微信（Evander）',
+          title: '开发者微信',
           subtitle: '13417147621',
           trailing: Icon(Icons.copy_rounded, size: 17, color: p.secondaryLabel),
           onTap: () => _copyContact(context, '微信号', '13417147621'),
@@ -209,7 +195,7 @@ class ProMembershipPage extends StatelessWidget {
         CelstGroupedRow(
           icon: Icons.chat_bubble_outline_rounded,
           iconBg: p.teal,
-          title: '开发者微信（Kevin）',
+          title: '开发者微信',
           subtitle: '13417093336',
           trailing: Icon(Icons.copy_rounded, size: 17, color: p.secondaryLabel),
           onTap: () => _copyContact(context, '微信号', '13417093336'),
@@ -229,7 +215,7 @@ class ProMembershipPage extends StatelessWidget {
       backgroundColor: Colors.transparent,
       body: Column(
         children: [
-          const AccountSubpageHeader(title: 'OpenCELST Pro'),
+          const AccountSubpageHeader(title: 'OpenCELST Premium'),
           Expanded(
             child: AnimatedBuilder(
               animation: authController,
@@ -258,6 +244,67 @@ class ProMembershipPage extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (isPro) ...[
+                              GlassSurface(
+                                material: GlassMaterial.regular,
+                                shape: CelstShape.squircle(
+                                  IosRadius.xl,
+                                  side: BorderSide(
+                                    color: p.greenBorder,
+                                    width: 0.8,
+                                  ),
+                                ),
+                                backdrop: false,
+                                sheen: true,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 22,
+                                  vertical: 20,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      width: 56,
+                                      height: 56,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [p.green, p.teal],
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: p.green.withValues(
+                                              alpha: p.isDark ? 0.36 : 0.24,
+                                            ),
+                                            blurRadius: 16,
+                                            offset: const Offset(0, 6),
+                                          ),
+                                        ],
+                                      ),
+                                      child: const Icon(
+                                        Icons.check_rounded,
+                                        size: 30,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      '感谢支持 OpenCELST Premium',
+                                      textAlign: TextAlign.center,
+                                      style: IosText.title3(color: p.label),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '你的每一份支持，都在守护这方安静、纯粹的听说考场长久亮灯。愿你备考顺利，从容开口。',
+                                      textAlign: TextAlign.center,
+                                      style: IosText.footnote(
+                                        color: p.secondaryLabel,
+                                      ).copyWith(height: 1.55),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 14),
                               GlassSurface(
                                 material: GlassMaterial.regular,
                                 shape: CelstShape.squircle(
@@ -304,7 +351,7 @@ class ProMembershipPage extends StatelessWidget {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                'OpenCELST Pro',
+                                                'OpenCELST Premium',
                                                 style:
                                                     IosText.title3(color: p.label)
                                                         .copyWith(
@@ -313,7 +360,7 @@ class ProMembershipPage extends StatelessWidget {
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
-                                                'Pro 权益生效中',
+                                                'Premium 权益生效中',
                                                 style: IosText.caption1(
                                                   color: p.greenText,
                                                 ).copyWith(
@@ -339,7 +386,7 @@ class ProMembershipPage extends StatelessWidget {
                                             ),
                                           ),
                                           child: Text(
-                                            'Pro',
+                                            'Premium',
                                             style: IosText.caption1(
                                               color: p.greenText,
                                             ).copyWith(
@@ -386,7 +433,7 @@ class ProMembershipPage extends StatelessWidget {
                                       context,
                                       authController,
                                     ),
-                                    child: const Text('使用兑换码续费 Pro'),
+                                    child: const Text('使用兑换码续费 Premium'),
                                   ),
                                 ),
                                 const SizedBox(height: 16),
@@ -439,7 +486,7 @@ class ProMembershipPage extends StatelessWidget {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                'OpenCELST Pro',
+                                                'OpenCELST Premium',
                                                 style:
                                                     IosText.title3(color: p.label)
                                                         .copyWith(
@@ -505,7 +552,7 @@ class ProMembershipPage extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 10),
                                     Text(
-                                      '为了让这方小小的考场能够长久亮灯，我们向每一位希望开通 Pro 的同学收取 12 元，权益有效期一直延续至 2027 年 3 月 31 日。费用克制，去向坦诚；若你暂时只需使用免费额度，我们同样欢迎你安心练习。',
+                                      '为了让这方小小的考场能够长久亮灯，我们向每一位希望开通 Premium 的同学收取 12 元，权益有效期一直延续至 2027 年 3 月 31 日。费用克制，去向坦诚；若你暂时只需使用免费额度，我们同样欢迎你安心练习。',
                                       style: IosText.footnote(color: p.textBody)
                                           .copyWith(height: 1.65),
                                     ),
@@ -547,7 +594,7 @@ class ProMembershipPage extends StatelessWidget {
                                     context,
                                     authController,
                                   ),
-                                  child: const Text('输入兑换码开通 Pro'),
+                                  child: const Text('输入兑换码开通 Premium'),
                                 ),
                               ),
                             ],

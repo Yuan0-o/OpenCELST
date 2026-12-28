@@ -827,9 +827,13 @@ void main() {
     expect(find.textContaining('celst-demo'), findsNothing);
 
     await tester.tap(find.text('进入考试'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('是否进入考试模式？'), findsOneWidget);
+    await tester.tap(find.text('进入考试模式'));
+    await tester.pumpAndSettle();
     expect(capturedConfig, isNotNull);
     expect(capturedConfig!.paper.id, '2026-A');
+    expect(capturedConfig!.strictExamMode, isTrue);
   });
 
   testWidgets('Part A initial listen timer starts at 01:00 for 60s paper',
@@ -2720,27 +2724,35 @@ void main() {
           reason: '$size -> $tabLabel should have a single outer vertical scroller',
         );
         final scroller = tester.widget<SingleChildScrollView>(verticalScrollers);
-        expect(
-          scroller.physics,
-          isA<NeverScrollableScrollPhysics>(),
-          reason: '$size -> $tabLabel must lock outer vertical scroll',
-        );
-        final scrollableState = tester.state<ScrollableState>(
-          find.descendant(of: verticalScrollers, matching: find.byType(Scrollable)).first,
-        );
-        expect(scrollableState.position.pixels, 0.0);
-        await tester.dragFrom(
-          Offset(size.width * 0.5, size.height * 0.4),
-          const Offset(0, -200),
-        );
-        await tester.pump();
-        expect(scrollableState.position.pixels, 0.0);
-        await tester.dragFrom(
-          Offset(size.width * 0.5, size.height * 0.4),
-          const Offset(0, 200),
-        );
-        await tester.pump();
-        expect(scrollableState.position.pixels, 0.0);
+        if (tabLabel == '首页') {
+          expect(
+            scroller.physics,
+            isA<BouncingScrollPhysics>(),
+            reason: '$size -> $tabLabel uses bouncing scroll for online feed',
+          );
+        } else {
+          expect(
+            scroller.physics,
+            isA<NeverScrollableScrollPhysics>(),
+            reason: '$size -> $tabLabel must lock outer vertical scroll',
+          );
+          final scrollableState = tester.state<ScrollableState>(
+            find.descendant(of: verticalScrollers, matching: find.byType(Scrollable)).first,
+          );
+          expect(scrollableState.position.pixels, 0.0);
+          await tester.dragFrom(
+            Offset(size.width * 0.5, size.height * 0.4),
+            const Offset(0, -200),
+          );
+          await tester.pump();
+          expect(scrollableState.position.pixels, 0.0);
+          await tester.dragFrom(
+            Offset(size.width * 0.5, size.height * 0.4),
+            const Offset(0, 200),
+          );
+          await tester.pump();
+          expect(scrollableState.position.pixels, 0.0);
+        }
         expect(tester.takeException(), isNull);
       }
     }
@@ -2936,28 +2948,33 @@ void main() {
     // Top-right theme toggle exists and old 外观主题 section is gone
     expect(find.byKey(AccountTabView.themeToggleKey), findsOneWidget);
     expect(find.text('外观主题'), findsNothing);
+    expect(find.textContaining('永久 Premium'), findsNothing);
     expect(find.textContaining('永久 Pro'), findsNothing);
 
-    // Pro sits above 账号与安全, and 注销账号 sits below 退出登录
-    final proTop = tester.getRect(find.text('OpenCELST Pro')).top;
+    // Premium sits above 账号与安全, and 注销账号 sits below 退出登录
+    final proTop = tester.getRect(find.text('OpenCELST Premium')).top;
     final securityTop = tester.getRect(find.text('账号与安全')).top;
     final logoutTop = tester.getRect(find.text('退出登录')).top;
     final deleteTop = tester.getRect(find.text('注销账号')).top;
     expect(proTop, lessThan(securityTop));
     expect(logoutTop, lessThan(deleteTop));
 
-    // Tapping avatar opens dialog with 取消 on the left and 上传头像 on the right
-    await tester.tap(find.byKey(CelstTabHeroCard.leadingKey));
+    // Avatar editing moved into 账号与安全 -> 修改头像 with 取消 on left and 上传头像 on right
+    await tester.tap(find.text('账号与安全'));
     await tester.pumpAndSettle();
-    expect(find.text('头像设置'), findsOneWidget);
+    await tester.tap(find.text('修改头像'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改头像'), findsWidgets);
     final cancelLeft = tester.getRect(find.text('取消')).left;
     final uploadLeft = tester.getRect(find.text('上传头像')).left;
     expect(cancelLeft, lessThan(uploadLeft));
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
 
-    // Tapping OpenCELST Pro opens ProMembershipPage with pricing & contacts
-    await tester.tap(find.text('OpenCELST Pro'));
+    // Tapping OpenCELST Premium opens ProMembershipPage with pricing & contacts
+    await tester.tap(find.text('OpenCELST Premium'));
     await tester.pumpAndSettle();
     expect(find.text('12'), findsOneWidget);
     expect(find.textContaining('2027'), findsWidgets);
@@ -2966,8 +2983,8 @@ void main() {
     expect(find.text('13417093336'), findsOneWidget);
 
     // Redeeming a code opens the Liquid Glass thank-you dialog with founder signature
-    await tester.scrollUntilVisible(find.text('输入兑换码开通 Pro'), 200);
-    await tester.tap(find.text('输入兑换码开通 Pro'));
+    await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
+    await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'PRO-TEST-CODE-1234');
     await tester.tap(find.text('立即兑换'));
@@ -3049,7 +3066,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('此操作永久生效且不可撤销'), findsOneWidget);
-    expect(find.textContaining('Pro'), findsWidgets);
+    expect(find.textContaining('Premium'), findsWidgets);
 
     // 继续验证 disabled until acknowledged
     await tester.tap(find.text('继续验证'));
@@ -3519,7 +3536,7 @@ void main() {
 
     await tester.tap(find.text('注册'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('graphic-captcha-field')), findsOneWidget);
+    expect(find.text('请先完成人机验证后再进入注册页面'), findsOneWidget);
     expect(find.byKey(const ValueKey('human-verify-slider')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

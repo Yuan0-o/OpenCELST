@@ -70,6 +70,7 @@ _SectionMeta _metaForSection(ExamSection sec, CelstPalette p) => switch (sec) {
 class SectionTrainingTabView extends StatefulWidget {
   final ScrollController? scrollController;
   final List<OnlinePaperEntry> catalogPapers;
+  final List<OnlinePaperEntry> onlineFeedPapers;
   final Map<String, CelstPaper> paperCache;
   final Set<String> sessionGeneratedAiPaperIds;
   final PaperRepository paperRepository;
@@ -87,6 +88,7 @@ class SectionTrainingTabView extends StatefulWidget {
     super.key,
     this.scrollController,
     required this.catalogPapers,
+    this.onlineFeedPapers = const [],
     required this.paperCache,
     required this.sessionGeneratedAiPaperIds,
     required this.paperRepository,
@@ -141,7 +143,10 @@ class _SectionTrainingTabViewState extends State<SectionTrainingTabView> {
       MaterialPageRoute<void>(
         builder: (_) => SectionTrainingDetailPage(
           section: section,
-          catalogPapers: widget.catalogPapers,
+          catalogPapers: [
+            ...widget.onlineFeedPapers,
+            ...widget.catalogPapers,
+          ],
           sectionAiEntries: _sectionAiEntries[section] ?? const [],
           paperCache: widget.paperCache,
           sessionGeneratedAiPaperIds: widget.sessionGeneratedAiPaperIds,
@@ -421,6 +426,9 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     if (_selectedYear == 'ai') {
       return all.where((e) => e.url.startsWith('local://')).toList();
     }
+    if (_selectedYear == 'online_feed') {
+      return all.where((e) => e.category == 'online_feed').toList();
+    }
     final y = int.tryParse(_selectedYear);
     if (y == null) return all;
     return all.where((e) => e.year == y).toList();
@@ -453,14 +461,14 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     if (_loadingPaper || _generating) return;
     if (_isLocked(entry)) {
       await _promptUpgrade(
-        '免费版账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成题目，开通 Pro 解锁全部 48 套历年真题专项特训。',
+        '免费版账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成题目，开通 Premium 解锁全部 48 套历年真题专项特训。',
       );
       return;
     }
     final user = widget.authController?.user;
     if (user != null && !user.isProActive && !user.hasDailyExamRemaining) {
       await _promptUpgrade(
-        '免费版账号每天最多进行 2 次模考或特训，今日次数已用完，开通 Pro 享无限次练习。',
+        '免费版账号每天最多进行 2 次模考或特训，今日次数已用完，开通 Premium 享无限次练习。',
       );
       return;
     }
@@ -492,7 +500,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   Future<void> _openAiSectionDialog() async {
     final user = widget.authController?.user;
     if (user != null && !user.canGenerateAiPaper) {
-      await _promptUpgrade('免费版账号仅支持 1 次 AI 生成题目，开通 Pro 即可无限次 AI 生成专项特训。');
+      await _promptUpgrade('免费版账号仅支持 1 次 AI 生成题目，开通 Premium 即可无限次 AI 生成专项特训。');
       return;
     }
     final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
@@ -773,8 +781,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Widget _buildYearFilterChips() {
     final aiCount = _localAiEntries.length;
+    final onlineCount =
+        _allEntries.where((e) => e.category == 'online_feed').length;
     final items = <CelstChipItem>[
       CelstChipItem(id: 'all', label: '全部 (${_allEntries.length})'),
+      if (onlineCount > 0)
+        CelstChipItem(id: 'online_feed', label: '在线精选 ($onlineCount)'),
       if (aiCount > 0) CelstChipItem(id: 'ai', label: 'AI 专项 ($aiCount)'),
       ..._availableYears.map((y) => CelstChipItem(id: '$y', label: '$y')),
     ];
@@ -1066,7 +1078,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                         ),
                         const SizedBox(width: 2),
                         Text(
-                          'Pro',
+                          'Premium',
                           style: IosText.caption2(color: p.orangeText)
                               .copyWith(fontWeight: FontWeight.w700),
                         ),

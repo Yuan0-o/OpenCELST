@@ -1156,7 +1156,7 @@ class AiPaperService {
     final raw = utf8.decode(resp.bodyBytes, allowMalformed: true);
     String message = resp.statusCode == 401
         ? '请先登录后再使用 AI 生成模拟卷'
-        : '当前账号无权继续 AI 生成模拟卷，请升级 Pro';
+        : '当前账号无权继续 AI 生成模拟卷，请升级 Premium';
     String? code = resp.statusCode == 401 ? 'unauthorized' : 'pro_required_ai_gen';
     try {
       final decoded = jsonDecode(raw);

@@ -48,7 +48,7 @@ PARTA_MAX_CLIP_SEC = 300.0
 PARTA_MIN_HD_WIDTH = 1280
 PARTA_MIN_HD_HEIGHT = 720
 PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
-DEFAULT_STOCK_PROVIDER_ORDER = ("pexels", "pixabay", "coverr")
+DEFAULT_STOCK_PROVIDER_ORDER = ("pexels", "pixabay", "coverr", "vimeo", "europeana")
 
 _COVERR_RATE_LIMIT_PATTERNS = (
     "rate limit",
@@ -184,6 +184,237 @@ def resolve_pexels_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
 def resolve_pixabay_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
     """按顺序收集并去重所有 Pixabay API Key。"""
     return _resolve_indexed_api_keys("PIXABAY", env)
+
+
+def resolve_vimeo_tokens(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Vimeo Bearer Access Token。"""
+    source = os.environ if env is None else env
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        v = str(val or "").strip()
+        if v and v not in seen:
+            seen.add(v)
+            tokens.append(v)
+
+    _add(source.get("VIMEO_ACCESS_TOKEN", ""))
+    _add(source.get("VIMEO_TOKEN", ""))
+    idx = 2
+    while idx <= 16:
+        val = source.get(f"VIMEO_ACCESS_TOKEN_{idx}", "")
+        if not val:
+            break
+        _add(val)
+        idx += 1
+    for part in re.split(r"[,;\s]+", str(source.get("VIMEO_ACCESS_TOKENS", "") or "")):
+        _add(part)
+    return tokens
+
+
+def resolve_europeana_keys(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """按顺序收集并去重所有 Europeana API Key（X-Api-Key）。"""
+    return _resolve_indexed_api_keys("EUROPEANA", env)
+
+
+async def _fetch_vimeo_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = 0.0,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> list[dict]:
+    if httpx is None:
+        return []
+    tokens = resolve_vimeo_tokens()
+    if not tokens:
+        return []
+    results: list[dict] = []
+    for token in tokens:
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.vimeo.*+json;version=3.4",
+            "User-Agent": "OpenCELST/1.0",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                r = await client.get(
+                    "https://api.vimeo.com/videos",
+                    headers=headers,
+                    params={
+                        "query": query,
+                        "per_page": 20,
+                        "filter": "CC",
+                        "filter_playable": "true",
+                        "sort": "relevant",
+                        "fields": "uri,name,description,duration,width,height,pictures.sizes,files,play,link",
+                    },
+                )
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            for item in (data.get("data") or []):
+                if not isinstance(item, dict):
+                    continue
+                dur = _safe_float(item.get("duration"), 0.0)
+                if dur < min_duration or (max_duration > 0 and dur > max_duration):
+                    continue
+                uri_val = str(item.get("uri") or "")
+                vid_id = uri_val.rsplit("/", 1)[-1].strip() or str(item.get("link") or "")
+                dedup_key = f"vimeo:{vid_id}"
+                if not vid_id or dedup_key in used:
+                    continue
+                best_url = ""
+                best_fallback = ""
+                best_w = _safe_int(item.get("width"), 0)
+                best_h = _safe_int(item.get("height"), 0)
+                files = item.get("files") or []
+                if isinstance(files, list):
+                    mp4s = [
+                        f for f in files
+                        if isinstance(f, dict)
+                        and str(f.get("type") or "").startswith("video/mp4")
+                        and str(f.get("link") or "").startswith(("http://", "https://"))
+                    ]
+                    mp4s.sort(key=lambda f: _safe_int(f.get("height"), 0), reverse=True)
+                    if mp4s:
+                        pick = mp4s[0]
+                        best_url = str(pick.get("link") or "")
+                        best_w = _safe_int(pick.get("width"), best_w)
+                        best_h = _safe_int(pick.get("height"), best_h)
+                        if len(mp4s) > 1:
+                            best_fallback = str(mp4s[-1].get("link") or "")
+                if not best_url:
+                    play_prog = (item.get("play") or {}).get("progressive") if isinstance(item.get("play"), dict) else None
+                    if isinstance(play_prog, list) and play_prog:
+                        play_prog = [
+                            p for p in play_prog
+                            if isinstance(p, dict) and str(p.get("link") or "").startswith(("http://", "https://"))
+                        ]
+                        play_prog.sort(key=lambda p: _safe_int(p.get("height"), 0), reverse=True)
+                        if play_prog:
+                            best_url = str(play_prog[0].get("link") or "")
+                            best_w = _safe_int(play_prog[0].get("width"), best_w)
+                            best_h = _safe_int(play_prog[0].get("height"), best_h)
+                if not best_url:
+                    continue
+                if best_w > 0 and best_h > 0 and best_w < best_h:
+                    continue
+                poster = ""
+                pics = (item.get("pictures") or {}).get("sizes") if isinstance(item.get("pictures"), dict) else None
+                if isinstance(pics, list) and pics:
+                    pics_sorted = sorted(
+                        [p for p in pics if isinstance(p, dict) and p.get("link")],
+                        key=lambda p: _safe_int(p.get("width"), 0),
+                        reverse=True,
+                    )
+                    if pics_sorted:
+                        poster = str(pics_sorted[0].get("link") or "")
+                used.add(dedup_key)
+                results.append(
+                    {
+                        "source": "vimeo",
+                        "asset_id": vid_id,
+                        "url": best_url,
+                        "fallback_url": best_fallback or best_url,
+                        "poster_url": poster,
+                        "duration_sec": dur,
+                        "width": best_w or PARTA_MIN_HD_WIDTH,
+                        "height": best_h or PARTA_MIN_HD_HEIGHT,
+                        "title": str(item.get("name") or query).strip(),
+                        "description": str(item.get("description") or "").strip()[:300],
+                        "tags": [query],
+                        "kind": "video",
+                    }
+                )
+            if results:
+                return results
+        except Exception:
+            continue
+    return results
+
+
+async def _fetch_europeana_candidates(
+    query: str,
+    used: set[str],
+    *,
+    min_duration: float = 0.0,
+    max_duration: float = PARTA_MAX_CLIP_SEC,
+) -> list[dict]:
+    del min_duration, max_duration
+    if httpx is None:
+        return []
+    keys = resolve_europeana_keys()
+    if not keys:
+        return []
+    results: list[dict] = []
+    for key in keys:
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                r = await client.get(
+                    "https://api.europeana.eu/record/v2/search.json",
+                    headers={"X-Api-Key": key, "Accept": "application/json"},
+                    params={
+                        "query": query,
+                        "qf": "TYPE:VIDEO",
+                        "reusability": "open",
+                        "media": "true",
+                        "rows": 30,
+                    },
+                )
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            for item in (data.get("items") or []):
+                if not isinstance(item, dict):
+                    continue
+                item_id = str(item.get("id") or "").strip()
+                dedup_key = f"europeana:{item_id}"
+                if not item_id or dedup_key in used:
+                    continue
+                media_candidates: list[str] = []
+                for field in ("edmIsShownBy", "edmHasView"):
+                    val = item.get(field)
+                    if isinstance(val, str):
+                        media_candidates.append(val)
+                    elif isinstance(val, list):
+                        media_candidates.extend(str(x) for x in val if isinstance(x, str))
+                video_url = ""
+                for u in media_candidates:
+                    low = u.lower().split("?", 1)[0]
+                    if u.startswith(("http://", "https://")) and low.endswith((".mp4", ".webm", ".m4v", ".ogv")):
+                        video_url = u
+                        break
+                if not video_url:
+                    continue
+                titles = item.get("title") or []
+                title = str(titles[0]).strip() if isinstance(titles, list) and titles else query
+                descs = item.get("dcDescription") or []
+                desc = str(descs[0]).strip()[:300] if isinstance(descs, list) and descs else ""
+                previews = item.get("edmPreview") or []
+                poster = str(previews[0]).strip() if isinstance(previews, list) and previews else ""
+                used.add(dedup_key)
+                results.append(
+                    {
+                        "source": "europeana",
+                        "asset_id": item_id,
+                        "url": video_url,
+                        "fallback_url": video_url,
+                        "poster_url": poster,
+                        "duration_sec": PARTA_TARGET_CLIP_SEC,
+                        "width": PARTA_MIN_HD_WIDTH,
+                        "height": PARTA_MIN_HD_HEIGHT,
+                        "title": title,
+                        "description": desc,
+                        "tags": [query],
+                        "kind": "video",
+                    }
+                )
+            if results:
+                return results
+        except Exception:
+            continue
+    return results
 
 
 def _resolve_min_long_clip_sec(env: Optional[Mapping[str, str]] = None) -> float:
@@ -1595,6 +1826,20 @@ async def _collect_provider_candidates(
                 if aid:
                     coverr_headers_by_asset[str(aid)] = winning_headers
         return cands
+    if provider == "vimeo":
+        return await _fetch_vimeo_candidates(
+            query,
+            used,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
+    if provider == "europeana":
+        return await _fetch_europeana_candidates(
+            query,
+            used,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
     return []
 
 
@@ -1613,6 +1858,8 @@ async def prefetch_random_part_a_clips(
             (p == "pexels" and resolve_pexels_keys())
             or (p == "pixabay" and resolve_pixabay_keys())
             or (p == "coverr" and resolve_coverr_keys())
+            or (p == "vimeo" and resolve_vimeo_tokens())
+            or (p == "europeana" and resolve_europeana_keys())
         )
     ]
 
@@ -2067,6 +2314,8 @@ async def build_part_a_video(
             (p == "pexels" and resolve_pexels_keys())
             or (p == "pixabay" and resolve_pixabay_keys())
             or (p == "coverr" and resolve_coverr_keys())
+            or (p == "vimeo" and resolve_vimeo_tokens())
+            or (p == "europeana" and resolve_europeana_keys())
         )
     ]
 

@@ -484,6 +484,49 @@ class PaperRepository {
     return const [];
   }
 
+  /// Fetches the server-scheduled online scraped papers feed (max 20 cards, hourly rotation).
+  Future<List<OnlinePaperEntry>> fetchOnlineScrapedFeed(String apiBaseUrl) async {
+    final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return const [];
+    try {
+      final resp = await http
+          .get(Uri.parse('$base/api/papers/online-feed'))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return const [];
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (obj is! Map<String, dynamic>) return const [];
+      final rawItems = obj['items'];
+      if (rawItems is! List) return const [];
+      final out = <OnlinePaperEntry>[];
+      for (final raw in rawItems) {
+        if (raw is! Map) continue;
+        final m = Map<String, dynamic>.from(raw);
+        final rawUrl = (m['url'] ?? '').toString().trim();
+        final absUrl = rawUrl.startsWith('http')
+            ? rawUrl
+            : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
+        out.add(
+          OnlinePaperEntry(
+            id: (m['id'] ?? '').toString(),
+            title: (m['title'] ?? '').toString(),
+            url: absUrl,
+            topic: m['topic']?.toString(),
+            category: 'online_feed',
+            sourceType: 'online_feed',
+            sourceLabel: (m['sourceLabel'] ?? m['sourceProvider'] ?? '在线精选').toString(),
+            posterUrl: m['posterUrl']?.toString(),
+            hasPartAVideo: m['hasPartAVideo'] as bool? ?? true,
+            isRealExam: false,
+            createdAt: m['createdAt']?.toString(),
+          ),
+        );
+      }
+      return out.take(20).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
     final CelstPaper paper;
     final isJsonPaper = entry.url.toLowerCase().endsWith('.json') ||

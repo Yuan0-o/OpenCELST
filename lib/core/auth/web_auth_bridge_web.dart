@@ -8,8 +8,9 @@ typedef AuthEventCallback = void Function(String type, String userId);
 class AppDeepLink {
   final String? tab;
   final String? ticket;
+  final bool welcome;
 
-  const AppDeepLink({this.tab, this.ticket});
+  const AppDeepLink({this.tab, this.ticket, this.welcome = false});
 }
 
 bool get isHostedWebApp {
@@ -40,9 +41,11 @@ AppDeepLink readInitialAppDeepLink() {
       }
     }
     final ticket = uri.queryParameters['ticket']?.trim();
+    final welcome = uri.queryParameters['welcome'] == '1';
     return AppDeepLink(
       tab: (tab != null && tab.isNotEmpty) ? tab : null,
       ticket: (ticket != null && ticket.isNotEmpty) ? ticket : null,
+      welcome: welcome,
     );
   } catch (_) {
     return const AppDeepLink();

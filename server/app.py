@@ -52,18 +52,157 @@ import validate_pack  # noqa: E402
 from server import auth  # noqa: E402
 from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
+from server import online_feed  # noqa: E402
 from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
 from server import rust_accel  # noqa: E402
 from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
 
+ONLINE_FEED_DIR = Path(os.environ.get("ONLINE_FEED_DIR", str(Path(__file__).resolve().parent / "data" / "online_feed")))
+FEED_MANAGER = online_feed.OnlineFeedManager(ONLINE_FEED_DIR)
+
+_DEFAULT_FEATURED_THEME: dict[str, Any] = {
+    "id": "new_year_2027",
+    "name": "元旦限定主题",
+    "badge": "2027 元旦",
+    "version": 1,
+    "active": True,
+    "motif": "new_year",
+    "light": {
+        "accent": "#D92D20",
+        "accentDark": "#B42318",
+        "accentSoft": "#1FD92D20",
+        "accentBorder": "#42D92D20",
+        "canvasBg": "#FBF6F3",
+        "blob1": "#D92D20",
+        "blob2": "#D98A16",
+        "blob3": "#E85D75",
+        "blob4": "#F0A23A",
+    },
+    "dark": {
+        "accent": "#FF453A",
+        "accentDark": "#FF6961",
+        "accentSoft": "#2EFF453A",
+        "accentBorder": "#59FF453A",
+        "canvasBg": "#0A0607",
+        "blob1": "#FF453A",
+        "blob2": "#E5A00D",
+        "blob3": "#B52B49",
+        "blob4": "#D97706",
+    },
+}
+
+
+def _load_featured_theme() -> Optional[dict[str, Any]]:
+    raw_env = os.environ.get("FEATURED_THEME_JSON", "").strip()
+    if raw_env:
+        try:
+            obj = json.loads(raw_env)
+            return obj if isinstance(obj, dict) and obj.get("active", True) else None
+        except ValueError:
+            pass
+    theme_file = Path(
+        os.environ.get(
+            "FEATURED_THEME_FILE",
+            str(Path(__file__).resolve().parent / "data" / "featured_theme.json"),
+        )
+    )
+    if theme_file.is_file():
+        try:
+            obj = json.loads(theme_file.read_text(encoding="utf-8"))
+            return obj if isinstance(obj, dict) and obj.get("active", True) else None
+        except (OSError, ValueError):
+            pass
+    return _DEFAULT_FEATURED_THEME
+
+
+async def _build_one_online_feed_paper(
+    slot: str,
+    used_video_keys: set[str],
+    used_topics: set[str],
+) -> Optional[dict[str, Any]]:
+    if GEN_SEMAPHORE.locked():
+        return None
+    async with GEN_SEMAPHORE:
+        clips_res = await part_a_video.prefetch_random_part_a_clips(target_duration_sec=60.0)
+        clips = clips_res.get("clips") or []
+        if not clips:
+            return None
+        primary_clip = clips[0]
+        provider = str(primary_clip.get("source") or primary_clip.get("provider") or "coverr").lower()
+        asset_id = str(primary_clip.get("asset_id") or "")
+        clip_url = str(primary_clip.get("url") or "")
+        vkeys = [k for k in (f"{provider}:{asset_id}" if asset_id else "", clip_url) if k]
+        if any(k.lower() in used_video_keys for k in vkeys):
+            return None
+        topic_name = str(clips_res.get("theme") or primary_clip.get("title") or "daily life").strip()
+        if topic_name.lower() in used_topics:
+            topic_name = f"{topic_name} {slot[-2:]}"
+        # Skip heavy LLM/TTS if no LLM key configured in dev/test
+        if not llm_failover.resolve_providers():
+            return None
+        paper_id = f"online-{slot}-{len(used_video_keys) + 1:02d}"
+        out_zip = FEED_MANAGER.zips_dir / f"{paper_id}.zip"
+        try:
+            src_zip, meta_headers = await _run_paper_generation(
+                paper_id=paper_id,
+                difficulty="standard",
+                topic=topic_name,
+                section="full",
+            )
+            if src_zip and Path(src_zip).is_file() and Path(src_zip) != out_zip:
+                shutil.copy2(src_zip, out_zip)
+            if not out_zip.is_file():
+                return None
+            # Read title & primary source directly from generated manifest.json inside ZIP
+            title_val = str(meta_headers.get("X-Paper-Title") or topic_name)
+            try:
+                with zipfile.ZipFile(out_zip, "r") as zf:
+                    m = json.loads(zf.read("manifest.json").decode("utf-8"))
+                    if isinstance(m, dict):
+                        title_val = str(m.get("title") or title_val)
+                        clips_m = ((m.get("partA") or {}).get("videoSource") or {}).get("clips") or []
+                        if clips_m and isinstance(clips_m[0], dict):
+                            provider = str(clips_m[0].get("provider") or provider).lower()
+                            aid = str(clips_m[0].get("assetId") or asset_id)
+                            url_m = str(clips_m[0].get("url") or clip_url)
+                            vkeys = [k for k in (f"{provider}:{aid}" if aid else "", url_m) if k]
+                            poster_val = str(clips_m[0].get("posterUrl") or primary_clip.get("poster_url") or "")
+                        else:
+                            poster_val = str(primary_clip.get("poster_url") or "")
+                    else:
+                        poster_val = str(primary_clip.get("poster_url") or "")
+            except Exception:
+                poster_val = str(primary_clip.get("poster_url") or "")
+            entry = {
+                "id": paper_id,
+                "title": title_val,
+                "topic": topic_name,
+                "category": "online_feed",
+                "sourceProvider": provider,
+                "sourceLabel": online_feed.SOURCE_LABELS.get(provider, provider.title()),
+                "posterUrl": poster_val,
+                "filename": out_zip.name,
+                "url": f"/api/papers/online-feed/{out_zip.name}",
+                "hourSlot": slot,
+                "hasPartAVideo": True,
+                "isRealExam": False,
+                "createdAt": datetime.datetime.now(tz=datetime.timezone.utc).isoformat(),
+            }
+            return {"entry": entry, "video_keys": vkeys, "topic_key": topic_name}
+        except Exception:
+            return None
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     community.start_background_sync()
+    FEED_MANAGER.start_background_loop(_build_one_online_feed_paper)
     try:
         yield
     finally:
+        await FEED_MANAGER.stop_background_loop()
         await community.stop_background_sync()
 
 
@@ -731,7 +870,7 @@ async def resolve_video(
             if not video_id:
                 raise HTTPException(status_code=400, detail="youtube 模式缺少 video_id 参数")
             return await video_resolver.resolve_youtube(video_id=video_id, origin=origin)
-        if kind in ("pexels", "coverr", "stock", "pixabay", "wikimedia"):
+        if kind in ("pexels", "coverr", "vimeo", "europeana", "stock", "pixabay", "wikimedia"):
             return await video_resolver.resolve_stock_clips(
                 query=query or "nature park",
                 count=count,
@@ -753,6 +892,32 @@ def get_video_file(filename: str):
         status_code=410,
         detail="本服务不存储或分发视频文件，请通过 /api/video/resolve 或客户端直连平台拉流。",
     )
+
+
+@app.get("/api/theme/featured")
+def get_featured_theme():
+    return JSONResponse(
+        {"ok": True, "theme": _load_featured_theme()},
+        headers={"Cache-Control": "public, max-age=60, s-maxage=300"},
+    )
+
+
+@app.get("/api/papers/online-feed")
+def get_online_papers_feed():
+    return JSONResponse(
+        FEED_MANAGER.get_public_feed(),
+        headers={"Cache-Control": "public, max-age=60, s-maxage=120"},
+    )
+
+
+@app.get("/api/papers/online-feed/{filename}")
+def get_online_feed_paper_file(filename: str):
+    if "/" in filename or ".." in filename or not filename.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="非法文件名")
+    target = FEED_MANAGER.zips_dir / filename
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="在线试卷不存在")
+    return FileResponse(target, media_type="application/zip", filename=filename)
 
 
 @app.get("/papers/index.json")

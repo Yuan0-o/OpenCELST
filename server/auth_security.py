@@ -467,6 +467,50 @@ def render_graphic_captcha_png(
     return _encode_rgb_png(warped, width, height)
 
 
+def issue_captcha_proof(
+    secret: str,
+    ip_hash: str,
+    purpose: str = "register",
+    *,
+    ttl_sec: int = 600,
+    current_ts: Optional[int] = None,
+) -> str:
+    """Issue a signed short-lived proof that graphic CAPTCHA was already passed."""
+    ts = _now_ts() if current_ts is None else int(current_ts)
+    exp = ts + max(60, int(ttl_sec))
+    norm_p = _normalize_purpose(purpose)
+    nonce = secrets.token_hex(8)
+    sig = _hmac_hex(secret, f"cap-proof:{ip_hash}:{norm_p}:{exp}:{nonce}", 24)
+    return f"cproof.{norm_p}.{exp}.{nonce}.{sig}"
+
+
+def verify_captcha_proof(
+    secret: str,
+    ip_hash: str,
+    proof_token: str,
+    *,
+    expected_purpose: str = "register",
+    current_ts: Optional[int] = None,
+) -> bool:
+    """Verify a signed graphic CAPTCHA proof token."""
+    raw = str(proof_token or "").strip()
+    parts = raw.split(".")
+    if len(parts) != 5 or parts[0] != "cproof":
+        return False
+    norm_p, exp_s, nonce, sig = parts[1], parts[2], parts[3], parts[4]
+    if norm_p != _normalize_purpose(expected_purpose):
+        return False
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return False
+    ts = _now_ts() if current_ts is None else int(current_ts)
+    if ts > exp:
+        return False
+    expected = _hmac_hex(secret, f"cap-proof:{ip_hash}:{norm_p}:{exp}:{nonce}", 24)
+    return hmac.compare_digest(expected, sig)
+
+
 def issue_graphic_captcha(
     secret: str,
     *,

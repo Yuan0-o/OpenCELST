@@ -132,10 +132,23 @@ class CelstTabHeroBadge extends StatelessWidget {
         child: Center(
           child: Text(
             initial,
+            textAlign: TextAlign.center,
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: false,
+              applyHeightToLastDescent: false,
+              leadingDistribution: TextLeadingDistribution.even,
+            ),
+            strutStyle: const StrutStyle(
+              fontSize: 30,
+              height: 1.0,
+              forceStrutHeight: true,
+            ),
             style: IosText.title1(color: Colors.white).copyWith(
               fontWeight: FontWeight.w700,
               fontSize: 30,
               height: 1.0,
+              letterSpacing: 0.0,
+              leadingDistribution: TextLeadingDistribution.even,
             ),
           ),
         ),
@@ -465,10 +478,11 @@ class CelstTabHeroCard extends StatelessWidget {
                                 ),
                         ),
                         if (badgeText != null && badgeText.isNotEmpty) ...[
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 6),
                           Container(
+                            alignment: Alignment.center,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
+                              horizontal: 8,
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
@@ -482,8 +496,23 @@ class CelstTabHeroCard extends StatelessWidget {
                             ),
                             child: Text(
                               badgeText,
+                              textAlign: TextAlign.center,
+                              textHeightBehavior: const TextHeightBehavior(
+                                applyHeightToFirstAscent: false,
+                                applyHeightToLastDescent: false,
+                                leadingDistribution: TextLeadingDistribution.even,
+                              ),
+                              strutStyle: const StrutStyle(
+                                fontSize: 11,
+                                height: 1.0,
+                                forceStrutHeight: true,
+                              ),
                               style: IosText.caption2(color: p.accentDark)
-                                  .copyWith(fontWeight: FontWeight.w600),
+                                  .copyWith(
+                                fontWeight: FontWeight.w600,
+                                height: 1.0,
+                                leadingDistribution: TextLeadingDistribution.even,
+                              ),
                             ),
                           ),
                         ],

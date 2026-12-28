@@ -95,6 +95,7 @@ class UserAccount {
 
   bool canAccessPaperId(String paperId) =>
       isProActive ||
+      paperId.startsWith('online-') ||
       quota.freeRealPapers.contains(paperId) ||
       quota.allowedAiPaperIds.contains(paperId);
 
@@ -247,6 +248,61 @@ class FeedbackThread {
       createdAt: (json['created_at'] ?? '').toString(),
       status: (json['status'] ?? 'received').toString(),
       messages: msgs,
+    );
+  }
+}
+
+class InviteCodeItem {
+  final String code;
+  final int createdAt;
+  final bool used;
+  final String? usedBy;
+  final String? usedByUsername;
+  final int? usedAt;
+
+  const InviteCodeItem({
+    required this.code,
+    this.createdAt = 0,
+    this.used = false,
+    this.usedBy,
+    this.usedByUsername,
+    this.usedAt,
+  });
+
+  factory InviteCodeItem.fromJson(Map<String, dynamic> json) => InviteCodeItem(
+        code: (json['code'] ?? '').toString(),
+        createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
+        used: json['used'] == true,
+        usedBy: json['used_by']?.toString(),
+        usedByUsername: json['used_by_username']?.toString(),
+        usedAt: (json['used_at'] as num?)?.toInt(),
+      );
+}
+
+class InviteSummary {
+  final bool emailBound;
+  final List<InviteCodeItem> codes;
+  final int invitedCount;
+
+  const InviteSummary({
+    this.emailBound = false,
+    this.codes = const [],
+    this.invitedCount = 0,
+  });
+
+  factory InviteSummary.fromJson(Map<String, dynamic> json) {
+    final raw = json['codes'];
+    final items = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((m) => InviteCodeItem.fromJson(Map<String, dynamic>.from(m)))
+            .toList()
+        : const <InviteCodeItem>[];
+    return InviteSummary(
+      emailBound: json['email_bound'] == true,
+      codes: items,
+      invitedCount: (json['invited_count'] as num?)?.toInt() ??
+          items.where((e) => e.used).length,
     );
   }
 }

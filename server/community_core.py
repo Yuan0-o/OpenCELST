@@ -687,9 +687,12 @@ MAINTAINER_ASSOC = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 def thread_view(rec: dict, issue: Optional[dict], comments: Optional[list]) -> dict:
     """提交者本人看到的视图：自己的原文 + 维护者回复 + 自己的补充。绝不包含联系方式以外的他人数据。"""
-    messages: list[dict] = [
-        {"role": "user", "text": rec["body"], "at": rec.get("created_at", "")},
-    ]
+    initial_msg: dict = {
+        "role": "user",
+        "text": rec["body"],
+        "at": rec.get("created_at", ""),
+    }
+    replies: list[dict] = []
     status = "received"
     if issue:
         state = issue.get("state")
@@ -706,18 +709,22 @@ def thread_view(rec: dict, issue: Optional[dict], comments: Optional[list]) -> d
         if body.startswith(REPLY_MARKER):
             txt = body.split("补充：", 1)[-1].strip()
             txt = txt.replace("@\u200b", "@").replace("#\u200b", "#").replace("&lt;", "<").replace("&gt;", ">")
-            messages.append({"role": "user", "text": txt, "at": c.get("created_at", "")})
+            replies.append({"role": "user", "text": txt, "at": c.get("created_at", "")})
         elif str(c.get("author_association") or "") in MAINTAINER_ASSOC and user.get("type") != "Bot":
             text = str(c.get("body_text") or body).strip()
             if text:
-                messages.append({"role": "maintainer", "text": text, "at": c.get("created_at", "")})
+                replies.append({"role": "maintainer", "text": text, "at": c.get("created_at", "")})
     for r in rec.get("local_replies") or []:
-        messages.append(
+        replies.append(
             {"role": "user", "text": r.get("text", ""), "at": r.get("at", ""), "pending": rec.get("sync") != "local_only"}
         )
-    messages.sort(key=lambda m: m.get("at") or "")
-    if status in ("received", "open") and any(m["role"] == "maintainer" for m in messages):
-        status = "replied"
+    replies.sort(key=lambda m: m.get("at") or "")
+    messages: list[dict] = [initial_msg, *replies]
+    if status in ("received", "open") and replies:
+        if replies[-1].get("role") == "maintainer":
+            status = "replied"
+        elif any(m.get("role") == "maintainer" for m in replies):
+            status = "open"
     return {
         "ticket": rec["ticket"],
         "category": rec["category"],

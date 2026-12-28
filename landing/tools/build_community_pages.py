@@ -133,7 +133,7 @@ async function api(path, opts){
 
 def footer(current: str) -> str:
     product_links = [
-        ("https://app.opencelst.cv", "在线测评", ' target="_blank" rel="noopener"'),
+        ("https://app.opencelst.cv", "在线测评", ''),
         ("https://opencelst.cv/download", "下载", ""),
         ("https://opencelst.cv/changelog", "更新日志", ""),
     ]
@@ -678,14 +678,18 @@ AUTH_CSS = r"""
 .auth-reset[hidden]{display:none}
 .hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
 #ts{min-height:0;display:flex;justify-content:center}
-.auth-captcha-row{display:flex;gap:10px;align-items:center}
+.auth-captcha-row{display:flex;gap:8px;align-items:center}
 .auth-captcha-row .auth-input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.18em;font-variant-numeric:tabular-nums;font-weight:600;text-align:center}
 .auth-captcha-btn{position:relative;flex:none;width:136px;height:46px;padding:0;border-radius:14px;border:1px solid var(--glass-border);background:var(--bg2);overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
 .auth-captcha-btn:hover{border-color:var(--blue)}
 .auth-captcha-btn:active{transform:scale(.96)}
 .auth-captcha-btn img{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none;user-select:none}
-.auth-captcha-btn .cap-hint{position:absolute;right:5px;bottom:4px;padding:1px 5px;border-radius:999px;font-size:10px;font-weight:600;color:#fff;background:rgba(0,0,0,.46);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none;line-height:1.3}
+.auth-captcha-refresh{flex:none;height:46px;padding:0 11px;border-radius:14px;border:1px solid var(--glass-border);background:var(--surface-2);color:var(--blue);font:600 12px inherit;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;transition:transform .16s cubic-bezier(.34,1.56,.64,1),border-color .18s}
+.auth-captcha-refresh:hover{border-color:var(--blue)}
+.auth-captcha-refresh:active{transform:scale(.96)}
 .auth-captcha-btn.is-loading img{opacity:.35}
+.auth-hv-gate{display:grid;gap:14px}
+.auth-hv-gate h2{margin:0;font-size:20px}
 .hv-box{padding:12px 14px;border-radius:18px;border:1px solid var(--glass-border);background:color-mix(in srgb,var(--surface-2) 72%,transparent);display:grid;gap:9px;transition:border-color .2s,background .2s}
 .hv-box.is-ok{border-color:color-mix(in srgb,var(--green,#34c759) 55%,transparent);background:color-mix(in srgb,var(--green,#34c759) 9%,transparent)}
 .hv-box.is-err{border-color:color-mix(in srgb,var(--red) 62%,transparent)}
@@ -1147,6 +1151,12 @@ LOGIN_BODY = r"""<main>
           </div>
         </div>
 
+        <div class="auth-hv-gate" id="loginHvGate" hidden>
+          <h2>安全人机验证</h2>
+          <p class="auth-sub" id="loginHvGateDesc" style="margin:0">请先完成人机验证后再进入登录页面。</p>
+          <div id="loginHvInline"></div>
+        </div>
+
         <form class="auth-form" id="loginForm" novalidate>
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
@@ -1159,13 +1169,13 @@ LOGIN_BODY = r"""<main>
             <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="loginCaptchaCode">图形验证码<small>4 位数字或字母，点击图片刷新</small></label>
+            <label for="loginCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="loginCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
               <button class="auth-captcha-btn" type="button" id="loginCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
                 <img id="loginCaptchaImg" alt="4 位图形验证码">
-                <span class="cap-hint">换一张</span>
               </button>
+              <button class="auth-captcha-refresh" type="button" id="loginCaptchaRefresh">换一张</button>
             </div>
           </div>
           <div class="auth-err" id="err" role="alert"></div>
@@ -1195,13 +1205,13 @@ LOGIN_BODY = r"""<main>
             <input class="auth-input" type="password" id="rsPw" autocomplete="new-password" maxlength="72" required>
           </div>
           <div class="auth-field">
-            <label for="rsCaptchaCode">图形验证码<small>4 位数字或字母，点击图片刷新</small></label>
+            <label for="rsCaptchaCode">图形验证码<small>4 位数字或字母</small></label>
             <div class="auth-captcha-row">
               <input class="auth-input" type="text" id="rsCaptchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
               <button class="auth-captcha-btn" type="button" id="rsCaptchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
                 <img id="rsCaptchaImg" alt="4 位图形验证码">
-                <span class="cap-hint">换一张</span>
               </button>
+              <button class="auth-captcha-refresh" type="button" id="rsCaptchaRefresh">换一张</button>
             </div>
           </div>
           <div class="auth-err" id="rsErr" role="alert"></div>
@@ -1267,8 +1277,25 @@ function refreshResetCaptcha(clearInput){
   return loadGraphicCaptcha('rsCaptchaBtn', 'rsCaptchaImg', function(t){ rsCaptchaToken = t; });
 }
 $('loginCaptchaBtn').addEventListener('click', function(){ refreshLoginCaptcha(true); });
+$('loginCaptchaRefresh').addEventListener('click', function(){ refreshLoginCaptcha(true); });
 $('rsCaptchaBtn').addEventListener('click', function(){ refreshResetCaptcha(true); });
+$('rsCaptchaRefresh').addEventListener('click', function(){ refreshResetCaptcha(true); });
 refreshLoginCaptcha(false);
+var loginHvSlider = null;
+(function setupBackGuardForLogin(){
+  try {
+    if (history.length <= 1) {
+      var prevDest = (document.referrer && !/\/login(\/|$|\?)/i.test(document.referrer)) ? document.referrer : 'https://opencelst.cv/';
+      history.replaceState({ ocLoginGuard: 'root' }, '', location.href);
+      history.pushState({ ocLoginGuard: 'page' }, '', location.href);
+      window.addEventListener('popstate', function(ev){
+        if (ev.state && ev.state.ocLoginGuard === 'root') {
+          location.replace(prevDest);
+        }
+      });
+    }
+  } catch (e) {}
+})();
 try {
   new MutationObserver(function(muts){
     for (var i = 0; i < muts.length; i++) {
@@ -1287,13 +1314,23 @@ async function checkLoginRiskStatus(forcePrompt){
   try {
     var st = await api('/api/auth/risk-status?scene=login', { credentials:'include', cache:'no-store' });
     if (st && st.require_human_verify && (forcePrompt || !pendingHumanProof)) {
-      var proof = await openHumanVerifyModal({
-        purpose: 'login',
-        summary: st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证。',
-        initialChallenge: st.human_challenge || null
-      });
-      if (proof && proof.humanToken) {
-        pendingHumanProof = proof;
+      $('loginForm').hidden = true;
+      $('resetForm').hidden = true;
+      $('loginHvGate').hidden = false;
+      $('loginHvGateDesc').textContent = st.risk_summary || '检测到异常行为或风险网络，请先完成人机验证后再进入登录页面。';
+      if (!loginHvSlider) {
+        loginHvSlider = mountHumanSlider($('loginHvInline'), {
+          purpose: 'login',
+          initialChallenge: st.human_challenge || null,
+          onVerified: function(tok){
+            pendingHumanProof = { humanToken: tok };
+            $('loginHvGate').hidden = true;
+            $('loginForm').hidden = false;
+          },
+          onReset: function(){ pendingHumanProof = null; }
+        });
+      } else {
+        loginHvSlider.reset(st.human_challenge || null);
       }
     }
   } catch (e) {
@@ -1581,7 +1618,18 @@ SIGNUP_BODY = r"""<main>
           </div>
         </div>
 
-        <form class="auth-form" id="signupForm" novalidate>
+        <div class="auth-hv-gate" id="signupHvGate">
+          <h2>安全人机验证</h2>
+          <p class="auth-sub" style="margin:0">请先完成人机验证后再进入注册页面。</p>
+          <div id="hvInline"></div>
+          <div id="ts"></div>
+          <div class="auth-links" style="justify-content:center;gap:6px">
+            <span>已有账号？</span>
+            <a id="toLoginGate" href="https://app.opencelst.cv/login">直接登录</a>
+          </div>
+        </div>
+
+        <form class="auth-form" id="signupForm" novalidate hidden>
           <div class="auth-field">
             <label for="username">用户名（昵称）<small>2–24 位 · 区分大小写</small></label>
             <input class="auth-input" type="text" id="username" autocomplete="nickname" maxlength="24" required>
@@ -1593,6 +1641,17 @@ SIGNUP_BODY = r"""<main>
           <div class="auth-field">
             <label for="pw2">确认密码</label>
             <input class="auth-input" type="password" id="pw2" autocomplete="new-password" maxlength="72" required>
+          </div>
+
+          <div class="auth-field">
+            <label for="captchaCode">图形验证码<small>4 位数字或字母，发送验证码前须先通过</small></label>
+            <div class="auth-captcha-row">
+              <input class="auth-input" type="text" id="captchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
+              <button class="auth-captcha-btn" type="button" id="captchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
+                <img id="captchaImg" alt="4 位图形验证码">
+              </button>
+              <button class="auth-captcha-refresh" type="button" id="captchaRefresh">换一张</button>
+            </div>
           </div>
 
           <div class="auth-opt">
@@ -1611,19 +1670,8 @@ SIGNUP_BODY = r"""<main>
           </div>
 
           <div class="auth-field">
-            <label for="captchaCode">图形验证码<small>4 位数字或字母，点击图片刷新</small></label>
-            <div class="auth-captcha-row">
-              <input class="auth-input" type="text" id="captchaCode" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="4 位字符" required>
-              <button class="auth-captcha-btn" type="button" id="captchaBtn" aria-label="刷新图形验证码" title="点击刷新图形验证码">
-                <img id="captchaImg" alt="4 位图形验证码">
-                <span class="cap-hint">换一张</span>
-              </button>
-            </div>
-          </div>
-
-          <div id="signupHvWrap">
-            <div id="hvInline"></div>
-            <div id="ts"></div>
+            <label for="inviteCode">邀请码<small>可选 · 非 Premium 兑换码</small></label>
+            <input class="auth-input" type="text" id="inviteCode" maxlength="20" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="INV-XXXX-XXXX（可选）">
           </div>
 
           <div class="hp" aria-hidden="true"><label>Website<input type="text" id="website" tabindex="-1" autocomplete="off"></label></div>
@@ -1667,21 +1715,31 @@ SIGNUP_BODY = r"""<main>
 
 SIGNUP_JS = AUTH_JS_HELPERS + r"""
 $('toLogin').href = withNext('https://app.opencelst.cv/login');
+if ($('toLoginGate')) $('toLoginGate').href = withNext('https://app.opencelst.cv/login');
 $('continueBtn').href = NEXT_URL;
 
 var tsToken = '';
 var tsWidget = null;
 var signupHumanToken = '';
 var captchaToken = '';
+var captchaProof = '';
 var cachedChallenge = null;
 
 var hvSlider = mountHumanSlider($('hvInline'), {
   purpose: 'register',
-  onVerified: function(tok){ signupHumanToken = tok || ''; },
+  onVerified: function(tok){
+    signupHumanToken = tok || '';
+    if (signupHumanToken) {
+      $('signupHvGate').hidden = true;
+      $('signupForm').hidden = false;
+      if (!captchaToken) refreshCaptcha();
+    }
+  },
   onReset: function(){ signupHumanToken = ''; }
 });
 
 function refreshCaptcha(){
+  captchaProof = '';
   var btn = $('captchaBtn');
   var img = $('captchaImg');
   btn.classList.add('is-loading');
@@ -1700,6 +1758,10 @@ function refreshCaptcha(){
   });
 }
 $('captchaBtn').addEventListener('click', function(){
+  $('captchaCode').value = '';
+  refreshCaptcha();
+});
+$('captchaRefresh').addEventListener('click', function(){
   $('captchaCode').value = '';
   refreshCaptcha();
 });
@@ -1746,6 +1808,7 @@ $('email').addEventListener('input', function(){
 });
 
 function showActive(user){
+  $('signupHvGate').hidden = true;
   $('signupForm').hidden = true;
   $('activeBox').hidden = false;
   $('activeName').textContent = user.username;
@@ -1757,7 +1820,8 @@ $('logoutBtn').addEventListener('click', async function(){
   try { await api('/api/auth/logout', { method:'POST', credentials:'include', cache:'no-store' }); } catch (e) {}
   broadcastAuth('logout', '');
   $('activeBox').hidden = true;
-  $('signupForm').hidden = false;
+  $('signupForm').hidden = true;
+  $('signupHvGate').hidden = false;
   refreshCaptcha();
   hvSlider.reset();
   toast('<span class="ck">✓</span><span>已退出登录</span>');
@@ -1766,7 +1830,14 @@ $('logoutBtn').addEventListener('click', async function(){
 restoreCountdown($('sendCodeBtn'), '重新发送', 'bind_signup');
 
 async function sendSignupOtp(email, proof){
+  var capCode = $('captchaCode').value.trim().toUpperCase();
   var body = { email: email, purpose:'bind_signup', username: $('username').value.trim(), client_platform:'web' };
+  if (captchaProof) {
+    body.captcha_proof = captchaProof;
+  } else {
+    body.captcha_token = captchaToken;
+    body.captcha_code = capCode;
+  }
   if (proof && proof.humanToken) body.human_token = proof.humanToken;
   if (proof && proof.turnstileToken) body.turnstile = proof.turnstileToken;
   return api('/api/auth/email/send-code', {
@@ -1784,10 +1855,17 @@ $('sendCodeBtn').addEventListener('click', async function(){
   $('err').textContent = '';
   var email = $('email').value.trim();
   if (!email) { $('err').textContent = '请先输入邮箱地址'; return; }
+  var capCode = $('captchaCode').value.trim().toUpperCase();
+  if (!captchaProof && !/^[A-Za-z0-9]{4}$/.test(capCode)) {
+    $('err').textContent = '请先通过 4 位图形验证码验证后再发送验证码邮件';
+    $('captchaCode').focus();
+    return;
+  }
   var prevText = btn.textContent || '发送验证码';
   btn.disabled = true; btn.textContent = '发送中…';
   try {
     var res = await sendSignupOtp(email, null);
+    if (res && res.captcha_proof) captchaProof = res.captcha_proof;
     var cd = (res && res.resend_cooldown) || 60;
     startCountdown(btn, cd, '重新发送', 'bind_signup');
     toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
@@ -1801,12 +1879,14 @@ $('sendCodeBtn').addEventListener('click', async function(){
       if (proof && proof.humanToken) {
         try {
           var res2 = await sendSignupOtp(email, proof);
+          if (res2 && res2.captcha_proof) captchaProof = res2.captcha_proof;
           var cd2 = (res2 && res2.resend_cooldown) || 60;
           startCountdown(btn, cd2, '重新发送', 'bind_signup');
           toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
           return;
         } catch (ex2) {
           $('err').textContent = ex2.message || '发送失败';
+          if (ex2 && ex2.data && ex2.data.field === 'captcha') { $('captchaCode').value = ''; refreshCaptcha(); }
           if (ex2 && ex2.retryAfter > 0) { startCountdown(btn, ex2.retryAfter, '重新发送', 'bind_signup'); return; }
         }
       } else {
@@ -1815,6 +1895,7 @@ $('sendCodeBtn').addEventListener('click', async function(){
       btn.disabled = false; btn.textContent = prevText;
       return;
     }
+    if (ex && ex.data && ex.data.field === 'captcha') { $('captchaCode').value = ''; refreshCaptcha(); }
     $('err').textContent = ex.message || '发送失败';
     if (ex && ex.retryAfter > 0) {
       startCountdown(btn, ex.retryAfter, '重新发送', 'bind_signup');
@@ -1847,8 +1928,10 @@ async function doSignup(){
         password: pw,
         email: email || null,
         email_code: code || null,
+        invite_code: ($('inviteCode') ? $('inviteCode').value.trim() : '') || null,
         captcha_token: captchaToken,
         captcha_code: capCode,
+        captcha_proof: captchaProof || '',
         human_token: signupHumanToken,
         website: $('website').value,
         challenge: ch.challenge,
@@ -1860,7 +1943,13 @@ async function doSignup(){
     });
     broadcastAuth('login', j.user && j.user.user_id);
     toast('<span class="ck">✓</span><span>注册成功，ID: ' + esc(j.user.user_id) + '</span>');
-    setTimeout(function(){ location.replace(NEXT_URL); }, 650);
+    var welcomeUrl = NEXT_URL;
+    try {
+      var wu = new URL(NEXT_URL);
+      wu.searchParams.set('welcome', '1');
+      welcomeUrl = wu.toString();
+    } catch (e) {}
+    setTimeout(function(){ location.replace(welcomeUrl); }, 650);
   } catch (ex) {
     $('err').textContent = ex.message || '注册失败，请重试';
     btn.disabled = false; btn.textContent = '注册并登录';

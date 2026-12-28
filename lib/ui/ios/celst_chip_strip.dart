@@ -182,8 +182,20 @@ class _CelstChipStripState extends State<CelstChipStrip> {
                     child: ChoiceChip(
                       label: Text(
                         item.label,
+                        textHeightBehavior: const TextHeightBehavior(
+                          applyHeightToFirstAscent: false,
+                          applyHeightToLastDescent: false,
+                          leadingDistribution: TextLeadingDistribution.even,
+                        ),
+                        strutStyle: StrutStyle(
+                          fontSize: labelStyle.fontSize ?? 13,
+                          height: 1.0,
+                          forceStrutHeight: true,
+                        ),
                         style: labelStyle.copyWith(
                           fontWeight: FontWeight.w600,
+                          height: 1.0,
+                          leadingDistribution: TextLeadingDistribution.even,
                           color: selected ? Colors.white : p.label,
                           fontFeatures: IosText.tabular,
                         ),
@@ -194,7 +206,7 @@ class _CelstChipStripState extends State<CelstChipStrip> {
                       visualDensity: const VisualDensity(vertical: -2),
                       labelPadding: const EdgeInsets.symmetric(
                         horizontal: IosSpacing.s12,
-                        vertical: 0,
+                        vertical: 4,
                       ),
                       padding: EdgeInsets.zero,
                       selectedColor: p.accent,
