@@ -3436,6 +3436,95 @@ void main() {
   });
 
   testWidgets(
+      'AuthGateScreen pops human verify modal on risk login and shows graphic captcha on signup',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const tinyPngB64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient((req) async {
+        if (req.url.path == '/api/auth/risk-status') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'scene': 'login',
+              'require_human_verify': true,
+              'risk_score': 50,
+              'risk_level': 'medium',
+              'risk_reasons': ['frequent_logout'],
+              'risk_summary': '检测到短时间内多次退出登录，请先完成人机验证',
+              'human_challenge': {
+                'hv_token': 'hvch.1.login.700.r.s',
+                'target_ratio': 0.70,
+                'purpose': 'login',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/captcha') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'captcha_token': 'cap.1.2.3.4',
+              'image_b64': tinyPngB64,
+              'expires_in': 300,
+              'length': 4,
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/human-verify/challenge') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'hv_token': 'hvch.1.register.720.r.s',
+              'target_ratio': 0.72,
+              'purpose': 'register',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'ok': false}),
+          401,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    addTearDown(auth.dispose);
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        darkTheme: CelstColors.darkTheme(),
+        themeMode: ThemeMode.light,
+        home: AuthGateScreen(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('安全人机验证'), findsOneWidget);
+    expect(find.text('检测到短时间内多次退出登录，请先完成人机验证'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('安全人机验证'), findsNothing);
+    expect(find.byKey(const ValueKey('graphic-captcha-field')), findsOneWidget);
+
+    await tester.tap(find.text('注册'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('graphic-captcha-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('human-verify-slider')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'AccountTabView hides About and version info on Web builds',
       (tester) async {
     final auth = AuthController(

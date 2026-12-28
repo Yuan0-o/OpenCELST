@@ -42,3 +42,9 @@ assets/brand/
 assets/audio/
 server/assets/
 docs/ui-preview/
+
+# Rust build artifacts & compiled native extensions
+rust/target/
+server/opencelst_native*.so
+server/opencelst_native*.pyd
+server/opencelst_native*.dylib

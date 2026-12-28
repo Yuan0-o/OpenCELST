@@ -3303,6 +3303,15 @@ Welcome to CELST.
     test('AuthController register surfaces exact 409 conflict reason and hides raw 502', () async {
       var mode = '409_json';
       final client = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/auth/password-reset') {
+          lastResetBody =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'ok': true}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
         if (req.method == 'GET' && req.url.path == '/api/auth/challenge') {
           return http.Response(
             jsonEncode({'ok': true, 'challenge': 'test-ch', 'difficulty': 1}),
@@ -3364,6 +3373,217 @@ Welcome to CELST.
               .having((e) => e.message.contains('502'), 'contains 502', isFalse),
         ),
       );
+    });
+
+    test('AuthController captcha, slider verification, and risk-triggered login exception', () async {
+      const tinyPngB64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      Map<String, dynamic>? lastRegisterBody;
+      Map<String, dynamic>? lastLoginBody;
+      Map<String, dynamic>? lastResetBody;
+      Map<String, dynamic>? lastVerifyBody;
+
+      final client = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/auth/captcha') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'captcha_token': 'cap.1.2.3.4',
+              'image_b64': tinyPngB64,
+              'expires_in': 300,
+              'length': 4,
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/auth/human-verify/challenge') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'hv_token': 'hvch.1.login.720.abc.sig',
+              'target_ratio': 0.72,
+              'tolerance': 0.065,
+              'min_ms': 180,
+              'expires_in': 300,
+              'purpose': req.url.queryParameters['purpose'] ?? 'login',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' &&
+            req.url.path == '/api/auth/human-verify/verify') {
+          lastVerifyBody =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'human_token': 'hvpass.1.login.xyz.sig',
+              'expires_in': 300,
+              'purpose': 'login',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/auth/risk-status') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'scene': 'login',
+              'require_human_verify': true,
+              'require_graphic_captcha': false,
+              'risk_score': 50,
+              'risk_level': 'medium',
+              'risk_reasons': ['frequent_logout'],
+              'risk_summary': '检测到短时间内多次退出登录，请先完成人机验证',
+              'human_challenge': {
+                'hv_token': 'hvch.1.login.700.r.s',
+                'target_ratio': 0.70,
+                'tolerance': 0.065,
+                'min_ms': 180,
+                'expires_in': 300,
+                'purpose': 'login',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+          lastLoginBody =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '检测到短时间内多次退出登录，请先完成人机验证',
+              'code': 'human_verification_required',
+              'require_human_verify': true,
+              'risk_reasons': ['frequent_logout'],
+              'risk_summary': '检测到短时间内多次退出登录，请先完成人机验证',
+              'human_challenge': {
+                'hv_token': 'hvch.1.login.750.r.s',
+                'target_ratio': 0.75,
+                'purpose': 'login',
+              },
+            }),
+            403,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/password-reset') {
+          lastResetBody =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'ok': true}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/auth/challenge') {
+          return http.Response(
+            jsonEncode({'ok': true, 'challenge': 'test-ch', 'difficulty': 1}),
+            200,
+          );
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/register') {
+          lastRegisterBody =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'token': 'tok-123',
+              'user': {
+                'user_id': '10002026',
+                'username': 'Alice',
+                'avatar_initial': 'A',
+              },
+            }),
+            201,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      final cap = await auth.fetchGraphicCaptcha(isDark: true);
+      expect(cap.token, 'cap.1.2.3.4');
+      expect(cap.length, 4);
+      expect(cap.imageBytes, isNotEmpty);
+
+      final ch = await auth.fetchHumanVerifyChallenge(purpose: 'login');
+      expect(ch.hvToken, 'hvch.1.login.720.abc.sig');
+      expect(ch.targetRatio, closeTo(0.72, 0.001));
+
+      final hv = await auth.verifyHumanSlider(
+        hvToken: ch.hvToken,
+        position: 0.72,
+        durationMs: 420,
+        trail: const [
+          [0, 0.0],
+          [140, 0.25],
+          [280, 0.55],
+          [420, 0.72],
+        ],
+      );
+      expect(hv.humanToken, 'hvpass.1.login.xyz.sig');
+      expect(lastVerifyBody?['hv_token'], ch.hvToken);
+
+      final risk = await auth.fetchRiskStatus(scene: 'login');
+      expect(risk.requireHumanVerify, isTrue);
+      expect(risk.riskReasons, contains('frequent_logout'));
+      expect(risk.humanChallenge?.hvToken, 'hvch.1.login.700.r.s');
+
+      await expectLater(
+        () => auth.login(
+          'Alice',
+          'password1',
+          captchaToken: cap.token,
+          captchaCode: 'ab23',
+        ),
+        throwsA(
+          isA<AuthApiException>()
+              .having((e) => e.statusCode, 'statusCode', 403)
+              .having((e) => e.code, 'code', 'human_verification_required')
+              .having((e) => e.requireHumanVerify, 'requireHumanVerify', isTrue)
+              .having((e) => e.riskReasons, 'riskReasons', contains('frequent_logout'))
+              .having((e) => e.humanChallenge?.hvToken, 'hvToken', 'hvch.1.login.750.r.s'),
+        ),
+      );
+      expect(lastLoginBody?['captcha_token'], 'cap.1.2.3.4');
+      expect(lastLoginBody?['captcha_code'], 'AB23');
+
+      await auth.resetPassword(
+        email: 'alice@example.com',
+        code: '123456',
+        newPassword: 'password2',
+        captchaToken: cap.token,
+        captchaCode: 'k7m4',
+        humanToken: hv.humanToken,
+      );
+      expect(lastResetBody?['captcha_token'], 'cap.1.2.3.4');
+      expect(lastResetBody?['captcha_code'], 'K7M4');
+      expect(lastResetBody?['human_token'], 'hvpass.1.login.xyz.sig');
+
+      final user = await auth.register(
+        username: 'Alice',
+        password: 'password1',
+        captchaToken: cap.token,
+        captchaCode: 'ab23',
+        humanToken: hv.humanToken,
+      );
+      expect(user.userId, '10002026');
+      expect(lastRegisterBody?['captcha_token'], 'cap.1.2.3.4');
+      expect(lastRegisterBody?['captcha_code'], 'AB23');
+      expect(lastRegisterBody?['human_token'], 'hvpass.1.login.xyz.sig');
     });
 
     test('AiPaperService throws AiProRequiredException on HTTP 403 without falling back to local LLM', () async {

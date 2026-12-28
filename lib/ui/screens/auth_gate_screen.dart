@@ -6,6 +6,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/auth_verification_widgets.dart';
 import '../widgets/verification_code_button.dart';
 
 /// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
@@ -29,45 +30,139 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
 
   final TextEditingController _identCtrl = TextEditingController();
   final TextEditingController _loginPwCtrl = TextEditingController();
+  final TextEditingController _loginCaptchaCtrl = TextEditingController();
+  final GraphicCaptchaController _loginCaptchaController =
+      GraphicCaptchaController();
 
   final TextEditingController _regNameCtrl = TextEditingController();
   final TextEditingController _regPwCtrl = TextEditingController();
   final TextEditingController _regPw2Ctrl = TextEditingController();
   final TextEditingController _regEmailCtrl = TextEditingController();
   final TextEditingController _regCodeCtrl = TextEditingController();
+  final TextEditingController _captchaCtrl = TextEditingController();
+  final GraphicCaptchaController _captchaController =
+      GraphicCaptchaController();
+  final HumanVerifySliderController _signupSliderController =
+      HumanVerifySliderController();
 
+  String? _loginCaptchaToken;
+  String? _captchaToken;
+  String? _signupHumanToken;
+  String? _loginHumanToken;
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkInitialLoginRisk();
+    });
+  }
 
   @override
   void dispose() {
     _identCtrl.dispose();
     _loginPwCtrl.dispose();
+    _loginCaptchaCtrl.dispose();
+    _loginCaptchaController.dispose();
     _regNameCtrl.dispose();
     _regPwCtrl.dispose();
     _regPw2Ctrl.dispose();
     _regEmailCtrl.dispose();
     _regCodeCtrl.dispose();
+    _captchaCtrl.dispose();
+    _captchaController.dispose();
+    _signupSliderController.dispose();
     super.dispose();
   }
 
-  Future<void> _submitLogin() async {
+  Future<void> _checkInitialLoginRisk() async {
+    final pendingLogout = widget.authController.consumePendingLogoutRisk();
+    if (pendingLogout.required) {
+      final token = await showHumanVerifyDialog(
+        context,
+        authController: widget.authController,
+        purpose: 'login',
+        riskSummary: pendingLogout.summary ?? '检测到短时间内多次退出登录，请先完成人机验证。',
+      );
+      if (mounted && token != null && token.isNotEmpty) {
+        _loginHumanToken = token;
+      }
+      return;
+    }
+    try {
+      final status = await widget.authController.fetchRiskStatus(scene: 'login');
+      if (!mounted || !status.requireHumanVerify || _mode != _AuthMode.login) {
+        return;
+      }
+      final token = await showHumanVerifyDialog(
+        context,
+        authController: widget.authController,
+        purpose: 'login',
+        riskSummary: status.riskSummary,
+        initialChallenge: status.humanChallenge,
+      );
+      if (mounted && token != null && token.isNotEmpty) {
+        _loginHumanToken = token;
+      }
+    } catch (_) {
+      // Quietly ignore offline/mock 401 responses on initial risk check.
+    }
+  }
+
+  Future<void> _submitLogin({String? humanTokenOverride}) async {
     final ident = _identCtrl.text.trim();
     final pw = _loginPwCtrl.text;
+    final capCode = _loginCaptchaCtrl.text.trim();
     if (ident.isEmpty || pw.isEmpty) {
       setState(() => _error = '请输入用户名/ID/邮箱和密码');
       return;
     }
+    if (!RegExp(r'^[A-Za-z0-9]{4}$').hasMatch(capCode)) {
+      setState(() => _error = '请输入 4 位图形数字字母验证码');
+      return;
+    }
+    final tokenToUse = humanTokenOverride ?? _loginHumanToken;
+    _loginHumanToken = null;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.authController.login(ident, pw);
+      await widget.authController.login(
+        ident,
+        pw,
+        captchaToken: _loginCaptchaToken ?? _loginCaptchaController.token,
+        captchaCode: capCode.toUpperCase(),
+        humanToken: tokenToUse,
+      );
     } on AuthApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!mounted) return;
+      if (e.code == 'human_verification_required') {
+        setState(() => _busy = false);
+        final token = await showHumanVerifyDialog(
+          context,
+          authController: widget.authController,
+          purpose: 'login',
+          riskSummary: e.riskSummary ?? e.message,
+          initialChallenge: e.humanChallenge,
+        );
+        if (!mounted) return;
+        if (token != null && token.isNotEmpty) {
+          await _submitLogin(humanTokenOverride: token);
+        } else {
+          setState(() => _error = '已取消人机验证');
+        }
+        return;
+      }
+      setState(() => _error = e.message);
+      _loginCaptchaController.refresh();
     } catch (_) {
-      if (mounted) setState(() => _error = '登录失败，请稍后重试');
+      if (mounted) {
+        setState(() => _error = '登录失败，请稍后重试');
+        _loginCaptchaController.refresh();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -128,6 +223,15 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
       setState(() => _error = '两次输入的密码不一致');
       return;
     }
+    final capCode = _captchaCtrl.text.trim();
+    if (!RegExp(r'^[A-Za-z0-9]{4}$').hasMatch(capCode)) {
+      setState(() => _error = '请输入 4 位图形数字字母验证码');
+      return;
+    }
+    if (_signupHumanToken == null || _signupHumanToken!.isEmpty) {
+      setState(() => _error = '请先拖动滑块完成人机验证');
+      return;
+    }
     if (email.isNotEmpty) {
       if (!RegExp(r'^\d{6}$').hasMatch(code)) {
         setState(() => _error = '请输入邮箱收到的 6 位验证码');
@@ -150,11 +254,28 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
         password: _regPwCtrl.text,
         email: _regEmailCtrl.text.trim(),
         emailCode: _regCodeCtrl.text.trim(),
+        captchaToken: _captchaToken ?? _captchaController.token,
+        captchaCode: _captchaCtrl.text.trim().toUpperCase(),
+        humanToken: _signupHumanToken,
       );
     } on AuthApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) {
+        setState(() {
+          _error = e.message;
+          _signupHumanToken = null;
+        });
+        _captchaController.refresh();
+        _signupSliderController.reset(nextChallenge: e.humanChallenge);
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = '注册失败，请稍后重试');
+      if (mounted) {
+        setState(() {
+          _error = '注册失败，请稍后重试';
+          _signupHumanToken = null;
+        });
+        _captchaController.refresh();
+        _signupSliderController.reset();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -164,6 +285,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     final emailCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
     final pwCtrl = TextEditingController();
+    final rsCaptchaCtrl = TextEditingController();
+    final rsCaptchaController = GraphicCaptchaController();
+    String? rsCaptchaToken;
     String? dialogErr;
     String? dialogInfo;
     bool submitting = false;
@@ -175,63 +299,72 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
           final p = CelstColors.of(ctx);
           return CelstAlertDialog(
             title: Text('重置密码', style: IosText.headline(color: p.label)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '仅限已绑定邮箱的账号通过 6 位验证码重置。',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption1(color: p.secondaryLabel),
-                ),
-                const SizedBox(height: 12),
-                _iosField(p, emailCtrl, '已绑定邮箱', keyboardType: TextInputType.emailAddress),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _iosField(p, codeCtrl, '6 位验证码', keyboardType: TextInputType.number),
-                    ),
-                    const SizedBox(width: 8),
-                    VerificationCodeButton(
-                      authController: widget.authController,
-                      purpose: 'reset_password',
-                      emailProvider: () => emailCtrl.text,
-                      emptyEmailMessage: '请先输入已绑定邮箱',
-                      onBeforeSend: () => setLocal(() {
-                        dialogErr = null;
-                        dialogInfo = null;
-                      }),
-                      onSent: (cooldown) => setLocal(() {
-                        dialogErr = null;
-                        dialogInfo = '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）';
-                      }),
-                      onError: (msg) => setLocal(() {
-                        dialogInfo = null;
-                        dialogErr = msg;
-                      }),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '仅限已绑定邮箱的账号通过 6 位验证码重置。',
+                    textAlign: TextAlign.center,
+                    style: IosText.caption1(color: p.secondaryLabel),
+                  ),
+                  const SizedBox(height: 12),
+                  _iosField(p, emailCtrl, '已绑定邮箱', keyboardType: TextInputType.emailAddress),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _iosField(p, codeCtrl, '6 位验证码', keyboardType: TextInputType.number),
+                      ),
+                      const SizedBox(width: 8),
+                      VerificationCodeButton(
+                        authController: widget.authController,
+                        purpose: 'reset_password',
+                        emailProvider: () => emailCtrl.text,
+                        emptyEmailMessage: '请先输入已绑定邮箱',
+                        onBeforeSend: () => setLocal(() {
+                          dialogErr = null;
+                          dialogInfo = null;
+                        }),
+                        onSent: (cooldown) => setLocal(() {
+                          dialogErr = null;
+                          dialogInfo = '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）';
+                        }),
+                        onError: (msg) => setLocal(() {
+                          dialogInfo = null;
+                          dialogErr = msg;
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _iosField(p, pwCtrl, '新密码（6–72 位）', obscureText: true),
+                  const SizedBox(height: 8),
+                  GraphicCaptchaField(
+                    authController: widget.authController,
+                    textController: rsCaptchaCtrl,
+                    captchaController: rsCaptchaController,
+                    onTokenChanged: (tok) => rsCaptchaToken = tok,
+                  ),
+                  if (dialogInfo != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      dialogInfo!,
+                      textAlign: TextAlign.center,
+                      style: IosText.caption1(color: p.greenText),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                _iosField(p, pwCtrl, '新密码（6–72 位）', obscureText: true),
-                if (dialogInfo != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    dialogInfo!,
-                    textAlign: TextAlign.center,
-                    style: IosText.caption1(color: p.greenText),
-                  ),
+                  if (dialogErr != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      dialogErr!,
+                      textAlign: TextAlign.center,
+                      style: IosText.caption1(color: p.red),
+                    ),
+                  ],
                 ],
-                if (dialogErr != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    dialogErr!,
-                    textAlign: TextAlign.center,
-                    style: IosText.caption1(color: p.red),
-                  ),
-                ],
-              ],
+              ),
             ),
             actions: [
               CelstAlertAction(
@@ -244,6 +377,14 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                 onPressed: submitting
                     ? () {}
                     : () async {
+                        final capCode = rsCaptchaCtrl.text.trim();
+                        if (!RegExp(r'^[A-Za-z0-9]{4}$').hasMatch(capCode)) {
+                          setLocal(() {
+                            dialogInfo = null;
+                            dialogErr = '请输入 4 位图形数字字母验证码';
+                          });
+                          return;
+                        }
                         setLocal(() {
                           submitting = true;
                           dialogErr = null;
@@ -254,6 +395,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             email: emailCtrl.text.trim(),
                             code: codeCtrl.text.trim(),
                             newPassword: pwCtrl.text,
+                            captchaToken:
+                                rsCaptchaToken ?? rsCaptchaController.token,
+                            captchaCode: capCode.toUpperCase(),
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (mounted) {
@@ -262,10 +406,56 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             );
                           }
                         } on AuthApiException catch (e) {
+                          if (e.code == 'human_verification_required' &&
+                              ctx.mounted) {
+                            setLocal(() => submitting = false);
+                            final hvTok = await showHumanVerifyDialog(
+                              ctx,
+                              authController: widget.authController,
+                              purpose: 'reset_password',
+                              riskSummary: e.riskSummary ?? e.message,
+                              initialChallenge: e.humanChallenge,
+                            );
+                            if (hvTok != null && hvTok.isNotEmpty) {
+                              setLocal(() {
+                                submitting = true;
+                                dialogErr = null;
+                              });
+                              try {
+                                await widget.authController.resetPassword(
+                                  email: emailCtrl.text.trim(),
+                                  code: codeCtrl.text.trim(),
+                                  newPassword: pwCtrl.text,
+                                  captchaToken: rsCaptchaToken ??
+                                      rsCaptchaController.token,
+                                  captchaCode: capCode.toUpperCase(),
+                                  humanToken: hvTok,
+                                );
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('密码已重置，请用新密码登录'),
+                                    ),
+                                  );
+                                }
+                              } on AuthApiException catch (e2) {
+                                setLocal(() {
+                                  submitting = false;
+                                  dialogErr = e2.message;
+                                });
+                                rsCaptchaController.refresh();
+                              }
+                            } else {
+                              setLocal(() => dialogErr = '已取消人机验证');
+                            }
+                            return;
+                          }
                           setLocal(() {
                             submitting = false;
                             dialogErr = e.message;
                           });
+                          rsCaptchaController.refresh();
                         }
                       },
               ),
@@ -277,6 +467,8 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     emailCtrl.dispose();
     codeCtrl.dispose();
     pwCtrl.dispose();
+    rsCaptchaCtrl.dispose();
+    rsCaptchaController.dispose();
   }
 
   Widget _iosField(
@@ -449,6 +641,13 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
                         const SizedBox(height: 10),
                         _iosField(p, _loginPwCtrl, '密码', obscureText: true),
+                        const SizedBox(height: 10),
+                        GraphicCaptchaField(
+                          authController: widget.authController,
+                          textController: _loginCaptchaCtrl,
+                          captchaController: _loginCaptchaController,
+                          onTokenChanged: (tok) => _loginCaptchaToken = tok,
+                        ),
                         if (_error != null) ...[
                           const SizedBox(height: 10),
                           Text(
@@ -549,6 +748,30 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                               ),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 12),
+                        GraphicCaptchaField(
+                          authController: widget.authController,
+                          textController: _captchaCtrl,
+                          captchaController: _captchaController,
+                          onTokenChanged: (tok) => _captchaToken = tok,
+                        ),
+                        const SizedBox(height: 10),
+                        HumanVerifySliderCard(
+                          authController: widget.authController,
+                          purpose: 'register',
+                          controller: _signupSliderController,
+                          onVerified: (tok) {
+                            if (mounted) {
+                              setState(() {
+                                _signupHumanToken = tok;
+                                _error = null;
+                              });
+                            }
+                          },
+                          onReset: () {
+                            _signupHumanToken = null;
+                          },
                         ),
                         if (_error != null) ...[
                           const SizedBox(height: 10),

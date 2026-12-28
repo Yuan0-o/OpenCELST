@@ -25,6 +25,14 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
 from urllib.parse import urlencode
 
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
 BYTES_PER_SEC_16K_MONO = 32000  # 16000 Hz * 2 bytes/sample * 1 channel
 FRAME_CHUNK_BYTES = 3840  # 120ms @ 16kHz/16-bit/mono
 
@@ -260,8 +268,17 @@ def build_xf_signed_url(
     return f"wss://{host}{path}?{query}"
 
 
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
+
 def format_english_ise_text(category: str, raw_text: str) -> str:
     """Format English reference text per iFlytek ISE specification."""
+    rs = _get_rust()
+    if rs is not None:
+        return rs.format_english_ise_text(category, raw_text or "")
     cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(raw_text or ""))
     cleaned = re.sub(r"[()\[\]]", " ", cleaned)
     cleaned = (
@@ -280,6 +297,9 @@ def format_english_ise_text(category: str, raw_text: str) -> str:
 
 
 def _compute_rms_level(pcm_slice: bytes) -> float:
+    rs = _get_rust()
+    if rs is not None:
+        return float(rs.compute_rms_level(pcm_slice))
     sample_count = len(pcm_slice) // 2
     if sample_count <= 0:
         return 0.0
@@ -298,6 +318,9 @@ def split_pcm_by_silence(
     max_chunk_sec: int = 55,
 ) -> list[bytes]:
     """Losslessly split 16kHz/16-bit mono PCM (>55s) at quiet valleys for IAT."""
+    rs = _get_rust()
+    if rs is not None:
+        return list(rs.split_pcm_by_silence(pcm_bytes, min_chunk_sec, max_chunk_sec))
     max_bytes = max_chunk_sec * BYTES_PER_SEC_16K_MONO
     if len(pcm_bytes) <= max_bytes:
         return [pcm_bytes]
@@ -362,6 +385,9 @@ def build_ise_start_frame(app_id: str, category: str, text: str) -> str:
 
 
 def build_ise_audio_frame(aus: int, status: int, pcm_chunk: bytes) -> str:
+    rs = _get_rust()
+    if rs is not None:
+        return rs.build_ise_audio_frame(aus, status, pcm_chunk)
     return json.dumps(
         {
             "business": {"cmd": "auw", "aus": aus, "aue": "raw"},
@@ -391,15 +417,21 @@ async def _ise_single_call(
             async def _send_all() -> None:
                 await ws.send(build_ise_start_frame(cred.app_id, category, text))
                 await asyncio.sleep(0.02)
-                frames = _chunk_pcm(pcm_bytes)
-                for idx, chunk in enumerate(frames):
-                    aus = 1 if idx == 0 else 2
-                    await ws.send(build_ise_audio_frame(aus, 1, chunk))
-                    await asyncio.sleep(0.02)
-                if not frames:
-                    await ws.send(build_ise_audio_frame(1, 1, b""))
-                    await asyncio.sleep(0.02)
-                await ws.send(build_ise_audio_frame(4, 2, b""))
+                rs = _get_rust()
+                if rs is not None:
+                    for frame in rs.build_ise_audio_frames(pcm_bytes, FRAME_CHUNK_BYTES):
+                        await ws.send(frame)
+                        await asyncio.sleep(0.02)
+                else:
+                    frames = _chunk_pcm(pcm_bytes)
+                    for idx, chunk in enumerate(frames):
+                        aus = 1 if idx == 0 else 2
+                        await ws.send(build_ise_audio_frame(aus, 1, chunk))
+                        await asyncio.sleep(0.02)
+                    if not frames:
+                        await ws.send(build_ise_audio_frame(1, 1, b""))
+                        await asyncio.sleep(0.02)
+                    await ws.send(build_ise_audio_frame(4, 2, b""))
 
             async def _recv_xml() -> str:
                 async for message in ws:
@@ -474,6 +506,12 @@ async def _iat_single_segment(
     try:
         async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=4 * 1024 * 1024) as ws:
             async def _send_all() -> None:
+                rs = _get_rust()
+                if rs is not None:
+                    for frame in rs.build_iat_audio_frames(cred.app_id, pcm_bytes, FRAME_CHUNK_BYTES):
+                        await ws.send(frame)
+                        await asyncio.sleep(0.02)
+                    return
                 frames = _chunk_pcm(pcm_bytes) or [b""]
                 for idx, chunk in enumerate(frames):
                     is_first = idx == 0

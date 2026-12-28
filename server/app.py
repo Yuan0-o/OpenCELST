@@ -53,6 +53,7 @@ from server import community  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
+from server import rust_accel  # noqa: E402
 from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
 
@@ -660,6 +661,7 @@ async def health():
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
+        "rust_native": rust_accel.rust_health_info(),
         "generate_paper_jobs": True,
         "generate_paper_job_cancel": True,
         "generation_strategy": llm_failover.describe_generation_strategy(),
@@ -753,6 +755,13 @@ def get_paper_file(filename: str):
 
 
 def _decode_xf_pcm(pcm_b64: str) -> bytes:
+    if rust_accel.HAS_RUST_NATIVE and rust_accel.RUST is not None:
+        try:
+            return rust_accel.RUST.decode_pcm_b64(pcm_b64 or "", MAX_XF_PCM_BYTES)
+        except ValueError as exc:
+            if str(exc) == "too_large":
+                raise HTTPException(status_code=400, detail="音频体积超出上限（最大 12 MB）")
+            raise HTTPException(status_code=400, detail="无效的 pcm_b64 音频数据")
     cleaned = re.sub(r"\s+", "", pcm_b64 or "")
     if not cleaned:
         return b""
@@ -938,20 +947,16 @@ def _repack_part_a_metadata(
     replace_audio: bool = True,
 ) -> bool:
     repack_path = tmpdir / f"{paper_id}.repack.zip"
-    with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
-        repack_path, "w", compression=zipfile.ZIP_DEFLATED
-    ) as zout:
-        updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
+    _rs_mod = globals().get("rust_accel")
+    if _rs_mod is not None and _rs_mod.HAS_RUST_NATIVE and _rs_mod.RUST is not None:
+        with zipfile.ZipFile(zip_path, "r") as zin:
+            updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
         model_audio_path = str((updated_manifest.get("partA") or {}).get("modelAudio") or "").strip() or "media/partA/audio.mp3"
         skip = {"manifest.json", "video/partA.mp4", "media/partA/video.mp4"}
         if replace_audio and video_meta.get("audio_path"):
             skip.add(model_audio_path)
             skip.add("audio/partA.mp3")
             skip.add("media/partA/audio.mp3")
-        for item in zin.infolist():
-            if item.filename in skip:
-                continue
-            zout.writestr(item, zin.read(item.filename))
         updated_manifest["partA"].pop("videoAsset", None)
         updated_manifest["partA"].pop("videoUrl", None)
         updated_manifest["partA"]["modelAudio"] = model_audio_path
@@ -959,12 +964,47 @@ def _repack_part_a_metadata(
         updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
         updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
         updated_manifest["partC"]["recordSec"] = 120
-        zout.writestr(
-            "manifest.json",
-            json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+        manifest_bytes = json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        disk_files = (
+            [(model_audio_path, str(video_meta["audio_path"]))]
+            if (replace_audio and video_meta.get("audio_path"))
+            else []
         )
-        if replace_audio and video_meta.get("audio_path"):
-            zout.write(video_meta["audio_path"], arcname=model_audio_path)
+        _rs_mod.RUST.repack_zip_with_overrides(
+            str(zip_path),
+            str(repack_path),
+            sorted(skip),
+            [("manifest.json", manifest_bytes)],
+            disk_files,
+        )
+    else:
+        with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
+            repack_path, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            updated_manifest = json.loads(zin.read("manifest.json").decode("utf-8"))
+            model_audio_path = str((updated_manifest.get("partA") or {}).get("modelAudio") or "").strip() or "media/partA/audio.mp3"
+            skip = {"manifest.json", "video/partA.mp4", "media/partA/video.mp4"}
+            if replace_audio and video_meta.get("audio_path"):
+                skip.add(model_audio_path)
+                skip.add("audio/partA.mp3")
+                skip.add("media/partA/audio.mp3")
+            for item in zin.infolist():
+                if item.filename in skip:
+                    continue
+                zout.writestr(item, zin.read(item.filename))
+            updated_manifest["partA"].pop("videoAsset", None)
+            updated_manifest["partA"].pop("videoUrl", None)
+            updated_manifest["partA"]["modelAudio"] = model_audio_path
+            updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
+            updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
+            updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+            updated_manifest["partC"]["recordSec"] = 120
+            zout.writestr(
+                "manifest.json",
+                json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+            if replace_audio and video_meta.get("audio_path"):
+                zout.write(video_meta["audio_path"], arcname=model_audio_path)
 
     repack_errors = validate_pack.validate(str(repack_path))
     if not repack_errors:

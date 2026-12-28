@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from server import auth_core as core
+from server import auth_security as sec
 
 log = logging.getLogger("opencelst.auth")
 
@@ -47,7 +48,14 @@ LIMIT_REDEEM_IP_10M = core.SlidingWindowLimiter(12, 600)
 LIMIT_USERNAME_USER_10M = core.SlidingWindowLimiter(6, 600)
 LIMIT_DELETE_FAIL_USER = core.SlidingWindowLimiter(5, 900)
 LIMIT_DELETE_FAIL_IP = core.SlidingWindowLimiter(10, 900)
+LIMIT_CAPTCHA_IP_1M = core.SlidingWindowLimiter(20, 60)
+LIMIT_CAPTCHA_VERIFY_IP_10M = core.SlidingWindowLimiter(25, 600)
+LIMIT_HV_IP_1M = core.SlidingWindowLimiter(30, 60)
 REPLAY_GUARD = core.ChallengeReplayGuard()
+CAPTCHA_REPLAY_GUARD = core.ChallengeReplayGuard()
+HUMAN_CHALLENGE_REPLAY_GUARD = core.ChallengeReplayGuard()
+HUMAN_TOKEN_REPLAY_GUARD = core.ChallengeReplayGuard()
+RISK_ENGINE = sec.AuthRiskEngine()
 
 _STORE: Optional[core.AccountStore] = None
 
@@ -83,6 +91,24 @@ def reset_store_for_tests(store: Optional[core.AccountStore]) -> None:
     _STORE = store
 
 
+def reset_security_state_for_tests() -> None:
+    RISK_ENGINE.clear()
+    LIMIT_CAPTCHA_IP_1M.clear()
+    LIMIT_CAPTCHA_VERIFY_IP_10M.clear()
+    LIMIT_HV_IP_1M.clear()
+    LIMIT_REG_IP_10M.clear()
+    LIMIT_REG_IP_24H.clear()
+    LIMIT_REG_GLOBAL_1H.clear()
+    LIMIT_LOGIN_FAIL_ACCT.clear()
+    LIMIT_LOGIN_FAIL_IP.clear()
+    LIMIT_OTP_EMAIL_60S.clear()
+    LIMIT_OTP_EMAIL_1H.clear()
+    LIMIT_OTP_IP_1H.clear()
+    CAPTCHA_REPLAY_GUARD._used.clear()
+    HUMAN_CHALLENGE_REPLAY_GUARD._used.clear()
+    HUMAN_TOKEN_REPLAY_GUARD._used.clear()
+
+
 def mail_configured() -> bool:
     if _env("RESEND_API_KEY"):
         return True
@@ -96,10 +122,24 @@ def auth_health_status() -> dict[str, Any]:
         user_count = -1
     return {
         "enabled": True,
-        "hash_backend": "argon2id" if core.HAS_ARGON2 else "scrypt",
+        "hash_backend": (
+            "argon2id-rust"
+            if core.HAS_RUST_NATIVE
+            else ("argon2id" if core.HAS_ARGON2 else "scrypt")
+        ),
+        "avatar_backend": (
+            "rust"
+            if core.HAS_RUST_NATIVE
+            else ("pillow" if core.HAS_PILLOW else "raw")
+        ),
+        "rust_native": bool(core.HAS_RUST_NATIVE),
         "pillow_enabled": bool(core.HAS_PILLOW),
         "mail_configured": mail_configured(),
         "turnstile": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+        "human_verify_enabled": True,
+        "graphic_captcha_enabled": True,
+        "graphic_captcha_always_enabled": True,
+        "graphic_captcha_length": sec.GRAPHIC_CAPTCHA_LENGTH,
         "pro_enabled": True,
         "user_count": user_count,
     }
@@ -221,6 +261,141 @@ async def _turnstile_ok(token: str, ip: str) -> bool:
         return bool(r.json().get("success"))
     except Exception:  # noqa: BLE001
         return False
+
+
+async def _verify_human_proof(
+    payload: dict[str, Any],
+    ip: str,
+    iph: str,
+    *,
+    purpose: str,
+) -> bool:
+    """校验单次人机验证凭证（优先内置滑块令牌，其次已配置的 Turnstile）。
+
+    绝不在 TURNSTILE_SECRET 为空时静默放行。
+    """
+    human_token = str(payload.get("human_token") or "").strip()
+    if human_token and sec.verify_human_token(
+        _auth_secret(),
+        iph,
+        human_token,
+        expected_purpose=purpose,
+        replay_guard=HUMAN_TOKEN_REPLAY_GUARD,
+    ):
+        return True
+    if _env("TURNSTILE_SECRET"):
+        turnstile = str(payload.get("turnstile") or "").strip()
+        if turnstile and await _turnstile_ok(turnstile, ip):
+            return True
+    return False
+
+
+def _check_graphic_captcha(payload: dict[str, Any], iph: str) -> Optional[JSONResponse]:
+    """校验四位图形数字字母验证码（始终启用，一次性消费防爆破）。"""
+    if not LIMIT_CAPTCHA_VERIFY_IP_10M.hit(iph):
+        return _err("图形验证码尝试过于频繁，请稍后再试", 429)
+    captcha_ok, captcha_err = sec.verify_graphic_captcha(
+        _auth_secret(),
+        str(payload.get("captcha_token") or ""),
+        str(payload.get("captcha_code") or ""),
+        replay_guard=CAPTCHA_REPLAY_GUARD,
+    )
+    if not captcha_ok:
+        return _err(
+            captcha_err or "图形验证码不正确，请刷新重试",
+            400,
+            {"code": "captcha_invalid", "field": "captcha"},
+        )
+    return None
+
+
+async def _evaluate_request_risk(
+    request: Request,
+    ip: str,
+    iph: str,
+    *,
+    scene: str,
+    user_id: str = "",
+    account_key: str = "",
+) -> sec.RiskAssessment:
+    ext_risk: Optional[bool] = None
+    intel_url = _env("IP_RISK_API_URL")
+    if intel_url:
+        try:
+            timeout_sec = float(_env("IP_RISK_API_TIMEOUT_SEC", "1.5"))
+        except ValueError:
+            timeout_sec = 1.5
+        ext_risk = await asyncio.to_thread(
+            sec.check_external_ip_intel,
+            ip,
+            api_url=intel_url,
+            timeout_sec=timeout_sec,
+        )
+    return RISK_ENGINE.evaluate(
+        ip,
+        iph,
+        request.headers,
+        scene=scene,
+        user_id=user_id,
+        account_key=account_key,
+        external_risk=ext_risk,
+    )
+
+
+def verify_captcha_payload(
+    payload: dict[str, Any],
+    *,
+    required: bool = False,
+) -> Optional[JSONResponse]:
+    """兼容调用方（如 community.py）的图形验证码校验适配器。"""
+    captcha_token = str(payload.get("captcha_token") or "").strip()
+    captcha_code = str(payload.get("captcha_code") or "").strip()
+    if not required and not captcha_token and not captcha_code:
+        return None
+    ok, err_msg = sec.verify_graphic_captcha(
+        _auth_secret(),
+        captcha_token,
+        captcha_code,
+        replay_guard=CAPTCHA_REPLAY_GUARD,
+    )
+    if ok:
+        return None
+    return _err(
+        err_msg or "图形验证码不正确，请刷新重试",
+        400,
+        {"code": "captcha_invalid", "field": "captcha"},
+    )
+
+
+async def verify_human_payload(
+    request: Request,
+    payload: dict[str, Any],
+    ip: str,
+    iph: str,
+    *,
+    scene: str = "login",
+    required: bool = False,
+) -> Optional[JSONResponse]:
+    """兼容调用方（如 community.py）的人机验证校验适配器。"""
+    risk = await _evaluate_request_risk(request, ip, iph, scene=scene)
+    must_verify = required or risk.require_human_verify or bool(_env("TURNSTILE_SECRET"))
+    if not must_verify:
+        return None
+    if await _verify_human_proof(payload, ip, iph, purpose=scene):
+        return None
+    return _err(
+        risk.summary or "人机验证失败，请刷新后重试",
+        403,
+        {
+            "code": "human_verification_required",
+            "require_human_verify": True,
+            "risk_reasons": list(risk.reasons),
+            "risk_summary": risk.summary,
+            "human_challenge": sec.issue_human_challenge(
+                _auth_secret(), iph, purpose=scene
+            ),
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -377,9 +552,113 @@ async def auth_config():
             "ok": True,
             "turnstile_site_key": _env("TURNSTILE_SITE_KEY"),
             "turnstile_enabled": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+            "human_verify_enabled": True,
+            "graphic_captcha_enabled": True,
+            "graphic_captcha_always_enabled": True,
+            "graphic_captcha_length": sec.GRAPHIC_CAPTCHA_LENGTH,
             "mail_enabled": mail_configured(),
         },
         cache="public, max-age=60, s-maxage=300",
+    )
+
+
+@router.get("/api/auth/captcha")
+async def auth_graphic_captcha(request: Request, theme: str = Query("light")):
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_CAPTCHA_IP_1M.hit(iph):
+        return _err("图形验证码刷新过于频繁，请稍后再试", 429)
+    dark = str(theme or "").strip().lower() == "dark"
+    cap = sec.issue_graphic_captcha(_auth_secret(), dark=dark)
+    return _json({"ok": True, **cap})
+
+
+@router.get("/api/auth/human-verify/challenge")
+async def auth_human_verify_challenge(request: Request, purpose: str = Query("login")):
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_HV_IP_1M.hit(iph):
+        return _err("人机验证请求过于频繁，请稍后再试", 429)
+    ch = sec.issue_human_challenge(_auth_secret(), iph, purpose=purpose)
+    return _json({"ok": True, **ch})
+
+
+@router.post("/api/auth/human-verify/verify")
+async def auth_human_verify_submit(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_HV_IP_1M.hit(iph):
+        return _err("人机验证尝试过于频繁，请稍后再试", 429)
+
+    hv_token = str(payload.get("hv_token") or "").strip()
+    raw_purpose = str(payload.get("purpose") or "").strip()
+    if not raw_purpose and hv_token.startswith("hvch."):
+        parts = hv_token.split(".")
+        if len(parts) == 6:
+            raw_purpose = parts[2]
+    norm_purpose = raw_purpose if raw_purpose in sec.VALID_HUMAN_PURPOSES else "login"
+
+    ok, err_msg, human_token = sec.verify_human_slider(
+        _auth_secret(),
+        iph,
+        hv_token,
+        position=payload.get("position", -1),
+        duration_ms=payload.get("duration_ms", 0),
+        trail=payload.get("trail"),
+        challenge_replay_guard=HUMAN_CHALLENGE_REPLAY_GUARD,
+    )
+    if not ok or not human_token:
+        next_ch = sec.issue_human_challenge(_auth_secret(), iph, purpose=norm_purpose)
+        return _err(
+            err_msg or "人机验证未通过，请重试",
+            400,
+            {"code": "human_verify_failed", "next_challenge": next_ch},
+        )
+    return _json(
+        {
+            "ok": True,
+            "human_token": human_token,
+            "expires_in": sec.HUMAN_TOKEN_TTL_SEC,
+            "purpose": norm_purpose,
+        }
+    )
+
+
+@router.get("/api/auth/risk-status")
+async def auth_risk_status(request: Request, scene: str = Query("login")):
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    current_user = get_optional_user(request)
+    uid = str(current_user["user_id"]) if current_user else ""
+    norm_scene = scene if scene in sec.VALID_HUMAN_PURPOSES else "login"
+    risk = await _evaluate_request_risk(request, ip, iph, scene=norm_scene, user_id=uid)
+    return _json(
+        {
+            "ok": True,
+            "scene": norm_scene,
+            "require_human_verify": risk.require_human_verify,
+            "require_graphic_captcha": True,
+            "risk_score": risk.score,
+            "risk_level": risk.level,
+            "risk_reasons": list(risk.reasons),
+            "risk_summary": risk.summary,
+            "is_risk_ip": risk.is_risk_ip,
+            "is_behavioral_anomaly": risk.is_behavioral_anomaly,
+            "turnstile_enabled": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
+            "turnstile_site_key": _env("TURNSTILE_SITE_KEY"),
+            "human_challenge": (
+                sec.issue_human_challenge(_auth_secret(), iph, purpose=norm_scene)
+                if risk.require_human_verify
+                else None
+            ),
+        }
     )
 
 
@@ -466,6 +745,27 @@ async def send_email_code(request: Request):
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
+    if purpose in ("bind_signup", "reset_password"):
+        risk = await _evaluate_request_risk(
+            request, ip, iph, scene="send_code", user_id=target_uid or "", account_key=email
+        )
+        if risk.require_human_verify:
+            if not await _verify_human_proof(payload, ip, iph, purpose="send_code"):
+                return _err(
+                    risk.summary or "请先完成人机验证",
+                    403,
+                    {
+                        "code": "human_verification_required",
+                        "require_human_verify": True,
+                        "risk_reasons": list(risk.reasons),
+                        "risk_summary": risk.summary,
+                        "human_challenge": sec.issue_human_challenge(
+                            _auth_secret(), iph, purpose="send_code"
+                        ),
+                    },
+                )
+        RISK_ENGINE.record_auth_velocity(iph)
+
     if not LIMIT_OTP_EMAIL_60S.hit(email):
         wait_sec = max(1, LIMIT_OTP_EMAIL_60S.retry_after(email))
         return _err(f"发送太频繁，请 {wait_sec} 秒后再试", 429, {"retry_after": wait_sec})
@@ -541,9 +841,28 @@ async def register(request: Request):
         LIMIT_REG_IP_24H.release_last(iph)
         LIMIT_REG_GLOBAL_1H.release_last("global")
 
-    if not await _turnstile_ok(str(payload.get("turnstile") or ""), ip):
-        _release_reg_limiters(include_10m=False)
-        return _err("人机验证失败，请刷新后重试", 403)
+    # 注册必做：四位图形数字字母验证码
+    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    if captcha_err_resp is not None:
+        _release_reg_limiters(include_10m=True)
+        return captcha_err_resp
+
+    # 注册必做：人机验证（滑块或已配置的 Turnstile）
+    if not await _verify_human_proof(payload, ip, iph, purpose="register"):
+        _release_reg_limiters(include_10m=True)
+        return _err(
+            "请先完成人机验证",
+            403,
+            {
+                "code": "human_verification_required",
+                "require_human_verify": True,
+                "human_challenge": sec.issue_human_challenge(
+                    _auth_secret(), iph, purpose="register"
+                ),
+            },
+        )
+
+    RISK_ENGINE.record_auth_velocity(iph)
 
     challenge = str(payload.get("challenge") or "").strip()
     nonce = str(payload.get("nonce") or "").strip()
@@ -601,14 +920,60 @@ async def login(request: Request):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     acct_key = (identifier.lower() if "@" in identifier else identifier)[:64]
+
+    risk = await _evaluate_request_risk(request, ip, iph, scene="login", account_key=acct_key)
+    human_verified = False
+    if risk.require_human_verify:
+        if not await _verify_human_proof(payload, ip, iph, purpose="login"):
+            return _err(
+                risk.summary or "检测到异常行为或风险网络，请先完成人机验证",
+                403,
+                {
+                    "code": "human_verification_required",
+                    "require_human_verify": True,
+                    "risk_reasons": list(risk.reasons),
+                    "risk_summary": risk.summary,
+                    "human_challenge": sec.issue_human_challenge(
+                        _auth_secret(), iph, purpose="login"
+                    ),
+                },
+            )
+        human_verified = True
+
+    # 登录必做：四位图形数字字母验证码（置于风险人机验证之后，避免触发滑块弹窗时提前消耗图形码）
+    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    if captcha_err_resp is not None:
+        return captcha_err_resp
+
+    RISK_ENGINE.record_auth_velocity(iph)
+
     store = get_store()
     try:
         row = await asyncio.to_thread(store.verify_login, identifier, password)
     except core.UnauthorizedError as exc:
+        RISK_ENGINE.record_login_failure(iph, acct_key)
         if not LIMIT_LOGIN_FAIL_ACCT.hit(acct_key) or not LIMIT_LOGIN_FAIL_IP.hit(iph):
             return _err("登录失败次数过多，请 15 分钟后再试", 429)
-        return _err(str(exc), 401)
+        next_risk = RISK_ENGINE.evaluate(
+            ip, iph, request.headers, scene="login", account_key=acct_key
+        )
+        extra = (
+            {
+                "require_human_verify": True,
+                "risk_reasons": list(next_risk.reasons),
+                "risk_summary": next_risk.summary,
+            }
+            if next_risk.require_human_verify
+            else None
+        )
+        return _err(str(exc), 401, extra)
 
+    RISK_ENGINE.record_login_success(
+        iph,
+        str(row["user_id"]),
+        verified_human=human_verified,
+        account_key=acct_key,
+    )
     old_tok = _extract_token(request)
     token = store.create_session(
         str(row["user_id"]),
@@ -626,8 +991,22 @@ async def login(request: Request):
 @router.post("/api/auth/logout")
 async def logout(request: Request):
     tok = _extract_token(request)
-    get_store().revoke_session(tok)
-    resp = _json({"ok": True})
+    store = get_store()
+    row = store.get_user_by_session(tok) if tok else None
+    uid = str(row["user_id"]) if row else ""
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    RISK_ENGINE.record_logout(iph, user_id=uid)
+    store.revoke_session(tok)
+    risk = RISK_ENGINE.evaluate(ip, iph, request.headers, scene="login", user_id=uid)
+    resp = _json(
+        {
+            "ok": True,
+            "require_human_verify": risk.require_human_verify,
+            "risk_reasons": list(risk.reasons),
+            "risk_summary": risk.summary,
+        }
+    )
     _clear_auth_cookies(resp, request)
     return resp
 
@@ -648,6 +1027,33 @@ async def password_reset(request: Request):
         return _err("请求格式错误", 400)
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    email = str(payload.get("email") or "").strip().lower()
+    risk = await _evaluate_request_risk(
+        request, ip, iph, scene="reset_password", account_key=email
+    )
+    if risk.require_human_verify:
+        if not await _verify_human_proof(payload, ip, iph, purpose="reset_password"):
+            return _err(
+                risk.summary or "检测到异常操作，请先完成人机验证",
+                403,
+                {
+                    "code": "human_verification_required",
+                    "require_human_verify": True,
+                    "risk_reasons": list(risk.reasons),
+                    "risk_summary": risk.summary,
+                    "human_challenge": sec.issue_human_challenge(
+                        _auth_secret(), iph, purpose="reset_password"
+                    ),
+                },
+            )
+    # 重置密码必做：四位图形数字字母验证码（置于风险人机验证之后，避免触发滑块弹窗时提前消耗图形码）
+    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    if captcha_err_resp is not None:
+        return captcha_err_resp
+
+    RISK_ENGINE.record_auth_velocity(iph)
     try:
         await asyncio.to_thread(
             get_store().reset_password_with_email,
@@ -656,6 +1062,7 @@ async def password_reset(request: Request):
             new_password=str(payload.get("new_password") or ""),
         )
     except core.AuthError as exc:
+        RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     resp = _json({"ok": True})
     _clear_auth_cookies(resp, request)

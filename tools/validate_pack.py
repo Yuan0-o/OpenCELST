@@ -20,6 +20,21 @@ import math
 import re
 import sys
 import zipfile
+from pathlib import Path
+
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(_ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_ROOT_DIR))
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
 
 
 def _is_finite_num(value):
@@ -62,6 +77,9 @@ def referenced_audio(manifest, section="full"):
 
 
 def validate(path):
+    rs = _get_rust()
+    if rs is not None:
+        return list(rs.validate_zip_pack(str(path)))
     errors = []
     try:
         z = zipfile.ZipFile(path)
@@ -271,6 +289,18 @@ def main():
         print("用法：python tools/validate_pack.py <题包.zip> [...]", file=sys.stderr)
         return 2
     failed = False
+    rs = _get_rust()
+    if rs is not None and len(sys.argv[1:]) > 1:
+        results = rs.validate_zip_packs_parallel(sys.argv[1:])
+        for path, errors in results:
+            if errors:
+                failed = True
+                print(f"✗ {path}")
+                for e in errors:
+                    print(f"  - {e}")
+            else:
+                print(f"✓ {path} 校验通过")
+        return 1 if failed else 0
     for path in sys.argv[1:]:
         errors = validate(path)
         if errors:

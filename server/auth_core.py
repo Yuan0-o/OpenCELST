@@ -92,36 +92,64 @@ _EIGHT_DIGIT_RE = re.compile(r"^\d{8}$")
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,180}\.[A-Za-z]{2,24}$")
 _CODE_6_RE = re.compile(r"^\d{6}$")
 
+# 可选依赖：Rust 原生加速（优先，避免加载 argon2-cffi/Pillow 节省 ~35-40MB 内存）
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    try:
+        import rust_accel as _rust_accel  # type: ignore
+    except Exception:
+        _rust_accel = None  # type: ignore
+
+
+def _get_rust():
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        return _rust_accel.RUST
+    return None
+
+
+HAS_RUST_NATIVE = _get_rust() is not None
+HAS_RUST_AVATAR = HAS_RUST_NATIVE
+
 # 可选依赖：argon2-cffi（1C1G 调优参数：19 MiB, t=2, p=1）与模块级串行锁防内存尖峰
 _HASH_LOCK = threading.Semaphore(1)
-try:
-    from argon2 import PasswordHasher as _Argon2Hasher  # type: ignore
-    from argon2.exceptions import InvalidHashError as _Argon2Invalid  # type: ignore
-    from argon2.exceptions import VerifyMismatchError as _Argon2Mismatch  # type: ignore
-
-    _ARGON2_HASHER = _Argon2Hasher(
-        time_cost=2,
-        memory_cost=19456,
-        parallelism=1,
-        hash_len=32,
-        salt_len=16,
-    )
-    HAS_ARGON2 = True
-except Exception:  # pragma: no cover - fallback when argon2-cffi not installed
+if HAS_RUST_NATIVE:
     _ARGON2_HASHER = None
     _Argon2Invalid = ValueError  # type: ignore
     _Argon2Mismatch = ValueError  # type: ignore
-    HAS_ARGON2 = False
-
-try:
-    from PIL import Image as _PILImage  # type: ignore
-    from PIL import ImageOps as _PILImageOps  # type: ignore
-
-    HAS_PILLOW = True
-except Exception:  # pragma: no cover - fallback when Pillow not installed
+    HAS_ARGON2 = True
     _PILImage = None
     _PILImageOps = None
     HAS_PILLOW = False
+else:
+    try:
+        from argon2 import PasswordHasher as _Argon2Hasher  # type: ignore
+        from argon2.exceptions import InvalidHashError as _Argon2Invalid  # type: ignore
+        from argon2.exceptions import VerifyMismatchError as _Argon2Mismatch  # type: ignore
+
+        _ARGON2_HASHER = _Argon2Hasher(
+            time_cost=2,
+            memory_cost=19456,
+            parallelism=1,
+            hash_len=32,
+            salt_len=16,
+        )
+        HAS_ARGON2 = True
+    except Exception:  # pragma: no cover - fallback when argon2-cffi not installed
+        _ARGON2_HASHER = None
+        _Argon2Invalid = ValueError  # type: ignore
+        _Argon2Mismatch = ValueError  # type: ignore
+        HAS_ARGON2 = False
+
+    try:
+        from PIL import Image as _PILImage  # type: ignore
+        from PIL import ImageOps as _PILImageOps  # type: ignore
+
+        HAS_PILLOW = True
+    except Exception:  # pragma: no cover - fallback when Pillow not installed
+        _PILImage = None
+        _PILImageOps = None
+        HAS_PILLOW = False
 
 
 # ---------------------------------------------------------------------------
@@ -239,8 +267,12 @@ class SlidingWindowLimiter:
         self.window = window_sec
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
+        rs = _get_rust()
+        self._rust = rs.RustSlidingWindowLimiter(limit, float(window_sec)) if rs is not None else None
 
     def hit(self, key: str, now: Optional[float] = None) -> bool:
+        if self._rust is not None:
+            return bool(self._rust.hit(key, now))
         t = time.monotonic() if now is None else now
         with self._lock:
             q = self._hits.setdefault(key, deque())
@@ -256,6 +288,8 @@ class SlidingWindowLimiter:
             return True
 
     def retry_after(self, key: str, now: Optional[float] = None) -> int:
+        if self._rust is not None:
+            return int(self._rust.retry_after(key, now))
         t = time.monotonic() if now is None else now
         with self._lock:
             q = self._hits.get(key)
@@ -271,6 +305,9 @@ class SlidingWindowLimiter:
             return 0
 
     def release_last(self, key: str) -> None:
+        if self._rust is not None:
+            self._rust.release_last(key)
+            return
         with self._lock:
             q = self._hits.get(key)
             if not q:
@@ -280,6 +317,9 @@ class SlidingWindowLimiter:
                 self._hits.pop(key, None)
 
     def clear(self) -> None:
+        if self._rust is not None:
+            self._rust.clear()
+            return
         with self._lock:
             self._hits.clear()
 
@@ -362,6 +402,9 @@ def hash_email_code(email_lower: str, purpose: str, code: str, secret: str) -> s
 
 def hash_password(password: str) -> str:
     pw = str(password or "")
+    rs = _get_rust()
+    if rs is not None:
+        return str(rs.hash_password(pw))
     with _HASH_LOCK:
         if HAS_ARGON2 and _ARGON2_HASHER is not None:
             return _ARGON2_HASHER.hash(pw)
@@ -373,6 +416,10 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored_hash: str) -> bool:
     if not password or not stored_hash:
         return False
+    if stored_hash.startswith("$argon2"):
+        rs = _get_rust()
+        if rs is not None:
+            return bool(rs.verify_argon2_password(password, stored_hash))
     with _HASH_LOCK:
         if stored_hash.startswith("$argon2"):
             if not HAS_ARGON2 or _ARGON2_HASHER is None:
@@ -406,6 +453,9 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def _leading_zero_bits(digest: bytes) -> int:
+    rs = _get_rust()
+    if rs is not None:
+        return int(rs.leading_zero_bits(digest))
     count = 0
     for b in digest:
         if b == 0:
@@ -427,6 +477,9 @@ def issue_challenge(secret: str, *, difficulty: int = CHALLENGE_DEFAULT_DIFFICUL
 
 def solve_challenge(challenge: str, difficulty: int) -> str:
     """求解器（单测 / 脚本 / CLI 创建账号使用）。"""
+    rs = _get_rust()
+    if rs is not None:
+        return str(rs.solve_challenge(challenge, int(difficulty)))
     nonce = 0
     prefix = f"{challenge}:"
     while True:
@@ -441,8 +494,12 @@ class ChallengeReplayGuard:
     def __init__(self) -> None:
         self._used: dict[str, int] = {}
         self._lock = threading.Lock()
+        rs = _get_rust()
+        self._rust = rs.RustChallengeReplayGuard() if rs is not None else None
 
     def mark_if_unused(self, token: str, exp_ts: int, current_ts: int) -> bool:
+        if self._rust is not None:
+            return bool(self._rust.mark_if_unused(token, int(exp_ts), int(current_ts)))
         with self._lock:
             if len(self._used) > 10000:
                 expired = [k for k, v in self._used.items() if v < current_ts]
@@ -463,6 +520,16 @@ def verify_challenge(
     max_age: int = CHALLENGE_TTL_SEC,
     current_ts: Optional[int] = None,
 ) -> bool:
+    rs = _get_rust()
+    if rs is not None:
+        now = now_ts() if current_ts is None else int(current_ts)
+        exp_ts = rs.verify_challenge_core(secret or "", token or "", nonce or "", int(max_age), now)
+        if exp_ts is None:
+            return False
+        if replay_guard is not None:
+            if not replay_guard.mark_if_unused(token, int(exp_ts), now):
+                return False
+        return True
     if not token or not nonce or len(nonce) > 64:
         return False
     parts = token.split(".")
@@ -2376,6 +2443,13 @@ def _detect_image_mime(raw: bytes) -> Optional[str]:
 
 def sanitize_avatar_bytes(data_b64: str) -> tuple[bytes, str]:
     """校验并规范化头像二进制数据，返回 (bytes, ext)。"""
+    rs = _get_rust()
+    if rs is not None:
+        try:
+            raw_out, ext = rs.sanitize_avatar_bytes(str(data_b64 or ""))
+            return bytes(raw_out), str(ext)
+        except ValueError as exc:
+            raise AuthError(str(exc)) from exc
     raw_s = str(data_b64 or "").strip()
     if "," in raw_s and raw_s.lower().startswith("data:image/"):
         raw_s = raw_s.split(",", 1)[1]

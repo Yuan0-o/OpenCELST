@@ -15,12 +15,135 @@ import 'web_auth_bridge.dart';
 
 enum AuthStatus { checking, authenticated, unauthenticated }
 
+class GraphicCaptchaChallenge {
+  final String token;
+  final Uint8List imageBytes;
+  final int expiresIn;
+  final int length;
+
+  const GraphicCaptchaChallenge({
+    required this.token,
+    required this.imageBytes,
+    this.expiresIn = 300,
+    this.length = 4,
+  });
+
+  factory GraphicCaptchaChallenge.fromJson(Map<String, dynamic> json) {
+    final rawB64 = (json['image_b64'] ?? '').toString().trim();
+    final bytes = rawB64.isNotEmpty ? base64Decode(rawB64) : Uint8List(0);
+    return GraphicCaptchaChallenge(
+      token: (json['captcha_token'] ?? '').toString(),
+      imageBytes: bytes,
+      expiresIn: (json['expires_in'] as num?)?.toInt() ?? 300,
+      length: (json['length'] as num?)?.toInt() ?? 4,
+    );
+  }
+}
+
+class HumanVerifyChallenge {
+  final String hvToken;
+  final double targetRatio;
+  final double tolerance;
+  final int minMs;
+  final int expiresIn;
+  final String purpose;
+
+  const HumanVerifyChallenge({
+    required this.hvToken,
+    required this.targetRatio,
+    this.tolerance = 0.065,
+    this.minMs = 180,
+    this.expiresIn = 300,
+    this.purpose = 'login',
+  });
+
+  static HumanVerifyChallenge? maybeFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final m = Map<String, dynamic>.from(raw);
+    final token = (m['hv_token'] ?? '').toString().trim();
+    if (token.isEmpty) return null;
+    return HumanVerifyChallenge(
+      hvToken: token,
+      targetRatio: (m['target_ratio'] as num?)?.toDouble() ?? 0.72,
+      tolerance: (m['tolerance'] as num?)?.toDouble() ?? 0.065,
+      minMs: (m['min_ms'] as num?)?.toInt() ?? 180,
+      expiresIn: (m['expires_in'] as num?)?.toInt() ?? 300,
+      purpose: (m['purpose'] ?? 'login').toString(),
+    );
+  }
+}
+
+class HumanVerifyResult {
+  final String humanToken;
+  final int expiresIn;
+  final String purpose;
+
+  const HumanVerifyResult({
+    required this.humanToken,
+    this.expiresIn = 300,
+    this.purpose = 'login',
+  });
+
+  factory HumanVerifyResult.fromJson(Map<String, dynamic> json) {
+    return HumanVerifyResult(
+      humanToken: (json['human_token'] ?? '').toString(),
+      expiresIn: (json['expires_in'] as num?)?.toInt() ?? 300,
+      purpose: (json['purpose'] ?? 'login').toString(),
+    );
+  }
+}
+
+class AuthRiskStatus {
+  final String scene;
+  final bool requireHumanVerify;
+  final bool requireGraphicCaptcha;
+  final int riskScore;
+  final String riskLevel;
+  final List<String> riskReasons;
+  final String? riskSummary;
+  final HumanVerifyChallenge? humanChallenge;
+
+  const AuthRiskStatus({
+    required this.scene,
+    required this.requireHumanVerify,
+    this.requireGraphicCaptcha = false,
+    this.riskScore = 0,
+    this.riskLevel = 'low',
+    this.riskReasons = const [],
+    this.riskSummary,
+    this.humanChallenge,
+  });
+
+  factory AuthRiskStatus.fromJson(Map<String, dynamic> json) {
+    final rawReasons = json['risk_reasons'];
+    final reasons = rawReasons is List
+        ? rawReasons.map((e) => e.toString()).toList(growable: false)
+        : const <String>[];
+    final summaryRaw = (json['risk_summary'] ?? '').toString().trim();
+    return AuthRiskStatus(
+      scene: (json['scene'] ?? 'login').toString(),
+      requireHumanVerify: json['require_human_verify'] == true,
+      requireGraphicCaptcha: json['require_graphic_captcha'] == true,
+      riskScore: (json['risk_score'] as num?)?.toInt() ?? 0,
+      riskLevel: (json['risk_level'] ?? 'low').toString(),
+      riskReasons: reasons,
+      riskSummary: summaryRaw.isNotEmpty ? summaryRaw : null,
+      humanChallenge: HumanVerifyChallenge.maybeFromJson(json['human_challenge']),
+    );
+  }
+}
+
 class AuthApiException implements Exception {
   final String message;
   final int statusCode;
   final int? availableAt;
   final String? code;
   final int? retryAfter;
+  final bool requireHumanVerify;
+  final List<String> riskReasons;
+  final String? riskSummary;
+  final HumanVerifyChallenge? humanChallenge;
+  final HumanVerifyChallenge? nextChallenge;
 
   const AuthApiException(
     this.message, {
@@ -28,6 +151,11 @@ class AuthApiException implements Exception {
     this.availableAt,
     this.code,
     this.retryAfter,
+    this.requireHumanVerify = false,
+    this.riskReasons = const [],
+    this.riskSummary,
+    this.humanChallenge,
+    this.nextChallenge,
   });
 
   @override
@@ -72,8 +200,21 @@ class AuthController extends ChangeNotifier {
   String? _nativeToken;
   int _sessionGeneration = 0;
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
+  bool _pendingLogoutRisk = false;
+  String? _pendingLogoutRiskSummary;
   void Function()? _cancelWebListener;
   bool _disposed = false;
+
+  /// Consumes whether the immediately preceding logout flagged human verification.
+  ({bool required, String? summary}) consumePendingLogoutRisk() {
+    final res = (
+      required: _pendingLogoutRisk,
+      summary: _pendingLogoutRiskSummary,
+    );
+    _pendingLogoutRisk = false;
+    _pendingLogoutRiskSummary = null;
+    return res;
+  }
 
   AuthController({
     String Function()? apiBaseUrlProvider,
@@ -322,12 +463,24 @@ class AuthController extends ChangeNotifier {
         502 || 503 || 504 => '服务响应异常，请稍后重试',
         _ => '请求失败（${resp.statusCode}）',
       };
+      final rawReasons = data['risk_reasons'];
+      final riskReasons = rawReasons is List
+          ? rawReasons.map((e) => e.toString()).toList(growable: false)
+          : const <String>[];
+      final summaryRaw = (data['risk_summary'] ?? '').toString().trim();
       throw AuthApiException(
         rawErr.isNotEmpty ? rawErr : fallbackMsg,
         statusCode: resp.statusCode,
         availableAt: (data['available_at'] as num?)?.toInt(),
         code: data['code']?.toString(),
         retryAfter: (data['retry_after'] as num?)?.toInt(),
+        requireHumanVerify: data['require_human_verify'] == true,
+        riskReasons: riskReasons,
+        riskSummary: summaryRaw.isNotEmpty ? summaryRaw : null,
+        humanChallenge:
+            HumanVerifyChallenge.maybeFromJson(data['human_challenge']),
+        nextChallenge:
+            HumanVerifyChallenge.maybeFromJson(data['next_challenge']),
       );
     }
     return data;
@@ -404,13 +557,88 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<UserAccount> login(String identifier, String password) async {
+  Future<GraphicCaptchaChallenge> fetchGraphicCaptcha({
+    required bool isDark,
+  }) async {
+    final data = await _request(
+      'GET',
+      '/api/auth/captcha',
+      query: {'theme': isDark ? 'dark' : 'light'},
+      authFailureLogsOut: false,
+    );
+    return GraphicCaptchaChallenge.fromJson(data);
+  }
+
+  Future<HumanVerifyChallenge> fetchHumanVerifyChallenge({
+    required String purpose,
+  }) async {
+    final data = await _request(
+      'GET',
+      '/api/auth/human-verify/challenge',
+      query: {'purpose': purpose},
+      authFailureLogsOut: false,
+    );
+    final ch = HumanVerifyChallenge.maybeFromJson(data);
+    if (ch == null) {
+      throw const AuthApiException('人机验证加载失败，请稍后重试');
+    }
+    return ch;
+  }
+
+  Future<HumanVerifyResult> verifyHumanSlider({
+    required String hvToken,
+    required double position,
+    required int durationMs,
+    required List<List<num>> trail,
+    String? purpose,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/human-verify/verify',
+      body: {
+        'hv_token': hvToken,
+        if (purpose != null && purpose.isNotEmpty) 'purpose': purpose,
+        'position': position,
+        'duration_ms': durationMs,
+        'trail': trail,
+      },
+      authFailureLogsOut: false,
+    );
+    return HumanVerifyResult.fromJson(data);
+  }
+
+  Future<AuthRiskStatus> fetchRiskStatus({String scene = 'login'}) async {
+    final data = await _request(
+      'GET',
+      '/api/auth/risk-status',
+      query: {'scene': scene},
+      authFailureLogsOut: false,
+    );
+    return AuthRiskStatus.fromJson(data);
+  }
+
+  Future<UserAccount> login(
+    String identifier,
+    String password, {
+    String? captchaToken,
+    String? captchaCode,
+    String? humanToken,
+    String? turnstileToken,
+  }) async {
     final data = await _request(
       'POST',
       '/api/auth/login',
       body: {
         'identifier': identifier.trim(),
         'password': password,
+        if (captchaToken != null && captchaToken.trim().isNotEmpty)
+          'captcha_token': captchaToken.trim(),
+        if (captchaCode != null && captchaCode.trim().isNotEmpty)
+          'captcha_code': captchaCode.trim().toUpperCase(),
+        if (humanToken != null && humanToken.trim().isNotEmpty)
+          'human_token': humanToken.trim(),
+        if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+          'turnstile': turnstileToken.trim(),
       },
       authFailureLogsOut: false,
     );
@@ -456,6 +684,8 @@ class AuthController extends ChangeNotifier {
     required String email,
     required String purpose,
     String? username,
+    String? humanToken,
+    String? turnstileToken,
   }) async {
     try {
       final data = await _request(
@@ -467,6 +697,10 @@ class AuthController extends ChangeNotifier {
           'client_platform': currentClientPlatform(),
           if (username != null && username.trim().isNotEmpty)
             'username': username.trim(),
+          if (humanToken != null && humanToken.trim().isNotEmpty)
+            'human_token': humanToken.trim(),
+          if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+            'turnstile': turnstileToken.trim(),
         },
         authFailureLogsOut:
             purpose == 'bind_account' ||
@@ -492,6 +726,10 @@ class AuthController extends ChangeNotifier {
     required String password,
     String? email,
     String? emailCode,
+    String? captchaToken,
+    String? captchaCode,
+    String? humanToken,
+    String? turnstileToken,
   }) async {
     final chData = await _request(
       'GET',
@@ -513,6 +751,14 @@ class AuthController extends ChangeNotifier {
         if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
         if (emailCode != null && emailCode.trim().isNotEmpty)
           'email_code': emailCode.trim(),
+        if (captchaToken != null && captchaToken.trim().isNotEmpty)
+          'captcha_token': captchaToken.trim(),
+        if (captchaCode != null && captchaCode.trim().isNotEmpty)
+          'captcha_code': captchaCode.trim().toUpperCase(),
+        if (humanToken != null && humanToken.trim().isNotEmpty)
+          'human_token': humanToken.trim(),
+        if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+          'turnstile': turnstileToken.trim(),
         'challenge': challenge,
         'nonce': nonce,
       },
@@ -538,6 +784,10 @@ class AuthController extends ChangeNotifier {
     required String email,
     required String code,
     required String newPassword,
+    String? captchaToken,
+    String? captchaCode,
+    String? humanToken,
+    String? turnstileToken,
   }) async {
     await _request(
       'POST',
@@ -546,6 +796,14 @@ class AuthController extends ChangeNotifier {
         'email': email.trim(),
         'code': code.trim(),
         'new_password': newPassword,
+        if (captchaToken != null && captchaToken.trim().isNotEmpty)
+          'captcha_token': captchaToken.trim(),
+        if (captchaCode != null && captchaCode.trim().isNotEmpty)
+          'captcha_code': captchaCode.trim().toUpperCase(),
+        if (humanToken != null && humanToken.trim().isNotEmpty)
+          'human_token': humanToken.trim(),
+        if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+          'turnstile': turnstileToken.trim(),
       },
       authFailureLogsOut: false,
     );
@@ -654,12 +912,19 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    _pendingLogoutRisk = false;
+    _pendingLogoutRiskSummary = null;
     try {
-      await _request(
+      final data = await _request(
         'POST',
         '/api/auth/logout',
         authFailureLogsOut: false,
       );
+      if (data['require_human_verify'] == true) {
+        _pendingLogoutRisk = true;
+        final rawSum = (data['risk_summary'] ?? '').toString().trim();
+        _pendingLogoutRiskSummary = rawSum.isNotEmpty ? rawSum : null;
+      }
     } catch (_) {}
     await _persistNativeToken(null);
     clearWebUserSessionArtifacts();

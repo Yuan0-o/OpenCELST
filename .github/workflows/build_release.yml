@@ -79,6 +79,20 @@ jobs:
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
           python3 tools/apply_brand_icons.py --root . --platforms web android ios macos windows linux --verify
+      - name: Cache Cargo registry & Rust target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-cargo-${{ runner.os }}-${{ hashFiles('rust/Cargo.toml', 'rust/crates/*/Cargo.toml') }}
+          restore-keys: |
+            rust-cargo-${{ runner.os }}-
+      - name: Test & build Rust native accelerator
+        run: |
+          cargo test --manifest-path rust/Cargo.toml
+          python3 tools/build_rust.py
       - run: python3 tools/check_font_coverage.py
       - run: python3 -m unittest discover -s tools -p "test_*.py" -v
       - run: python3 -m unittest discover -s server -p "test_*.py" -v
@@ -1291,7 +1305,7 @@ jobs:
   deploy-vps:
     name: 8. Auto-Deploy to VPS (App + API + Sites)
     needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-apple, publish-release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     concurrency:
       group: deploy-vps
@@ -1302,6 +1316,18 @@ jobs:
         env:
           OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
         run: python3 tools/fetch_resources.py --groups server
+      - name: Cache Cargo registry & Rust target (ubuntu-22.04 glibc)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-cargo-ubuntu22-${{ hashFiles('rust/Cargo.toml', 'rust/crates/*/Cargo.toml') }}
+          restore-keys: |
+            rust-cargo-ubuntu22-
+      - name: Build Rust native extension (abi3-py310)
+        run: python3 tools/build_rust.py --native-only
       - uses: actions/download-artifact@v4
         with:
           name: OpenCELST-Web-Bundle
@@ -1336,6 +1362,7 @@ jobs:
             server/deploy_remote.sh \
             server/configure_web_cache_headers.py \
             server/setup_autodeploy.sh \
+            server/opencelst_native.abi3.so \
             server/assets/partA_bgm_default.mp3; do
             test -s "$f" || { echo "ERROR: Missing or empty deploy file: $f" >&2; exit 1; }
           done
@@ -1357,9 +1384,9 @@ jobs:
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
           cp -a landing/issue landing/changelog landing/license landing/login landing/signup landing/mail dist/stage/landing/
-          cp -a server/deploy_remote.sh server/configure_web_cache_headers.py dist/stage/server/
+          cp -a server/deploy_remote.sh server/configure_web_cache_headers.py server/opencelst_native.abi3.so dist/stage/server/
           cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
-          chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py
+          chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py dist/stage/server/opencelst_native.abi3.so
           tar -czf dist/deploy-bundle.tar.gz -C dist/stage .
           ls -lh dist/deploy-bundle.tar.gz
       - name: Check VPS deploy secrets

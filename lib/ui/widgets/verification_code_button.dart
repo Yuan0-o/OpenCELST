@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/auth_controller.dart';
 import '../ios/ios_ui.dart';
 import '../theme/ios_tokens.dart';
+import 'auth_verification_widgets.dart';
 
 /// Capsule frosted-glass button for sending email verification codes with a
 /// wall-clock-accurate resend cooldown backed by [AuthController].
@@ -102,8 +103,8 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
     });
   }
 
-  Future<void> _handleTap() async {
-    if (_sending || _remaining > 0) return;
+  Future<void> _handleTap({String? humanTokenOverride}) async {
+    if ((_sending && humanTokenOverride == null) || _remaining > 0) return;
     final email = widget.emailProvider().trim();
     if (email.isEmpty) {
       widget.onError?.call(widget.emptyEmailMessage);
@@ -117,6 +118,7 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         email: email,
         purpose: widget.purpose,
         username: (username != null && username.isNotEmpty) ? username : null,
+        humanToken: humanTokenOverride,
       );
       if (!mounted) return;
       _hasSentOnce = true;
@@ -130,6 +132,24 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
       widget.onSent?.call(cooldown);
     } on AuthApiException catch (e) {
       if (!mounted) return;
+      if (e.code == 'human_verification_required' &&
+          humanTokenOverride == null) {
+        setState(() => _sending = false);
+        final hvToken = await showHumanVerifyDialog(
+          context,
+          authController: widget.authController,
+          purpose: 'send_code',
+          riskSummary: e.riskSummary ?? e.message,
+          initialChallenge: e.humanChallenge,
+        );
+        if (!mounted) return;
+        if (hvToken != null && hvToken.isNotEmpty) {
+          await _handleTap(humanTokenOverride: hvToken);
+        } else {
+          widget.onError?.call('已取消人机验证');
+        }
+        return;
+      }
       final left =
           widget.authController.emailCodeCooldownRemaining(widget.purpose);
       if (left > 0) {
@@ -163,7 +183,7 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
 
     return GlassButton(
       variant: GlassButtonVariant.glass,
-      onPressed: (_sending || _remaining > 0) ? null : _handleTap,
+      onPressed: (_sending || _remaining > 0) ? null : () => _handleTap(),
       child: Text(
         label,
         maxLines: 1,

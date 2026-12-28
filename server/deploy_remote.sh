@@ -91,6 +91,20 @@ if [ -n "$REPO_DIR" ] && [ -d "$REPO_DIR/.git" ]; then
     exit 1
   fi
 
+  if [ -s "$BUNDLE_DIR/server/opencelst_native.abi3.so" ]; then
+    install -m 0755 "$BUNDLE_DIR/server/opencelst_native.abi3.so" "$REPO_DIR/server/opencelst_native.abi3.so"
+    PY_CHECK_BIN="$REPO_DIR/server/.venv/bin/python3"
+    if [ ! -x "$PY_CHECK_BIN" ]; then
+      PY_CHECK_BIN="python3"
+    fi
+    if "$PY_CHECK_BIN" -c "import sys; sys.path.insert(0, '$REPO_DIR'); from server import rust_accel; assert rust_accel.HAS_RUST_NATIVE; print('[rust native OK]', rust_accel.rust_health_info())"; then
+      echo "Installed verified server/opencelst_native.abi3.so"
+    else
+      echo "WARN: server/opencelst_native.abi3.so failed to load on this host; falling back to pure Python" >&2
+      rm -f "$REPO_DIR/server/opencelst_native.abi3.so"
+    fi
+  fi
+
   REQ_FILE="$REPO_DIR/server/requirements.txt"
   VENV_DIR="$REPO_DIR/server/.venv"
   REQ_STAMP="$VENV_DIR/.requirements.sha256"

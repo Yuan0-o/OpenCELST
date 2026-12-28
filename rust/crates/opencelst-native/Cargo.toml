@@ -1,0 +1,14 @@
+[package]
+name = "opencelst-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "PyO3 abi3-py310 native acceleration extension for OpenCELST."
+
+[lib]
+name = "opencelst_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+opencelst-core = { path = "../opencelst-core" }
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py310"] }

@@ -11,6 +11,13 @@ import sys
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+try:
+    from server import rust_accel as _rust_accel
+except Exception:
+    _rust_accel = None  # type: ignore
+
 CHECK_DIRS = ("lib", "assets/papers", "papers")
 CHECK_EXTS = {".dart", ".json", ".txt", ".srt", ".md"}
 
@@ -78,6 +85,9 @@ def scan_missing_characters(root: Path, covered: set[int]) -> dict[int, list[str
 
 
 def verify_font_coverage(root: Path) -> tuple[int, int]:
+    if _rust_accel is not None and getattr(_rust_accel, "HAS_RUST_NATIVE", False):
+        total, bmp = _rust_accel.RUST.verify_font_coverage(str(root))
+        return int(total), int(bmp)
     fonts_dir = root / "assets" / "fonts"
     bitmap_path = fonts_dir / "core_coverage.bin"
     if not bitmap_path.is_file():
