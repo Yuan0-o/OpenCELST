@@ -36,7 +36,7 @@
   - 开放题判分与 AI 出卷当前仅走 **讯飞星火 Spark Lite (`lite`)** 单链路，并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及预留 AI 助手）保留可扩展通道。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
 - **标准化题库包 `.zip`与 AI 出卷体系**
-  - 单文件 zip（根目录 `manifest.json` + `media/` 媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，同时向后兼容旧版 `audio/` / `video/` 目录布局。
+  - 单文件 zip（根目录 `manifest.json` + `media/` 唯一标准媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，不设版本号或历史兼容分支。
 - **全平台云端自动构建与发布**
   - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及 GitHub Releases（`latest` 滚动更新）。
 
@@ -55,7 +55,7 @@
 
 ## 导入试卷 ZIP 格式规范（`.zip`）
 
-客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)
+客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），统一采用唯一标准结构（无版本号、无历史兼容分支），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)。
 
 ### 1. 压缩包目录结构（位于 ZIP 根目录）
 
@@ -89,7 +89,6 @@ my-paper.zip
 
 ```json
 {
-  "schemaVersion": 3,
   "id": "my-paper-001",
   "title": "自定义模拟卷 · 校园环保",
   "description": "可选的试卷说明",
@@ -188,9 +187,9 @@ my-paper.zip
 
 | 模块 | 关键字段 / 文件 | 校验要求 |
 | --- | --- | --- |
-| 顶层 | `id`、`title`、`schemaVersion` | 均必填且非空；`schemaVersion` 支持 `1` / `2` / `3`；压缩包必须为合法 `.zip`（`PK` 文件头） |
+| 顶层 | `id`、`title` | 均必填且非空；压缩包必须为合法 `.zip`（`PK` 文件头） |
 | 流程/引导 | `flow`、`prompts` | 可选；`flow` 数值须为有限非负数；`prompts` 指向的音频须真实存在且 > 1KB |
-| Part A | `modelAudio`、`text` | v3 内嵌 `videoAsset` 时可省略 `modelAudio`；`text` 非空且**禁止出现** `()` `[]` |
+| Part A | `modelAudio`、`text` | 已内嵌 `videoAsset` 时可省略 `modelAudio`；`text` 非空且**禁止出现** `()` `[]` |
 | Part A 视频字幕 | `videoAsset`、`subtitles` / `subtitles.srt` | 若指定 `videoAsset` 则文件必须存在且 > 10KB；字幕须满足 `0 <= startMs <= endMs` 且 `text` 非空 |
 | Part B 情景 | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；对话音频须存在且 > 1KB；`dialoguePlayCount` 为 `1` 或 `2`（默认 `1`） |
 | Part B 三问 | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空且对应回答音频存在 |
