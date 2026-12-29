@@ -403,6 +403,28 @@ void main() {
         PartAVideoPlayer.preferredClipUris(dupClip, preferLightweight: true),
         ['https://cdn.coverr.co/videos/demo/360p.mp4'],
       );
+
+      const wikiWebm = ResolvedVideoClip(
+        uri: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/Demo.webm/Demo.webm.1080p.vp9.webm',
+        fallbackUri: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/Demo.webm/Demo.webm.480p.vp9.webm',
+        startMs: 0,
+        endMs: 8000,
+      );
+      expect(
+        PartAVideoPlayer.preferredClipUris(wikiWebm, preferLightweight: true).first,
+        wikiWebm.fallbackUri,
+      );
+
+      const coverr720 = ResolvedVideoClip(
+        uri: 'https://cdn.coverr.co/videos/demo/1080p.mp4',
+        fallbackUri: 'https://cdn.coverr.co/videos/demo/720p.mp4',
+        startMs: 0,
+        endMs: 8000,
+      );
+      expect(
+        PartAVideoPlayer.preferredClipUris(coverr720, preferLightweight: true).first,
+        coverr720.fallbackUri,
+      );
     });
 
     test('AiPaperService preserves videoSource on resolveRelativeVideoUrl', () {

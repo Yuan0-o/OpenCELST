@@ -775,6 +775,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _startOnlineFeedPaper(OnlinePaperEntry entry) async {
     if (_loadingPaper) return;
+    if (_enforcePro && !_isPro && !_currentUser!.hasDailyExamRemaining) {
+      await _promptUpgrade(
+        '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次模考。',
+      );
+      return;
+    }
     final strictMode = await _askExamModeDialog();
     if (strictMode == null || !mounted) return;
     unlockAudioOnUserGesture();

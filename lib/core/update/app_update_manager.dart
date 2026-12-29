@@ -153,6 +153,18 @@ class AppUpdateManager extends ChangeNotifier {
   bool get canDirectDownloadActiveRelease =>
       !isWeb && _activeTarget != null;
 
+  String get preferredDownloadUrl {
+    final targetUrl = _activeTarget?.url.trim() ?? '';
+    if (targetUrl.isNotEmpty) return targetUrl;
+    final info = _availableRelease;
+    if (info != null) {
+      final platUrl = info.directAssetUrlForPlatform(platformKey)?.trim() ?? '';
+      if (platUrl.isNotEmpty) return platUrl;
+      return info.recommendedDownloadUrl;
+    }
+    return AppReleaseInfo.defaultDownloadPageUrl;
+  }
+
   bool get showBackgroundBanner =>
       !isWeb &&
       _runningInBackground &&
@@ -398,7 +410,7 @@ class AppUpdateManager extends ChangeNotifier {
 
     http.Client? ownedClient;
     try {
-      final String path;
+      String path;
       if (downloadOverride != null) {
         try {
           path = await downloadOverride!(

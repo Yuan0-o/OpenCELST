@@ -90,8 +90,13 @@ class PartAVideoPlayer extends StatefulWidget {
     bool isLightweight(String u) {
       final lower = u.toLowerCase();
       return lower.contains('360p') ||
+          lower.contains('480p') ||
+          lower.contains('540p') ||
+          lower.contains('720p') ||
           lower.contains('preview') ||
-          lower.contains('small');
+          lower.contains('small') ||
+          lower.contains('sd') ||
+          lower.contains('low');
     }
 
     final ordered = <String>[];
@@ -1158,7 +1163,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     // Keep the active slot playing smoothly while standby prepares the target clip.
     if (_slotClipIdx[standby] != idx || _slotUri[standby] == null) {
-      _openClipInSlot(standby, idx, play: false);
+      _openClipInSlot(standby, idx, play: _effectivePlaying);
+    } else if (_effectivePlaying && !_slotPlaying[standby]) {
+      _slotPlaying[standby] = true;
+      _clipPlayers[standby]?.play();
     }
   }
 

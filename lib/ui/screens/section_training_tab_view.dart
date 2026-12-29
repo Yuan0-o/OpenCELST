@@ -799,6 +799,19 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Future<void> _confirmAndStartOnlineResource(OnlinePaperEntry entry) async {
     if (_loadingPaper || _generating) return;
+    if (_isLocked(entry)) {
+      await _promptUpgrade(
+        '免费版账号仅可使用 2026 年 A/B 两套真题与 1 套 AI 生成题目，开通 Premium 解锁全部 48 套历年真题专项特训。',
+      );
+      return;
+    }
+    final user = widget.authController?.user;
+    if (user != null && !user.isProActive && !user.hasDailyExamRemaining) {
+      await _promptUpgrade(
+        '免费版账号每天最多进行 2 次模考或特训，今日次数已用完，开通 Premium 享无限次练习。',
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) {

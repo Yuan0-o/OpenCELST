@@ -20,6 +20,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'test_fixtures.dart';
 
 class _StubPaperRepository extends PaperRepository {
+  final List<OnlinePaperEntry> onlineBankEntries;
+
+  _StubPaperRepository({this.onlineBankEntries = const []});
+
   @override
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async => const [
         OnlinePaperEntry(
@@ -45,7 +49,7 @@ class _StubPaperRepository extends PaperRepository {
     int limit = 20,
     http.Client? client,
   }) async =>
-      const [];
+      onlineBankEntries;
 
   @override
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async =>
@@ -84,6 +88,8 @@ Future<AuthController> _buildAuth({
   required int aiGenUsed,
   required int? aiGenLimit,
   required int? aiGenRemaining,
+  int dailyExamUsed = 0,
+  int? dailyExamRemaining,
 }) async {
   final client = MockClient((req) async {
     if (req.url.path == '/api/auth/me') {
@@ -103,9 +109,9 @@ Future<AuthController> _buildAuth({
               'ai_gen_used': aiGenUsed,
               'ai_gen_limit': aiGenLimit,
               'ai_gen_remaining': aiGenRemaining,
-              'daily_exam_used': 0,
+              'daily_exam_used': dailyExamUsed,
               'daily_exam_limit': isPro ? null : 2,
-              'daily_exam_remaining': isPro ? null : 2,
+              'daily_exam_remaining': isPro ? null : (dailyExamRemaining ?? 2),
               'daily_exam_day': '2026-12-29',
               'allowed_ai_paper_ids': <String>[],
             },
@@ -413,5 +419,101 @@ void main() {
     await pumpUi(tester);
     expect(find.text('立即生成'), findsOneWidget);
     expect(find.text('开通 OpenCELST Premium'), findsNothing);
+  });
+
+  testWidgets(
+      'online bank cards jump directly to ProMembershipPage without dialogs when daily quota is exhausted',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final auth = await _buildAuth(
+      isPro: false,
+      aiGenUsed: 0,
+      aiGenLimit: 1,
+      aiGenRemaining: 1,
+      dailyExamUsed: 2,
+      dailyExamRemaining: 0,
+    );
+    final keyPool = XfKeyPool();
+    final aiSvc = _InstantFakeAiPaperService(keyPool);
+    const onlineEntry = OnlinePaperEntry(
+      id: 'online-bank-1',
+      title: '在线模拟卷 Alpha',
+      url: 'https://example.com/online-bank-1.zip',
+      category: 'online_bank',
+      sourceLabel: '在线题库',
+      createdAt: '2026-12-29',
+    );
+    final repo = _StubPaperRepository(onlineBankEntries: const [onlineEntry]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: keyPool,
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          authController: auth,
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+    await pumpUi(tester);
+    await pumpUi(tester);
+
+    final homeCard = find.text('在线模拟卷 Alpha');
+    expect(homeCard, findsOneWidget);
+    await tester.ensureVisible(homeCard);
+    await tester.tap(homeCard);
+    await pumpUi(tester);
+    await pumpUi(tester);
+
+    expect(find.byType(CelstAlertDialog), findsNothing);
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    await tester.tap(find.byTooltip('返回'));
+    await pumpUi(tester);
+    await pumpUi(tester);
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('在线模拟卷 Alpha'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: SectionTrainingDetailPage(
+          key: const ValueKey('section-online-quota-exhausted'),
+          section: ExamSection.partA,
+          catalogPapers: const [],
+          sectionAiEntries: const [],
+          paperCache: <String, CelstPaper>{},
+          sessionGeneratedAiPaperIds: <String>{},
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          keyPool: keyPool,
+          authController: auth,
+          onStartTraining: (_, __) {},
+        ),
+      ),
+    );
+    await pumpUi(tester);
+    await pumpUi(tester);
+
+    final sectionCard = find.text('在线模拟卷 Alpha');
+    expect(sectionCard, findsOneWidget);
+    await tester.ensureVisible(sectionCard);
+    await tester.tap(sectionCard);
+    await pumpUi(tester);
+    await pumpUi(tester);
+
+    expect(find.byType(CelstAlertDialog), findsNothing);
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    await tester.tap(find.byTooltip('返回'));
+    await pumpUi(tester);
+    await pumpUi(tester);
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('在线模拟卷 Alpha'), findsOneWidget);
   });
 }

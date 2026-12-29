@@ -64,8 +64,7 @@ class AppUpdateDialog extends StatelessWidget {
         final latestLabel = info != null
             ? formatAppVersionLabel(version: info.version)
             : '';
-        final downloadUrl = info?.recommendedDownloadUrl ??
-            AppReleaseInfo.defaultDownloadPageUrl;
+        final downloadUrl = manager.preferredDownloadUrl;
 
         if (phase == AppUpdatePhase.downloading ||
             phase == AppUpdatePhase.verifying) {

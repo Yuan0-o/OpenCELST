@@ -860,7 +860,7 @@ function renderStatus(){
   var el = $('status');
   if (!S.loaded) { el.className = 'status'; el.innerHTML = '<i></i><span class="skel"></span>'; el.setAttribute('aria-label', '正在获取最新版本…'); return; }
   el.removeAttribute('aria-label');
-  if (S.fallback) { el.className = 'status warn'; el.innerHTML = '<i></i><span>无法获取版本信息，将直接从 GitHub 下载最新版</span>'; return; }
+  if (S.fallback) { el.className = 'status warn'; el.innerHTML = '<i></i><span>无法获取版本信息，将优先通过国内加速线路下载最新版</span>'; return; }
   var d = S.data, m = /v\d+\.\d+\.\d+/.exec(d.name || '') || /v?\d+\.\d+\.\d+/.exec(d.tag_name || '');
   var ver = m ? (m[0][0] === 'v' ? m[0] : 'v' + m[0]) : '', date = fmtDate(d.released_at || effectiveReleaseTime(d));
   el.className = 'status ok';

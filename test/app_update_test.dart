@@ -540,6 +540,10 @@ void main() {
         mgr.activeTarget?.fallbackUrl,
         'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
       );
+      expect(
+        mgr.preferredDownloadUrl,
+        'https://example.com/app-arm64-v8a-release.apk',
+      );
 
       await mgr.startDownload(canAutoInstallNow: () => false);
       expect(attemptedUrls.length, 2);
@@ -549,6 +553,26 @@ void main() {
         'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
       );
       expect(mgr.phase, AppUpdatePhase.readyToInstall);
+
+      final iosMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'ios',
+      );
+      addTearDown(iosMgr.dispose);
+      final iosInfo = await iosMgr.checkForUpdates(
+        authController: auth,
+        force: true,
+      );
+      expect(iosInfo, isNotNull);
+      expect(iosMgr.activeTarget, isNull);
+      expect(
+        iosMgr.preferredDownloadUrl,
+        'https://example.com/OpenCELST-iOS-unsigned.ipa',
+      );
     });
   });
 }

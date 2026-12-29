@@ -623,9 +623,11 @@ class ExamHistoryStore extends ChangeNotifier {
       final unsyncedLocal = <ExamHistoryEntry>[];
       for (final l in _entries) {
         if (l.id.isEmpty) continue;
-        if (!merged.containsKey(l.id)) {
+        if (!l.synced) {
           merged[l.id] = l;
-          if (!l.synced) unsyncedLocal.add(l);
+          unsyncedLocal.add(l);
+        } else if (!merged.containsKey(l.id)) {
+          merged[l.id] = l;
         }
       }
 

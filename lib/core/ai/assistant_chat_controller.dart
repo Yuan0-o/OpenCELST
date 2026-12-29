@@ -785,6 +785,9 @@ class AssistantChatController extends ChangeNotifier {
           changed = true;
         }
         task.pauseTicks = 0;
+        if (_viewAttached && !_reduceMotion && task.fastCatchUp) {
+          task.fastCatchUp = false;
+        }
         if (task.streamDone) {
           toFinish.add(task);
         }

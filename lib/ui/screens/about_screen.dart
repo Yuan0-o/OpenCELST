@@ -461,13 +461,20 @@ class _AboutScreenState extends State<AboutScreen> {
                               if (directReady || isBusy || isReadyToInstall) {
                                 _showUpdateDialog(_latest!);
                               } else {
-                                _openOrCopyUrl(
-                                  _latest!.recommendedDownloadUrl,
-                                );
+                                final linkUrl =
+                                    _manager.availableRelease == _latest
+                                        ? _manager.preferredDownloadUrl
+                                        : _latest!.recommendedDownloadUrl;
+                                _openOrCopyUrl(linkUrl);
                               }
                             },
-                            onCopyLink: () =>
-                                _copyUrl(_latest!.recommendedDownloadUrl),
+                            onCopyLink: () {
+                              final linkUrl =
+                                  _manager.availableRelease == _latest
+                                      ? _manager.preferredDownloadUrl
+                                      : _latest!.recommendedDownloadUrl;
+                              _copyUrl(linkUrl);
+                            },
                           );
                         },
                       ),

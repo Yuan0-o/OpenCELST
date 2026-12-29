@@ -32,13 +32,6 @@ String normalizeReleaseChannel(String raw) {
   return kReleaseChannelStable;
 }
 
-/// User-facing label for an update channel.
-String releaseChannelDisplayName(String channel) {
-  return normalizeReleaseChannel(channel) == kReleaseChannelPreview
-      ? 'Alpha 版'
-      : '稳定版';
-}
-
 /// Human-readable version label; internal build numbers and build IDs are
 /// intentionally never displayed to users.
 String formatAppVersionLabel({

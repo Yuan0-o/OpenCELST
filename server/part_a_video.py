@@ -2752,7 +2752,7 @@ async def build_part_a_video(
             break
 
     if not clips and collected_hd:
-        picked = _select_cover_clips(collected_hd, target_sec=PARTA_TARGET_CLIP_SEC, max_clips=4)
+        picked = _select_cover_clips(collected_hd, target_sec=PARTA_TARGET_CLIP_SEC, max_clips=PARTA_MAX_PLAYLIST_CLIPS)
         if picked:
             await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
             clips = picked
