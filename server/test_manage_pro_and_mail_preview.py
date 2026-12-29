@@ -165,6 +165,39 @@ class PreviewEmailsTests(unittest.TestCase):
                 rc = mp.main(["--db", str(db_path), "generate", "--days", "7", "--reusable", "--max-uses", "2"])
             self.assertEqual(rc, 0)
             self.assertIn("可重复/最多 2 人", buf.getvalue())
+            self.assertIn("可叠加", buf.getvalue())
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "generate", "--days", "15", "--non-stackable", "--note", "特价不可叠加"])
+            self.assertEqual(rc, 0)
+            self.assertIn("不可叠加", buf.getvalue())
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "list-codes", "--status", "unused"])
+            self.assertEqual(rc, 0)
+            self.assertIn("[不可叠加]", buf.getvalue())
+
+            # grant stacks by default and resets from current time with --no-stack
+            s = ac.AccountStore(db_path, secret="cli-test")
+            s.set_user_pro(identifier="CliBanUser", add_days=30, current_ts=1_760_000_000)
+            before_exp = int(s.find_user_by_identifier("CliBanUser")["pro_expires_at"])
+            s.close()
+            with mock.patch.object(ac, "now_ts", return_value=1_760_000_100):
+                with redirect_stdout(io.StringIO()) as buf:
+                    rc = mp.main(["--db", str(db_path), "grant", "--user", "CliBanUser", "--days", "10"])
+                self.assertEqual(rc, 0)
+            s = ac.AccountStore(db_path, secret="cli-test")
+            stacked_exp = int(s.find_user_by_identifier("CliBanUser")["pro_expires_at"])
+            s.close()
+            self.assertEqual(stacked_exp, before_exp + 10 * 86400)
+            with mock.patch.object(ac, "now_ts", return_value=1_760_000_200):
+                with redirect_stdout(io.StringIO()) as buf:
+                    rc = mp.main(["--db", str(db_path), "grant", "--user", "CliBanUser", "--days", "5", "--no-stack"])
+                self.assertEqual(rc, 0)
+            s = ac.AccountStore(db_path, secret="cli-test")
+            reset_exp = int(s.find_user_by_identifier("CliBanUser")["pro_expires_at"])
+            s.close()
+            self.assertEqual(reset_exp, 1_760_000_200 + 5 * 86400)
 
             with redirect_stdout(io.StringIO()) as buf:
                 rc = mp.main(["--db", str(db_path), "ban", "--user", "CliBanUser", "--reason", "spam", "--ip", "198.51.100.20"])

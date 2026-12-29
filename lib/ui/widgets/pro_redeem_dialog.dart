@@ -17,6 +17,7 @@ Future<void> showProThankYouDialog(
   BuildContext context, {
   required int durationDays,
   int? proExpiresAt,
+  bool stacked = false,
 }) async {
   final expText =
       proExpiresAt != null ? '有效期至 ${_formatProDate(proExpiresAt)}' : '已生效';
@@ -73,7 +74,9 @@ Future<void> showProThankYouDialog(
               ),
               child: Text(
                 durationDays > 0
-                    ? 'Premium 已增加 $durationDays 天 · $expText'
+                    ? (stacked
+                        ? 'Premium 已顺延叠加 $durationDays 天 · $expText'
+                        : 'Premium 已增加 $durationDays 天 · $expText')
                     : 'Premium 权益 · $expText',
                 style: IosText.caption2(color: p.greenText).copyWith(
                   fontWeight: FontWeight.w600,
@@ -158,7 +161,7 @@ Future<bool> showProRedeemDialog(
   final codeCtrl = TextEditingController();
   String? errorText;
   bool submitting = false;
-  ({int durationDays, int? proExpiresAt})? redeemedInfo;
+  ({int durationDays, int? proExpiresAt, bool stacked})? redeemedInfo;
 
   try {
     final result = await showDialog<bool>(
@@ -231,6 +234,12 @@ Future<bool> showProRedeemDialog(
                   color: p.green,
                   text: '每日模考不限次数（免费版每日 2 次）',
                 ),
+                const SizedBox(height: 6),
+                _ProBenefitRow(
+                  icon: Icons.check_circle_rounded,
+                  color: p.green,
+                  text: '除特殊说明外，多次兑换或邀请获赠的会员天数自动顺延叠加',
+                ),
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -243,7 +252,7 @@ Future<bool> showProRedeemDialog(
                     side: BorderSide(color: p.orangeBorder, width: 0.6),
                   ),
                   child: Text(
-                    '非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31\n'
+                    '非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31（除特殊说明外，会员天数可叠加）\n'
                     '联系获取兑换码：support@opencelst.cv\n'
                     '开发者微信：13417147621 (Evander Y. Zhao) / 13417093336 (Kevin Lin)',
                     textAlign: TextAlign.center,
@@ -331,6 +340,7 @@ Future<bool> showProRedeemDialog(
                           redeemedInfo = (
                             durationDays: res.durationDays,
                             proExpiresAt: res.proExpiresAt,
+                            stacked: res.stacked,
                           );
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop(true);
@@ -362,6 +372,7 @@ Future<bool> showProRedeemDialog(
         context,
         durationDays: redeemedInfo!.durationDays,
         proExpiresAt: redeemedInfo!.proExpiresAt,
+        stacked: redeemedInfo!.stacked,
       );
     }
     return result == true;

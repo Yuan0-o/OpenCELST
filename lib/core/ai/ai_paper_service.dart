@@ -303,7 +303,7 @@ class AiGenerationProgress {
         : 0.0;
     final clamped = succeeded
         ? 1.0
-        : (isQueued ? 0.03 : max(minProgress, rawPct.clamp(0.0, 0.98)));
+        : max(minProgress, isQueued ? 0.03 : rawPct.clamp(0.0, 0.98));
     final message = (obj['message'] ?? '').toString().trim();
     final currentKey = (obj['current_step'] ?? '').toString();
     String stageLabel = effectiveSection.isSectionTraining

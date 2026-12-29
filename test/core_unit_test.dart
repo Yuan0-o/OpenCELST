@@ -3659,9 +3659,12 @@ Welcome to CELST.
               'ok': true,
               'duration_days': 30,
               'pro_expires_at': 1762592000,
+              'previous_expires_at': 1760000000,
+              'stacked': true,
               'user': {
                 'user_id': '10000003',
                 'username': 'Student',
+                'email': 'student@example.com',
                 'is_pro': true,
                 'pro_permanent': false,
                 'pro_expires_at': 1762592000,
@@ -3705,6 +3708,8 @@ Welcome to CELST.
 
       final res = await auth.redeemProCode('Premium-ABCD-EFGH-JKLM');
       expect(res.durationDays, 30);
+      expect(res.stacked, isTrue);
+      expect(res.previousExpiresAt, 1760000000);
       expect(auth.user?.isProActive, isTrue);
       expect(auth.user?.proStatus, 'active');
 
@@ -5468,8 +5473,8 @@ Welcome to CELST.
 
     test('AuthController handles session_revoked_banned with appeal notice', () async {
       SharedPreferences.setMockInitialValues({
-        'opencelst_auth_token_v1': 'tok-banned',
-        'opencelst_auth_user_v1': jsonEncode({
+        'oc_native_session_token_v1': 'tok-banned',
+        'oc_cached_user_account_v1': jsonEncode({
           'user_id': '10008899',
           'username': 'Dave',
           'email': 'dave@example.com',

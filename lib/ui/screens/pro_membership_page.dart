@@ -1327,7 +1327,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '为了保障这方小小的考场稳定运转并持续更新，我们为希望开通 Premium 的同学提供 12 元权益方案，有效期延续至 2027 年 3 月 31 日；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。',
+                  '为了保障这方小小的考场稳定运转并持续更新，我们为希望开通 Premium 的同学提供 12 元权益方案，有效期延续至 2027 年 3 月 31 日（除特殊说明外，会员天数可自动叠加）；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。',
                   style: IosText.footnote(color: bodyText).copyWith(
                     height: 1.65,
                   ),

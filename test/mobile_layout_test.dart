@@ -2912,6 +2912,7 @@ void main() {
             'user': {
               'user_id': '12345678',
               'username': 'Alice',
+              'email': 'alice@example.com',
               'avatar_initial': 'A',
               'is_pro': false,
               'pro_permanent': false,
@@ -2931,6 +2932,7 @@ void main() {
             'user': {
               'user_id': '12345678',
               'username': 'Alice',
+              'email': 'alice@example.com',
               'avatar_initial': 'A',
               'is_pro': true,
               'pro_permanent': false,

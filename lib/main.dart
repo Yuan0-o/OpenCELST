@@ -211,7 +211,15 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     ]).then((_) async {
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
-        unawaited(_themeController.refreshFeaturedTheme(apiBase, maxAttempts: 3));
+        final inTestBinding = WidgetsBinding.instance.runtimeType
+            .toString()
+            .contains('TestWidgetsFlutterBinding');
+        unawaited(
+          _themeController.refreshFeaturedTheme(
+            apiBase,
+            maxAttempts: inTestBinding ? 1 : 3,
+          ),
+        );
         unawaited(_checkServerAnnouncement(apiBase, force: true));
         if (!kIsWeb) {
           unawaited(_checkAppUpdateOnStartup());

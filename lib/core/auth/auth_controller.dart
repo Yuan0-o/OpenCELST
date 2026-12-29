@@ -1456,8 +1456,14 @@ class AuthController extends ChangeNotifier {
 
   // ---- Pro 会员兑换与模考配额 ----
 
-  Future<({UserAccount user, int durationDays, int? proExpiresAt})>
-      redeemProCode(String code) async {
+  Future<
+      ({
+        UserAccount user,
+        int durationDays,
+        int? proExpiresAt,
+        bool stacked,
+        int? previousExpiresAt,
+      })> redeemProCode(String code) async {
     final data = await _request(
       'POST',
       '/api/account/pro/redeem',
@@ -1473,6 +1479,8 @@ class AuthController extends ChangeNotifier {
       user: user,
       durationDays: (data['duration_days'] as num?)?.toInt() ?? 0,
       proExpiresAt: (data['pro_expires_at'] as num?)?.toInt(),
+      stacked: data['stacked'] == true,
+      previousExpiresAt: (data['previous_expires_at'] as num?)?.toInt(),
     );
   }
 

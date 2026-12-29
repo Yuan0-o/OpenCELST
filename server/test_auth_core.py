@@ -3131,6 +3131,154 @@ class AuthCoreTests(unittest.TestCase):
         self.assertTrue(len(unban_res["lifted_ip_hashes"]) == 1)
         self.assertFalse(self.store.is_ip_blacklisted(bad_ip))
 
+    def test_redeem_stackable_default_and_non_stackable_exception(self) -> None:
+        t0 = 1_760_000_000
+        users = []
+        for idx in range(2):
+            em = f"stacku{idx}@example.com"
+            otp = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0)
+            users.append(
+                self.store.register_user(
+                    username=f"StackU{idx}",
+                    password="password1",
+                    email=em,
+                    email_code=otp,
+                    current_ts=t0,
+                )
+            )
+        u0, u1 = users
+
+        # 1. Default codes stack (30d + 7d invite voucher + 14d reusable = 51d from t0)
+        c30 = self.store.create_redeem_codes(count=1, duration_days=30, current_ts=t0)[0]
+        c7 = self.store.create_redeem_codes(count=1, duration_days=7, current_ts=t0)[0]
+        c14_reusable = self.store.create_redeem_codes(
+            count=1, duration_days=14, reusable=True, max_uses=2, current_ts=t0
+        )[0]
+        self.assertTrue(c30["stackable"])
+        self.assertTrue(c7["stackable"])
+        self.assertTrue(c14_reusable["stackable"])
+
+        _, info1 = self.store.redeem_pro_code(user_id=u0["user_id"], code=c30["code"], current_ts=t0)
+        self.assertTrue(info1["stackable"])
+        self.assertFalse(info1["stacked"])
+        self.assertIsNone(info1["previous_expires_at"])
+        self.assertEqual(info1["pro_expires_at"], t0 + 30 * 86400)
+
+        _, info2 = self.store.redeem_pro_code(user_id=u0["user_id"], code=c7["code"], current_ts=t0 + 10)
+        self.assertTrue(info2["stackable"])
+        self.assertTrue(info2["stacked"])
+        self.assertEqual(info2["previous_expires_at"], t0 + 30 * 86400)
+        self.assertEqual(info2["pro_expires_at"], t0 + 37 * 86400)
+
+        _, info3 = self.store.redeem_pro_code(user_id=u0["user_id"], code=c14_reusable["code"], current_ts=t0 + 20)
+        self.assertTrue(info3["stackable"])
+        self.assertTrue(info3["stacked"])
+        self.assertEqual(info3["previous_expires_at"], t0 + 37 * 86400)
+        self.assertEqual(info3["pro_expires_at"], t0 + 51 * 86400)
+
+        # 2. Explicit non-stackable one-time code rejected for active timed Pro WITHOUT consuming it
+        c_ns = self.store.create_redeem_codes(
+            count=1, duration_days=10, stackable=False, note="特价不可叠加", current_ts=t0
+        )[0]
+        self.assertFalse(c_ns["stackable"])
+        with self.assertRaises(ac.ConflictError) as ctx_ns:
+            self.store.redeem_pro_code(user_id=u0["user_id"], code=c_ns["code"], current_ts=t0 + 30)
+        self.assertEqual(ctx_ns.exception.extra.get("code"), "pro_code_non_stackable")
+        ns_norm = ac.normalize_redeem_code(c_ns["code"])
+        ns_hash = ac.hash_redeem_code(ns_norm)
+        with self.store._lock:
+            row_ns = self.store._conn.execute(
+                "SELECT redeemed_at, use_count FROM pro_redeem_codes WHERE code_hash = ?", (ns_hash,)
+            ).fetchone()
+            uses_ns = self.store._conn.execute(
+                "SELECT COUNT(*) AS c FROM pro_redeem_code_uses WHERE code_hash = ?", (ns_hash,)
+            ).fetchone()
+        self.assertIsNone(row_ns["redeemed_at"])
+        self.assertEqual(int(row_ns["use_count"]), 0)
+        self.assertEqual(int(uses_ns["c"]), 0)
+
+        # Same unused non-stackable code succeeds for free user u1
+        _, info_ns_free = self.store.redeem_pro_code(user_id=u1["user_id"], code=c_ns["code"], current_ts=t0 + 40)
+        self.assertFalse(info_ns_free["stackable"])
+        self.assertFalse(info_ns_free["stacked"])
+        self.assertEqual(info_ns_free["pro_expires_at"], (t0 + 40) + 10 * 86400)
+
+        # Non-stackable code succeeds after expiry
+        c_ns2 = self.store.create_redeem_codes(
+            count=1, duration_days=12, stackable=False, current_ts=t0
+        )[0]
+        after_u0_exp = info3["pro_expires_at"] + 60
+        _, info_ns_exp = self.store.redeem_pro_code(user_id=u0["user_id"], code=c_ns2["code"], current_ts=after_u0_exp)
+        self.assertFalse(info_ns_exp["stackable"])
+        self.assertFalse(info_ns_exp["stacked"])
+        self.assertEqual(info_ns_exp["pro_expires_at"], after_u0_exp + 12 * 86400)
+
+        # 3. Reusable non-stackable code does NOT increment use_count when rejected for active Pro
+        c_ns_re = self.store.create_redeem_codes(
+            count=1, duration_days=5, reusable=True, max_uses=2, stackable=False, current_ts=t0
+        )[0]
+        with self.assertRaises(ac.ConflictError) as ctx_ns_re:
+            self.store.redeem_pro_code(user_id=u0["user_id"], code=c_ns_re["code"], current_ts=after_u0_exp + 10)
+        self.assertEqual(ctx_ns_re.exception.extra.get("code"), "pro_code_non_stackable")
+        listed_ns = [r for r in self.store.list_redeem_codes(status="unused") if r["code_hash_prefix"] == c_ns_re["code_hash_prefix"]]
+        self.assertEqual(len(listed_ns), 1)
+        self.assertFalse(listed_ns[0]["stackable"])
+        self.assertEqual(listed_ns[0]["use_count"], 0)
+
+        # 4. set_user_pro stacks by default, resets when stack=False
+        cur_exp = info_ns_exp["pro_expires_at"]
+        row_st = self.store.set_user_pro(identifier=u0["user_id"], add_days=8, current_ts=after_u0_exp + 20)
+        self.assertEqual(int(row_st["pro_expires_at"]), cur_exp + 8 * 86400)
+        row_nost = self.store.set_user_pro(
+            identifier=u0["user_id"], add_days=3, stack=False, current_ts=after_u0_exp + 30
+        )
+        self.assertEqual(int(row_nost["pro_expires_at"]), (after_u0_exp + 30) + 3 * 86400)
+
+        # 5. Legacy pro_redeem_codes migration adds stackable column defaulting to 1
+        with tempfile.TemporaryDirectory() as td:
+            import sqlite3 as _sq
+            legacy_db = Path(td) / "legacy.db"
+            conn = _sq.connect(str(legacy_db))
+            conn.execute(
+                """
+                CREATE TABLE pro_redeem_codes (
+                    code_hash TEXT PRIMARY KEY,
+                    code_hint TEXT NOT NULL,
+                    duration_days INTEGER NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    redeemed_by TEXT,
+                    redeemed_at INTEGER,
+                    revoked_at INTEGER
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                ("a" * 64, "Premium-OLD1-****-OLD2", 30, "legacy", t0),
+            )
+            conn.commit()
+            conn.close()
+            migrated_store = ac.AccountStore(legacy_db, secret="mig-secret")
+            try:
+                rows = migrated_store.list_redeem_codes(status="unused")
+                self.assertEqual(len(rows), 1)
+                self.assertTrue(rows[0]["stackable"])
+            finally:
+                migrated_store.close()
+
+        # 6. Email copy reflects stacking
+        _, ty_html, ty_txt = ac.render_premium_thank_you_email(
+            "StackU0", u0["user_id"], duration_days=7, expires_at=info2["pro_expires_at"], stacked=True
+        )
+        self.assertIn("已自动叠加", ty_html)
+        self.assertIn("已自动叠加", ty_txt)
+        _, inv_html, inv_txt = ac.render_invite_reward_email(
+            "StackU0", u0["user_id"], voucher_code="Premium-AAAA-BBBB-CCCC"
+        )
+        self.assertIn("除特殊说明外，会员天数可自动叠加", inv_html)
+        self.assertIn("除特殊说明外，会员天数可自动叠加", inv_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -547,9 +547,14 @@ def _schedule_premium_thank_you_email(
     *,
     duration_days: int = 0,
     expires_at: Optional[int] = None,
+    stacked: bool = False,
 ) -> None:
     subject, html_body, text_body = core.render_premium_thank_you_email(
-        nickname, user_id, duration_days=duration_days, expires_at=expires_at
+        nickname,
+        user_id,
+        duration_days=duration_days,
+        expires_at=expires_at,
+        stacked=stacked,
     )
 
     async def _run() -> None:
@@ -1939,6 +1944,7 @@ async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depen
             str(updated["user_id"]),
             duration_days=int(info.get("duration_days") or 0),
             expires_at=info.get("pro_expires_at"),
+            stacked=bool(info.get("stacked", False)),
         )
     return _json(
         {
@@ -1946,6 +1952,9 @@ async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depen
             "user": updated,
             "duration_days": info["duration_days"],
             "pro_expires_at": info["pro_expires_at"],
+            "previous_expires_at": info.get("previous_expires_at"),
+            "stackable": bool(info.get("stackable", True)),
+            "stacked": bool(info.get("stacked", False)),
         }
     )
 

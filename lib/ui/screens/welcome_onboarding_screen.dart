@@ -518,7 +518,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '绑定邮箱与开通会员提示',
-          '建议尽快在「账号」中绑定个人常用邮箱。绑定邮箱是找回密码、接收安全通知及使用兑换码开通或续费 OpenCELST Premium 的必要前提。',
+          '建议尽快在「账号」中绑定个人常用邮箱。绑定邮箱是找回密码、接收安全通知及使用兑换码开通或续费 OpenCELST Premium 的必要前提；除特殊说明外，兑换码与好友邀请获赠的会员天数均可顺延叠加。',
         ),
         _paragraph(
           p,
@@ -561,7 +561,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '兑换券通过邮箱自动创建并发送',
-          '条件达成后，两张独立的一次性兑换券会分别自动发送至你们各自绑定的邮箱。查收邮件后，前往「账号 · OpenCELST Premium」输入兑换码即可立即激活或顺延累加 7 天权益。',
+          '条件达成后，两张独立的一次性兑换券会分别自动发送至你们各自绑定的邮箱。查收邮件后，前往「账号 · OpenCELST Premium」输入兑换码即可立即激活；除特殊说明外，会员天数均可自动叠加。',
         ),
         const SizedBox(height: 8),
         SizedBox(

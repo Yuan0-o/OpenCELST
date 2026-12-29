@@ -67,18 +67,21 @@ def _open_store(db_path: Path) -> core.AccountStore:
 def _cmd_generate(store: core.AccountStore, args: argparse.Namespace) -> int:
     reusable = bool(getattr(args, "reusable", False))
     max_uses = getattr(args, "max_uses", None)
+    stackable = not bool(getattr(args, "non_stackable", False))
     codes = store.create_redeem_codes(
         count=args.count,
         duration_days=args.days,
         note=args.note,
         reusable=reusable,
         max_uses=max_uses,
+        stackable=stackable,
     )
+    stack_label = "可叠加" if stackable else "不可叠加"
     reuse_label = ""
     if reusable:
         cap = "不限总人数" if (max_uses is None or int(max_uses) <= 0) else f"最多 {int(max_uses)} 人"
         reuse_label = f"，可重复/{cap}/每号限1次"
-    print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天{reuse_label}）:")
+    print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天，{stack_label}{reuse_label}）:")
     for item in codes:
         note_part = f"  [{item['note']}]" if item["note"] else ""
         print(f"  {item['code']}  (hash={item['code_hash_prefix']}){note_part}")
@@ -96,6 +99,8 @@ def _cmd_list_codes(store: core.AccountStore, args: argparse.Namespace) -> int:
         if r.get("reusable"):
             cap = "不限" if int(r.get("max_uses") or 0) <= 0 else str(r["max_uses"])
             extra += f"  [可重复 {r.get('use_count', 0)}/{cap}]"
+        if not r.get("stackable", True):
+            extra += "  [不可叠加]"
         if r["status"] == "redeemed":
             who = r["redeemed_username"] or r["redeemed_by"] or "-"
             extra += f"  兑换者={who} 时间={core.format_shanghai_time(r['redeemed_at'])}"
@@ -151,6 +156,7 @@ def _cmd_grant(store: core.AccountStore, args: argparse.Namespace) -> int:
         permanent=True if args.permanent else None,
         add_days=args.days,
         clear=bool(args.clear),
+        stack=not bool(getattr(args, "no_stack", False)),
     )
     print("已更新用户 Premium 权益：")
     print(_format_user_summary(store.public_user_dict(row)))
@@ -351,6 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--note", default="", help="可选备注")
     p_gen.add_argument("--reusable", action="store_true", help="显式标记为可重复兑换码（默认一次性，每账号限用1次）")
     p_gen.add_argument("--max-uses", type=int, default=None, help="可重复兑换码最大总使用次数（0=不限，>=2）")
+    p_gen.add_argument("--non-stackable", action="store_true", help="显式标记为不可叠加兑换码（默认可叠加，未到期会员不可叠加使用）")
 
     p_list = sub.add_parser("list-codes", help="列出兑换码状态")
     p_list.add_argument("--status", choices=["all", "unused", "redeemed", "revoked"], default="all")
@@ -362,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_grant = sub.add_parser("grant", help="手动授予、续期、设为永久或清除用户 Premium")
     p_grant.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
     p_grant.add_argument("--days", type=int, default=None, help="增加 Premium 天数")
+    p_grant.add_argument("--no-stack", action="store_true", help="不叠加现有剩余天数，改为从当前时间重新计算")
     p_grant.add_argument("--permanent", action="store_true", help="设为永久 Premium")
     p_grant.add_argument("--clear", action="store_true", help="清除 Premium 权益")
 

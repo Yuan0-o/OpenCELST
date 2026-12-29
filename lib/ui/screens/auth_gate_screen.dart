@@ -979,7 +979,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '每个邮箱仅可对应一个账号与 ID；未绑定邮箱忘记密码将无法找回。',
+                                '一邮箱一用户（仅可对应一个账号与 ID），不支持子域名/二级域名、临时/批量或带 + 别名邮箱；未绑定邮箱将无法找回密码或使用兑换码。',
                                 style: IosText.caption2(color: p.orange),
                               ),
                               const SizedBox(height: 8),

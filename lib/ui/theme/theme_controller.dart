@@ -32,6 +32,34 @@ class ThemeController extends ChangeNotifier {
   final http.Client? _httpClient;
   Brightness? _lastChromeBrightness;
   DateTime? _lastFeaturedFetchAt;
+  bool _disposed = false;
+  Timer? _retryTimer;
+  Completer<void>? _retryCompleter;
+
+  Future<bool> _delayBeforeRetry(Duration delay) {
+    if (_disposed) return Future<bool>.value(false);
+    final completer = Completer<void>();
+    _retryCompleter = completer;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (!completer.isCompleted) completer.complete();
+    });
+    return completer.future.then((_) => !_disposed);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final c = _retryCompleter;
+    _retryCompleter = null;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+    super.dispose();
+  }
 
   ThemeController({
     ThemeMode initialMode = ThemeMode.system,
@@ -172,13 +200,15 @@ class ThemeController extends ChangeNotifier {
     final attempts = maxAttempts.clamp(1, 5);
     final uri = Uri.parse('$base/api/theme/featured');
     for (var attempt = 1; attempt <= attempts; attempt++) {
+      if (_disposed) return;
       try {
         final future =
             _httpClient != null ? _httpClient.get(uri) : http.get(uri);
         final resp = await future.timeout(const Duration(seconds: 8));
+        if (_disposed) return;
         if (resp.statusCode != 200) {
           if (attempt < attempts) {
-            await Future<void>.delayed(retryDelay * attempt);
+            if (!await _delayBeforeRetry(retryDelay * attempt)) return;
             continue;
           }
           return;
@@ -186,7 +216,7 @@ class ThemeController extends ChangeNotifier {
         final obj = jsonDecode(resp.body);
         if (obj is! Map<String, dynamic>) {
           if (attempt < attempts) {
-            await Future<void>.delayed(retryDelay * attempt);
+            if (!await _delayBeforeRetry(retryDelay * attempt)) return;
             continue;
           }
           return;
@@ -212,7 +242,7 @@ class ThemeController extends ChangeNotifier {
             _featuredTheme == null ? 'none' : jsonEncode(_featuredTheme!.toJson());
         final nextJson = next == null ? 'none' : jsonEncode(next.toJson());
         _featuredTheme = next;
-        if (prevJson != nextJson) {
+        if (!_disposed && prevJson != nextJson) {
           notifyListeners();
         }
         final prefs = await SharedPreferences.getInstance();
@@ -220,7 +250,7 @@ class ThemeController extends ChangeNotifier {
         return;
       } catch (_) {
         if (attempt < attempts) {
-          await Future<void>.delayed(retryDelay * attempt);
+          if (!await _delayBeforeRetry(retryDelay * attempt)) return;
           continue;
         }
         return;

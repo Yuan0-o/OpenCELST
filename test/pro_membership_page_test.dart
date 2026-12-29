@@ -246,6 +246,7 @@ void main() {
 
     expect(find.text('12'), findsOneWidget);
     expect(find.textContaining('2027'), findsWidgets);
+    expect(find.textContaining('除特殊说明外，会员天数可自动叠加'), findsOneWidget);
     expect(find.text('Evander Y. Zhao & Kevin Lin'), findsOneWidget);
     expect(find.text('OpenCELST 创始人'), findsOneWidget);
     expect(find.text('support@opencelst.cv'), findsOneWidget);
@@ -318,6 +319,7 @@ void main() {
             'user': {
               'user_id': '10000999',
               'username': 'FreeUser',
+              'email': 'freeuser@example.com',
               'avatar_initial': 'F',
               'is_pro': false,
               'pro_permanent': false,
@@ -335,9 +337,11 @@ void main() {
             'ok': true,
             'duration_days': 90,
             'pro_expires_at': expiresAt,
+            'stacked': false,
             'user': {
               'user_id': '10000999',
               'username': 'FreeUser',
+              'email': 'freeuser@example.com',
               'avatar_initial': 'F',
               'is_pro': true,
               'pro_permanent': false,
@@ -414,6 +418,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('除特殊说明外，会员天数可叠加'), findsOneWidget);
     await tester.enterText(
       find.byType(TextField).first,
       'Premium-TEST-CODE-1234',
@@ -428,6 +433,141 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Previous Page Trigger'), findsOneWidget);
     expect(lastResult, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ProMembershipPage unbound email disables redeem input and shows notice',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000888',
+        'username': 'NoEmailUser',
+        'avatar_initial': 'N',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('输入兑换码开通 Premium'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('请先在「账号」中绑定邮箱'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField).first).enabled,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ProMembershipPage timed Pro shows stacked copy when renewing with stacked=true',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final oldExp =
+        DateTime.now().add(const Duration(days: 30)).millisecondsSinceEpoch ~/
+            1000;
+    final newExp = oldExp + 7 * 86400;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10000777',
+              'username': 'StackUser',
+              'email': 'stack@example.com',
+              'avatar_initial': 'S',
+              'is_pro': true,
+              'pro_permanent': false,
+              'pro_expires_at': oldExp,
+              'pro_status': 'active',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/pro/redeem') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'duration_days': 7,
+            'pro_expires_at': newExp,
+            'previous_expires_at': oldExp,
+            'stacked': true,
+            'user': {
+              'user_id': '10000777',
+              'username': 'StackUser',
+              'email': 'stack@example.com',
+              'avatar_initial': 'S',
+              'is_pro': true,
+              'pro_permanent': false,
+              'pro_expires_at': newExp,
+              'pro_status': 'active',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('使用兑换码续费 Premium'));
+    await tester.tap(find.text('使用兑换码续费 Premium'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('除特殊说明外，多次兑换或邀请获赠的会员天数自动顺延叠加'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Premium-STACK-CODE-0001',
+    );
+    await tester.tap(find.text('立即兑换'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Premium 已顺延叠加 7 天'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

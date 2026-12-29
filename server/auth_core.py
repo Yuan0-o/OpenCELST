@@ -3055,6 +3055,7 @@ def render_premium_thank_you_email(
     *,
     duration_days: int = 0,
     expires_at: Optional[int] = None,
+    stacked: bool = False,
 ) -> tuple[str, str, str]:
     """已绑定邮箱的用户成功兑换 OpenCELST Premium 后发送的感谢邮件。"""
     lt = _EMAIL_TOKENS["light"]
@@ -3075,7 +3076,8 @@ def render_premium_thank_you_email(
     if clean_uid:
         rows.append(("用户 ID", clean_uid, True, ""))
     if duration_days > 0:
-        rows.append(("本次增加时长", f"{int(duration_days)} 天", True, ""))
+        days_label = f"{int(duration_days)} 天（已自动叠加）" if stacked else f"{int(duration_days)} 天"
+        rows.append(("本次增加时长", days_label, True, ""))
     rows.append(("当前有效期", exp_label, True, ""))
 
     founder1_url = _html.escape(f"{_mail_asset_base()}/founder1.jpg", quote=True)
@@ -3222,7 +3224,7 @@ def render_invite_reward_email(
     steps = [
         "1. 打开网页版 https://app.opencelst.cv 或 OpenCELST 客户端并登录你的账号。",
         "2. 前往「账号」→「OpenCELST Premium」，点击「输入兑换码开通/续费」。",
-        f"3. 粘贴上方专属兑换码即可立即激活；若账号已有 Premium，有效期将自动顺延累加 {days} 天。",
+        f"3. 粘贴上方专属兑换码即可立即激活；除特殊说明外，会员天数可自动叠加，已有 Premium 将自动顺延累加 {days} 天。",
     ]
 
     text_lines = [
@@ -3549,6 +3551,7 @@ class AccountStore:
                     redeemed_by TEXT,
                     redeemed_at INTEGER,
                     revoked_at INTEGER,
+                    stackable INTEGER NOT NULL DEFAULT 1,
                     FOREIGN KEY (redeemed_by) REFERENCES users(user_id) ON DELETE SET NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_pro_codes_status ON pro_redeem_codes(redeemed_at, revoked_at, created_at DESC);
@@ -3711,6 +3714,8 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1")
             if "use_count" not in pro_code_cols:
                 self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0")
+            if "stackable" not in pro_code_cols:
+                self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN stackable INTEGER NOT NULL DEFAULT 1")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS pro_redeem_code_uses (
@@ -5700,11 +5705,13 @@ class AccountStore:
         current_ts: int,
         reusable: bool = False,
         max_uses: Optional[int] = None,
+        stackable: bool = True,
     ) -> dict[str, Any]:
         days = int(duration_days)
         clean_note = str(note or "").strip()[:120]
         ts = int(current_ts)
         is_reusable = 1 if reusable else 0
+        is_stackable = 1 if stackable else 0
         if is_reusable:
             resolved_max = 0 if max_uses is None or int(max_uses) <= 0 else int(max_uses)
         else:
@@ -5721,10 +5728,10 @@ class AccountStore:
                 hint = make_code_hint(formatted)
                 self._conn.execute(
                     """
-                    INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at, reusable, max_uses, use_count)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                    INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at, reusable, max_uses, use_count, stackable)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
                     """,
-                    (code_h, hint, days, clean_note, ts, is_reusable, resolved_max),
+                    (code_h, hint, days, clean_note, ts, is_reusable, resolved_max, is_stackable),
                 )
                 return {
                     "code": formatted,
@@ -5735,6 +5742,7 @@ class AccountStore:
                     "note": clean_note,
                     "reusable": bool(is_reusable),
                     "max_uses": resolved_max,
+                    "stackable": bool(is_stackable),
                     "created_at": ts,
                 }
         raise RuntimeError("Failed to generate unique redeem code")
@@ -5747,6 +5755,7 @@ class AccountStore:
         note: str = "",
         reusable: bool = False,
         max_uses: Optional[int] = None,
+        stackable: bool = True,
         current_ts: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         cnt = int(count)
@@ -5767,6 +5776,7 @@ class AccountStore:
                     note=clean_note,
                     reusable=reusable,
                     max_uses=max_uses,
+                    stackable=stackable,
                     current_ts=ts,
                 )
                 created.append(
@@ -5778,6 +5788,7 @@ class AccountStore:
                         "note": item["note"],
                         "reusable": item["reusable"],
                         "max_uses": item["max_uses"],
+                        "stackable": item["stackable"],
                         "created_at": item["created_at"],
                     }
                 )
@@ -5823,6 +5834,7 @@ class AccountStore:
                     "reusable": bool(r["reusable"]) if "reusable" in r.keys() else False,
                     "max_uses": int(r["max_uses"]) if "max_uses" in r.keys() and r["max_uses"] is not None else 1,
                     "use_count": int(r["use_count"]) if "use_count" in r.keys() and r["use_count"] is not None else (1 if r["redeemed_at"] is not None else 0),
+                    "stackable": bool(r["stackable"]) if "stackable" in r.keys() and r["stackable"] is not None else True,
                     "status": row_status,
                     "created_at": int(r["created_at"]),
                     "redeemed_by": r["redeemed_by"],
@@ -5900,7 +5912,7 @@ class AccountStore:
                     status_code=403,
                     extra={"code": "account_banned", "user_id": uid, "appeal_email": SUPPORT_APPEAL_EMAIL},
                 )
-            _, is_permanent, raw_exp = self.is_row_pro(user, current_ts=ts)
+            is_pro, is_permanent, raw_exp = self.is_row_pro(user, current_ts=ts)
             if is_permanent:
                 raise ConflictError("当前账号已是永久 Premium，无需使用兑换码")
             if not str(user["email_lower"] or "").strip():
@@ -5924,11 +5936,21 @@ class AccountStore:
                 raise AuthError("兑换码无效，请核对后重试", status_code=400)
             if code_row["revoked_at"] is not None:
                 raise AuthError("该兑换码已失效", status_code=400)
+            is_stackable = (
+                bool(code_row["stackable"])
+                if "stackable" in code_row.keys() and code_row["stackable"] is not None
+                else True
+            )
             max_uses = int(code_row["max_uses"] or 0) if "max_uses" in code_row.keys() else 1
             use_count = int(code_row["use_count"] or 0) if "use_count" in code_row.keys() else 0
             if not is_reusable:
                 if code_row["redeemed_at"] is not None:
                     raise ConflictError("该兑换码已被使用")
+                if not is_stackable and is_pro:
+                    raise ConflictError(
+                        "该兑换码为特殊说明不可叠加类型，需等待当前 Premium 到期后再使用",
+                        extra={"code": "pro_code_non_stackable"},
+                    )
                 cur = self._conn.execute(
                     """
                     UPDATE pro_redeem_codes
@@ -5953,6 +5975,11 @@ class AccountStore:
                     raise ConflictError("你已使用过该兑换码，每个账号仅可兑换一次")
                 if max_uses > 0 and use_count >= max_uses:
                     raise ConflictError("该兑换码使用次数已达上限")
+                if not is_stackable and is_pro:
+                    raise ConflictError(
+                        "该兑换码为特殊说明不可叠加类型，需等待当前 Premium 到期后再使用",
+                        extra={"code": "pro_code_non_stackable"},
+                    )
                 try:
                     self._conn.execute(
                         "INSERT INTO pro_redeem_code_uses (code_hash, user_id, redeemed_at) VALUES (?, ?, ?)",
@@ -5993,7 +6020,9 @@ class AccountStore:
                     self._conn.rollback()
                     raise ConflictError("该兑换码使用次数已达上限")
             duration_days = int(code_row["duration_days"])
-            base_ts = max(ts, int(raw_exp or 0))
+            had_active_pro = raw_exp is not None and int(raw_exp) > ts
+            previous_expires_at = int(raw_exp) if had_active_pro else None
+            base_ts = max(ts, int(raw_exp or 0)) if is_stackable else ts
             new_expires_at = base_ts + duration_days * 86400
             self._conn.execute(
                 "UPDATE users SET pro_expires_at = ?, updated_at = ? WHERE user_id = ?",
@@ -6002,7 +6031,13 @@ class AccountStore:
             self._conn.commit()
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             assert updated is not None
-            return updated, {"duration_days": duration_days, "pro_expires_at": new_expires_at}
+            return updated, {
+                "duration_days": duration_days,
+                "pro_expires_at": new_expires_at,
+                "previous_expires_at": previous_expires_at,
+                "stackable": is_stackable,
+                "stacked": bool(is_stackable and is_pro),
+            }
 
     def set_user_pro(
         self,
@@ -6011,6 +6046,7 @@ class AccountStore:
         permanent: Optional[bool] = None,
         add_days: Optional[int] = None,
         clear: bool = False,
+        stack: bool = True,
         current_ts: Optional[int] = None,
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -6035,7 +6071,7 @@ class AccountStore:
                     days = int(add_days)
                     if days < 1 or days > 3650:
                         raise AuthError("天数需在 1–3650 之间")
-                    base_ts = max(ts, int(new_exp or 0))
+                    base_ts = max(ts, int(new_exp or 0)) if stack else ts
                     new_exp = base_ts + days * 86400
             self._conn.execute(
                 "UPDATE users SET pro_permanent = ?, pro_expires_at = ?, updated_at = ? WHERE user_id = ?",
