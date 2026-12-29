@@ -69,6 +69,9 @@ jobs:
             --event-name "${{ github.event_name }}" \
             --ref "${{ github.ref }}" \
             --github-output "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ inputs.skip_apple }}" = "true" ]; then
+            echo "deploy_production=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Resolve monotonic build number
         id: build_ver
         env:
