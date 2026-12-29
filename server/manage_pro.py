@@ -65,12 +65,20 @@ def _open_store(db_path: Path) -> core.AccountStore:
 
 
 def _cmd_generate(store: core.AccountStore, args: argparse.Namespace) -> int:
+    reusable = bool(getattr(args, "reusable", False))
+    max_uses = getattr(args, "max_uses", None)
     codes = store.create_redeem_codes(
         count=args.count,
         duration_days=args.days,
         note=args.note,
+        reusable=reusable,
+        max_uses=max_uses,
     )
-    print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天）:")
+    reuse_label = ""
+    if reusable:
+        cap = "不限总人数" if (max_uses is None or int(max_uses) <= 0) else f"最多 {int(max_uses)} 人"
+        reuse_label = f"，可重复/{cap}/每号限1次"
+    print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天{reuse_label}）:")
     for item in codes:
         note_part = f"  [{item['note']}]" if item["note"] else ""
         print(f"  {item['code']}  (hash={item['code_hash_prefix']}){note_part}")
@@ -85,11 +93,14 @@ def _cmd_list_codes(store: core.AccountStore, args: argparse.Namespace) -> int:
     print(f"共 {len(rows)} 条兑换码（筛选：{args.status}）：")
     for r in rows:
         extra = ""
+        if r.get("reusable"):
+            cap = "不限" if int(r.get("max_uses") or 0) <= 0 else str(r["max_uses"])
+            extra += f"  [可重复 {r.get('use_count', 0)}/{cap}]"
         if r["status"] == "redeemed":
             who = r["redeemed_username"] or r["redeemed_by"] or "-"
-            extra = f"  兑换者={who} 时间={core.format_shanghai_time(r['redeemed_at'])}"
+            extra += f"  兑换者={who} 时间={core.format_shanghai_time(r['redeemed_at'])}"
         elif r["status"] == "revoked":
-            extra = f"  作废时间={core.format_shanghai_time(r['revoked_at'])}"
+            extra += f"  作废时间={core.format_shanghai_time(r['revoked_at'])}"
         note_part = f"  备注={r['note']}" if r["note"] else ""
         print(
             f"  [{r['status']}] {r['code_hint']}  +{r['duration_days']}天  "
@@ -163,6 +174,77 @@ def _cmd_reset_email_bind(store: core.AccountStore, args: argparse.Namespace) ->
     updated = store.reset_email_bind_quota(str(row["user_id"]), count=args.count)
     print("已重置用户邮箱换绑次数与冷却：")
     print(_format_user_summary(store.public_user_dict(updated)))
+    return 0
+
+
+def _cmd_ban(store: core.AccountStore, args: argparse.Namespace) -> int:
+    row = store.find_user_by_identifier(args.user)
+    if not row:
+        print(f"未找到用户：{args.user}", file=sys.stderr)
+        return 1
+    res = store.ban_user(
+        user_id=str(row["user_id"]),
+        reason=args.reason,
+        actor="admin:cli",
+        trigger_ip=args.ip or "",
+    )
+    bl_msg = "（该 IP 累计封禁满 5 个账号，已自动全站拉黑）" if res["ip_blacklisted"] else ""
+    print(f"已封禁用户：{res['username']} (ID: {res['user_id']}) 原因：{res['reason']}{bl_msg}")
+    return 0
+
+
+def _cmd_unban(store: core.AccountStore, args: argparse.Namespace) -> int:
+    row = store.find_user_by_identifier(args.user)
+    if not row:
+        print(f"未找到用户：{args.user}", file=sys.stderr)
+        return 1
+    res = store.unban_user(user_id=str(row["user_id"]), actor="admin:cli")
+    lifted = f"（已自动解除 {len(res['lifted_ip_hashes'])} 个 IP 拉黑）" if res["lifted_ip_hashes"] else ""
+    print(f"已解封用户：{res['username']} (ID: {res['user_id']}){lifted}")
+    return 0
+
+
+def _cmd_blacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.blacklist_ip(args.ip, reason=args.reason)
+    print(f"已拉黑 IP：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 原因：{res['reason']}")
+    return 0
+
+
+def _cmd_unblacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
+    ok = store.unblacklist_ip(args.ip)
+    if ok:
+        print("已从 IP 黑名单移除")
+        return 0
+    print("未找到该 IP 黑名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_blacklist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.blacklist_email(args.email, reason=args.reason)
+    print(f"已拉黑邮箱：{res['email_lower']} 原因：{res['reason']}")
+    return 0
+
+
+def _cmd_unblacklist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
+    ok = store.unblacklist_email(args.email)
+    if ok:
+        print("已从邮箱黑名单移除")
+        return 0
+    print("未找到该邮箱黑名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_list_bans(store: core.AccountStore, args: argparse.Namespace) -> int:
+    data = store.list_bans_and_blacklists(limit=args.limit)
+    print(f"=== 封禁用户 ({len(data['banned_users'])}) ===")
+    for u in data["banned_users"]:
+        print(f"  {u['username']} (ID: {u['user_id']})  邮箱={u['email'] or '未绑'}  原因={u['ban_reason']}  操作方={u['banned_by']}")
+    print(f"=== IP 黑名单 ({len(data['ip_blacklist'])}) ===")
+    for i in data["ip_blacklist"]:
+        print(f"  {i['ip_masked'] or i['ip_hash']} (hash={i['ip_hash']})  封禁数={i['banned_count']}  原因={i['reason']}")
+    print(f"=== 邮箱黑名单 ({len(data['email_blacklist'])}) ===")
+    for e in data["email_blacklist"]:
+        print(f"  {e['email_lower']}  原ID={e['source_user_id'] or '-'}  原因={e['reason']}")
     return 0
 
 
@@ -267,6 +349,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--days", type=int, required=True, help="每个兑换码增加的 Premium 天数（1–3650）")
     p_gen.add_argument("--count", type=int, default=1, help="生成数量（默认 1，最多 500）")
     p_gen.add_argument("--note", default="", help="可选备注")
+    p_gen.add_argument("--reusable", action="store_true", help="显式标记为可重复兑换码（默认一次性，每账号限用1次）")
+    p_gen.add_argument("--max-uses", type=int, default=None, help="可重复兑换码最大总使用次数（0=不限，>=2）")
 
     p_list = sub.add_parser("list-codes", help="列出兑换码状态")
     p_list.add_argument("--status", choices=["all", "unused", "redeemed", "revoked"], default="all")
@@ -287,6 +371,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_reset_email = sub.add_parser("reset-email-bind", help="重置用户邮箱换绑次数与周期冷却")
     p_reset_email.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
     p_reset_email.add_argument("--count", type=int, default=0, help="重置后的已换绑次数（默认 0）")
+
+    p_ban = sub.add_parser("ban", help="封禁用户账号并退出全部设备")
+    p_ban.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    p_ban.add_argument("--reason", required=True, help="封禁原因")
+    p_ban.add_argument("--ip", default="", help="可选关联违规 IP")
+
+    p_unban = sub.add_parser("unban", help="人工审核通过后解封用户")
+    p_unban.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+
+    p_bl_ip = sub.add_parser("blacklist-ip", help="手动将 IP 加入全站黑名单")
+    p_bl_ip.add_argument("--ip", required=True, help="IP 地址")
+    p_bl_ip.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+
+    p_ubl_ip = sub.add_parser("unblacklist-ip", help="将 IP 移出全站黑名单")
+    p_ubl_ip.add_argument("--ip", required=True, help="IP 地址或 ip_hash")
+
+    p_bl_em = sub.add_parser("blacklist-email", help="手动将邮箱加入黑名单")
+    p_bl_em.add_argument("--email", required=True, help="邮箱地址")
+    p_bl_em.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+
+    p_ubl_em = sub.add_parser("unblacklist-email", help="将邮箱移出黑名单")
+    p_ubl_em.add_argument("--email", required=True, help="邮箱地址")
+
+    p_lb = sub.add_parser("list-bans", help="列出封禁用户、IP 黑名单与邮箱黑名单")
+    p_lb.add_argument("--limit", type=int, default=100)
 
     p_set_theme = sub.add_parser("set-theme", help="更新服务端下发的限定主题 JSON")
     p_set_theme.add_argument("--file", default=None, help="主题 JSON 文件路径（可选，可单独传 --name 等字段做增量修改）")
@@ -326,6 +435,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_show_user(store, args)
         if args.command == "reset-email-bind":
             return _cmd_reset_email_bind(store, args)
+        if args.command == "ban":
+            return _cmd_ban(store, args)
+        if args.command == "unban":
+            return _cmd_unban(store, args)
+        if args.command == "blacklist-ip":
+            return _cmd_blacklist_ip(store, args)
+        if args.command == "unblacklist-ip":
+            return _cmd_unblacklist_ip(store, args)
+        if args.command == "blacklist-email":
+            return _cmd_blacklist_email(store, args)
+        if args.command == "unblacklist-email":
+            return _cmd_unblacklist_email(store, args)
+        if args.command == "list-bans":
+            return _cmd_list_bans(store, args)
         return 2
     except core.AuthError as exc:
         print(f"错误：{exc}", file=sys.stderr)

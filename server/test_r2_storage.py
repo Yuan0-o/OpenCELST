@@ -365,6 +365,64 @@ class R2StorageTests(unittest.TestCase):
             self.assertFalse(res_fail["ok"])
             self.assertTrue(any(x["method"] == "DELETE" and "uploadId=uid2" in x["url"] for x in cap_fail))
 
+    def test_presigned_get_url_sigv4(self) -> None:
+        empty = r2.R2StorageClient()
+        self.assertIsNone(empty.presigned_get_url("papers/a.zip"))
+
+        c = r2.R2StorageClient(
+            account_id="acct123",
+            access_key_id="ak_test",
+            secret_access_key="sk_test",
+            bucket="opencelst-exercises",
+        )
+        self.assertIsNone(c.presigned_get_url(""))
+        fixed_now = dt.datetime(2026, 12, 29, 10, 0, 0, tzinfo=dt.timezone.utc)
+        url = c.presigned_get_url(
+            "papers/my paper 1.zip",
+            expires=300,
+            content_disposition='attachment; filename="paper1.zip"',
+            now=fixed_now,
+        )
+        assert url is not None
+        self.assertTrue(url.startswith("https://acct123.r2.cloudflarestorage.com/opencelst-exercises/papers/my%20paper%201.zip?"))
+        self.assertIn("X-Amz-Algorithm=AWS4-HMAC-SHA256", url)
+        self.assertIn("X-Amz-Expires=300", url)
+        self.assertIn("X-Amz-Date=20261229T100000Z", url)
+        self.assertIn("X-Amz-SignedHeaders=host", url)
+        self.assertIn("X-Amz-Signature=", url)
+        self.assertIn("response-content-disposition=", url)
+        self.assertNotIn("sk_test", url)
+
+    def test_presigned_put_url_sigv4(self) -> None:
+        empty = r2.R2StorageClient()
+        self.assertIsNone(empty.presigned_put_url("uploads/a.zip"))
+
+        c = r2.R2StorageClient(
+            account_id="acct123",
+            access_key_id="ak_test",
+            secret_access_key="sk_test",
+            bucket="opencelst-exercises",
+        )
+        self.assertIsNone(c.presigned_put_url(""))
+        fixed_now = dt.datetime(2026, 12, 29, 10, 0, 0, tzinfo=dt.timezone.utc)
+        url_no_ct = c.presigned_put_url("uploads/a.zip", expires=120, now=fixed_now)
+        assert url_no_ct is not None
+        self.assertIn("X-Amz-Algorithm=AWS4-HMAC-SHA256", url_no_ct)
+        self.assertIn("X-Amz-Expires=120", url_no_ct)
+        self.assertIn("X-Amz-SignedHeaders=host", url_no_ct)
+        self.assertNotIn("sk_test", url_no_ct)
+
+        url_ct = c.presigned_put_url(
+            "uploads/b.zip",
+            expires=300,
+            content_type="application/zip",
+            now=fixed_now,
+        )
+        assert url_ct is not None
+        self.assertIn("X-Amz-SignedHeaders=content-type%3Bhost", url_ct)
+        self.assertIn("X-Amz-Signature=", url_ct)
+        self.assertNotIn("sk_test", url_ct)
+
 
 if __name__ == "__main__":
     unittest.main()

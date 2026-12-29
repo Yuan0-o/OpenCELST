@@ -17,6 +17,7 @@ import '../xfyun/xf_spark_grader.dart';
 import 'ai_provider_channel.dart';
 import 'azure_tts_client.dart';
 import 'base_model_settings.dart';
+import 'edge_tts_client.dart';
 import 'openai_compat_client.dart';
 import 'web_job_exit_guard.dart';
 
@@ -146,6 +147,10 @@ class AiGenerationProgress {
   final int elapsedSec;
   final bool failed;
   final String? errorMessage;
+  final bool queued;
+  final int aheadCount;
+  final int queuePosition;
+  final int queueTotal;
 
   const AiGenerationProgress({
     required this.progress,
@@ -157,6 +162,10 @@ class AiGenerationProgress {
     this.elapsedSec = 0,
     this.failed = false,
     this.errorMessage,
+    this.queued = false,
+    this.aheadCount = 0,
+    this.queuePosition = 0,
+    this.queueTotal = 0,
   });
 
   static const List<(String, String)> defaultBackendSteps = [
@@ -279,12 +288,22 @@ class AiGenerationProgress {
     final status = (obj['status'] ?? '').toString().toLowerCase();
     final failed = status == 'failed';
     final succeeded = status == 'succeeded';
+    final isQueued = status == 'queued' || obj['queued'] == true;
+    final aheadCount = (obj['ahead_count'] is num)
+        ? (obj['ahead_count'] as num).toInt().clamp(0, 9999)
+        : 0;
+    final queuePosition = (obj['queue_position'] is num)
+        ? (obj['queue_position'] as num).toInt().clamp(0, 9999)
+        : 0;
+    final queueTotal = (obj['queue_total'] is num)
+        ? (obj['queue_total'] as num).toInt().clamp(0, 9999)
+        : 0;
     final rawPct = (obj['progress'] is num)
         ? ((obj['progress'] as num).toDouble() / 100.0)
         : 0.0;
     final clamped = succeeded
         ? 1.0
-        : max(minProgress, rawPct.clamp(0.0, 0.98));
+        : (isQueued ? 0.03 : max(minProgress, rawPct.clamp(0.0, 0.98)));
     final message = (obj['message'] ?? '').toString().trim();
     final currentKey = (obj['current_step'] ?? '').toString();
     String stageLabel = effectiveSection.isSectionTraining
@@ -296,6 +315,8 @@ class AiGenerationProgress {
       stageLabel = effectiveSection.isSectionTraining
           ? '${effectiveSection.shortLabel} 专项已就绪'
           : '模拟卷已就绪';
+    } else if (isQueued) {
+      stageLabel = aheadCount > 0 ? '排队等待中 · 前方 $aheadCount 人' : '排队中 · 即将开始';
     } else if (steps.isNotEmpty) {
       final running = steps.where((s) => s.key == currentKey || s.status == AiStepStatus.running);
       if (running.isNotEmpty) {
@@ -316,6 +337,10 @@ class AiGenerationProgress {
       elapsedSec: elapsed,
       failed: failed,
       errorMessage: err != null && err.trim().isNotEmpty ? err.trim() : null,
+      queued: isQueued,
+      aheadCount: aheadCount,
+      queuePosition: queuePosition,
+      queueTotal: queueTotal,
     );
   }
 
@@ -329,6 +354,10 @@ class AiGenerationProgress {
     int? elapsedSec,
     bool? failed,
     String? errorMessage,
+    bool? queued,
+    int? aheadCount,
+    int? queuePosition,
+    int? queueTotal,
   }) {
     return AiGenerationProgress(
       progress: progress ?? this.progress,
@@ -340,6 +369,10 @@ class AiGenerationProgress {
       elapsedSec: elapsedSec ?? this.elapsedSec,
       failed: failed ?? this.failed,
       errorMessage: errorMessage ?? this.errorMessage,
+      queued: queued ?? this.queued,
+      aheadCount: aheadCount ?? this.aheadCount,
+      queuePosition: queuePosition ?? this.queuePosition,
+      queueTotal: queueTotal ?? this.queueTotal,
     );
   }
 }
@@ -462,6 +495,8 @@ class AiPaperService {
   final http.Client? httpClient;
   final Duration pollInterval;
   final Duration backendJobTimeout;
+  final bool preferClientSidePackaging;
+  final EdgeTtsClient? edgeTtsClient;
   String? Function()? _authTokenProvider;
   String? _cachedClientId;
   AiPaperConfig _config = AiPaperConfig(
@@ -484,8 +519,11 @@ class AiPaperService {
     this.httpClient,
     this.pollInterval = const Duration(milliseconds: 900),
     this.backendJobTimeout = defaultBackendJobTimeout,
+    bool? preferClientSidePackaging,
+    this.edgeTtsClient,
     String? Function()? authTokenProvider,
-  }) : _authTokenProvider = authTokenProvider;
+  })  : preferClientSidePackaging = preferClientSidePackaging ?? false,
+        _authTokenProvider = authTokenProvider;
 
   Future<void> Function({String? message, String? code})? _onUnauthorized;
 
@@ -1038,9 +1076,35 @@ class AiPaperService {
       );
     }
 
-    // 1. Prefer backend VPS returning full .zip with random Part A video & real MP3s
+    // 1. Prefer backend VPS returning full .zip (or lightweight script-only + local Edge TTS on native)
     if (_config.hasBackendServer) {
       cancelToken?.throwIfCancelled();
+      if (preferClientSidePackaging) {
+        try {
+          final generatedLocal = await _generateViaClientSidePackaging(
+            paperId: paperId,
+            topic: effectiveTopic,
+            difficulty: difficulty,
+            section: section,
+            onStatus: onStatus,
+            onProgress: reportProgress,
+            cancelToken: cancelToken,
+          );
+          if (generatedLocal != null) {
+            await GlyphGuard.ensurePaper(generatedLocal);
+            return generatedLocal;
+          }
+        } on AiGenerationCancelledException {
+          rethrow;
+        } on AiProRequiredException {
+          rethrow;
+        } catch (_) {
+          if (cancelToken?.isCancelled == true) {
+            throw const AiGenerationCancelledException();
+          }
+          // Fall back cleanly to lightweight VPS packaging below.
+        }
+      }
       try {
         if (cancelToken?.isCancelled != true) {
           onStatus?.call(
@@ -2280,17 +2344,230 @@ class AiPaperService {
     }
   }
 
+  Future<CelstPaper?> _generateViaClientSidePackaging({
+    required String paperId,
+    required String topic,
+    required ExamDifficulty difficulty,
+    required ExamSection section,
+    void Function(String status)? onStatus,
+    void Function(AiGenerationProgress progress)? onProgress,
+    AiGenerationCancelToken? cancelToken,
+  }) async {
+    final tts = edgeTtsClient ?? EdgeTtsClient();
+    if (!tts.isSupported) return null;
+    final base = _config.apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return null;
+
+    final targetLabel = section.isSectionTraining
+        ? '${section.shortLabel} 专项'
+        : '模拟卷';
+    void emit(double progress, String stage, int activeIdx, {String detail = '', bool allDone = false}) {
+      if (cancelToken?.isCancelled == true) return;
+      onStatus?.call(detail.isNotEmpty ? detail : stage);
+      onProgress?.call(
+        AiGenerationProgress(
+          progress: progress,
+          stageLabel: stage,
+          detail: detail,
+          engineLabel: '端侧合成',
+          isEstimated: false,
+          steps: [
+            AiGenerationStep(
+              key: 'llm_script',
+              label: section.isSectionTraining
+                  ? '云端命制 ${section.shortLabel} 剧本'
+                  : '云端命制全卷剧本',
+              status: allDone || activeIdx > 0
+                  ? AiStepStatus.done
+                  : AiStepStatus.running,
+            ),
+            AiGenerationStep(
+              key: 'local_tts',
+              label: '本机合成真人级配音与字幕',
+              status: allDone || activeIdx > 1
+                  ? AiStepStatus.done
+                  : (activeIdx == 1 ? AiStepStatus.running : AiStepStatus.pending),
+              detail: activeIdx == 1 ? detail : '',
+            ),
+            AiGenerationStep(
+              key: 'zip_verify',
+              label: '封装就绪',
+              status: allDone
+                  ? AiStepStatus.done
+                  : (activeIdx == 2 ? AiStepStatus.running : AiStepStatus.pending),
+            ),
+          ],
+        ),
+      );
+    }
+
+    emit(0.12, '正在向云端请求$targetLabel剧本...', 0);
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? createAuthHttpClient();
+    Map<String, dynamic> decoded;
+    try {
+      final token = _config.apiToken.trim();
+      final authTok = kIsWeb ? null : _authTokenProvider?.call()?.trim();
+      final modelSettings = await BaseModelSettings.load();
+      final resp = await client
+          .post(
+            Uri.parse('$base/api/generate-paper/script'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (token.isNotEmpty) 'X-Access-Token': token,
+              if (authTok != null && authTok.isNotEmpty)
+                'Authorization': 'Bearer $authTok',
+            },
+            body: jsonEncode({
+              'paper_id': paperId,
+              'topic': topic,
+              'difficulty': difficulty.code,
+              'section': section.code,
+              if (modelSettings.paperModelId.trim().isNotEmpty)
+                'model': modelSettings.paperModelId.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 120));
+      cancelToken?.throwIfCancelled();
+      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      if (resp.statusCode == 404) {
+        return null;
+      }
+      if (resp.statusCode == 401) {
+        String? msg;
+        String? code;
+        try {
+          final obj = jsonDecode(bodyText);
+          if (obj is Map) {
+            msg = (obj['error'] ?? obj['detail'])?.toString();
+            code = obj['code']?.toString();
+          }
+        } catch (_) {}
+        await _onUnauthorized?.call(message: msg, code: code);
+        throw StateError(msg ?? '登录已过期，请重新登录');
+      }
+      if (resp.statusCode == 403) {
+        String msg = '当前账号暂无 AI 出卷次数';
+        String? code;
+        try {
+          final obj = jsonDecode(bodyText);
+          if (obj is Map) {
+            msg = (obj['error'] ?? obj['detail'] ?? msg).toString();
+            code = obj['code']?.toString();
+          }
+        } catch (_) {}
+        throw AiProRequiredException(msg, code: code);
+      }
+      if (resp.statusCode != 200) {
+        throw StateError('HTTP ${resp.statusCode}: $bodyText');
+      }
+      final raw = jsonDecode(bodyText);
+      if (raw is! Map<String, dynamic> || raw['manifest'] is! Map) {
+        throw const FormatException('云端剧本返回格式无效');
+      }
+      decoded = raw;
+    } finally {
+      if (ownedClient) client.close();
+    }
+
+    cancelToken?.throwIfCancelled();
+    final manifest = Map<String, dynamic>.from(decoded['manifest'] as Map);
+    final rawLines = decoded['dialogue_lines'];
+    final dialogueLines = <Map<String, String>>[
+      if (rawLines is List)
+        for (final item in rawLines)
+          if (item is Map)
+            {
+              'speaker': (item['speaker'] ?? 'F').toString(),
+              'text': (item['text'] ?? '').toString(),
+            },
+    ];
+    final initialPaper = CelstPaper.fromJson(manifest);
+    emit(0.35, '正在本机合成真人级配音...', 1);
+    final ttsRes = await tts.synthesizePaperAudio(
+      initialPaper,
+      dialogueLines: dialogueLines.isNotEmpty
+          ? dialogueLines
+          : parseDialogueTranscript(initialPaper.partB.dialogueTranscript),
+      onProgress: (frac, msg) {
+        emit(0.35 + frac * 0.58, '正在本机合成真人级配音...', 1, detail: msg);
+      },
+      isCancelled: () => cancelToken?.isCancelled == true,
+    );
+    cancelToken?.throwIfCancelled();
+
+    if (ttsRes.partASubtitles.isNotEmpty && manifest['partA'] is Map) {
+      final partA = Map<String, dynamic>.from(manifest['partA'] as Map);
+      partA['subtitles'] = [
+        for (final cue in ttsRes.partASubtitles)
+          {'startMs': cue.startMs, 'endMs': cue.endMs, 'text': cue.text},
+      ];
+      final lastEndMs = ttsRes.partASubtitles.last.endMs;
+      if (lastEndMs > 0) {
+        partA['recordSec'] = (lastEndMs / 1000.0).round();
+      }
+      manifest['partA'] = partA;
+    }
+    final finalPaper = CelstPaper.fromJson(manifest);
+    final assembled = CelstPaper(
+      section: finalPaper.section,
+      id: finalPaper.id,
+      title: finalPaper.title,
+      description: finalPaper.description,
+      sourceType: finalPaper.sourceType ?? 'ai_generated',
+      sourceLabel: finalPaper.sourceLabel ?? 'AI 模拟卷',
+      flow: finalPaper.flow,
+      prompts: finalPaper.prompts,
+      partA: finalPaper.partA,
+      partB: finalPaper.partB,
+      partC: finalPaper.partC,
+      audioAssets: Map<String, Uint8List>.from(ttsRes.audioAssets),
+    );
+    emit(1.0, section.isSectionTraining ? '${section.shortLabel} 专项已就绪' : '模拟卷已就绪', 2, allDone: true);
+    return assembled;
+  }
+
   Future<CelstPaper> _attachAzureAudioIfConfigured(
     CelstPaper paper,
     String rawJson,
     void Function(String status)? onStatus,
   ) async {
-    if (!_config.hasAzureTts) return paper;
+    final extracted = extractDialogueLines(rawJson);
+    final dialogueLines = extracted.isNotEmpty
+        ? extracted
+        : parseDialogueTranscript(paper.partB.dialogueTranscript);
+    if (!_config.hasAzureTts) {
+      final allowAutoEdge = edgeTtsClient != null ||
+          (preferClientSidePackaging && sparkGraderFactory == null);
+      if (!allowAutoEdge) return paper;
+      final tts = edgeTtsClient ?? EdgeTtsClient();
+      if (!tts.isSupported) return paper;
+      try {
+        final res = await tts.synthesizePaperAudio(
+          paper,
+          dialogueLines: dialogueLines,
+          onProgress: (_, msg) => onStatus?.call(msg),
+        );
+        if (res.audioAssets.isEmpty) return paper;
+        return CelstPaper(
+          section: paper.section,
+          id: paper.id,
+          title: paper.title,
+          description: paper.description,
+          sourceType: paper.sourceType,
+          sourceLabel: paper.sourceLabel,
+          flow: paper.flow,
+          prompts: paper.prompts,
+          partA: paper.partA,
+          partB: paper.partB,
+          partC: paper.partC,
+          audioAssets: Map<String, Uint8List>.from(res.audioAssets),
+        );
+      } catch (_) {
+        return paper;
+      }
+    }
     try {
-      final extracted = extractDialogueLines(rawJson);
-      final dialogueLines = extracted.isNotEmpty
-          ? extracted
-          : parseDialogueTranscript(paper.partB.dialogueTranscript);
       final tts = AzureTtsClient(
         subscriptionKey: _config.azureSpeechKey,
         region: _config.effectiveAzureRegion,

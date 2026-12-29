@@ -12,7 +12,6 @@ import '../../core/ai/assistant_attachment.dart';
 import '../../core/ai/assistant_chat_controller.dart';
 import '../../core/ai/assistant_service.dart';
 import '../../core/ai/assistant_store.dart';
-import '../../core/ai/assistant_uploader.dart';
 import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
@@ -451,58 +450,36 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   void _startUploadDraft(AssistantAttachmentDraft draft) {
-    final auth = _auth;
-    if (auth == null) {
+    // Extract attachment text/metadata locally on device (zero binary upload to VPS).
+    try {
+      final localAtt = AssistantAttachment.localOnly(
+        id: draft.localId,
+        name: draft.name,
+        mimeType: draft.mimeType,
+        bytes: draft.bytes,
+      );
+      setState(() {
+        draft.uploaded = localAtt;
+        draft.progress = 1.0;
+        draft.status = AssistantAttachmentStatus.uploaded;
+        draft.error = null;
+        draft.cancelFn = null;
+      });
+    } catch (e) {
       setState(() {
         draft.status = AssistantAttachmentStatus.failed;
-        draft.error = '请先登录';
+        draft.error = e.toString().replaceFirst('Bad state: ', '');
+        draft.cancelFn = null;
       });
-      return;
     }
-    setState(() {
-      draft.status = AssistantAttachmentStatus.uploading;
-      draft.progress = 0.02;
-      draft.error = null;
-    });
-    final handle = uploadAssistantAttachment(
-      uploadUrl: '${auth.apiBaseUrl}/api/assistant/attachments/upload',
-      filename: draft.name,
-      mimeType: draft.mimeType,
-      bytes: draft.bytes,
-      authToken: auth.activeToken,
-      onProgress: (prog) {
-        if (!mounted || !_draftAttachments.contains(draft)) return;
-        setState(() => draft.progress = prog);
-      },
-      onUnauthorized: ({message, code}) => unawaited(
-        auth.handleUnauthorizedResponse(message: message, code: code),
-      ),
-    );
-    draft.cancelFn = handle.cancel;
-    unawaited(
-      handle.future.then((att) {
-        if (!mounted || !_draftAttachments.contains(draft)) return;
-        setState(() {
-          draft.uploaded = att;
-          draft.progress = 1.0;
-          draft.status = AssistantAttachmentStatus.uploaded;
-          draft.cancelFn = null;
-        });
-      }).catchError((Object e) {
-        if (!mounted || !_draftAttachments.contains(draft)) return;
-        setState(() {
-          draft.status = AssistantAttachmentStatus.failed;
-          draft.error = e.toString().replaceFirst('Bad state: ', '');
-          draft.cancelFn = null;
-        });
-      }),
-    );
   }
 
   void _removeDraftAttachment(AssistantAttachmentDraft draft) {
     draft.cancelFn?.call();
     final serverId = draft.uploaded?.id;
-    if (serverId != null && serverId.isNotEmpty) {
+    if (serverId != null &&
+        serverId.isNotEmpty &&
+        !serverId.startsWith('local_')) {
       unawaited(_svc?.deleteAttachment(serverId));
     }
     setState(() => _draftAttachments.remove(draft));

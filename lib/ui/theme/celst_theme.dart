@@ -188,6 +188,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final String? featuredThemeId;
   final String? featuredThemeMotif;
   final List<String> featuredThemeEffects;
+  final FeaturedFireworksConfig? featuredFireworks;
 
   const CelstPalette({
     required this.isDark,
@@ -259,6 +260,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     this.featuredThemeId,
     this.featuredThemeMotif,
     this.featuredThemeEffects = const [],
+    this.featuredFireworks,
   });
 
   static const CelstPalette light = CelstPalette(
@@ -462,6 +464,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     String? featuredThemeId,
     String? featuredThemeMotif,
     List<String>? featuredThemeEffects,
+    FeaturedFireworksConfig? featuredFireworks,
   }) {
     return CelstPalette(
       isDark: isDark ?? this.isDark,
@@ -533,6 +536,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       featuredThemeId: featuredThemeId ?? this.featuredThemeId,
       featuredThemeMotif: featuredThemeMotif ?? this.featuredThemeMotif,
       featuredThemeEffects: featuredThemeEffects ?? this.featuredThemeEffects,
+      featuredFireworks: featuredFireworks ?? this.featuredFireworks,
     );
   }
 
@@ -610,6 +614,7 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       featuredThemeId: t < 0.5 ? featuredThemeId : other.featuredThemeId,
       featuredThemeMotif: t < 0.5 ? featuredThemeMotif : other.featuredThemeMotif,
       featuredThemeEffects: t < 0.5 ? featuredThemeEffects : other.featuredThemeEffects,
+      featuredFireworks: t < 0.5 ? featuredFireworks : other.featuredFireworks,
     );
   }
 }
@@ -996,6 +1001,7 @@ class CelstColors {
       featuredThemeId: featured.id,
       featuredThemeMotif: featured.motif,
       featuredThemeEffects: featured.effects,
+      featuredFireworks: featured.fireworks,
     );
   }
 

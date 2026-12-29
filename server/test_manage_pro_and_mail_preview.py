@@ -154,6 +154,41 @@ class PreviewEmailsTests(unittest.TestCase):
             # Copied local assets
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
 
+    def test_manage_pro_reusable_and_ban_blacklist_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "cli.db"
+            s = ac.AccountStore(db_path, secret="cli-test")
+            s.register_user(username="CliBanUser", password="password1")
+            s.close()
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "generate", "--days", "7", "--reusable", "--max-uses", "2"])
+            self.assertEqual(rc, 0)
+            self.assertIn("可重复/最多 2 人", buf.getvalue())
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "ban", "--user", "CliBanUser", "--reason", "spam", "--ip", "198.51.100.20"])
+            self.assertEqual(rc, 0)
+            self.assertIn("已封禁用户", buf.getvalue())
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "blacklist-ip", "--ip", "203.0.113.99", "--reason", "bot"])
+            self.assertEqual(rc, 0)
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "blacklist-email", "--email", "bad@example.com", "--reason", "abuse"])
+            self.assertEqual(rc, 0)
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "list-bans"])
+            self.assertEqual(rc, 0)
+            out = buf.getvalue()
+            self.assertIn("CliBanUser", out)
+            self.assertIn("bad@example.com", out)
+
+            self.assertEqual(mp.main(["--db", str(db_path), "unban", "--user", "CliBanUser"]), 0)
+            self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-ip", "--ip", "203.0.113.99"]), 0)
+            self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-email", "--email", "bad@example.com"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -258,6 +258,25 @@ PY
   fi
 
   if command -v systemctl >/dev/null 2>&1; then
+    DROPIN_DIR="/etc/systemd/system/${API_SERVICE}.service.d"
+    DROPIN_FILE="${DROPIN_DIR}/10-low-memory.conf"
+    run_priv mkdir -p "$DROPIN_DIR"
+    TMP_DROPIN="$(mktemp)"
+    cat > "$TMP_DROPIN" <<'MEMEOF'
+[Service]
+Environment=MALLOC_ARENA_MAX=2
+Environment=PYTHONMALLOC=malloc
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ONLINE_FEED_ENABLED=0
+Environment=VPS_LIGHTWEIGHT_TTS=1
+Environment=VPS_LOCAL_RELEASE_MIRROR=0
+MemoryHigh=380M
+MEMEOF
+    if ! run_priv cmp -s "$TMP_DROPIN" "$DROPIN_FILE" 2>/dev/null; then
+      run_priv install -m 0644 "$TMP_DROPIN" "$DROPIN_FILE"
+      run_priv systemctl daemon-reload || true
+    fi
+    rm -f "$TMP_DROPIN"
     run_priv systemctl restart "$API_SERVICE"
   else
     echo "WARN: systemctl not found; skipping restart of $API_SERVICE"

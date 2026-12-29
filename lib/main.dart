@@ -211,7 +211,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     ]).then((_) async {
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
-        unawaited(_themeController.refreshFeaturedTheme(apiBase));
+        unawaited(_themeController.refreshFeaturedTheme(apiBase, maxAttempts: 3));
         unawaited(_checkServerAnnouncement(apiBase, force: true));
         if (!kIsWeb) {
           unawaited(_checkAppUpdateOnStartup());
@@ -503,6 +503,14 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         _backgroundJobManager.stopAndClear();
         _historyStore.clearInMemory();
       }
+    }
+    if (_themeController.featuredTheme == null &&
+        _authController.apiBaseUrl.isNotEmpty) {
+      unawaited(
+        _themeController.refreshFeaturedThemeIfStale(
+          _authController.apiBaseUrl,
+        ),
+      );
     }
     _maybeShowPendingAnnouncement();
     _maybeShowPendingUpdateDialog();

@@ -48,21 +48,72 @@ class XfIatClient {
     return results.join(' ').trim();
   }
 
+  /// Transcribes long PCM directly using short-lived server-signed WebSocket URLs
+  /// (zero apiKey/apiSecret ever exposed to the client).
+  Future<String> transcribeLongEnglishSigned({
+    required Uint8List pcmBytes,
+    required Future<List<({Uri uri, String appId, String keyName})>> Function() signCandidates,
+    void Function(String keyName, int? code)? onCandidateError,
+  }) async {
+    if (pcmBytes.isEmpty) return '';
+    final preparedPcm = isPcmEffectivelySilent(pcmBytes)
+        ? pcmBytes
+        : normalizePcmForSpeechEval(pcmBytes);
+    final segments =
+        splitPcmBySilence(preparedPcm, minChunkSec: 42, maxChunkSec: 55);
+    final results = <String>[];
+    for (final seg in segments) {
+      final candidates = await signCandidates();
+      if (candidates.isEmpty) {
+        throw StateError('未获取到可用的讯飞听写签名');
+      }
+      Object? lastErr;
+      String? piece;
+      for (final cand in candidates) {
+        bool receivedServerMessage = false;
+        try {
+          piece = await _attemptOnce(
+            uri: cand.uri,
+            appId: cand.appId,
+            keyName: cand.keyName,
+            pcmBytes: seg,
+            onServerMessage: () => receivedServerMessage = true,
+          );
+          break;
+        } on XfApiException catch (e) {
+          lastErr = e;
+          onCandidateError?.call(cand.keyName, e.code);
+        } catch (exc) {
+          final httpStatus = extractWsHttpStatus(exc);
+          final isAuthOrHandshake = httpStatus == 401 ||
+              (!receivedServerMessage && exc is WebSocketChannelException);
+          final wrapped = XfApiException(
+            httpStatus ?? (isAuthOrHandshake ? 401 : 0),
+            '讯飞 IAT 连接失败: ${sanitizeXfErrorText(exc)}',
+            cand.keyName,
+          );
+          lastErr = wrapped;
+          onCandidateError?.call(cand.keyName, wrapped.code);
+        }
+      }
+      if (piece == null) {
+        throw lastErr ?? StateError('讯飞直连听写失败');
+      }
+      if (piece.trim().isNotEmpty) {
+        results.add(piece.trim());
+      }
+    }
+    return results.join(' ').trim();
+  }
+
   Future<String> _attemptOnce({
-    required XfCredential cred,
-    required String apiKey,
-    required String apiSecret,
-    required Duration clockOffset,
+    required Uri uri,
+    required String appId,
+    required String keyName,
     required Uint8List pcmBytes,
     required void Function() onServerMessage,
+    XfCredential? cred,
   }) async {
-    final uri = buildXfSignedUri(
-      host: 'iat-api.xfyun.cn',
-      path: '/v2/iat',
-      apiKey: apiKey,
-      apiSecret: apiSecret,
-      clockOffset: clockOffset,
-    );
     final channel = (channelFactory ?? WebSocketChannel.connect)(uri);
     final completer = Completer<String>();
     // Prevent unhandled error if channel.ready throws before completer.future is awaited.
@@ -84,7 +135,7 @@ class XfIatClient {
                     json['message']?.toString() ?? 'IAT error',
                     cred: cred,
                   ),
-                  cred.name,
+                  keyName,
                 ),
               );
             }
@@ -134,7 +185,7 @@ class XfIatClient {
         final isFirst = i == 0;
         final status = isFirst ? 0 : 1;
         final payload = <String, dynamic>{
-          if (isFirst) 'common': {'app_id': cred.appId},
+          if (isFirst) 'common': {'app_id': appId},
           if (isFirst)
             'business': {
               'language': 'en_us',
@@ -191,25 +242,32 @@ class XfIatClient {
     Future<String> runAttempt(
       String apiKey,
       String apiSecret,
-      Duration activeOffset,
-    ) =>
-        _attemptOnce(
-          cred: cred,
-          apiKey: apiKey,
-          apiSecret: apiSecret,
-          clockOffset: activeOffset,
-          pcmBytes: pcmBytes,
-          onServerMessage: () {},
-        );
+      Duration activeOffset, {
+      void Function()? onServerMessage,
+    }) {
+      final uri = buildXfSignedUri(
+        host: 'iat-api.xfyun.cn',
+        path: '/v2/iat',
+        apiKey: apiKey,
+        apiSecret: apiSecret,
+        clockOffset: activeOffset,
+      );
+      return _attemptOnce(
+        uri: uri,
+        appId: cred.appId,
+        keyName: cred.name,
+        pcmBytes: pcmBytes,
+        onServerMessage: onServerMessage ?? () {},
+        cred: cred,
+      );
+    }
 
     bool receivedServerMessage = false;
     try {
-      return await _attemptOnce(
-        cred: cred,
-        apiKey: cred.apiKey,
-        apiSecret: cred.apiSecret,
-        clockOffset: clockOffset,
-        pcmBytes: pcmBytes,
+      return await runAttempt(
+        cred.apiKey,
+        cred.apiSecret,
+        clockOffset,
         onServerMessage: () => receivedServerMessage = true,
       );
     } on XfApiException {

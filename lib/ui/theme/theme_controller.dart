@@ -162,40 +162,70 @@ class ThemeController extends ChangeNotifier {
     await refreshFeaturedTheme(apiBaseUrl);
   }
 
-  Future<void> refreshFeaturedTheme(String apiBaseUrl) async {
+  Future<void> refreshFeaturedTheme(
+    String apiBaseUrl, {
+    int maxAttempts = 1,
+    Duration retryDelay = const Duration(seconds: 2),
+  }) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return;
-    _lastFeaturedFetchAt = DateTime.now();
-    try {
-      final uri = Uri.parse('$base/api/theme/featured');
-      final future = _httpClient != null ? _httpClient.get(uri) : http.get(uri);
-      final resp = await future.timeout(const Duration(seconds: 8));
-      if (resp.statusCode != 200) return;
-      final obj = jsonDecode(resp.body);
-      if (obj is! Map<String, dynamic>) return;
-      final rawTheme = obj['theme'];
-      FeaturedThemeConfig? next;
-      if (rawTheme is Map<String, dynamic>) {
-        next = FeaturedThemeConfig.fromJson(rawTheme);
-      } else if (rawTheme == null) {
-        next = null;
-      } else {
+    final attempts = maxAttempts.clamp(1, 5);
+    final uri = Uri.parse('$base/api/theme/featured');
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        final future =
+            _httpClient != null ? _httpClient.get(uri) : http.get(uri);
+        final resp = await future.timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          if (attempt < attempts) {
+            await Future<void>.delayed(retryDelay * attempt);
+            continue;
+          }
+          return;
+        }
+        final obj = jsonDecode(resp.body);
+        if (obj is! Map<String, dynamic>) {
+          if (attempt < attempts) {
+            await Future<void>.delayed(retryDelay * attempt);
+            continue;
+          }
+          return;
+        }
+        final rawTheme = obj['theme'];
+        FeaturedThemeConfig? next;
+        if (rawTheme is Map<String, dynamic>) {
+          next = FeaturedThemeConfig.fromJson(rawTheme);
+        } else if (rawTheme == null) {
+          next = null;
+        } else {
+          return;
+        }
+        _lastFeaturedFetchAt = DateTime.now();
+        if (next != null) {
+          unawaited(
+            GlyphGuard.ensure(
+              '${next.displayLabel} ${next.name} ${next.badge}',
+            ),
+          );
+        }
+        final prevJson =
+            _featuredTheme == null ? 'none' : jsonEncode(_featuredTheme!.toJson());
+        final nextJson = next == null ? 'none' : jsonEncode(next.toJson());
+        _featuredTheme = next;
+        if (prevJson != nextJson) {
+          notifyListeners();
+        }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(featuredCachePrefsKey, nextJson);
+        return;
+      } catch (_) {
+        if (attempt < attempts) {
+          await Future<void>.delayed(retryDelay * attempt);
+          continue;
+        }
         return;
       }
-      if (next != null) {
-        unawaited(
-          GlyphGuard.ensure('${next.displayLabel} ${next.name} ${next.badge}'),
-        );
-      }
-      final prevJson = _featuredTheme == null ? 'none' : jsonEncode(_featuredTheme!.toJson());
-      final nextJson = next == null ? 'none' : jsonEncode(next.toJson());
-      _featuredTheme = next;
-      if (prevJson != nextJson) {
-        notifyListeners();
-      }
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(featuredCachePrefsKey, nextJson);
-    } catch (_) {}
+    }
   }
 
   Future<void> setMode(ThemeMode next) async {

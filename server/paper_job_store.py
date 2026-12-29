@@ -149,6 +149,7 @@ class PaperJobStore:
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._cancelled_paper_ids: dict[str, float] = {}
+        self._queue_seq = 0
         self._max_jobs = max(1, int(max_jobs))
         self._ttl_seconds = max(1.0, float(ttl_seconds))
         self._cancelled_paper_ttl_seconds = 300.0
@@ -272,7 +273,7 @@ class PaperJobStore:
             "status": "queued",
             "progress": 0,
             "current_step": defs[0][0],
-            "message": "任务已排队，准备开始出卷...",
+            "message": "排队等待中，即将开始出卷...",
             "steps": steps,
             "error": None,
             "headers": {},
@@ -282,6 +283,8 @@ class PaperJobStore:
             "last_seen_at": now,
         }
         with self._lock:
+            self._queue_seq += 1
+            rec["queue_seq"] = self._queue_seq
             self._jobs[job_id] = rec
             self._prune_locked(now)
             self._persist_locked()
@@ -570,7 +573,41 @@ class PaperJobStore:
                 return None
             return Path(rec["zip_path"]), dict(rec["headers"])
 
+    def _queue_metrics_locked(self, target_job_id: str) -> tuple[int, int, int]:
+        """Return (ahead_count, queue_position, queue_total) across the single unified queue."""
+        active = [
+            rec
+            for rec in self._jobs.values()
+            if rec.get("status") in ("running", "queued")
+        ]
+        if not active:
+            return (0, 0, 0)
+        active.sort(
+            key=lambda r: (
+                0 if r.get("status") == "running" else 1,
+                int(r.get("queue_seq") or 0),
+                float(r.get("created_at") or 0.0),
+                str(r.get("job_id") or ""),
+            )
+        )
+        queue_total = len(active)
+        for idx, item in enumerate(active):
+            if item.get("job_id") == target_job_id:
+                if item.get("status") == "running":
+                    return (0, 0, queue_total)
+                return (idx, idx + 1, queue_total)
+        return (0, 0, 0)
+
     def _snapshot_locked(self, rec: dict[str, Any], now: float) -> dict[str, Any]:
+        status = str(rec["status"])
+        ahead_count, queue_position, queue_total = self._queue_metrics_locked(str(rec["job_id"]))
+        is_queued = status == "queued"
+        message = str(rec["message"])
+        if is_queued:
+            if ahead_count > 0:
+                message = f"排队等待中，前方还有 {ahead_count} 人（整卷与专项共享队列）"
+            else:
+                message = "排队等待中，即将开始出卷..."
         return {
             "job_id": rec["job_id"],
             "paper_id": rec["paper_id"],
@@ -578,10 +615,14 @@ class PaperJobStore:
             "user_id": rec.get("user_id", ""),
             "difficulty": rec["difficulty"],
             "topic": rec["topic"],
-            "status": rec["status"],
+            "status": status,
+            "queued": is_queued,
+            "ahead_count": ahead_count,
+            "queue_position": queue_position,
+            "queue_total": queue_total,
             "progress": int(rec["progress"]),
             "current_step": rec["current_step"],
-            "message": rec["message"],
+            "message": message,
             "created_at": int(rec.get("created_at") or now),
             "updated_at": int(rec.get("updated_at") or now),
             "elapsed_sec": max(0, int(round(now - rec["created_at"]))),
@@ -597,10 +638,10 @@ class PaperJobStore:
             ],
             "error": rec["error"],
             "headers": dict(rec["headers"]),
-            "download_ready": rec["status"] == "succeeded" and bool(rec["zip_path"]),
+            "download_ready": status == "succeeded" and bool(rec["zip_path"]),
             "download_url": (
                 f"/papers/{rec['paper_id']}.zip"
-                if (rec["status"] == "succeeded" and bool(rec["zip_path"]))
+                if (status == "succeeded" and bool(rec["zip_path"]))
                 else None
             ),
         }

@@ -329,6 +329,30 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         prod_end = src.index("def _sse_headers")
         self.assertNotIn("is_disconnected", src[prod_start:prod_end])
 
+    def test_assistant_inline_attachments_rate_prune_and_stream_upload(self) -> None:
+        from server import assistant_assets
+
+        src = (_ROOT / "server" / "assistant.py").read_text(encoding="utf-8")
+        self.assertIn("inline_attachments", src)
+        self.assertIn("inline_search_context", src)
+        self.assertIn("[:3500]", src)
+        self.assertIn("elif last_user_text and _should_silent_search(last_user_text):", src)
+        self.assertIn("save_asset_from_file", src)
+        self.assertIn("request.stream()", src)
+        self.assertIn("len(_rate_hits) > 128", src)
+
+        with tempfile.TemporaryDirectory() as td:
+            store = assistant_assets.AssistantAssetStore(Path(td))
+            sample = Path(td) / "note.txt"
+            sample.write_text("hello local attachment", encoding="utf-8")
+            meta = store.save_asset_from_file("u1", "note.txt", "text/plain", sample)
+            self.assertTrue(meta["id"].startswith("ast_"))
+            self.assertFalse(sample.exists())
+            found = store.get_asset("u1", meta["id"])
+            self.assertIsNotNone(found)
+            assert found is not None
+            self.assertIn("hello local attachment", store.extract_text_for_llm(*found))
+
 
 if __name__ == "__main__":
     unittest.main()

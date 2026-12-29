@@ -1031,8 +1031,22 @@ server {{
             "永远失去该账号的访问权限，无法找回",
             "https://app.opencelst.cv/login",
             "e.persisted",
+            "clientAppBanner",
+            "clientBannerDownload",
+            "dismissClientBanner",
+            "https://opencelst.cv/download",
+            "syncClientBanner",
         ):
             self.assertIn(tok, signup_html, tok)
+        for tok in (
+            "clientAppBanner",
+            "clientBannerDownload",
+            "dismissClientBanner",
+            "https://opencelst.cv/download",
+            "syncClientBanner",
+            "account_banned",
+        ):
+            self.assertIn(tok, login_html, tok)
         self.assertNotIn("https://login.opencelst.cv", signup_html)
         self.assertNotIn("系统将为你自动生成唯一 8 位数字用户 ID", signup_html)
         self.assertNotIn("自动生成唯一 8 位数字用户 ID", signup_html)

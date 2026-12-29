@@ -123,6 +123,9 @@ class OnlineFeedEdgeTests(unittest.TestCase):
     def test_start_background_loop_disabled_env_is_noop(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             mgr = online_feed.OnlineFeedManager(Path(td))
+            with mock.patch.dict(os.environ, {}, clear=True):
+                mgr.start_background_loop(lambda *a: None)
+            self.assertIsNone(mgr._task)
             with mock.patch.dict(os.environ, {"ONLINE_FEED_ENABLED": "0"}):
                 mgr.start_background_loop(lambda *a: None)
             self.assertIsNone(mgr._task)

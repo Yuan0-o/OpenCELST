@@ -1450,6 +1450,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             ns: dict = {
                 "asyncio": asyncio,
                 "datetime": datetime,
+                "gc": __import__("gc"),
                 "json": json,
                 "os": os,
                 "random": random,
@@ -1472,6 +1473,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                 "_generate_with_failover": _fake_gen,
                 "_adjust_part_a_text_length": lambda *a, **k: None,
                 "_adjust_part_c_story_length": lambda *a, **k: None,
+                "_use_lightweight_tts": lambda: False,
             }
             for node in tree.body:
                 if isinstance(node, ast.Assign) and any(

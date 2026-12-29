@@ -275,6 +275,8 @@ class AuthController extends ChangeNotifier {
   }
 
   static String? _defaultSessionInvalidMessage(String? code) => switch (code) {
+        'session_revoked_banned' =>
+          '账号已被封禁，所有设备已退出登录。如有异议请发送邮件至 support@opencelst.cv 并附上你的用户 ID 申请人工审核',
         'session_revoked_password_reset' =>
           '账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录',
         'session_revoked_password_change' =>
@@ -287,6 +289,7 @@ class AuthController extends ChangeNotifier {
     String? message,
   }) =>
       switch (code) {
+        'session_revoked_banned' => 'account_banned',
         'session_revoked_password_reset' => 'password_reset',
         'session_revoked_password_change' => 'password_change',
         _ => (message != null && message.trim().isNotEmpty)

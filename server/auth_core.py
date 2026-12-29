@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import html as _html
 import io
+import ipaddress
 import json
 import math
 import os
@@ -45,9 +46,16 @@ SESSION_DEFAULT_TTL_SEC = 90 * 86400  # 90 天（滑动续期）
 SESSION_MAX_PER_USER = 10
 SESSION_REVOKED_REASON_PASSWORD_RESET = "password_reset"
 SESSION_REVOKED_REASON_PASSWORD_CHANGE = "password_change"
+SESSION_REVOKED_REASON_BANNED = "account_banned"
 SESSION_REVOKED_RETENTION_SEC = 7 * 86400
 SESSION_REVOKED_PASSWORD_RESET_MSG = "账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录"
 SESSION_REVOKED_PASSWORD_CHANGE_MSG = "账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录"
+SUPPORT_APPEAL_EMAIL = "support@opencelst.cv"
+IP_JUMP_WINDOW_SEC = 1800  # 30 分钟
+IP_JUMP_BAN_DISTINCT_BUCKETS = 4  # 30 分钟内 4 个不同 /24 或 /48 网络段触发封禁
+IP_BLACKLIST_BAN_THRESHOLD = 5  # 同一 IP 封禁满 5 个账号自动全站拉黑
+EMAIL_BLACKLISTED_MSG = "该邮箱已加入黑名单，无法用于注册或绑定"
+IP_BLACKLISTED_MSG = f"当前 IP 已被全站禁止访问，如有异议请发送邮件至 {SUPPORT_APPEAL_EMAIL} 申请人工审核"
 CHALLENGE_TTL_SEC = 300  # 5 分钟
 CHALLENGE_DEFAULT_DIFFICULTY = 16
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -66,7 +74,7 @@ _REDEEM_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 INVITE_CODE_COUNT_DEFAULT = 1
 _INVITE_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 
-# 常见一次性/临时邮箱域名（防滥注册）
+# 常见一次性/临时/转发批量邮箱域名（防滥注册）
 DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset(
     {
         "10minutemail.com",
@@ -91,6 +99,9 @@ DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset(
         "mohmal.com",
         "dispostable.com",
         "fakeinbox.com",
+        "burnermail.io",
+        "mytemp.email",
+        "snapmail.cc",
         "mailnesia.com",
         "mintemail.com",
         "emailondeck.com",
@@ -98,7 +109,58 @@ DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset(
         "linshi-email.com",
         "chacuo.net",
         "027168.com",
+        "simplelogin.com",
+        "simplelogin.co",
+        "anonaddy.com",
+        "addy.io",
+        "mozmail.com",
+        "duck.com",
     }
+)
+
+# 常见国家/地区公共二级域名后缀（允许 sld.com.cn 共 3 段，禁止再往上挂子域名）
+_PUBLIC_TWO_LEVEL_TLDS: frozenset[str] = frozenset(
+    {
+        "com.cn",
+        "net.cn",
+        "org.cn",
+        "edu.cn",
+        "gov.cn",
+        "ac.cn",
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "co.jp",
+        "ne.jp",
+        "or.jp",
+        "com.hk",
+        "edu.hk",
+        "com.tw",
+        "edu.tw",
+        "com.au",
+        "edu.au",
+        "com.sg",
+        "com.my",
+        "co.kr",
+        "com.br",
+    }
+)
+
+# 免费公共二级/动态子域名后缀（常被用于批量注册）
+_BLOCKED_FREE_SUBDOMAIN_SUFFIXES: tuple[str, ...] = (
+    "eu.org",
+    "us.kg",
+    "dpdns.org",
+    "pp.ua",
+    "cloudns.ch",
+    "ddns.net",
+    "duckdns.org",
+    "dynu.net",
+    "hopto.org",
+    "zapto.org",
+    "free.nf",
+    "rf.gd",
+    "relay.firefox.com",
 )
 
 _USERNAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -156,15 +218,33 @@ else:
         _Argon2Mismatch = ValueError  # type: ignore
         HAS_ARGON2 = False
 
-    try:
-        from PIL import Image as _PILImage  # type: ignore
-        from PIL import ImageOps as _PILImageOps  # type: ignore
+    import importlib.util as _importlib_util
 
-        HAS_PILLOW = True
-    except Exception:  # pragma: no cover - fallback when Pillow not installed
-        _PILImage = None
-        _PILImageOps = None
+    _PILImage = None
+    _PILImageOps = None
+    try:
+        HAS_PILLOW = _importlib_util.find_spec("PIL") is not None
+    except Exception:  # pragma: no cover
         HAS_PILLOW = False
+
+
+def _ensure_pillow():
+    """Lazily import Pillow only when processing an avatar without Rust native support."""
+    global _PILImage, _PILImageOps, HAS_PILLOW
+    if _PILImage is not None and _PILImageOps is not None:
+        return _PILImage, _PILImageOps
+    if not HAS_PILLOW:
+        return None, None
+    try:
+        from PIL import Image as _img  # type: ignore
+        from PIL import ImageOps as _ops  # type: ignore
+
+        _PILImage = _img
+        _PILImageOps = _ops
+        return _PILImage, _PILImageOps
+    except Exception:  # pragma: no cover
+        HAS_PILLOW = False
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +476,49 @@ def hash_ip(ip: str, secret: str = "") -> str:
     ).hexdigest()[:24]
 
 
+def normalize_ip_bucket(ip: str) -> str:
+    """将 IP 归一化到宽松网络段（IPv4 /24、IPv6 /48），避免移动基站或 CGNAT 轮换误封。"""
+    raw = str(ip or "").strip()
+    if not raw or raw.lower() in ("unknown", "testclient"):
+        return ""
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return ""
+    if addr.is_loopback or addr.is_unspecified:
+        return ""
+    if isinstance(addr, ipaddress.IPv4Address):
+        net = ipaddress.ip_network(f"{addr}/24", strict=False)
+        return f"v4:{net}"
+    net = ipaddress.ip_network(f"{addr}/48", strict=False)
+    return f"v6:{net}"
+
+
+def mask_ip_for_log(ip: str) -> str:
+    raw = str(ip or "").strip()
+    if not raw:
+        return ""
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return ""
+    if isinstance(addr, ipaddress.IPv4Address):
+        parts = str(addr).split(".")
+        return f"{parts[0]}.{parts[1]}.*.*"
+    net = ipaddress.ip_network(f"{addr}/48", strict=False)
+    return f"{net}"
+
+
+def format_account_banned_message(user_id: str, reason: str = "") -> str:
+    clean_uid = str(user_id or "").strip() or "未知"
+    clean_reason = str(reason or "").strip() or "违反使用规范"
+    return (
+        f"账号已被封禁（原因：{clean_reason}）。"
+        f"如有异议，请使用绑定邮箱发送申诉邮件至 {SUPPORT_APPEAL_EMAIL} "
+        f"并附上你的用户 ID（{clean_uid}）申请人工审核。"
+    )
+
+
 def validate_username(raw: Any) -> str:
     s = _USERNAME_CTRL_RE.sub("", str(raw or "")).strip()
     s = re.sub(r"\s+", " ", s)
@@ -421,9 +544,37 @@ def validate_email(raw: Any) -> str:
     em = str(raw or "").strip().lower()
     if not em or len(em) > 120 or not _EMAIL_RE.match(em):
         raise AuthError("请输入有效的邮箱地址")
-    domain = em.rsplit("@", 1)[1]
+    local, domain = em.rsplit("@", 1)
+    if "+" in local:
+        raise AuthError(
+            "不支持使用带 + 别名的批量/衍生邮箱，请使用个人主邮箱",
+            status_code=400,
+            extra={"code": "unsupported_email_alias", "field": "email"},
+        )
     if domain in DISPOSABLE_EMAIL_DOMAINS:
-        raise AuthError("不支持使用临时邮箱，请更换常用邮箱")
+        raise AuthError(
+            "不支持使用临时或批量邮箱，请更换常用个人邮箱",
+            status_code=400,
+            extra={"code": "disposable_email", "field": "email"},
+        )
+    for blocked_suffix in _BLOCKED_FREE_SUBDOMAIN_SUFFIXES:
+        if domain == blocked_suffix or domain.endswith("." + blocked_suffix):
+            raise AuthError(
+                "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
+                status_code=400,
+                extra={"code": "unsupported_email_domain", "field": "email"},
+            )
+    labels = domain.split(".")
+    if any(not lbl for lbl in labels):
+        raise AuthError("请输入有效的邮箱地址")
+    last_two = ".".join(labels[-2:]) if len(labels) >= 2 else ""
+    max_labels = 3 if last_two in _PUBLIC_TWO_LEVEL_TLDS else 2
+    if len(labels) > max_labels:
+        raise AuthError(
+            "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
+            status_code=400,
+            extra={"code": "unsupported_email_domain", "field": "email"},
+        )
     return em
 
 
@@ -2268,8 +2419,8 @@ def render_account_deleted_email(
     preheader = f"账号 {clean_nick}（ID {clean_uid}）及云端数据已永久清除，感谢这段并肩前行的时光。"
     p_lead = (
         "按你的确认请求，你的 OpenCELST 账号现已完成永久注销。"
-        "相关的身份信息、云端练习记录、AI 模拟卷、问题反馈工单以及关联的 OpenCELST Premium 权益均已永久清除且无法恢复，"
-        "绑定的邮箱亦已解除并释放，日后可重新用于注册。"
+        "相关的身份信息、云端练习记录、AI 模拟卷、问题反馈工单、专属邀请码以及关联的 OpenCELST Premium 权益均已永久清除且无法恢复，"
+        "已绑定的邮箱已加入黑名单，不可再次用于注册或绑定。"
     )
     p_farewell_1 = (
         "一段备考的旅程或许暂时告一段落，又或许你正准备换一种方式轻装上阵。"
@@ -2388,6 +2539,151 @@ def render_account_deleted_email(
         subject=subject,
         preheader=preheader,
         badge="注销确认",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_account_banned_email(
+    nickname: str,
+    user_id: str,
+    *,
+    reason: str = "",
+    banned_at: Optional[int] = None,
+    support_email: str = SUPPORT_APPEAL_EMAIL,
+) -> tuple[str, str, str]:
+    """账号被封禁后发送的安全通知邮件，附用户 ID 与人工申诉指引。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    clean_reason = _clean_email_field(reason, 200) or "检测到异常使用行为"
+    clean_support = _clean_email_field(support_email, 120) or SUPPORT_APPEAL_EMAIL
+    ts = now_ts() if banned_at is None else int(banned_at)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+    subject = f"重要通知：你的 OpenCELST 账号已被封禁（ID: {clean_uid}）"
+    preheader = f"账号 {clean_nick}（ID {clean_uid}）已退出全部设备；如需申诉请发送邮件至 {clean_support} 并附 ID。"
+
+    rows: list[tuple[str, str, bool, str]] = [
+        ("账号状态", "已封禁（全端已退出登录）", False, ""),
+        ("用户名", clean_nick, False, ""),
+        ("用户 ID（申诉必填）", clean_uid, True, ""),
+        ("封禁原因", clean_reason, False, ""),
+        ("封禁时间", when_label, True, ""),
+        ("申诉邮箱", clean_support, False, ""),
+    ]
+    mailto_url = f"mailto:{clean_support}" if clean_support == SUPPORT_APPEAL_EMAIL else "mailto:support@opencelst.cv"
+    text = "\n".join(
+        [
+            subject,
+            "",
+            f"你好，{clean_nick}：",
+            f"你的 OpenCELST 账号已被系统封禁，所有设备（含网页端）的登录态已立即失效，当前无法登录。",
+            "",
+            "封禁详情",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            "申诉方式",
+            f"如果你认为此次封禁为误判（如多人网络切换/校园网出口变化），请发送邮件至 {clean_support}，",
+            f"并在邮件中务必附上你的用户 ID：{clean_uid} 及情况说明，我们将安排人工审核并尽快邮件回复结果。",
+            "",
+            "OpenCELST 安全团队",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_html = _email_btn("发送申诉邮件", mailto_url, variant="primary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:24px;line-height:1.3;font-weight:700;color:{lt["label"]};">账号已被封禁</h1>
+              <p class="oc-text" style="margin:0 0 18px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">你好，{_html.escape(clean_nick, quote=True)}：你的 OpenCELST 账号已被封禁，全部设备（含网页端）均已自动退出登录，当前无法再次登录。</p>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 30px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;margin:0 0 20px;">
+                <tr>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:15px;font-weight:700;color:{lt["label"]};">人工审核申诉</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">若你认为此次封禁属于误判，请使用邮箱发送申诉至 <strong>{_html.escape(clean_support, quote=True)}</strong>，并在标题或正文中附上你的 <strong>用户 ID：{_html.escape(clean_uid, quote=True)}</strong> 及简要说明，我们将尽快人工审核。</p>
+                  </td>
+                </tr>
+              </table>
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因账号安全策略触发封禁而自动发送的系统通知邮件。"],
+        extra_links=[("opencelst.cv", "https://opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="安全通知",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_account_unbanned_email(
+    nickname: str,
+    user_id: str,
+    *,
+    unbanned_at: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """人工审核通过、解除封禁后发送的恢复通知邮件。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    ts = now_ts() if unbanned_at is None else int(unbanned_at)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+    subject = f"申诉已通过：你的 OpenCELST 账号已恢复正常（ID: {clean_uid}）"
+    preheader = f"账号 {clean_nick}（ID {clean_uid}）已解除封禁，现可重新登录。"
+    rows: list[tuple[str, str, bool, str]] = [
+        ("账号状态", "已恢复正常", False, ""),
+        ("用户名", clean_nick, False, ""),
+        ("用户 ID", clean_uid, True, ""),
+        ("解封时间", when_label, True, ""),
+    ]
+    text = "\n".join(
+        [
+            subject,
+            "",
+            f"你好，{clean_nick}：",
+            "经人工审核，你的 OpenCELST 账号已解除封禁，现在可以重新登录网页端或客户端继续练习。",
+            "",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            "前往登录：https://app.opencelst.cv/login",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_html = _email_btn("前往登录", "https://app.opencelst.cv/login", variant="primary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:24px;line-height:1.3;font-weight:700;color:{lt["label"]};">账号已恢复正常</h1>
+              <p class="oc-text" style="margin:0 0 18px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">你好，{_html.escape(clean_nick, quote=True)}：经人工审核，你的 OpenCELST 账号已解除封禁，现可正常登录使用。</p>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 30px;text-align:left;">
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因账号申诉审核通过而发送的系统通知邮件。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="解封通知",
         hero_extra_html="",
         body_html=body_html,
         footer_html=footer_html,
@@ -2872,83 +3168,144 @@ def render_invite_reward_email(
     role: str = "inviter",
     partner_nickname: str = "",
     reward_days: int = INVITE_REWARD_DAYS,
+    voucher_code: str = "",
+    invite_code: str = "",
     expires_at: Optional[int] = None,
 ) -> tuple[str, str, str]:
-    """邀请码奖励邮件：与开通/兑换 Premium 感谢邮件保持清晰文案与视觉区分。"""
+    """邀请码奖励邮件：自动创建独立 7 天 Premium 兑换券并发送至双方绑定邮箱。"""
     lt = _EMAIL_TOKENS["light"]
     clean_nick = _clean_email_field(nickname, 48) or "同学"
     clean_partner = _clean_email_field(partner_nickname, 48) or "好友"
     clean_uid = _clean_email_field(user_id, 32)
+    clean_voucher = _clean_email_field(voucher_code, 48)
+    clean_invite = _clean_email_field(invite_code, 32)
     days = max(1, int(reward_days))
     exp_label = f"{format_shanghai_time(expires_at)} (北京时间)" if expires_at else "已生效"
     is_inviter = (role or "").strip().lower() != "invitee"
 
     if is_inviter:
-        subject = f"好友同行礼：{clean_partner} 已通过你的邀请加入 OpenCELST"
-        headline = "感谢你将 OpenCELST 分享给朋友"
-        preheader = f"{clean_partner} 使用了你的邀请码，已为你赠送 {days} 天 Premium。"
+        subject = f"你的 {days} 天 OpenCELST Premium 兑换券已送达（好友 {clean_partner} 受邀加入）"
+        headline = f"你的 {days} 天 Premium 兑换券已送达"
+        preheader = f"好友 {clean_partner} 已通过你的邀请码加入并绑定邮箱，查收你的 {days} 天 Premium 专属兑换券。"
         p_lead = (
-            f"你的好友「{clean_partner}」已通过你的专属邀请码完成邮箱绑定并加入 OpenCELST。"
-            f"为感谢这份真诚的推荐，我们已为你们双方各赠送 {days} 天 Premium 体验权益。"
+            f"好消息！你的好友「{clean_partner}」已通过你的专属邀请码加入 OpenCELST，"
+            f"且双方均已完成邮箱绑定。为感谢这份真诚的分享，系统已自动为你和好友各生成一张 "
+            f"{days} 天 OpenCELST Premium 专属兑换券，下方为你的个人兑换码："
         )
-        p_sign = "好的学习工具值得被温柔地传递，愿你们在听说备考路上结伴同行、彼此照亮。"
-        role_label = "邀请人奖励"
+        p_sign = "好的学习工具值得被温柔地传递，愿你们在英语听说备考路上结伴同行、彼此照亮。"
+        role_label = "邀请人专属奖励"
     else:
-        subject = f"欢迎同行：已解锁 {days} 天 OpenCELST Premium"
-        headline = "好友同礼已为你点亮"
-        preheader = f"你已使用 {clean_partner} 的邀请码，双方各获赠 {days} 天 Premium。"
+        subject = f"欢迎同行：你的 {days} 天 OpenCELST Premium 兑换券已送达"
+        headline = "好友同礼兑换券已为你备好"
+        preheader = f"你已使用 {clean_partner} 的邀请码并完成邮箱绑定，查收你的 {days} 天 Premium 专属兑换券。"
         p_lead = (
-            f"你已成功使用好友「{clean_partner}」的邀请码并完成邮箱绑定。"
-            f"我们已为你和「{clean_partner}」各赠送 {days} 天 OpenCELST Premium 权益，现在即可畅享全真题库与 AI 模拟卷。"
+            f"欢迎加入 OpenCELST！你已成功使用好友「{clean_partner}」的邀请码，"
+            f"且双方均已完成邮箱绑定。系统已自动为你和「{clean_partner}」各生成一张 "
+            f"{days} 天 OpenCELST Premium 专属兑换券，下方为你的个人兑换码："
         )
         p_sign = "很高兴在这里遇见你，愿每一次开口练习都成为更笃定的自己。"
-        role_label = "受邀新朋友奖励"
+        role_label = "受邀好友专属奖励"
 
     rows: list[tuple[str, str, bool, str]] = [
         ("奖励类型", role_label, False, ""),
-        ("赠送时长", f"+{days} 天 Premium", True, ""),
+        ("兑换券面额", f"{days} 天 OpenCELST Premium", True, ""),
         ("同行伙伴", clean_partner, False, ""),
     ]
+    if clean_invite:
+        rows.append(("关联邀请码", clean_invite, True, ""))
     if clean_uid:
         rows.append(("用户 ID", clean_uid, True, ""))
-    rows.append(("当前有效期", exp_label, True, ""))
+    rows.append(("兑换入口", "账号 → OpenCELST Premium → 输入兑换码", False, ""))
+    if not clean_voucher and expires_at:
+        rows.append(("当前有效期", exp_label, True, ""))
 
-    text = "\n".join(
+    steps = [
+        "1. 打开网页版 https://app.opencelst.cv 或 OpenCELST 客户端并登录你的账号。",
+        "2. 前往「账号」→「OpenCELST Premium」，点击「输入兑换码开通/续费」。",
+        f"3. 粘贴上方专属兑换码即可立即激活；若账号已有 Premium，有效期将自动顺延累加 {days} 天。",
+    ]
+
+    text_lines = [
+        subject,
+        "",
+        f"你好，{clean_nick}：",
+        p_lead,
+        "",
+    ]
+    if clean_voucher:
+        text_lines.extend(
+            [
+                f"兑换券代码：{clean_voucher}",
+                f"面额：{days} 天 OpenCELST Premium（一次性有效）",
+                "",
+            ]
+        )
+    text_lines.extend(
         [
-            subject,
-            "",
-            f"你好，{clean_nick}：",
-            p_lead,
-            "",
             "礼遇明细",
             *[f"{label}：{value}" for label, value, _, _ in rows],
             "",
+            "兑换步骤",
+            *steps,
+            "",
             p_sign,
             "",
-            "开始练习：https://app.opencelst.cv",
+            "前往兑换 Premium：https://app.opencelst.cv/",
             "OpenCELST, Shantou, Guangdong",
             "https://opencelst.cv · support@opencelst.cv",
+            "这是一封因好友邀请奖励自动创建兑换券而发送的系统邮件，兑换码仅限使用一次，请妥善保管，无需回复。",
         ]
     )
+    text = "\n".join(text_lines)
+
+    voucher_card_html = (
+        f'<div style="margin:0 0 22px;">'
+        + _email_code_card(
+            clean_voucher,
+            label=f"OpenCELST Premium 兑换券（{days} 天）",
+            badge_text="一次性有效",
+            hint="打开 OpenCELST → 账号 → OpenCELST Premium → 输入兑换码激活",
+            animate=False,
+            font_size=22,
+            letter_spacing="0.06em",
+            show_copy_button=False,
+        )
+        + "</div>"
+        if clean_voucher
+        else ""
+    )
     rows_html = _email_grouped_rows(rows)
-    btn_html = _email_btn("进入 OpenCELST 练习", "https://app.opencelst.cv/", variant="primary", full_width=True)
+    steps_html = "".join(
+        f'<p class="oc-text" style="margin:{"0" if idx == len(steps) - 1 else "0 0 8px"};font-size:14px;line-height:1.65;color:{lt["secondary"]};">{_html.escape(step, quote=True)}</p>'
+        for idx, step in enumerate(steps)
+    )
+    btn_html = _email_btn("前往兑换 Premium", "https://app.opencelst.cv/", variant="primary", full_width=True)
     body_html = f"""
           <tr>
             <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;border-collapse:separate;">
                 <tr>
-                  <td style="padding:8px 16px;border-radius:999px;background:linear-gradient(135deg,#5856D6 0%,#30B0C7 100%);background-color:#5856D6;color:#FFFFFF;font-size:13px;font-weight:700;letter-spacing:0.02em;">&#10024;&nbsp;好友同礼 &middot; {days} 天 Premium</td>
+                  <td style="padding:8px 16px;border-radius:999px;background:linear-gradient(135deg,#FF2D55 0%,#5856D6 100%);background-color:#5856D6;color:#FFFFFF;font-size:13px;font-weight:700;letter-spacing:0.02em;">&#127873;&nbsp;好友同礼 &middot; {days} 天 Premium 兑换券</td>
                 </tr>
               </table>
               <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:26px;line-height:1.28;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">{_html.escape(headline, quote=True)}</h1>
               <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
               <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.72;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              {voucher_card_html}
               <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">礼遇明细</h2>
               {rows_html}
             </td>
           </tr>
           <tr>
             <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-grouped" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-radius:16px;border-collapse:separate;margin:0 0 18px;">
+                <tr>
+                  <td style="padding:18px 20px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 10px;font-size:15px;line-height:1.35;font-weight:700;color:{lt["label"]};">兑换步骤</h2>
+                    {steps_html}
+                  </td>
+                </tr>
+              </table>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-letter-card" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-left:3px solid #5856D6;border-radius:16px;border-collapse:separate;margin:0 0 22px;">
                 <tr>
                   <td style="padding:18px 20px;text-align:left;">
@@ -2960,7 +3317,7 @@ def render_invite_reward_email(
             </td>
           </tr>"""
     footer_html = _email_footer(
-        note_lines=["这是一封因邀请码好友礼遇生效而自动发送的邮件，与购买/兑换 Premium 确认邮件区分，无需回复。"],
+        note_lines=["这是一封因好友邀请奖励自动创建兑换券而发送的系统邮件，兑换码仅限使用一次，请妥善保管，无需回复。"],
         extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
     )
     html_body = _email_shell(
@@ -3100,10 +3457,14 @@ def sanitize_avatar_bytes(data_b64: str) -> tuple[bytes, str]:
     mime = _detect_image_mime(raw)
     if mime is None:
         raise AuthError("仅支持 PNG、JPEG 或 WebP 格式的头像图片")
-    if HAS_PILLOW and _PILImage is not None and _PILImageOps is not None:
+    if HAS_PILLOW:
+        pil_image, pil_ops = _ensure_pillow()
+    else:
+        pil_image, pil_ops = None, None
+    if pil_image is not None and pil_ops is not None:
         try:
-            with _PILImage.open(io.BytesIO(raw)) as img:
-                img = _PILImageOps.exif_transpose(img)
+            with pil_image.open(io.BytesIO(raw)) as img:
+                img = pil_ops.exif_transpose(img)
                 if img.mode not in ("RGB", "RGBA"):
                     img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
                 w, h = img.size
@@ -3111,7 +3472,7 @@ def sanitize_avatar_bytes(data_b64: str) -> tuple[bytes, str]:
                 left = (w - side) // 2
                 top = (h - side) // 2
                 img = img.crop((left, top, left + side, top + side))
-                img = img.resize((256, 256), _PILImage.Resampling.LANCZOS)
+                img = img.resize((256, 256), pil_image.Resampling.LANCZOS)
                 out = io.BytesIO()
                 img.save(out, format="PNG", optimize=True)
                 return out.getvalue(), ".png"
@@ -3136,6 +3497,8 @@ class AccountStore:
         self._lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.avatar_dir.mkdir(parents=True, exist_ok=True)
+        self._ip_blacklist_cache: set[str] = set()
+        self._ip_blacklist_loaded_at: float = 0.0
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -3143,6 +3506,7 @@ class AccountStore:
         except OSError:
             pass
         self._init_schema()
+        self._refresh_ip_blacklist_cache_locked(force=True)
 
     def close(self) -> None:
         with self._lock:
@@ -3153,6 +3517,9 @@ class AccountStore:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA foreign_keys=ON;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.execute("PRAGMA cache_size=-2000;")
+            self._conn.execute("PRAGMA temp_store=FILE;")
+            self._conn.execute("PRAGMA mmap_size=0;")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -3251,7 +3618,15 @@ class AccountStore:
                     code TEXT NOT NULL,
                     inviter_user_id TEXT NOT NULL,
                     invitee_user_id TEXT NOT NULL UNIQUE,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    reward_days INTEGER NOT NULL DEFAULT 7,
+                    reward_issued_at INTEGER,
+                    inviter_voucher_hash TEXT,
+                    inviter_voucher_hint TEXT,
+                    invitee_voucher_hash TEXT,
+                    invitee_voucher_hint TEXT,
+                    inviter_email_sent_at INTEGER,
+                    invitee_email_sent_at INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS idx_invite_redemptions_code ON invite_redemptions(code);
 
@@ -3318,6 +3693,82 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak INTEGER NOT NULL DEFAULT 0")
             if "password_change_streak_at" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak_at INTEGER")
+            if "banned_at" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN banned_at INTEGER")
+            if "ban_reason" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN ban_reason TEXT")
+            if "banned_by" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN banned_by TEXT")
+            if "ban_ip_hash" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN ban_ip_hash TEXT")
+            pro_code_cols = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(pro_redeem_codes)").fetchall()
+            }
+            if "reusable" not in pro_code_cols:
+                self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN reusable INTEGER NOT NULL DEFAULT 0")
+            if "max_uses" not in pro_code_cols:
+                self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1")
+            if "use_count" not in pro_code_cols:
+                self._conn.execute("ALTER TABLE pro_redeem_codes ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS pro_redeem_code_uses (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code_hash TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    redeemed_at INTEGER NOT NULL,
+                    UNIQUE(code_hash, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_pro_code_uses_hash ON pro_redeem_code_uses(code_hash);
+
+                CREATE TABLE IF NOT EXISTS user_ip_activity (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    ip_bucket TEXT NOT NULL,
+                    ip_hash TEXT NOT NULL,
+                    seen_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_ip_act_user_time ON user_ip_activity(user_id, seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS ip_ban_strikes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ip_hash TEXT NOT NULL,
+                    ip_masked TEXT NOT NULL DEFAULT '',
+                    user_id TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(ip_hash, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_ip_ban_strikes_ip ON ip_ban_strikes(ip_hash);
+
+                CREATE TABLE IF NOT EXISTS ip_blacklist (
+                    ip_hash TEXT PRIMARY KEY,
+                    ip_masked TEXT NOT NULL DEFAULT '',
+                    reason TEXT NOT NULL DEFAULT '',
+                    banned_count INTEGER NOT NULL DEFAULT 5,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER
+                );
+
+                CREATE TABLE IF NOT EXISTS email_blacklist (
+                    email_lower TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT 'account_deleted',
+                    source_user_id TEXT,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS security_audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    user_id TEXT,
+                    ip_hash TEXT,
+                    detail TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_sec_audit_time ON security_audit_log(created_at DESC);
+                """
+            )
             session_cols = {
                 str(r["name"])
                 for r in self._conn.execute("PRAGMA table_info(sessions)").fetchall()
@@ -3336,6 +3787,29 @@ class AccountStore:
                   AND invited_by IS NOT NULL AND invited_by != ''
                 """
             )
+            # 幂等迁移旧库 invite_redemptions 奖励兑换券列
+            ir_cols = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(invite_redemptions)").fetchall()
+            }
+            had_reward_issued_at = "reward_issued_at" in ir_cols
+            for col_name, col_def in (
+                ("reward_days", "INTEGER NOT NULL DEFAULT 7"),
+                ("reward_issued_at", "INTEGER"),
+                ("inviter_voucher_hash", "TEXT"),
+                ("inviter_voucher_hint", "TEXT"),
+                ("invitee_voucher_hash", "TEXT"),
+                ("invitee_voucher_hint", "TEXT"),
+                ("inviter_email_sent_at", "INTEGER"),
+                ("invitee_email_sent_at", "INTEGER"),
+            ):
+                if col_name not in ir_cols:
+                    self._conn.execute(f"ALTER TABLE invite_redemptions ADD COLUMN {col_name} {col_def}")
+            if not had_reward_issued_at:
+                # 仅在首次升级旧表时将历史记录标记为已发放，避免重复补发兑换券
+                self._conn.execute(
+                    "UPDATE invite_redemptions SET reward_issued_at = created_at WHERE reward_issued_at IS NULL"
+                )
             # 确保测试账号（ZZY、LZD）始终为永久 Pro（严格区分大小写）
             if PERMANENT_PRO_USERNAMES:
                 placeholders = ",".join("?" for _ in PERMANENT_PRO_USERNAMES)
@@ -3611,6 +4085,8 @@ class AccountStore:
             "pro_permanent": is_permanent,
             "pro_expires_at": pub_exp,
             "pro_status": pro_status,
+            "banned": bool(row["banned_at"]) if "banned_at" in (row.keys() if hasattr(row, "keys") else ()) else False,
+            "ban_reason": (row["ban_reason"] if "ban_reason" in (row.keys() if hasattr(row, "keys") else ()) else None),
             "quota": quota,
             "created_at": int(row["created_at"]),
         }
@@ -3779,6 +4255,12 @@ class AccountStore:
     # ---- 注册 / 登录 / 会话 ----
 
     def _check_register_conflicts_locked(self, clean_name: str, clean_email: Optional[str]) -> None:
+        if clean_email and self._is_email_blacklisted_locked(clean_email):
+            raise AuthError(
+                EMAIL_BLACKLISTED_MSG,
+                status_code=403,
+                extra={"code": "email_blacklisted", "field": "email"},
+            )
         username_taken = (
             self._conn.execute("SELECT 1 FROM users WHERE username = ?", (clean_name,)).fetchone()
             is not None
@@ -3952,6 +4434,139 @@ class AccountStore:
                 "invite_code_used": invite_code_used,
             }
 
+    def _issue_invite_reward_vouchers_locked(
+        self,
+        *,
+        redemption_id: int,
+        invite_code: str,
+        inviter_uid: str,
+        invitee_uid: str,
+        current_ts: int,
+    ) -> Optional[dict[str, Any]]:
+        red_row = self._conn.execute(
+            "SELECT id, reward_issued_at FROM invite_redemptions WHERE id = ?",
+            (int(redemption_id),),
+        ).fetchone()
+        if not red_row or red_row["reward_issued_at"] is not None:
+            return None
+        inviter = self._conn.execute(
+            "SELECT user_id, username, email, email_lower, banned_at FROM users WHERE user_id = ?",
+            (str(inviter_uid),),
+        ).fetchone()
+        invitee = self._conn.execute(
+            "SELECT user_id, username, email, email_lower, banned_at FROM users WHERE user_id = ?",
+            (str(invitee_uid),),
+        ).fetchone()
+        if (
+            not inviter
+            or not invitee
+            or not inviter["email_lower"]
+            or not invitee["email_lower"]
+            or inviter["banned_at"] is not None
+            or invitee["banned_at"] is not None
+        ):
+            return None
+        inviter_v = self._create_redeem_code_locked(
+            duration_days=INVITE_REWARD_DAYS,
+            note=f"invite-reward:inviter:{invite_code}:{inviter_uid}->{invitee_uid}",
+            current_ts=current_ts,
+        )
+        invitee_v = self._create_redeem_code_locked(
+            duration_days=INVITE_REWARD_DAYS,
+            note=f"invite-reward:invitee:{invite_code}:{inviter_uid}->{invitee_uid}",
+            current_ts=current_ts,
+        )
+        cur = self._conn.execute(
+            """
+            UPDATE invite_redemptions
+            SET reward_days = ?,
+                reward_issued_at = ?,
+                inviter_voucher_hash = ?,
+                inviter_voucher_hint = ?,
+                invitee_voucher_hash = ?,
+                invitee_voucher_hint = ?
+            WHERE id = ? AND reward_issued_at IS NULL
+            """,
+            (
+                INVITE_REWARD_DAYS,
+                int(current_ts),
+                inviter_v["code_hash"],
+                inviter_v["code_hint"],
+                invitee_v["code_hash"],
+                invitee_v["code_hint"],
+                int(redemption_id),
+            ),
+        )
+        if cur.rowcount != 1:
+            return None
+        return {
+            "redemption_id": int(redemption_id),
+            "invite_code": invite_code,
+            "reward_days": INVITE_REWARD_DAYS,
+            "issued_at": int(current_ts),
+            "inviter": {
+                "user_id": str(inviter["user_id"]),
+                "username": str(inviter["username"]),
+                "email": str(inviter["email"] or inviter["email_lower"]),
+                "voucher_code": inviter_v["code"],
+                "voucher_hint": inviter_v["code_hint"],
+                "voucher_hash": inviter_v["code_hash"],
+            },
+            "invitee": {
+                "user_id": str(invitee["user_id"]),
+                "username": str(invitee["username"]),
+                "email": str(invitee["email"] or invitee["email_lower"]),
+                "voucher_code": invitee_v["code"],
+                "voucher_hint": invitee_v["code_hint"],
+                "voucher_hash": invitee_v["code_hash"],
+            },
+        }
+
+    def _issue_pending_invite_rewards_for_user_locked(
+        self,
+        user_id: str,
+        current_ts: int,
+    ) -> list[dict[str, Any]]:
+        uid = str(user_id)
+        pending = self._conn.execute(
+            """
+            SELECT id, code, inviter_user_id, invitee_user_id
+            FROM invite_redemptions
+            WHERE (inviter_user_id = ? OR invitee_user_id = ?)
+              AND reward_issued_at IS NULL
+            ORDER BY id ASC
+            """,
+            (uid, uid),
+        ).fetchall()
+        bundles: list[dict[str, Any]] = []
+        for row in pending:
+            bundle = self._issue_invite_reward_vouchers_locked(
+                redemption_id=int(row["id"]),
+                invite_code=str(row["code"]),
+                inviter_uid=str(row["inviter_user_id"]),
+                invitee_uid=str(row["invitee_user_id"]),
+                current_ts=current_ts,
+            )
+            if bundle is not None:
+                bundles.append(bundle)
+        return bundles
+
+    def mark_invite_reward_email_sent(
+        self,
+        *,
+        redemption_id: int,
+        role: str,
+        current_ts: Optional[int] = None,
+    ) -> None:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        col = "invitee_email_sent_at" if (role or "").strip().lower() == "invitee" else "inviter_email_sent_at"
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE invite_redemptions SET {col} = ? WHERE id = ?",
+                (ts, int(redemption_id)),
+            )
+            self._conn.commit()
+
     def apply_invite_code(
         self,
         *,
@@ -3986,7 +4601,7 @@ class AccountStore:
             if inviter_uid == uid:
                 raise AuthError("不能使用自己的邀请码", status_code=400, extra={"code": "self_invite"})
             inviter = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (inviter_uid,)).fetchone()
-            if not inviter or not inviter["email_lower"]:
+            if not inviter or not inviter["email_lower"] or inviter["banned_at"] is not None:
                 raise AuthError("邀请码当前不可用", status_code=400, extra={"code": "invite_unavailable"})
             cnt_row = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?", (clean_invite,)
@@ -3998,13 +4613,14 @@ class AccountStore:
                     status_code=400,
                     extra={"code": "invite_limit_reached"},
                 )
-            self._conn.execute(
+            cur = self._conn.execute(
                 """
                 INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
                 VALUES (?, ?, ?, ?)
                 """,
                 (clean_invite, inviter_uid, uid, ts),
             )
+            redemption_id = int(cur.lastrowid)
             self._conn.execute(
                 "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
                 (uid, ts, clean_invite),
@@ -4013,8 +4629,13 @@ class AccountStore:
                 "UPDATE users SET invited_by = ?, invite_code_used = ?, updated_at = ? WHERE user_id = ?",
                 (inviter_uid, clean_invite, ts, uid),
             )
-            self._grant_pro_days_locked(inviter_uid, INVITE_REWARD_DAYS, ts)
-            self._grant_pro_days_locked(uid, INVITE_REWARD_DAYS, ts)
+            reward_bundle = self._issue_invite_reward_vouchers_locked(
+                redemption_id=redemption_id,
+                invite_code=clean_invite,
+                inviter_uid=inviter_uid,
+                invitee_uid=uid,
+                current_ts=ts,
+            )
             self._conn.commit()
             inviter_after = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (inviter_uid,)).fetchone()
             invitee_after = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
@@ -4022,8 +4643,12 @@ class AccountStore:
             return {
                 "code": clean_invite,
                 "reward_days": INVITE_REWARD_DAYS,
+                "reward_mode": "email_voucher",
                 "inviter_row": inviter_after,
                 "invitee_row": invitee_after,
+                "reward_bundle": reward_bundle,
+                "inviter_voucher_code": reward_bundle["inviter"]["voucher_code"] if reward_bundle else "",
+                "invitee_voucher_code": reward_bundle["invitee"]["voucher_code"] if reward_bundle else "",
             }
 
     def register_user(
@@ -4035,6 +4660,7 @@ class AccountStore:
         email_code: Optional[str] = None,
         invite_code: Optional[str] = None,
         current_ts: Optional[int] = None,
+        out_rewards: Optional[list[dict[str, Any]]] = None,
     ) -> sqlite3.Row:
         clean_name = validate_username(username)
         clean_pw = validate_password(password)
@@ -4063,6 +4689,16 @@ class AccountStore:
                 ).fetchone()
                 if not inv_row:
                     raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                inviter_check = self._conn.execute(
+                    "SELECT email_lower, banned_at FROM users WHERE user_id = ?",
+                    (str(inv_row["owner_user_id"]),),
+                ).fetchone()
+                if not inviter_check or not inviter_check["email_lower"] or inviter_check["banned_at"] is not None:
+                    raise AuthError(
+                        "邀请码当前不可用",
+                        status_code=400,
+                        extra={"code": "invite_unavailable", "field": "invite_code"},
+                    )
                 cnt_row = self._conn.execute(
                     "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?",
                     (clean_invite,),
@@ -4090,6 +4726,17 @@ class AccountStore:
                 ).fetchone()
                 if not inv_row:
                     raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                inviter_uid = str(inv_row["owner_user_id"])
+                inviter_check = self._conn.execute(
+                    "SELECT email_lower, banned_at FROM users WHERE user_id = ?",
+                    (inviter_uid,),
+                ).fetchone()
+                if not inviter_check or not inviter_check["email_lower"] or inviter_check["banned_at"] is not None:
+                    raise AuthError(
+                        "邀请码当前不可用",
+                        status_code=400,
+                        extra={"code": "invite_unavailable", "field": "invite_code"},
+                    )
                 cnt_row = self._conn.execute(
                     "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?",
                     (clean_invite,),
@@ -4100,7 +4747,6 @@ class AccountStore:
                         status_code=400,
                         extra={"code": "invite_limit_reached", "field": "invite_code"},
                     )
-                inviter_uid = str(inv_row["owner_user_id"])
             if clean_email:
                 self._consume_email_code_locked(
                     email_lower=clean_email,
@@ -4111,6 +4757,7 @@ class AccountStore:
                 )
             user_id = self._allocate_user_id_locked()
             pro_perm = 1 if clean_name in PERMANENT_PRO_USERNAMES else 0
+            reward_bundle: Optional[dict[str, Any]] = None
             try:
                 self._conn.execute(
                     """
@@ -4143,15 +4790,21 @@ class AccountStore:
                         "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
                         (user_id, ts, clean_invite),
                     )
-                    self._conn.execute(
+                    cur = self._conn.execute(
                         """
                         INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
                         VALUES (?, ?, ?, ?)
                         """,
                         (clean_invite, inviter_uid, user_id, ts),
                     )
-                    self._grant_pro_days_locked(inviter_uid, INVITE_REWARD_DAYS, ts)
-                    self._grant_pro_days_locked(user_id, INVITE_REWARD_DAYS, ts)
+                    redemption_id = int(cur.lastrowid)
+                    reward_bundle = self._issue_invite_reward_vouchers_locked(
+                        redemption_id=redemption_id,
+                        invite_code=clean_invite,
+                        inviter_uid=inviter_uid,
+                        invitee_uid=user_id,
+                        current_ts=ts,
+                    )
                 if clean_email:
                     self._conn.execute(
                         """
@@ -4178,6 +4831,8 @@ class AccountStore:
                 if "username" in msg:
                     raise ConflictError(USERNAME_ALREADY_TAKEN_MSG, extra={"code": "username_taken", "field": "username"})
                 raise ConflictError("用户名或邮箱已被占用，请更换后重试", extra={"code": "conflict"})
+            if reward_bundle is not None and out_rewards is not None:
+                out_rewards.append(reward_bundle)
             row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
             assert row is not None
             return row
@@ -4303,12 +4958,12 @@ class AccountStore:
             self._conn.commit()
             return int(cur.rowcount or 0)
 
-    def get_session_revocation(
+    def get_session_revocation_detail(
         self,
         token: Optional[str],
         *,
         current_ts: Optional[int] = None,
-    ) -> Optional[str]:
+    ) -> Optional[dict[str, Any]]:
         if not token:
             return None
         _ = current_ts
@@ -4316,7 +4971,8 @@ class AccountStore:
         with self._lock:
             row = self._conn.execute(
                 """
-                SELECT s.revoked_at, s.revoked_reason, s.created_at, s.expires_at, u.password_changed_at
+                SELECT s.revoked_at, s.revoked_reason, s.created_at, s.expires_at,
+                       u.user_id, u.password_changed_at, u.banned_at, u.ban_reason
                 FROM sessions s
                 LEFT JOIN users u ON u.user_id = s.user_id
                 WHERE s.token_hash = ?
@@ -4325,12 +4981,35 @@ class AccountStore:
             ).fetchone()
             if not row:
                 return None
+            if row["banned_at"] is not None or str(row["revoked_reason"] or "") == SESSION_REVOKED_REASON_BANNED:
+                return {
+                    "reason": SESSION_REVOKED_REASON_BANNED,
+                    "user_id": str(row["user_id"] or ""),
+                    "ban_reason": str(row["ban_reason"] or ""),
+                }
             if row["revoked_at"] is not None:
-                return str(row["revoked_reason"] or "revoked")
+                return {
+                    "reason": str(row["revoked_reason"] or "revoked"),
+                    "user_id": str(row["user_id"] or ""),
+                    "ban_reason": "",
+                }
             pw_changed = row["password_changed_at"]
             if pw_changed is not None and int(row["created_at"]) < int(pw_changed):
-                return SESSION_REVOKED_REASON_PASSWORD_RESET
+                return {
+                    "reason": SESSION_REVOKED_REASON_PASSWORD_RESET,
+                    "user_id": str(row["user_id"] or ""),
+                    "ban_reason": "",
+                }
             return None
+
+    def get_session_revocation(
+        self,
+        token: Optional[str],
+        *,
+        current_ts: Optional[int] = None,
+    ) -> Optional[str]:
+        detail = self.get_session_revocation_detail(token, current_ts=current_ts)
+        return str(detail["reason"]) if detail else None
 
     def get_user_by_session(self, token: Optional[str], *, current_ts: Optional[int] = None) -> Optional[sqlite3.Row]:
         if not token:
@@ -4345,6 +5024,7 @@ class AccountStore:
                 WHERE s.token_hash = ?
                   AND s.revoked_at IS NULL
                   AND s.expires_at > ?
+                  AND u.banned_at IS NULL
                   AND (u.password_changed_at IS NULL OR s.created_at >= u.password_changed_at)
                 """,
                 (tok_h, ts),
@@ -4355,6 +5035,19 @@ class AccountStore:
         row = self.find_user_by_identifier(identifier)
         if not row or not verify_password(password, str(row["password_hash"])):
             raise UnauthorizedError("用户名/ID/邮箱或密码错误")
+        if row["banned_at"] is not None:
+            uid = str(row["user_id"])
+            reason = str(row["ban_reason"] or "")
+            raise AuthError(
+                format_account_banned_message(uid, reason),
+                status_code=403,
+                extra={
+                    "code": "account_banned",
+                    "user_id": uid,
+                    "ban_reason": reason,
+                    "appeal_email": SUPPORT_APPEAL_EMAIL,
+                },
+            )
         return row
 
     def verify_email_code_login(
@@ -4373,6 +5066,19 @@ class AccountStore:
             ).fetchone()
             if not row:
                 raise AuthError("该邮箱未绑定任何账号", status_code=404)
+            if row["banned_at"] is not None:
+                uid = str(row["user_id"])
+                reason = str(row["ban_reason"] or "")
+                raise AuthError(
+                    format_account_banned_message(uid, reason),
+                    status_code=403,
+                    extra={
+                        "code": "account_banned",
+                        "user_id": uid,
+                        "ban_reason": reason,
+                        "appeal_email": SUPPORT_APPEAL_EMAIL,
+                    },
+                )
             self._consume_email_code_locked(
                 email_lower=clean_email,
                 purpose="email_login",
@@ -4392,6 +5098,12 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            if self._is_email_blacklisted_locked(clean_email):
+                raise AuthError(
+                    EMAIL_BLACKLISTED_MSG,
+                    status_code=403,
+                    extra={"code": "email_blacklisted", "field": "email"},
+                )
             current_lower = str(user["email_lower"] or "").strip().lower()
             if current_lower == clean_email:
                 raise ConflictError("该邮箱已绑定在当前账号")
@@ -4424,6 +5136,7 @@ class AccountStore:
         email: str,
         code: str,
         current_ts: Optional[int] = None,
+        out_rewards: Optional[list[dict[str, Any]]] = None,
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
@@ -4489,6 +5202,9 @@ class AccountStore:
                     (ts, clean_email),
                 )
                 self._ensure_user_invite_codes_locked(str(user_id), current_ts=ts)
+                issued_rewards = self._issue_pending_invite_rewards_for_user_locked(str(user_id), ts)
+                if issued_rewards and out_rewards is not None:
+                    out_rewards.extend(issued_rewards)
                 self._conn.commit()
             except sqlite3.IntegrityError:
                 self._conn.rollback()
@@ -4751,9 +5467,34 @@ class AccountStore:
                 "username": str(user["username"]),
                 "email": user["email"] or None,
             }
+            self._conn.execute("DELETE FROM invite_codes WHERE owner_user_id = ?", (uid,))
+            self._conn.execute(
+                "DELETE FROM invite_redemptions WHERE (inviter_user_id = ? OR invitee_user_id = ?) AND reward_issued_at IS NULL",
+                (uid, uid),
+            )
+            self._conn.execute("DELETE FROM user_ip_activity WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM pro_redeem_code_uses WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM email_codes WHERE user_id = ?", (uid,))
             if bound_email:
                 self._conn.execute("DELETE FROM email_codes WHERE email_lower = ?", (bound_email,))
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
+                    VALUES (?, 'account_deleted', ?, ?)
+                    """,
+                    (bound_email, uid, ts),
+                )
+            else:
+                last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
+                if last_unbound:
+                    self._conn.execute(
+                        """
+                        INSERT OR IGNORE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
+                        VALUES (?, 'account_deleted_unbound', ?, ?)
+                        """,
+                        (last_unbound, uid, ts),
+                    )
+            self._audit_locked("account_deleted", user_id=uid, detail=f"email_blacklisted={bool(bound_email)}", current_ts=ts)
             self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM users WHERE user_id = ?", (uid,))
             self._conn.commit()
@@ -4951,12 +5692,61 @@ class AccountStore:
             self._conn.commit()
             return count
 
+    def _create_redeem_code_locked(
+        self,
+        *,
+        duration_days: int,
+        note: str,
+        current_ts: int,
+        reusable: bool = False,
+        max_uses: Optional[int] = None,
+    ) -> dict[str, Any]:
+        days = int(duration_days)
+        clean_note = str(note or "").strip()[:120]
+        ts = int(current_ts)
+        is_reusable = 1 if reusable else 0
+        if is_reusable:
+            resolved_max = 0 if max_uses is None or int(max_uses) <= 0 else int(max_uses)
+        else:
+            resolved_max = 1
+        for _attempt in range(20):
+            formatted = generate_redeem_code()
+            norm = normalize_redeem_code(formatted)
+            code_h = hash_redeem_code(norm)
+            exists = self._conn.execute(
+                "SELECT 1 FROM pro_redeem_codes WHERE code_hash = ?",
+                (code_h,),
+            ).fetchone()
+            if not exists:
+                hint = make_code_hint(formatted)
+                self._conn.execute(
+                    """
+                    INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at, reusable, max_uses, use_count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (code_h, hint, days, clean_note, ts, is_reusable, resolved_max),
+                )
+                return {
+                    "code": formatted,
+                    "code_hint": hint,
+                    "code_hash": code_h,
+                    "code_hash_prefix": code_h[:12],
+                    "duration_days": days,
+                    "note": clean_note,
+                    "reusable": bool(is_reusable),
+                    "max_uses": resolved_max,
+                    "created_at": ts,
+                }
+        raise RuntimeError("Failed to generate unique redeem code")
+
     def create_redeem_codes(
         self,
         *,
         count: int = 1,
         duration_days: int = 30,
         note: str = "",
+        reusable: bool = False,
+        max_uses: Optional[int] = None,
         current_ts: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         cnt = int(count)
@@ -4965,41 +5755,32 @@ class AccountStore:
             raise AuthError("单次生成数量需在 1–500 之间")
         if days < 1 or days > 3650:
             raise AuthError("有效期天数需在 1–3650 之间")
+        if reusable and max_uses is not None and int(max_uses) == 1:
+            raise AuthError("可重复兑换码的 max_uses 需为 0（不限）或 >= 2")
         clean_note = str(note or "").strip()[:120]
         ts = now_ts() if current_ts is None else int(current_ts)
         created: list[dict[str, Any]] = []
         with self._lock:
             for _ in range(cnt):
-                for _attempt in range(20):
-                    formatted = generate_redeem_code()
-                    norm = normalize_redeem_code(formatted)
-                    code_h = hash_redeem_code(norm)
-                    exists = self._conn.execute(
-                        "SELECT 1 FROM pro_redeem_codes WHERE code_hash = ?",
-                        (code_h,),
-                    ).fetchone()
-                    if not exists:
-                        hint = make_code_hint(formatted)
-                        self._conn.execute(
-                            """
-                            INSERT INTO pro_redeem_codes (code_hash, code_hint, duration_days, note, created_at)
-                            VALUES (?, ?, ?, ?, ?)
-                            """,
-                            (code_h, hint, days, clean_note, ts),
-                        )
-                        created.append(
-                            {
-                                "code": formatted,
-                                "code_hint": hint,
-                                "code_hash_prefix": code_h[:12],
-                                "duration_days": days,
-                                "note": clean_note,
-                                "created_at": ts,
-                            }
-                        )
-                        break
-                else:
-                    raise RuntimeError("Failed to generate unique redeem code")
+                item = self._create_redeem_code_locked(
+                    duration_days=days,
+                    note=clean_note,
+                    reusable=reusable,
+                    max_uses=max_uses,
+                    current_ts=ts,
+                )
+                created.append(
+                    {
+                        "code": item["code"],
+                        "code_hint": item["code_hint"],
+                        "code_hash_prefix": item["code_hash_prefix"],
+                        "duration_days": item["duration_days"],
+                        "note": item["note"],
+                        "reusable": item["reusable"],
+                        "max_uses": item["max_uses"],
+                        "created_at": item["created_at"],
+                    }
+                )
             self._conn.commit()
         return created
 
@@ -5039,6 +5820,9 @@ class AccountStore:
                     "code_hint": str(r["code_hint"]),
                     "duration_days": int(r["duration_days"]),
                     "note": str(r["note"] or ""),
+                    "reusable": bool(r["reusable"]) if "reusable" in r.keys() else False,
+                    "max_uses": int(r["max_uses"]) if "max_uses" in r.keys() and r["max_uses"] is not None else 1,
+                    "use_count": int(r["use_count"]) if "use_count" in r.keys() and r["use_count"] is not None else (1 if r["redeemed_at"] is not None else 0),
                     "status": row_status,
                     "created_at": int(r["created_at"]),
                     "redeemed_by": r["redeemed_by"],
@@ -5110,14 +5894,27 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            if user["banned_at"] is not None:
+                raise AuthError(
+                    format_account_banned_message(uid, str(user["ban_reason"] or "")),
+                    status_code=403,
+                    extra={"code": "account_banned", "user_id": uid, "appeal_email": SUPPORT_APPEAL_EMAIL},
+                )
             _, is_permanent, raw_exp = self.is_row_pro(user, current_ts=ts)
             if is_permanent:
                 raise ConflictError("当前账号已是永久 Premium，无需使用兑换码")
+            if not str(user["email_lower"] or "").strip():
+                raise AuthError(
+                    "请先绑定邮箱后再使用兑换码",
+                    status_code=400,
+                    extra={"code": "email_required"},
+                )
             code_row = self._conn.execute(
                 "SELECT * FROM pro_redeem_codes WHERE code_hash = ?",
                 (code_h,),
             ).fetchone()
-            if code_row is not None and code_row["redeemed_at"] is not None:
+            is_reusable = bool(code_row["reusable"]) if code_row is not None and "reusable" in code_row.keys() else False
+            if not is_reusable and code_row is not None and code_row["redeemed_at"] is not None:
                 raise ConflictError("该兑换码已被使用")
             if norm.startswith("PRO") or (
                 code_row is not None and str(code_row["code_hint"] or "").upper().startswith("PRO-")
@@ -5127,17 +5924,74 @@ class AccountStore:
                 raise AuthError("兑换码无效，请核对后重试", status_code=400)
             if code_row["revoked_at"] is not None:
                 raise AuthError("该兑换码已失效", status_code=400)
-            cur = self._conn.execute(
-                """
-                UPDATE pro_redeem_codes
-                SET redeemed_by = ?, redeemed_at = ?
-                WHERE code_hash = ? AND redeemed_at IS NULL AND revoked_at IS NULL
-                """,
-                (uid, ts, code_h),
-            )
-            if cur.rowcount != 1:
-                self._conn.rollback()
-                raise ConflictError("该兑换码已被使用")
+            max_uses = int(code_row["max_uses"] or 0) if "max_uses" in code_row.keys() else 1
+            use_count = int(code_row["use_count"] or 0) if "use_count" in code_row.keys() else 0
+            if not is_reusable:
+                if code_row["redeemed_at"] is not None:
+                    raise ConflictError("该兑换码已被使用")
+                cur = self._conn.execute(
+                    """
+                    UPDATE pro_redeem_codes
+                    SET redeemed_by = ?, redeemed_at = ?, use_count = 1
+                    WHERE code_hash = ? AND redeemed_at IS NULL AND revoked_at IS NULL
+                    """,
+                    (uid, ts, code_h),
+                )
+                if cur.rowcount != 1:
+                    self._conn.rollback()
+                    raise ConflictError("该兑换码已被使用")
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO pro_redeem_code_uses (code_hash, user_id, redeemed_at) VALUES (?, ?, ?)",
+                    (code_h, uid, ts),
+                )
+            else:
+                used_by_me = self._conn.execute(
+                    "SELECT 1 FROM pro_redeem_code_uses WHERE code_hash = ? AND user_id = ?",
+                    (code_h, uid),
+                ).fetchone()
+                if used_by_me:
+                    raise ConflictError("你已使用过该兑换码，每个账号仅可兑换一次")
+                if max_uses > 0 and use_count >= max_uses:
+                    raise ConflictError("该兑换码使用次数已达上限")
+                try:
+                    self._conn.execute(
+                        "INSERT INTO pro_redeem_code_uses (code_hash, user_id, redeemed_at) VALUES (?, ?, ?)",
+                        (code_h, uid, ts),
+                    )
+                except sqlite3.IntegrityError:
+                    self._conn.rollback()
+                    raise ConflictError("你已使用过该兑换码，每个账号仅可兑换一次")
+                next_count = use_count + 1
+                if max_uses > 0 and next_count >= max_uses:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE pro_redeem_codes
+                        SET use_count = ?, redeemed_by = ?, redeemed_at = ?
+                        WHERE code_hash = ? AND revoked_at IS NULL AND use_count < ?
+                        """,
+                        (next_count, uid, ts, code_h, max_uses),
+                    )
+                elif max_uses > 0:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE pro_redeem_codes
+                        SET use_count = ?
+                        WHERE code_hash = ? AND revoked_at IS NULL AND use_count < ?
+                        """,
+                        (next_count, code_h, max_uses),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE pro_redeem_codes
+                        SET use_count = ?
+                        WHERE code_hash = ? AND revoked_at IS NULL
+                        """,
+                        (next_count, code_h),
+                    )
+                if cur.rowcount != 1:
+                    self._conn.rollback()
+                    raise ConflictError("该兑换码使用次数已达上限")
             duration_days = int(code_row["duration_days"])
             base_ts = max(ts, int(raw_exp or 0))
             new_expires_at = base_ts + duration_days * 86400
@@ -5313,3 +6167,414 @@ class AccountStore:
                 )
                 self._conn.commit()
             return user
+
+    # ---- 安全策略：邮箱黑名单 / IP 黑名单 / 30 分钟 4 IP 跳封禁 / 人工申诉解封 ----
+
+    def _audit_locked(
+        self,
+        event_type: str,
+        *,
+        user_id: Optional[str] = None,
+        ip_hash: Optional[str] = None,
+        detail: str = "",
+        current_ts: Optional[int] = None,
+    ) -> None:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        self._conn.execute(
+            """
+            INSERT INTO security_audit_log (event_type, user_id, ip_hash, detail, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (str(event_type)[:64], user_id, ip_hash, str(detail or "")[:400], ts),
+        )
+
+    def _refresh_ip_blacklist_cache_locked(self, *, force: bool = False) -> None:
+        now_m = time.monotonic()
+        if not force and (now_m - self._ip_blacklist_loaded_at) < 30.0:
+            return
+        ts = now_ts()
+        rows = self._conn.execute(
+            "SELECT ip_hash FROM ip_blacklist WHERE expires_at IS NULL OR expires_at > ?",
+            (ts,),
+        ).fetchall()
+        self._ip_blacklist_cache = {str(r["ip_hash"]) for r in rows if r["ip_hash"]}
+        self._ip_blacklist_loaded_at = now_m
+
+    def is_ip_blacklisted(self, ip: str) -> bool:
+        raw = str(ip or "").strip()
+        if not raw or raw.lower() in ("unknown", "testclient"):
+            return False
+        iph = hash_ip(raw, self.secret)
+        with self._lock:
+            self._refresh_ip_blacklist_cache_locked()
+            return iph in self._ip_blacklist_cache
+
+    def blacklist_ip(
+        self,
+        ip: str,
+        *,
+        reason: str = "manual_blacklist",
+        banned_count: int = IP_BLACKLIST_BAN_THRESHOLD,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        raw = str(ip or "").strip()
+        if not raw:
+            raise AuthError("请提供有效 IP 地址")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        iph = hash_ip(raw, self.secret)
+        masked = mask_ip_for_log(raw)
+        clean_reason = str(reason or "manual_blacklist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO ip_blacklist (ip_hash, ip_masked, reason, banned_count, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, NULL)
+                """,
+                (iph, masked, clean_reason, int(banned_count), ts),
+            )
+            self._audit_locked("ip_blacklisted", ip_hash=iph, detail=f"{masked} {clean_reason}", current_ts=ts)
+            self._conn.commit()
+            self._refresh_ip_blacklist_cache_locked(force=True)
+        return {"ip_hash": iph, "ip_masked": masked, "reason": clean_reason, "created_at": ts}
+
+    def unblacklist_ip(self, ip_or_hash: str, *, current_ts: Optional[int] = None) -> bool:
+        raw = str(ip_or_hash or "").strip()
+        if not raw:
+            raise AuthError("请提供 IP 地址或 ip_hash")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        iph = hash_ip(raw, self.secret)
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM ip_blacklist WHERE ip_hash = ? OR ip_hash = ?",
+                (iph, raw),
+            )
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("ip_unblacklisted", ip_hash=iph, detail=raw[:64], current_ts=ts)
+            self._conn.commit()
+            self._refresh_ip_blacklist_cache_locked(force=True)
+        return removed
+
+    def _is_email_blacklisted_locked(self, email_lower: str) -> bool:
+        clean = str(email_lower or "").strip().lower()
+        if not clean:
+            return False
+        row = self._conn.execute(
+            "SELECT 1 FROM email_blacklist WHERE email_lower = ?",
+            (clean,),
+        ).fetchone()
+        return row is not None
+
+    def is_email_blacklisted(self, email: str) -> bool:
+        clean = str(email or "").strip().lower()
+        if not clean:
+            return False
+        with self._lock:
+            return self._is_email_blacklisted_locked(clean)
+
+    def blacklist_email(
+        self,
+        email: str,
+        *,
+        reason: str = "manual_blacklist",
+        source_user_id: Optional[str] = None,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = str(email or "").strip().lower()
+        if not clean or "@" not in clean:
+            raise AuthError("请提供有效邮箱地址")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_reason = str(reason or "manual_blacklist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (clean, clean_reason, source_user_id, ts),
+            )
+            self._audit_locked("email_blacklisted", user_id=source_user_id, detail=clean_reason, current_ts=ts)
+            self._conn.commit()
+        return {"email_lower": clean, "reason": clean_reason, "created_at": ts}
+
+    def unblacklist_email(self, email: str, *, current_ts: Optional[int] = None) -> bool:
+        clean = str(email or "").strip().lower()
+        if not clean:
+            raise AuthError("请提供邮箱地址")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM email_blacklist WHERE email_lower = ?", (clean,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("email_unblacklisted", detail="manual", current_ts=ts)
+            self._conn.commit()
+        return removed
+
+    def ban_user(
+        self,
+        *,
+        user_id: str,
+        reason: str,
+        actor: str = "system",
+        trigger_ip: str = "",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        clean_reason = str(reason or "违反使用规范").strip()[:240]
+        clean_actor = str(actor or "system").strip()[:64]
+        raw_ip = str(trigger_ip or "").strip()
+        trigger_ip_hash = (
+            hash_ip(raw_ip, self.secret)
+            if raw_ip and raw_ip.lower() not in ("unknown", "testclient")
+            else ""
+        )
+        masked_ip = mask_ip_for_log(raw_ip) if trigger_ip_hash else ""
+        ip_blacklisted = False
+        strike_count = 0
+        with self._lock:
+            user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise AuthError("未找到指定用户", status_code=404)
+            if not trigger_ip_hash:
+                sess = self._conn.execute(
+                    "SELECT ip_hash FROM sessions WHERE user_id = ? AND ip_hash IS NOT NULL AND ip_hash != '' ORDER BY created_at DESC LIMIT 1",
+                    (uid,),
+                ).fetchone()
+                if sess and sess["ip_hash"]:
+                    trigger_ip_hash = str(sess["ip_hash"])
+            already_banned = user["banned_at"] is not None
+            self._conn.execute(
+                """
+                UPDATE users
+                SET banned_at = COALESCE(banned_at, ?),
+                    ban_reason = ?,
+                    banned_by = ?,
+                    ban_ip_hash = COALESCE(NULLIF(?, ''), ban_ip_hash),
+                    updated_at = ?
+                WHERE user_id = ?
+                """,
+                (ts, clean_reason, clean_actor, trigger_ip_hash, ts, uid),
+            )
+            self._conn.execute(
+                "UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
+                (ts, SESSION_REVOKED_REASON_BANNED, uid),
+            )
+            if trigger_ip_hash:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO ip_ban_strikes (ip_hash, ip_masked, user_id, reason, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (trigger_ip_hash, masked_ip, uid, clean_reason, ts),
+                )
+                cnt_row = self._conn.execute(
+                    "SELECT COUNT(DISTINCT user_id) AS c FROM ip_ban_strikes WHERE ip_hash = ?",
+                    (trigger_ip_hash,),
+                ).fetchone()
+                strike_count = int(cnt_row["c"] if cnt_row else 0)
+                if strike_count >= IP_BLACKLIST_BAN_THRESHOLD:
+                    self._conn.execute(
+                        """
+                        INSERT OR REPLACE INTO ip_blacklist (ip_hash, ip_masked, reason, banned_count, created_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, NULL)
+                        """,
+                        (
+                            trigger_ip_hash,
+                            masked_ip,
+                            f"同一 IP 累计封禁 {strike_count} 个账号自动拉黑",
+                            strike_count,
+                            ts,
+                        ),
+                    )
+                    ip_blacklisted = True
+            self._audit_locked(
+                "user_banned",
+                user_id=uid,
+                ip_hash=trigger_ip_hash or None,
+                detail=f"actor={clean_actor} reason={clean_reason} ip_strikes={strike_count} ip_blacklisted={ip_blacklisted}",
+                current_ts=ts,
+            )
+            self._conn.commit()
+            if ip_blacklisted:
+                self._refresh_ip_blacklist_cache_locked(force=True)
+            return {
+                "user_id": uid,
+                "username": str(user["username"]),
+                "email": str(user["email"] or "") or None,
+                "reason": clean_reason,
+                "actor": clean_actor,
+                "banned_at": int(user["banned_at"] or ts),
+                "already_banned": already_banned,
+                "ip_hash": trigger_ip_hash or None,
+                "ip_strike_count": strike_count,
+                "ip_blacklisted": ip_blacklisted,
+            }
+
+    def unban_user(
+        self,
+        *,
+        user_id: str,
+        actor: str = "admin",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        with self._lock:
+            user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise AuthError("未找到指定用户", status_code=404)
+            strike_rows = self._conn.execute(
+                "SELECT DISTINCT ip_hash FROM ip_ban_strikes WHERE user_id = ?",
+                (uid,),
+            ).fetchall()
+            affected_ips = [str(r["ip_hash"]) for r in strike_rows if r["ip_hash"]]
+            self._conn.execute(
+                """
+                UPDATE users
+                SET banned_at = NULL, ban_reason = NULL, banned_by = NULL, ban_ip_hash = NULL, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (ts, uid),
+            )
+            self._conn.execute("DELETE FROM user_ip_activity WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM ip_ban_strikes WHERE user_id = ?", (uid,))
+            lifted_ips: list[str] = []
+            for iph in affected_ips:
+                cnt_row = self._conn.execute(
+                    "SELECT COUNT(DISTINCT user_id) AS c FROM ip_ban_strikes WHERE ip_hash = ?",
+                    (iph,),
+                ).fetchone()
+                remaining = int(cnt_row["c"] if cnt_row else 0)
+                if remaining < IP_BLACKLIST_BAN_THRESHOLD:
+                    cur = self._conn.execute(
+                        "DELETE FROM ip_blacklist WHERE ip_hash = ? AND reason LIKE '同一 IP 累计封禁%'",
+                        (iph,),
+                    )
+                    if int(cur.rowcount or 0) > 0:
+                        lifted_ips.append(iph)
+            self._audit_locked("user_unbanned", user_id=uid, detail=f"actor={actor} lifted_ips={len(lifted_ips)}", current_ts=ts)
+            self._conn.commit()
+            if lifted_ips:
+                self._refresh_ip_blacklist_cache_locked(force=True)
+            return {
+                "user_id": uid,
+                "username": str(user["username"]),
+                "email": str(user["email"] or "") or None,
+                "unbanned_at": ts,
+                "lifted_ip_hashes": lifted_ips,
+            }
+
+    def record_user_ip_and_check_jump(
+        self,
+        *,
+        user_id: str,
+        ip: str,
+        current_ts: Optional[int] = None,
+    ) -> Optional[dict[str, Any]]:
+        """记录用户网络段并检测 30 分钟内是否跨 >= 4 个不同 /24(IPv4) 或 /48(IPv6) 网络段。"""
+        if os.environ.get("IP_JUMP_BAN_ENABLED", "1").strip().lower() in ("0", "false", "no", "off"):
+            return None
+        bucket = normalize_ip_bucket(ip)
+        if not bucket:
+            return None
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        iph = hash_ip(ip, self.secret)
+        with self._lock:
+            user = self._conn.execute(
+                "SELECT user_id, username, banned_at FROM users WHERE user_id = ?",
+                (uid,),
+            ).fetchone()
+            if not user or user["banned_at"] is not None:
+                return None
+            if str(user["username"] or "") in PERMANENT_PRO_USERNAMES:
+                return None
+            recent_same = self._conn.execute(
+                """
+                SELECT 1 FROM user_ip_activity
+                WHERE user_id = ? AND ip_bucket = ? AND seen_at >= ?
+                LIMIT 1
+                """,
+                (uid, bucket, ts - 60),
+            ).fetchone()
+            if not recent_same:
+                self._conn.execute(
+                    """
+                    INSERT INTO user_ip_activity (user_id, ip_bucket, ip_hash, seen_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (uid, bucket, iph, ts),
+                )
+                # 清理 24 小时前旧记录
+                self._conn.execute(
+                    "DELETE FROM user_ip_activity WHERE seen_at < ?",
+                    (ts - 86400,),
+                )
+            cnt_row = self._conn.execute(
+                """
+                SELECT COUNT(DISTINCT ip_bucket) AS c
+                FROM user_ip_activity
+                WHERE user_id = ? AND seen_at >= ?
+                """,
+                (uid, ts - IP_JUMP_WINDOW_SEC),
+            ).fetchone()
+            distinct_cnt = int(cnt_row["c"] if cnt_row else 0)
+            self._conn.commit()
+        if distinct_cnt >= IP_JUMP_BAN_DISTINCT_BUCKETS:
+            return self.ban_user(
+                user_id=uid,
+                reason=f"30 分钟内检测到 {distinct_cnt} 个不同网络环境频繁切换，疑似多人共享账号",
+                actor="system:ip_jump",
+                trigger_ip=ip,
+                current_ts=ts,
+            )
+        return None
+
+    def list_bans_and_blacklists(self, *, limit: int = 100) -> dict[str, list[dict[str, Any]]]:
+        lim = max(1, min(int(limit), 500))
+        with self._lock:
+            banned_users = [
+                {
+                    "user_id": str(r["user_id"]),
+                    "username": str(r["username"]),
+                    "email": r["email"],
+                    "banned_at": int(r["banned_at"]),
+                    "ban_reason": str(r["ban_reason"] or ""),
+                    "banned_by": str(r["banned_by"] or ""),
+                }
+                for r in self._conn.execute(
+                    "SELECT user_id, username, email, banned_at, ban_reason, banned_by FROM users WHERE banned_at IS NOT NULL ORDER BY banned_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            ip_bl = [
+                {
+                    "ip_hash": str(r["ip_hash"]),
+                    "ip_masked": str(r["ip_masked"] or ""),
+                    "reason": str(r["reason"] or ""),
+                    "banned_count": int(r["banned_count"] or 0),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT ip_hash, ip_masked, reason, banned_count, created_at FROM ip_blacklist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            email_bl = [
+                {
+                    "email_lower": str(r["email_lower"]),
+                    "reason": str(r["reason"] or ""),
+                    "source_user_id": r["source_user_id"],
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT email_lower, reason, source_user_id, created_at FROM email_blacklist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+        return {
+            "banned_users": banned_users,
+            "ip_blacklist": ip_bl,
+            "email_blacklist": email_bl,
+        }

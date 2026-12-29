@@ -299,22 +299,15 @@ class XfIseClient {
   const XfIseClient({this.channelFactory});
 
   Future<String> _attemptOnce({
-    required XfCredential cred,
-    required String apiKey,
-    required String apiSecret,
-    required Duration clockOffset,
+    required Uri uri,
+    required String appId,
+    required String keyName,
     required String category,
     required String text,
     required Uint8List preparedBytes,
     required void Function() onServerMessage,
+    XfCredential? cred,
   }) async {
-    final uri = buildXfSignedUri(
-      host: 'ise-api.xfyun.cn',
-      path: '/v2/open-ise',
-      apiKey: apiKey,
-      apiSecret: apiSecret,
-      clockOffset: clockOffset,
-    );
     final channel = (channelFactory ?? WebSocketChannel.connect)(uri);
     final completer = Completer<String>();
     // Prevent unhandled error if channel.ready throws before completer.future is awaited.
@@ -334,7 +327,7 @@ class XfIseClient {
                     json['message']?.toString() ?? 'ISE error',
                     cred: cred,
                   ),
-                  cred.name,
+                  keyName,
                 ),
               );
             }
@@ -365,7 +358,7 @@ class XfIseClient {
     try {
       await channel.ready;
       channel.sink.add(buildIseStartFrame(
-        appId: cred.appId,
+        appId: appId,
         category: category,
         text: text,
       ));
@@ -404,6 +397,57 @@ class XfIseClient {
     }
   }
 
+  /// Evaluates read-aloud audio directly via a short-lived server-signed WebSocket URL
+  /// (zero apiKey/apiSecret ever exposed to the client).
+  Future<PartAResult> evaluateReadAloudSigned({
+    required Uri uri,
+    required String appId,
+    required String keyName,
+    required String category,
+    required String text,
+    required Uint8List pcmBytes,
+    double fullScore = 20,
+    Uint8List? recordingWav,
+    bool trimSilence = false,
+    int frameOffset = 0,
+  }) async {
+    final prepared = isPcmEffectivelySilent(pcmBytes)
+        ? TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0)
+        : normalizePcmWithOffset(pcmBytes, trimSilence: trimSilence);
+
+    bool receivedServerMessage = false;
+    String xml;
+    try {
+      xml = await _attemptOnce(
+        uri: uri,
+        appId: appId,
+        keyName: keyName,
+        category: category,
+        text: text,
+        preparedBytes: prepared.bytes,
+        onServerMessage: () => receivedServerMessage = true,
+      );
+    } on XfApiException {
+      rethrow;
+    } catch (exc) {
+      final httpStatus = extractWsHttpStatus(exc);
+      final isAuthOrHandshake = httpStatus == 401 ||
+          (!receivedServerMessage && exc is WebSocketChannelException);
+      throw XfApiException(
+        httpStatus ?? (isAuthOrHandshake ? 401 : 0),
+        '讯飞 ISE 连接失败: ${sanitizeXfErrorText(exc)}',
+        keyName,
+      );
+    }
+
+    return parseIseXmlResult(
+      xml,
+      fullScore: fullScore,
+      recordingWav: recordingWav ?? wrapPcm16kMonoAsWav(pcmBytes),
+      frameOffset: frameOffset + prepared.leadingTrimFrames,
+    );
+  }
+
   Future<PartAResult> evaluateReadAloud({
     required XfCredential cred,
     required String category,
@@ -423,30 +467,35 @@ class XfIseClient {
     Future<String> runAttempt(
       String apiKey,
       String apiSecret,
-      Duration activeOffset,
-    ) =>
-        _attemptOnce(
-          cred: cred,
-          apiKey: apiKey,
-          apiSecret: apiSecret,
-          clockOffset: activeOffset,
-          category: category,
-          text: text,
-          preparedBytes: prepared.bytes,
-          onServerMessage: () {},
-        );
+      Duration activeOffset, {
+      void Function()? onServerMessage,
+    }) {
+      final uri = buildXfSignedUri(
+        host: 'ise-api.xfyun.cn',
+        path: '/v2/open-ise',
+        apiKey: apiKey,
+        apiSecret: apiSecret,
+        clockOffset: activeOffset,
+      );
+      return _attemptOnce(
+        uri: uri,
+        appId: cred.appId,
+        keyName: cred.name,
+        category: category,
+        text: text,
+        preparedBytes: prepared.bytes,
+        onServerMessage: onServerMessage ?? () {},
+        cred: cred,
+      );
+    }
 
     String xml;
     bool receivedServerMessage = false;
     try {
-      xml = await _attemptOnce(
-        cred: cred,
-        apiKey: cred.apiKey,
-        apiSecret: cred.apiSecret,
-        clockOffset: clockOffset,
-        category: category,
-        text: text,
-        preparedBytes: prepared.bytes,
+      xml = await runAttempt(
+        cred.apiKey,
+        cred.apiSecret,
+        clockOffset,
         onServerMessage: () => receivedServerMessage = true,
       );
     } on XfApiException {

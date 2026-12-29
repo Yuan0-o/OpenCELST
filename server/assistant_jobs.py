@@ -9,6 +9,7 @@ character buffer. Clients re-attach via SSE or JSON polling from their last offs
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 import uuid
@@ -392,4 +393,9 @@ async def stream_run_sse(
         yield ": ping\n\n"
 
 
-ASSISTANT_RUN_STORE = AssistantRunStore()
+ASSISTANT_RUN_STORE = AssistantRunStore(
+    max_runs=max(1, int(os.environ.get("ASSISTANT_MAX_RUNS", "16"))),
+    max_per_user=max(1, int(os.environ.get("ASSISTANT_MAX_RUNS_PER_USER", "2"))),
+    ttl_seconds=max(10.0, float(os.environ.get("ASSISTANT_RUN_TTL_SEC", "300"))),
+    max_chars_per_run=max(1024, int(os.environ.get("ASSISTANT_MAX_CHARS_PER_RUN", "32768"))),
+)

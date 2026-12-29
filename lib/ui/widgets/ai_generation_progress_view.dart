@@ -31,9 +31,11 @@ class AiGenerationProgressView extends StatelessWidget {
         ? progress.progress.clamp(0.05, 1.0)
         : progress.progress.clamp(0.03, 1.0);
 
-    final badgeLabel = progress.engineLabel.trim().isNotEmpty
-        ? progress.engineLabel.trim()
-        : (progress.isEstimated ? '估算进度' : '云端实时进度');
+    final badgeLabel = progress.queued
+        ? '单并发队列 · 整卷与专项同队'
+        : (progress.engineLabel.trim().isNotEmpty
+            ? progress.engineLabel.trim()
+            : (progress.isEstimated ? '估算进度' : '云端实时进度'));
 
     final barColors =
         progress.failed ? [p.red, p.orange] : [p.accent, p.teal, p.green];
@@ -73,9 +75,15 @@ class AiGenerationProgressView extends StatelessWidget {
               ),
               const SizedBox(width: IosSpacing.s8),
               Text(
-                '$pct%',
+                progress.queued
+                    ? (progress.aheadCount > 0
+                        ? '前方 ${progress.aheadCount} 人'
+                        : '即将开始')
+                    : '$pct%',
                 style: IosText.subheadline(
-                  color: progress.failed ? p.red : p.accent,
+                  color: progress.failed
+                      ? p.red
+                      : (progress.queued ? p.orange : p.accent),
                 ).copyWith(
                   fontWeight: FontWeight.w700,
                   fontFeatures: IosText.tabular,
@@ -134,6 +142,16 @@ class AiGenerationProgressView extends StatelessWidget {
               ),
             ],
           ),
+          if (progress.queued && progress.detail.trim().isNotEmpty) ...[
+            const SizedBox(height: IosSpacing.s8),
+            Text(
+              progress.detail.trim(),
+              style: IosText.caption1(color: p.secondaryLabel).copyWith(
+                height: 1.4,
+                fontFeatures: IosText.tabular,
+              ),
+            ),
+          ],
           if (progress.steps.isNotEmpty) ...[
             const SizedBox(height: 10),
             Divider(height: 0.5, thickness: 0.5, color: p.separator),

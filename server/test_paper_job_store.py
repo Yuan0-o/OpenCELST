@@ -245,6 +245,51 @@ class PaperJobStoreTests(unittest.TestCase):
         self.assertIsNone(s_ttl.get_job(j_exp))
         self.assertIsNotNone(s_ttl.get_job(j_act))
 
+    def test_unified_single_concurrency_queue_metrics_across_sections(self) -> None:
+        store = pjs.PaperJobStore(max_jobs=16, ttl_seconds=60.0)
+        j1 = store.create_job(paper_id="p1", difficulty="standard", topic="t1", section="full", user_id="u1")["job_id"]
+        j2 = store.create_job(paper_id="p2", difficulty="standard", topic="t2", section="part_a", user_id="u2")["job_id"]
+        j3 = store.create_job(paper_id="p3", difficulty="standard", topic="t3", section="part_b", user_id="u3")["job_id"]
+
+        store.start_step(j1, "video_clips", "starting")
+        s1 = store.get_job(j1)
+        s2 = store.get_job(j2)
+        s3 = store.get_job(j3)
+        self.assertIsNotNone(s1)
+        self.assertIsNotNone(s2)
+        self.assertIsNotNone(s3)
+        self.assertFalse(s1["queued"])
+        self.assertEqual(s1["ahead_count"], 0)
+        self.assertEqual(s1["queue_total"], 3)
+
+        self.assertTrue(s2["queued"])
+        self.assertEqual(s2["ahead_count"], 1)
+        self.assertEqual(s2["queue_position"], 2)
+        self.assertEqual(s2["queue_total"], 3)
+        self.assertIn("前方还有 1 人", s2["message"])
+
+        self.assertTrue(s3["queued"])
+        self.assertEqual(s3["ahead_count"], 2)
+        self.assertEqual(s3["queue_position"], 3)
+        self.assertEqual(s3["queue_total"], 3)
+        self.assertIn("前方还有 2 人", s3["message"])
+
+        # Cancelling j2 immediately shifts j3 forward in the unified queue
+        store.mark_cancelled(j2)
+        s3_after = store.get_job(j3)
+        self.assertIsNotNone(s3_after)
+        self.assertEqual(s3_after["ahead_count"], 1)
+        self.assertEqual(s3_after["queue_position"], 2)
+        self.assertEqual(s3_after["queue_total"], 2)
+
+        # Completing j1 leaves j3 next in line
+        store.mark_succeeded(j1, zip_path="/tmp/p1.zip")
+        s3_next = store.get_job(j3)
+        self.assertIsNotNone(s3_next)
+        self.assertEqual(s3_next["ahead_count"], 0)
+        self.assertEqual(s3_next["queue_position"], 1)
+        self.assertEqual(s3_next["queue_total"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

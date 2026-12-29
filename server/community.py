@@ -525,7 +525,14 @@ async def download_release_mirror(tag: str, filename: str, request: Request):
     if is_head:
         return RedirectResponse(url=gh_url, status_code=302)
 
+    if os.environ.get("VPS_LOCAL_RELEASE_MIRROR", "0").strip().lower() not in ("1", "true", "yes"):
+        return RedirectResponse(url=gh_url, status_code=302)
+
     lock_key = f"{resolved_tag}/{clean_name}"
+    if len(_release_dl_locks) > 16:
+        for k in list(_release_dl_locks.keys()):
+            if k != lock_key and not _release_dl_locks[k].locked():
+                _release_dl_locks.pop(k, None)
     lock = _release_dl_locks.setdefault(lock_key, asyncio.Lock())
     async with lock:
         if dest.is_file() and (expected_size <= 0 or dest.stat().st_size == expected_size):
@@ -565,6 +572,9 @@ async def download_release_mirror(tag: str, filename: str, request: Request):
             except OSError:
                 pass
             return RedirectResponse(url=gh_url, status_code=302)
+        finally:
+            if not lock.locked():
+                _release_dl_locks.pop(lock_key, None)
 
 
 @router.get("/release")

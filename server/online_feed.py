@@ -259,7 +259,7 @@ class OnlineFeedManager:
         *,
         poll_interval_sec: float = 90.0,
     ) -> None:
-        if os.environ.get("ONLINE_FEED_ENABLED", "1").strip().lower() in ("0", "false", "no", "off"):
+        if os.environ.get("ONLINE_FEED_ENABLED", "0").strip().lower() in ("0", "false", "no", "off"):
             return
         if self._task is not None and not self._task.done():
             return

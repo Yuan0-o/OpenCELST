@@ -154,6 +154,7 @@ Future<bool> showProRedeemDialog(
 }) async {
   final user = authController.user;
   final isRenew = user?.isProActive == true && user?.proPermanent != true;
+  final hasBoundEmail = (user?.email ?? '').trim().isNotEmpty;
   final codeCtrl = TextEditingController();
   String? errorText;
   bool submitting = false;
@@ -252,10 +253,32 @@ Future<bool> showProRedeemDialog(
                     ),
                   ),
                 ),
+                if (!hasBoundEmail) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: IosSpacing.s12,
+                      vertical: 9,
+                    ),
+                    decoration: CelstShape.squircleDecoration(
+                      radius: IosRadius.sm,
+                      color: p.redBg,
+                      side: BorderSide(color: p.redBorder, width: 0.6),
+                    ),
+                    child: Text(
+                      '使用兑换码开通或续费 Premium 前，请先在「账号」中绑定邮箱',
+                      textAlign: TextAlign.center,
+                      style: IosText.caption1(color: p.redText).copyWith(
+                        height: 1.45,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 TextField(
                   controller: codeCtrl,
-                  enabled: !submitting,
+                  enabled: !submitting && hasBoundEmail,
                   textCapitalization: TextCapitalization.none,
                   autocorrect: false,
                   enableSuggestions: false,
@@ -290,7 +313,7 @@ Future<bool> showProRedeemDialog(
               CelstAlertAction(
                 label: Text(submitting ? '兑换中...' : '立即兑换'),
                 isDefault: true,
-                onPressed: submitting
+                onPressed: (submitting || !hasBoundEmail)
                     ? null
                     : () async {
                         final rawCode = codeCtrl.text.trim();

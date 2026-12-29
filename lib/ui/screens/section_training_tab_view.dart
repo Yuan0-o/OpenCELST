@@ -1680,6 +1680,90 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     );
   }
 
+  Widget _buildBackgroundJobsBanner(CelstPalette p) {
+    final mgr = widget.backgroundJobManager;
+    if (mgr == null) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: mgr,
+      builder: (ctx, _) {
+        final jobs = mgr.activeJobs;
+        if (jobs.isEmpty) return const SizedBox.shrink();
+        final job = jobs.first;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: IosSpacing.s16),
+          child: GlassSurface(
+            material: GlassMaterial.regular,
+            shape: CelstShape.squircle(
+              IosRadius.lg,
+              side: BorderSide(
+                color: p.accent.withValues(alpha: 0.35),
+                width: 0.8,
+              ),
+            ),
+            backdrop: false,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    value: job.isQueued
+                        ? null
+                        : (job.progress / 100.0).clamp(0.08, 1.0),
+                    strokeWidth: 2.6,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: p.fill,
+                    color: job.isQueued ? p.orange : p.accent,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        job.isQueued
+                            ? (job.aheadCount > 0
+                                ? '排队中 · 前方 ${job.aheadCount} 人'
+                                : '排队中 · 即将开始')
+                            : '后台生成中 · ${job.progress}%',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.subheadline(color: p.label).copyWith(
+                          fontWeight: FontWeight.w600,
+                          height: 1.25,
+                          fontFeatures: IosText.tabular,
+                        ),
+                      ),
+                      if (job.message.isNotEmpty) ...[
+                        const SizedBox(height: IosSpacing.s4),
+                        Text(
+                          job.message,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.caption2(color: p.secondaryLabel)
+                              .copyWith(height: 1.35),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GlassButton(
+                  variant: GlassButtonVariant.plain,
+                  onPressed: () => unawaited(mgr.cancelJob(job.jobId)),
+                  child: Text('取消', style: IosText.footnote(color: p.red)),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -1754,7 +1838,14 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 children: [
                                   Expanded(
                                     flex: 5,
-                                    child: _buildActionPanel(p, desktop: true),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _buildBackgroundJobsBanner(p),
+                                        _buildActionPanel(p, desktop: true),
+                                      ],
+                                    ),
                                   ),
                                   const SizedBox(width: IosSpacing.s24),
                                   Expanded(
@@ -1774,6 +1865,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
+                                  _buildBackgroundJobsBanner(p),
                                   _buildActionPanel(p, desktop: false),
                                   const SizedBox(height: 12),
                                   _buildPaperSliceList(p),

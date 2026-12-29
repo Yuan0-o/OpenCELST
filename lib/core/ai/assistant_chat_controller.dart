@@ -37,6 +37,7 @@ class _ActiveReplyTask {
   final AssistantCustomLlm? custom;
   final String? modelId;
   final List<String> attachmentIds;
+  final List<String> inlineAttachments;
   final DateTime createdAt;
 
   final AssistantReplyStreamParser parser;
@@ -73,6 +74,7 @@ class _ActiveReplyTask {
     this.custom,
     this.modelId,
     this.attachmentIds = const [],
+    this.inlineAttachments = const [],
     this.requestId,
     this.runId,
     this.serverOffset = 0,
@@ -449,7 +451,12 @@ class AssistantChatController extends ChangeNotifier {
       createdAt: now,
       custom: custom,
       modelId: modelId,
-      attachmentIds: [for (final a in attachments) a.id],
+      attachmentIds: [for (final a in attachments) if (!a.isLocalOnly) a.id],
+      inlineAttachments: [
+        for (final a in attachments)
+          if (a.localTextContext != null && a.localTextContext!.isNotEmpty)
+            a.localTextContext!,
+      ],
       requestId: reqId,
     );
     _tasks[conversation.id] = task;
@@ -523,6 +530,7 @@ class AssistantChatController extends ChangeNotifier {
           custom: task.custom,
           modelId: task.modelId,
           attachmentIds: task.attachmentIds,
+          inlineAttachments: task.inlineAttachments,
           requestId: task.requestId,
           onRunId: (rid) {
             if (task.cancelled || _disposed) return;

@@ -92,6 +92,120 @@ class R2StorageClient:
         clean = key.lstrip("/")
         return f"{self.public_base_url}/{clean}"
 
+    def presigned_get_url(
+        self,
+        key: str,
+        *,
+        expires: int = 300,
+        content_disposition: str = "",
+        now: Optional[_dt.datetime] = None,
+    ) -> Optional[str]:
+        """Generate an AWS SigV4 presigned GET URL so clients download directly from R2 (zero VPS RAM)."""
+        if not self.is_configured():
+            return None
+        clean_key = (key or "").lstrip("/")
+        if not clean_key:
+            return None
+        t = now or _dt.datetime.now(_dt.timezone.utc)
+        amz_date = t.strftime("%Y%m%dT%H%M%SZ")
+        date_stamp = t.strftime("%Y%m%d")
+        region = "auto"
+        service = "s3"
+        ttl = max(1, min(604800, int(expires)))
+        credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+        query_params: dict[str, str] = {
+            "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+            "X-Amz-Credential": f"{self.access_key_id}/{credential_scope}",
+            "X-Amz-Date": amz_date,
+            "X-Amz-Expires": str(ttl),
+            "X-Amz-SignedHeaders": "host",
+        }
+        if content_disposition:
+            query_params["response-content-disposition"] = content_disposition
+        canonical_uri = self._canonical_uri(clean_key)
+        canonical_qs = self._canonical_query_string(query_params)
+        canonical_headers = f"host:{self._host}\n"
+        canonical_request = "\n".join(
+            [
+                "GET",
+                canonical_uri,
+                canonical_qs,
+                canonical_headers,
+                "host",
+                "UNSIGNED-PAYLOAD",
+            ]
+        )
+        string_to_sign = "\n".join(
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                credential_scope,
+                _sha256_hex(canonical_request.encode("utf-8")),
+            ]
+        )
+        sk = _signing_key(self.secret_access_key, date_stamp, region, service)
+        sig = hmac.new(sk, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+        return f"https://{self._host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
+
+    def presigned_put_url(
+        self,
+        key: str,
+        *,
+        expires: int = 300,
+        content_type: str = "",
+        now: Optional[_dt.datetime] = None,
+    ) -> Optional[str]:
+        """Generate an AWS SigV4 presigned PUT URL so clients upload directly to R2 without any secret key."""
+        if not self.is_configured():
+            return None
+        clean_key = (key or "").lstrip("/")
+        if not clean_key:
+            return None
+        t = now or _dt.datetime.now(_dt.timezone.utc)
+        amz_date = t.strftime("%Y%m%dT%H%M%SZ")
+        date_stamp = t.strftime("%Y%m%d")
+        region = "auto"
+        service = "s3"
+        ttl = max(1, min(604800, int(expires)))
+        credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+        headers_to_sign: dict[str, str] = {"host": self._host}
+        clean_ct = (content_type or "").strip()
+        if clean_ct:
+            headers_to_sign["content-type"] = clean_ct
+        sorted_names = sorted(headers_to_sign.keys())
+        signed_headers = ";".join(sorted_names)
+        canonical_headers = "".join(f"{k}:{headers_to_sign[k]}\n" for k in sorted_names)
+        query_params: dict[str, str] = {
+            "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+            "X-Amz-Credential": f"{self.access_key_id}/{credential_scope}",
+            "X-Amz-Date": amz_date,
+            "X-Amz-Expires": str(ttl),
+            "X-Amz-SignedHeaders": signed_headers,
+        }
+        canonical_uri = self._canonical_uri(clean_key)
+        canonical_qs = self._canonical_query_string(query_params)
+        canonical_request = "\n".join(
+            [
+                "PUT",
+                canonical_uri,
+                canonical_qs,
+                canonical_headers,
+                signed_headers,
+                "UNSIGNED-PAYLOAD",
+            ]
+        )
+        string_to_sign = "\n".join(
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                credential_scope,
+                _sha256_hex(canonical_request.encode("utf-8")),
+            ]
+        )
+        sk = _signing_key(self.secret_access_key, date_stamp, region, service)
+        sig = hmac.new(sk, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+        return f"https://{self._host}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
+
     @staticmethod
     def _canonical_query_string(query_params: Optional[dict[str, str]]) -> str:
         if not query_params:

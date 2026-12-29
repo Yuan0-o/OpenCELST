@@ -7,9 +7,9 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
-/// Four-page horizontal swipeable onboarding shown once after registration:
-/// 1. 品牌初衷  2. 开源条款 (Full MIT License)  3. 隐私政策  4. 风险提示
-/// Swiping right past the fourth page enters the Home screen.
+/// Five-page horizontal swipeable onboarding shown once after registration:
+/// 1. 品牌初衷  2. 开源条款 (Full MIT License)  3. 隐私政策  4. 账号邮箱与风险提示  5. 好友邀请
+/// Swiping right past the fifth page enters the Home screen.
 class WelcomeOnboardingScreen extends StatefulWidget {
   final String username;
   final VoidCallback onContinue;
@@ -27,7 +27,7 @@ class WelcomeOnboardingScreen extends StatefulWidget {
 
 class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
     with SingleTickerProviderStateMixin {
-  static const int _kContentPages = 4;
+  static const int _kContentPages = 5;
 
   final PageController _pageController = PageController();
   late final AnimationController _animCtrl = AnimationController(
@@ -184,7 +184,8 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
                         0 => _buildBrandPage(p, displayName, disableAnim),
                         1 => _buildLicensePage(p, disableAnim),
                         2 => _buildPrivacyPage(p, disableAnim),
-                        _ => _buildRiskPage(p, disableAnim),
+                        3 => _buildRiskPage(p, disableAnim),
+                        _ => _buildInvitePage(p, disableAnim),
                       };
                     },
                   ),
@@ -510,10 +511,20 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
       p: p,
       icon: Icons.shield_outlined,
       gradientColors: [p.orange, p.accent],
-      badge: 'NOTICE',
-      title: '风险提示',
-      subtitle: '使用前只需了解这两件简单的小事。',
+      badge: 'ACCOUNT & NOTICE',
+      title: '账号与风险提示',
+      subtitle: '开始使用前，请先了解邮箱绑定、会员开通与安全提示。',
       sections: [
+        _paragraph(
+          p,
+          '绑定邮箱与开通会员提示',
+          '建议尽快在「账号」中绑定个人常用邮箱。绑定邮箱是找回密码、接收安全通知及使用兑换码开通或续费 OpenCELST Premium 的必要前提。',
+        ),
+        _paragraph(
+          p,
+          '一邮箱一用户 · 邮箱格式规范',
+          '一个邮箱仅可对应一个账号与用户 ID。系统不支持子域名邮箱、二级域名邮箱、批量/临时邮箱及带 + 号的别名邮箱（如 user@sub.example.com、user+1@gmail.com），请使用主流个人主域名邮箱（如 QQ、163、Gmail、Outlook、iCloud 等）。',
+        ),
         _paragraph(
           p,
           '关于系统安全误报说明',
@@ -523,6 +534,34 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
           p,
           '关于模拟评分参考',
           'AI 评分与出题结果仅用于日常听说诊断与练习参考，不代表广东省普通高考正式考试成绩。请从官方渠道 opencelst.cv/download 获取安装包。',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInvitePage(CelstPalette p, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.card_giftcard_rounded,
+      gradientColors: [p.pink, p.indigo],
+      badge: 'INVITE FRIENDS',
+      title: '好友邀请',
+      subtitle: '把好用的听说备考工具分享给身边同学，一起解锁 Premium 体验。',
+      sections: [
+        _paragraph(
+          p,
+          '专属邀请码 · 最多可用 5 次',
+          '绑定邮箱后，系统会在「账号 · 邀请码」中为你生成唯一的专属邀请码。每枚邀请码最多可成功邀请 5 位新朋友使用，每位受邀同学也可填写一次好友邀请码参与同行礼遇。',
+        ),
+        _paragraph(
+          p,
+          '双方绑定邮箱 · 各得 7 天 Premium 兑换券',
+          '当好友在注册时或注册后使用你的邀请码，且邀请人与受邀人双方均已完成邮箱绑定时，系统将自动为双方各生成一张 7 天 OpenCELST Premium 专属兑换券。',
+        ),
+        _paragraph(
+          p,
+          '兑换券通过邮箱自动创建并发送',
+          '条件达成后，两张独立的一次性兑换券会分别自动发送至你们各自绑定的邮箱。查收邮件后，前往「账号 · OpenCELST Premium」输入兑换码即可立即激活或顺延累加 7 天权益。',
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -556,13 +595,15 @@ class _OnboardingMotionPainter extends CustomPainter {
       0 => palette.accent,
       1 => palette.teal,
       2 => palette.green,
-      _ => palette.orange,
+      3 => palette.orange,
+      _ => palette.pink,
     };
     final secondary = switch (pageIndex) {
       0 => palette.indigo,
       1 => palette.accent,
       2 => palette.teal,
-      _ => palette.accent,
+      3 => palette.accent,
+      _ => palette.indigo,
     };
 
     // Floating radial auras
@@ -650,7 +691,7 @@ class _OnboardingMotionPainter extends CustomPainter {
               ..color = primary.withValues(alpha: (1 - phase) * 0.24),
           );
         }
-      default:
+      case 3:
         // Subtle diagonal trust shimmer rays
         final sweep = (progress * 2 - 0.5) * size.width;
         final paint = Paint()
@@ -660,6 +701,57 @@ class _OnboardingMotionPainter extends CustomPainter {
           Offset(sweep - 120, 0),
           Offset(sweep + 120, size.height),
           paint,
+        );
+      default:
+        // Twin orbiting circles connected by a gentle arc (friendship motif)
+        final center = Offset(size.width * 0.5, size.height * 0.48);
+        final spread = size.shortestSide * 0.19;
+        final driftX = math.cos(t) * 14;
+        final driftY = math.sin(t) * 12;
+        final leftCenter = center + Offset(-spread + driftX, driftY);
+        final rightCenter = center + Offset(spread - driftX, -driftY);
+        final baseR = size.shortestSide * 0.18;
+        final pulse = 1.0 + 0.06 * math.sin(t * 2);
+        canvas.drawCircle(
+          leftCenter,
+          baseR * pulse,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..color = primary.withValues(alpha: 0.24),
+        );
+        canvas.drawCircle(
+          rightCenter,
+          baseR * (2.0 - pulse),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..color = secondary.withValues(alpha: 0.22),
+        );
+        final arcPath = Path()
+          ..moveTo(leftCenter.dx, leftCenter.dy)
+          ..quadraticBezierTo(
+            center.dx,
+            center.dy - size.shortestSide * 0.18 + math.sin(t) * 16,
+            rightCenter.dx,
+            rightCenter.dy,
+          );
+        canvas.drawPath(
+          arcPath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.3
+            ..color = primary.withValues(alpha: 0.18),
+        );
+        canvas.drawCircle(
+          leftCenter,
+          4.5,
+          Paint()..color = primary.withValues(alpha: 0.28),
+        );
+        canvas.drawCircle(
+          rightCenter,
+          4.5,
+          Paint()..color = secondary.withValues(alpha: 0.28),
         );
     }
   }

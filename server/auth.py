@@ -34,9 +34,11 @@ SESSION_COOKIE_NAME = "oc_session"
 AUTH_HINT_COOKIE_NAME = "oc_auth_hint"
 
 # 防滥注册 / 防爆破 / 验证码限流
-LIMIT_REG_IP_10M = core.SlidingWindowLimiter(3, 600)
+LIMIT_REG_IP_10M = core.SlidingWindowLimiter(2, 600)
+LIMIT_REG_IP_1H = core.SlidingWindowLimiter(2, 3600)
 LIMIT_REG_IP_24H = core.SlidingWindowLimiter(5, 86400)
 LIMIT_REG_GLOBAL_1H = core.SlidingWindowLimiter(30, 3600)
+LIMIT_INVITE_APPLY_USER_10M = core.SlidingWindowLimiter(6, 600)
 LIMIT_LOGIN_FAIL_ACCT = core.SlidingWindowLimiter(5, 900)
 LIMIT_LOGIN_FAIL_IP = core.SlidingWindowLimiter(10, 900)
 LIMIT_OTP_EMAIL_60S = core.SlidingWindowLimiter(1, core.EMAIL_CODE_RESEND_COOLDOWN_SEC)
@@ -96,8 +98,10 @@ def reset_security_state_for_tests() -> None:
     LIMIT_CAPTCHA_VERIFY_IP_10M.clear()
     LIMIT_HV_IP_1M.clear()
     LIMIT_REG_IP_10M.clear()
+    LIMIT_REG_IP_1H.clear()
     LIMIT_REG_IP_24H.clear()
     LIMIT_REG_GLOBAL_1H.clear()
+    LIMIT_INVITE_APPLY_USER_10M.clear()
     LIMIT_LOGIN_FAIL_ACCT.clear()
     LIMIT_LOGIN_FAIL_IP.clear()
     LIMIT_OTP_EMAIL_60S.clear()
@@ -567,6 +571,9 @@ def _schedule_invite_reward_email(
     role: str,
     partner_nickname: str,
     reward_days: int = core.INVITE_REWARD_DAYS,
+    voucher_code: str = "",
+    invite_code: str = "",
+    redemption_id: Optional[int] = None,
     expires_at: Optional[int] = None,
 ) -> None:
     subject, html_body, text_body = core.render_invite_reward_email(
@@ -575,11 +582,29 @@ def _schedule_invite_reward_email(
         role=role,
         partner_nickname=partner_nickname,
         reward_days=reward_days,
+        voucher_code=voucher_code,
+        invite_code=invite_code,
         expires_at=expires_at,
     )
 
     async def _run() -> None:
-        await send_email(to_email, subject, html_body, text_body)
+        ok = await send_email(to_email, subject, html_body, text_body)
+        if ok and redemption_id is not None:
+            try:
+                get_store().mark_invite_reward_email_sent(redemption_id=redemption_id, role=role)
+            except Exception:  # noqa: BLE001
+                log.warning(
+                    "failed to record invite reward email sent (redemption=%s role=%s)",
+                    redemption_id,
+                    role,
+                )
+        elif not ok:
+            log.warning(
+                "invite reward voucher email failed (redemption=%s role=%s uid=%s)",
+                redemption_id,
+                role,
+                user_id,
+            )
 
     try:
         task = asyncio.get_running_loop().create_task(_run())
@@ -587,6 +612,112 @@ def _schedule_invite_reward_email(
         task.add_done_callback(_bg_mail_tasks.discard)
     except RuntimeError:
         pass
+
+
+def _schedule_invite_reward_bundle(bundle: Optional[dict[str, Any]]) -> None:
+    if not bundle:
+        return
+    inviter = bundle.get("inviter")
+    invitee = bundle.get("invitee")
+    if not isinstance(inviter, dict) or not isinstance(invitee, dict):
+        return
+    inviter_email = str(inviter.get("email") or "").strip()
+    invitee_email = str(invitee.get("email") or "").strip()
+    inviter_voucher = str(inviter.get("voucher_code") or "").strip()
+    invitee_voucher = str(invitee.get("voucher_code") or "").strip()
+    if not inviter_email or not invitee_email or not inviter_voucher or not invitee_voucher:
+        return
+    redemption_id = bundle.get("redemption_id")
+    rid = int(redemption_id) if redemption_id is not None else None
+    invite_code = str(bundle.get("invite_code") or "")
+    days = int(bundle.get("reward_days") or core.INVITE_REWARD_DAYS)
+    _schedule_invite_reward_email(
+        inviter_email,
+        str(inviter.get("username") or ""),
+        str(inviter.get("user_id") or ""),
+        role="inviter",
+        partner_nickname=str(invitee.get("username") or ""),
+        reward_days=days,
+        voucher_code=inviter_voucher,
+        invite_code=invite_code,
+        redemption_id=rid,
+    )
+    _schedule_invite_reward_email(
+        invitee_email,
+        str(invitee.get("username") or ""),
+        str(invitee.get("user_id") or ""),
+        role="invitee",
+        partner_nickname=str(inviter.get("username") or ""),
+        reward_days=days,
+        voucher_code=invitee_voucher,
+        invite_code=invite_code,
+        redemption_id=rid,
+    )
+
+
+def _schedule_account_banned_email(
+    to_email: str,
+    nickname: str,
+    user_id: str,
+    *,
+    reason: str = "",
+    banned_at: Optional[int] = None,
+) -> None:
+    if not to_email:
+        return
+    subject, html_body, text_body = core.render_account_banned_email(
+        nickname,
+        user_id,
+        reason=reason,
+        banned_at=banned_at,
+    )
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _BG_EMAIL_TASKS.add(task)
+        task.add_done_callback(_BG_EMAIL_TASKS.discard)
+    except RuntimeError:
+        pass
+
+
+def _schedule_account_unbanned_email(
+    to_email: str,
+    nickname: str,
+    user_id: str,
+    *,
+    unbanned_at: Optional[int] = None,
+) -> None:
+    if not to_email:
+        return
+    subject, html_body, text_body = core.render_account_unbanned_email(
+        nickname,
+        user_id,
+        unbanned_at=unbanned_at,
+    )
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _BG_EMAIL_TASKS.add(task)
+        task.add_done_callback(_BG_EMAIL_TASKS.discard)
+    except RuntimeError:
+        pass
+
+
+def _reject_if_ip_blacklisted(request: Request) -> Optional[JSONResponse]:
+    ip = _client_ip(request)
+    if get_store().is_ip_blacklisted(ip):
+        return _err(
+            core.IP_BLACKLISTED_MSG,
+            403,
+            {"code": "ip_blacklisted", "appeal_email": core.SUPPORT_APPEAL_EMAIL},
+        )
+    return None
 
 
 def _schedule_email_unbound_email(to_email: str, nickname: str, user_id: str) -> None:
@@ -625,7 +756,18 @@ def get_revoked_session_error(request: Request) -> Optional[SessionInvalidatedEr
     tok = _extract_token(request)
     if not tok:
         return None
-    reason = get_store().get_session_revocation(tok)
+    detail = get_store().get_session_revocation_detail(tok)
+    if not detail:
+        return None
+    reason = str(detail.get("reason") or "")
+    if reason == core.SESSION_REVOKED_REASON_BANNED:
+        return SessionInvalidatedError(
+            "session_revoked_banned",
+            core.format_account_banned_message(
+                str(detail.get("user_id") or ""),
+                str(detail.get("ban_reason") or ""),
+            ),
+        )
     if reason == core.SESSION_REVOKED_REASON_PASSWORD_RESET:
         return SessionInvalidatedError(
             "session_revoked_password_reset",
@@ -643,10 +785,25 @@ def get_optional_user(request: Request) -> Optional[dict[str, Any]]:
     token = _extract_token(request)
     if not token:
         return None
-    row = get_store().get_user_by_session(token)
+    store = get_store()
+    row = store.get_user_by_session(token)
     if not row:
         return None
-    return get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
+    ban_event = store.record_user_ip_and_check_jump(
+        user_id=str(row["user_id"]),
+        ip=_client_ip(request),
+    )
+    if ban_event is not None:
+        if ban_event.get("email"):
+            _schedule_account_banned_email(
+                str(ban_event["email"]),
+                str(ban_event.get("username") or ""),
+                str(ban_event.get("user_id") or ""),
+                reason=str(ban_event.get("reason") or ""),
+                banned_at=ban_event.get("banned_at"),
+            )
+        return None
+    return store.public_user_dict(row, avatar_base_url=_public_api_base(request))
 
 
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
@@ -824,6 +981,10 @@ async def send_email_code(request: Request):
     if not mail_configured():
         return _err("邮件发送服务尚未配置，请联系管理员配置邮件发送通道", 503)
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     purpose = str(payload.get("purpose") or "bind_signup").strip()
@@ -867,6 +1028,12 @@ async def send_email_code(request: Request):
                 nickname = str(current_user["username"])
                 store.check_email_bind_allowed(target_uid, email)
             elif purpose == "bind_signup":
+                if store.is_email_blacklisted(email):
+                    return _err(
+                        core.EMAIL_BLACKLISTED_MSG,
+                        403,
+                        {"code": "email_blacklisted", "field": "email"},
+                    )
                 raw_username = str(payload.get("username") or "").strip()[:24]
                 email_taken = bool(store.find_user_by_email(email))
                 username_taken = bool(raw_username and store.find_user_by_username(raw_username))
@@ -885,12 +1052,24 @@ async def send_email_code(request: Request):
                 found = store.find_user_by_email(email)
                 if not found:
                     return _err("该邮箱未绑定任何账号", 404)
+                if found["banned_at"] is not None:
+                    return _err(
+                        core.format_account_banned_message(str(found["user_id"]), str(found["ban_reason"] or "")),
+                        403,
+                        {"code": "account_banned", "user_id": str(found["user_id"]), "appeal_email": core.SUPPORT_APPEAL_EMAIL},
+                    )
                 target_uid = str(found["user_id"])
                 nickname = str(found["username"])
             elif purpose == "email_login":
                 found = store.find_user_by_email(email)
                 if not found:
                     return _err("该邮箱未绑定任何账号", 404)
+                if found["banned_at"] is not None:
+                    return _err(
+                        core.format_account_banned_message(str(found["user_id"]), str(found["ban_reason"] or "")),
+                        403,
+                        {"code": "account_banned", "user_id": str(found["user_id"]), "appeal_email": core.SUPPORT_APPEAL_EMAIL},
+                    )
                 target_uid = str(found["user_id"])
                 nickname = str(found["username"])
     except core.AuthError as exc:
@@ -994,14 +1173,23 @@ async def register(request: Request):
     if str(payload.get("website") or "").strip():
         return _err("请求异常，请刷新后重试", 400)
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_REG_IP_1H.hit(iph):
+        return _err("同一 IP 每小时最多注册 2 个账号，请稍后再试", 429, {"code": "register_ip_hourly_limit"})
     if not LIMIT_REG_IP_10M.hit(iph):
+        LIMIT_REG_IP_1H.release_last(iph)
         return _err("注册过于频繁，请 10 分钟后再试", 429)
     if not LIMIT_REG_IP_24H.hit(iph):
+        LIMIT_REG_IP_1H.release_last(iph)
         LIMIT_REG_IP_10M.release_last(iph)
         return _err("当前网络今日注册次数已达上限", 429)
     if not LIMIT_REG_GLOBAL_1H.hit("global"):
+        LIMIT_REG_IP_1H.release_last(iph)
         LIMIT_REG_IP_10M.release_last(iph)
         LIMIT_REG_IP_24H.release_last(iph)
         return _err("当前注册人数较多，请稍后再试", 429)
@@ -1009,6 +1197,7 @@ async def register(request: Request):
     def _release_reg_limiters(*, include_10m: bool = False) -> None:
         if include_10m:
             LIMIT_REG_IP_10M.release_last(iph)
+            LIMIT_REG_IP_1H.release_last(iph)
         LIMIT_REG_IP_24H.release_last(iph)
         LIMIT_REG_GLOBAL_1H.release_last("global")
 
@@ -1042,6 +1231,7 @@ async def register(request: Request):
         return _err("安全校验未通过，请刷新页面后重试", 403)
 
     store = get_store()
+    out_rewards: list[dict[str, Any]] = []
     try:
         row = await asyncio.to_thread(
             store.register_user,
@@ -1050,6 +1240,7 @@ async def register(request: Request):
             email=payload.get("email"),
             email_code=payload.get("email_code"),
             invite_code=payload.get("invite_code"),
+            out_rewards=out_rewards,
         )
     except core.AuthError as exc:
         _release_reg_limiters(include_10m=True)
@@ -1070,30 +1261,8 @@ async def register(request: Request):
     user_dict = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
     if user_dict.get("email"):
         _schedule_welcome_email(str(user_dict["email"]), str(user_dict["username"]), str(user_dict["user_id"]))
-        inviter_uid = str(row["invited_by"] or "") if "invited_by" in row.keys() else ""
-        if inviter_uid:
-            inviter_row = store.get_user_row(inviter_uid)
-            if inviter_row:
-                inviter_pub = store.public_user_dict(inviter_row)
-                if inviter_pub.get("email"):
-                    _schedule_invite_reward_email(
-                        str(inviter_pub["email"]),
-                        str(inviter_pub["username"]),
-                        str(inviter_pub["user_id"]),
-                        role="inviter",
-                        partner_nickname=str(user_dict["username"]),
-                        reward_days=core.INVITE_REWARD_DAYS,
-                        expires_at=inviter_pub.get("pro_expires_at"),
-                    )
-                _schedule_invite_reward_email(
-                    str(user_dict["email"]),
-                    str(user_dict["username"]),
-                    str(user_dict["user_id"]),
-                    role="invitee",
-                    partner_nickname=str(inviter_pub["username"]),
-                    reward_days=core.INVITE_REWARD_DAYS,
-                    expires_at=user_dict.get("pro_expires_at"),
-                )
+    for bundle in out_rewards:
+        _schedule_invite_reward_bundle(bundle)
 
     resp = _json({"ok": True, "user": user_dict, "token": token}, status=201)
     _set_auth_cookies(resp, token, request)
@@ -1144,6 +1313,10 @@ async def login(request: Request):
 
     RISK_ENGINE.record_auth_velocity(iph)
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     store = get_store()
     try:
         row = await asyncio.to_thread(store.verify_login, identifier, password)
@@ -1164,6 +1337,31 @@ async def login(request: Request):
             else None
         )
         return _err(str(exc), 401, extra)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    ban_event = store.record_user_ip_and_check_jump(user_id=str(row["user_id"]), ip=ip)
+    if ban_event is not None:
+        if ban_event.get("email"):
+            _schedule_account_banned_email(
+                str(ban_event["email"]),
+                str(ban_event.get("username") or ""),
+                str(ban_event.get("user_id") or ""),
+                reason=str(ban_event.get("reason") or ""),
+                banned_at=ban_event.get("banned_at"),
+            )
+        resp = _err(
+            core.format_account_banned_message(str(ban_event["user_id"]), str(ban_event.get("reason") or "")),
+            403,
+            {
+                "code": "account_banned",
+                "user_id": str(ban_event["user_id"]),
+                "ban_reason": str(ban_event.get("reason") or ""),
+                "appeal_email": core.SUPPORT_APPEAL_EMAIL,
+            },
+        )
+        _clear_auth_cookies(resp, request)
+        return resp
 
     _consume_graphic_captcha(payload)
     RISK_ENGINE.record_login_success(
@@ -1227,13 +1425,41 @@ async def login_with_email_code(request: Request):
     if captcha_err_resp is not None:
         return captcha_err_resp
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     RISK_ENGINE.record_auth_velocity(iph)
     store = get_store()
     try:
         row = await asyncio.to_thread(store.verify_email_code_login, email=email, code=code)
     except core.AuthError as exc:
-        RISK_ENGINE.record_login_failure(iph, acct_key)
+        if exc.status_code != 403:
+            RISK_ENGINE.record_login_failure(iph, acct_key)
         return _err(str(exc), exc.status_code, exc.extra)
+
+    ban_event = store.record_user_ip_and_check_jump(user_id=str(row["user_id"]), ip=ip)
+    if ban_event is not None:
+        if ban_event.get("email"):
+            _schedule_account_banned_email(
+                str(ban_event["email"]),
+                str(ban_event.get("username") or ""),
+                str(ban_event.get("user_id") or ""),
+                reason=str(ban_event.get("reason") or ""),
+                banned_at=ban_event.get("banned_at"),
+            )
+        resp = _err(
+            core.format_account_banned_message(str(ban_event["user_id"]), str(ban_event.get("reason") or "")),
+            403,
+            {
+                "code": "account_banned",
+                "user_id": str(ban_event["user_id"]),
+                "ban_reason": str(ban_event.get("reason") or ""),
+                "appeal_email": core.SUPPORT_APPEAL_EMAIL,
+            },
+        )
+        _clear_auth_cookies(resp, request)
+        return resp
 
     _consume_graphic_captcha(payload)
     RISK_ENGINE.record_login_success(
@@ -1389,11 +1615,13 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
     had_email = bool(str(user.get("email") or "").strip())
+    out_rewards: list[dict[str, Any]] = []
     try:
         row = get_store().bind_email(
             user_id=str(user["user_id"]),
             email=str(payload.get("email") or ""),
             code=str(payload.get("code") or ""),
+            out_rewards=out_rewards,
         )
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
@@ -1401,6 +1629,8 @@ async def account_bind_email(request: Request, user: dict[str, Any] = Depends(re
     updated = get_store().public_user_dict(row, avatar_base_url=_public_api_base(request))
     if updated.get("email") and had_email:
         _schedule_email_changed_email(str(updated["email"]), str(updated["username"]), str(updated["user_id"]))
+    for bundle in out_rewards:
+        _schedule_invite_reward_bundle(bundle)
     return _json({"ok": True, "user": updated})
 
 
@@ -1658,35 +1888,27 @@ async def account_apply_invite_code(request: Request, user: dict[str, Any] = Dep
         return _err("请求格式错误", 400)
     store = get_store()
     uid = str(user["user_id"])
+    if not LIMIT_INVITE_APPLY_USER_10M.hit(uid):
+        return _err("邀请码尝试过于频繁，请稍后再试", 429)
     try:
         result = store.apply_invite_code(user_id=uid, code=str(payload.get("code") or ""))
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
-    inviter_pub = store.public_user_dict(result["inviter_row"], avatar_base_url=_public_api_base(request))
     invitee_pub = store.public_user_dict(result["invitee_row"], avatar_base_url=_public_api_base(request))
     days = int(result["reward_days"])
-    if inviter_pub.get("email"):
-        _schedule_invite_reward_email(
-            str(inviter_pub["email"]),
-            str(inviter_pub["username"]),
-            str(inviter_pub["user_id"]),
-            role="inviter",
-            partner_nickname=str(invitee_pub["username"]),
-            reward_days=days,
-            expires_at=inviter_pub.get("pro_expires_at"),
-        )
-    if invitee_pub.get("email"):
-        _schedule_invite_reward_email(
-            str(invitee_pub["email"]),
-            str(invitee_pub["username"]),
-            str(invitee_pub["user_id"]),
-            role="invitee",
-            partner_nickname=str(inviter_pub["username"]),
-            reward_days=days,
-            expires_at=invitee_pub.get("pro_expires_at"),
-        )
+    bundle = result.get("reward_bundle")
+    _schedule_invite_reward_bundle(bundle)
     invites = store.list_user_invite_codes(uid)
-    return _json({"ok": True, "user": invitee_pub, "reward_days": days, "invites": invites})
+    return _json(
+        {
+            "ok": True,
+            "user": invitee_pub,
+            "reward_days": days,
+            "reward_mode": "email_voucher",
+            "voucher_emailed": bool(bundle),
+            "invites": invites,
+        }
+    )
 
 
 @router.post("/api/account/pro/redeem")

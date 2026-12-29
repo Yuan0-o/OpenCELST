@@ -235,7 +235,8 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
                 role="inviter",
                 partner_nickname="Alice",
                 reward_days=7,
-                expires_at=fixed_ts + 7 * 86400,
+                voucher_code="Premium-K7M4-Q9W2-X8N5",
+                invite_code="INV-A7K9-M2P4",
             ),
         ),
         (
@@ -247,7 +248,8 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
                 role="invitee",
                 partner_nickname="Yuan123abc",
                 reward_days=7,
-                expires_at=fixed_ts + 7 * 86400,
+                voucher_code="Premium-P3R6-T8V4-Y2H9",
+                invite_code="INV-A7K9-M2P4",
             ),
         ),
         (

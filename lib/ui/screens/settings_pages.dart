@@ -1428,7 +1428,7 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
         _summary = updated;
         _applying = false;
       });
-      CelstToast.show(context, '邀请码生效，双方各获赠 7 天 Premium');
+      CelstToast.show(context, '邀请码生效，双方 7 天 Premium 兑换券已发送至绑定邮箱');
     } catch (e) {
       if (!mounted) return;
       setState(() => _applying = false);

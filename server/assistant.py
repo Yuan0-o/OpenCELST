@@ -83,6 +83,8 @@ class ChatBody(BaseModel):
     custom: Optional[CustomLlm] = None
     model: Optional[str] = None
     attachments: list[str] = Field(default_factory=list)
+    inline_attachments: list[str] = Field(default_factory=list)
+    inline_search_context: Optional[str] = None
     request_id: Optional[str] = None
 
 
@@ -130,6 +132,13 @@ def _format_search_context(
 
 def _rate_limited(user_id: str) -> bool:
     now = time.monotonic()
+    if len(_rate_hits) > 128:
+        stale_users = [
+            uid for uid, ts_list in list(_rate_hits.items())
+            if not ts_list or (now - ts_list[-1]) >= 60.0
+        ]
+        for uid in stale_users:
+            _rate_hits.pop(uid, None)
     hits = [t for t in _rate_hits.get(user_id, []) if now - t < 60.0]
     if len(hits) >= RATE_LIMIT_PER_MIN:
         _rate_hits[user_id] = hits
@@ -528,26 +537,35 @@ async def _produce_reply_chunks(body: ChatBody, user_id: str) -> AsyncIterator[s
     """Generate the full assistant reply independent of client socket lifetime."""
     msgs = clean_messages(body.messages)
     system_text = build_system_prompt(body.context)
-    # 1) Inject up to 3 user-owned uploaded attachments into the latest user turn
-    att_ids = [str(a).strip() for a in (body.attachments or []) if str(a).strip()][: assistant_assets.MAX_ATTACHMENTS_PER_MESSAGE]
-    if att_ids and msgs:
-        att_blocks: list[str] = []
-        for aid in att_ids:
-            found = assistant_assets.ASSET_STORE.get_asset(user_id, aid)
-            if not found:
-                continue
-            meta, path = found
-            att_blocks.append(assistant_assets.ASSET_STORE.extract_text_for_llm(meta, path))
-        if att_blocks:
-            joined = "\n\n".join(att_blocks)
-            last_idx = len(msgs) - 1
-            for i in range(len(msgs) - 1, -1, -1):
-                if msgs[i]["role"] == "user":
-                    last_idx = i
-                    break
-            msgs[last_idx]["content"] = f"{msgs[last_idx]['content']}\n\n{joined}"
+    # 1) Inject up to 3 user-owned attachments (server-stored or client-extracted inline text)
+    att_blocks: list[str] = []
+    att_ids = [
+        str(a).strip()
+        for a in (body.attachments or [])
+        if str(a).strip() and not str(a).strip().startswith("local_")
+    ][: assistant_assets.MAX_ATTACHMENTS_PER_MESSAGE]
+    for aid in att_ids:
+        found = assistant_assets.ASSET_STORE.get_asset(user_id, aid)
+        if not found:
+            continue
+        meta, path = found
+        att_blocks.append(assistant_assets.ASSET_STORE.extract_text_for_llm(meta, path))
+    remaining_slots = max(0, assistant_assets.MAX_ATTACHMENTS_PER_MESSAGE - len(att_blocks))
+    if remaining_slots > 0 and body.inline_attachments:
+        for raw_inline in body.inline_attachments[:remaining_slots]:
+            cleaned_inline = str(raw_inline or "").strip()
+            if cleaned_inline:
+                att_blocks.append(cleaned_inline[:4500])
+    if att_blocks and msgs:
+        joined = "\n\n".join(att_blocks)
+        last_idx = len(msgs) - 1
+        for i in range(len(msgs) - 1, -1, -1):
+            if msgs[i]["role"] == "user":
+                last_idx = i
+                break
+        msgs[last_idx]["content"] = f"{msgs[last_idx]['content']}\n\n{joined}"
 
-    # 2) Silent real web search (100% invisible to user; no status SSE emitted)
+    # 2) Silent real web search (prefer client-side inline context to keep VPS off scraping)
     last_user_idx = -1
     last_user_text = ""
     for i in range(len(msgs) - 1, -1, -1):
@@ -555,7 +573,16 @@ async def _produce_reply_chunks(body: ChatBody, user_id: str) -> AsyncIterator[s
             last_user_idx = i
             last_user_text = msgs[i]["content"]
             break
-    if last_user_text and _should_silent_search(last_user_text):
+    client_search_ctx = (body.inline_search_context or "").strip()[:3500]
+    if client_search_ctx:
+        system_text = f"{system_text}\n\n{client_search_ctx}"
+        if last_user_idx >= 0:
+            msgs[last_user_idx]["content"] = (
+                f"{msgs[last_user_idx]['content']}\n\n"
+                f"[系统已静默完成检索，请直接根据以下资料回答，不要说自己没有浏览器或无法联网]\n"
+                f"{client_search_ctx}"
+            )
+    elif last_user_text and _should_silent_search(last_user_text):
         explicit_urls = assistant_search.extract_explicit_urls(last_user_text, limit=1)
         search_q = _extract_search_query(last_user_text)
         tasks = []
@@ -740,6 +767,9 @@ async def assistant_web_search(body: SearchBody, request: Request):
 
 @router.post("/attachments/upload")
 async def assistant_upload_attachment(request: Request):
+    import os
+    import tempfile
+    from pathlib import Path
     from urllib.parse import unquote
 
     user = auth.require_current_user(request)
@@ -749,23 +779,60 @@ async def assistant_upload_attachment(request: Request):
     ctype = (request.headers.get("content-type") or "").lower()
     filename = unquote(request.headers.get("x-file-name") or "").strip()
     mime_type = (request.headers.get("x-mime-type") or "").strip()
-    if "multipart/form-data" in ctype:
-        form = await request.form()
-        uploaded = form.get("file")
-        if uploaded is None or not hasattr(uploaded, "read"):
-            return JSONResponse({"ok": False, "error": "缺少上传文件"}, status_code=400)
-        data = await uploaded.read()
-        filename = filename or getattr(uploaded, "filename", "") or "attachment"
-        mime_type = mime_type or getattr(uploaded, "content_type", "") or ""
-    else:
-        data = await request.body()
-        filename = filename or "attachment"
-        mime_type = mime_type or request.headers.get("content-type") or ""
+    tmp_path: Optional[Path] = None
     try:
-        meta = assistant_assets.ASSET_STORE.save_asset(uid, filename, mime_type, data)
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            uploaded = form.get("file")
+            if uploaded is None or not hasattr(uploaded, "read"):
+                return JSONResponse({"ok": False, "error": "缺少上传文件"}, status_code=400)
+            filename = filename or getattr(uploaded, "filename", "") or "attachment"
+            mime_type = mime_type or getattr(uploaded, "content_type", "") or ""
+            fd, raw_tmp = tempfile.mkstemp(prefix="oc-att-")
+            tmp_path = Path(raw_tmp)
+            total = 0
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    while True:
+                        chunk = await uploaded.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > assistant_assets.MAX_FILE_BYTES:
+                            return JSONResponse(
+                                {"ok": False, "error": f"单个附件不能超过 {assistant_assets.MAX_FILE_BYTES // (1024 * 1024)} MB"},
+                                status_code=400,
+                            )
+                        fh.write(chunk)
+            except Exception:
+                raise
+        else:
+            filename = filename or "attachment"
+            mime_type = mime_type or request.headers.get("content-type") or ""
+            fd, raw_tmp = tempfile.mkstemp(prefix="oc-att-")
+            tmp_path = Path(raw_tmp)
+            total = 0
+            with os.fdopen(fd, "wb") as fh:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > assistant_assets.MAX_FILE_BYTES:
+                        return JSONResponse(
+                            {"ok": False, "error": f"单个附件不能超过 {assistant_assets.MAX_FILE_BYTES // (1024 * 1024)} MB"},
+                            status_code=400,
+                        )
+                    fh.write(chunk)
+        meta = assistant_assets.ASSET_STORE.save_asset_from_file(uid, filename, mime_type, tmp_path)
+        return JSONResponse({"ok": True, "attachment": meta}, headers={"Cache-Control": "private, no-store"})
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return JSONResponse({"ok": True, "attachment": meta}, headers={"Cache-Control": "private, no-store"})
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 @router.get("/attachments/{asset_id}")

@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:opencelst/core/ai/assistant_attachment.dart';
 import 'package:opencelst/core/ai/assistant_chat_controller.dart';
 import 'package:opencelst/core/ai/assistant_reply_parser.dart';
 import 'package:opencelst/core/ai/assistant_service.dart';
 import 'package:opencelst/core/ai/assistant_store.dart';
+import 'package:opencelst/core/ai/local_web_search.dart';
 import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/ui/screens/assistant_tab_view.dart';
@@ -585,5 +588,118 @@ void main() {
     expect(reply, '前半句，完整收尾');
     expect(reply, isNot(contains('已中断')));
     expect(store.conversations.any((c) => c.id == conv1.id), isTrue);
+  });
+
+  test('Local attachment extraction and direct BYOK streaming bypass VPS', () async {
+    final att = AssistantAttachment.localOnly(
+      id: 'att_1',
+      name: 'notes.md',
+      mimeType: 'text/markdown',
+      bytes: Uint8List.fromList(utf8.encode('Local study notes')),
+    );
+    expect(att.isLocalOnly, isTrue);
+    expect(att.localTextContext, contains('Local study notes'));
+
+    final imgAtt = AssistantAttachment.localOnly(
+      id: 'att_2',
+      name: 'photo.png',
+      mimeType: 'image/png',
+      bytes: Uint8List.fromList([137, 80, 78, 71]),
+    );
+    expect(imgAtt.localTextContext, contains('图片附件'));
+
+    final seenHosts = <String>[];
+    String? sentPayload;
+    final client = MockClient.streaming((req, body) async {
+      seenHosts.add('${req.method} ${req.url.host}${req.url.path}');
+      if (req.url.host == 'byok.example.com' && req.url.path == '/v1/chat/completions') {
+        sentPayload = await body.bytesToString();
+        return http.StreamedResponse(
+          Stream.fromIterable([
+            utf8.encode('data: ${jsonEncode({"choices": [{"delta": {"content": "<think>secret</think>直连回复"}}]})}\n\n'),
+            utf8.encode('data: [DONE]\n\n'),
+          ]),
+          200,
+          headers: const {'content-type': 'text/event-stream'},
+        );
+      }
+      return _json({'ok': false}, 404);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: client,
+    );
+    addTearDown(auth.dispose);
+    final svc = AssistantService(auth, clientFactory: () => client);
+    final chunks = await svc
+        .streamChat(
+          history: [
+            AssistantMessage(
+              id: 'u1',
+              role: 'user',
+              content: '总结笔记',
+              createdAt: DateTime.now(),
+              attachments: [att],
+            ),
+          ],
+          context: '用户昵称：Bob',
+          custom: const AssistantCustomLlm(
+            enabled: true,
+            protocol: 'openai',
+            baseUrl: 'https://byok.example.com/v1',
+            apiKey: 'sk-byok',
+            model: 'gpt-4o-mini',
+          ),
+        )
+        .toList();
+
+    expect(chunks.join(), '直连回复');
+    expect(seenHosts, ['POST byok.example.com/v1/chat/completions']);
+    expect(sentPayload, contains('Local study notes'));
+  });
+
+  test('local web search parses Bing RSS, decodes redirects, and formats context', () async {
+    expect(shouldSilentSearch('你好呀'), isFalse);
+    expect(shouldSilentSearch('帮我搜一下2026高考英语听说时间'), isTrue);
+    expect(extractSearchQuery('请帮我搜一下 广东高考英语听说考试时间吧'), '广东高考英语听说考试时间');
+
+    final realUrl = base64Url.encode(utf8.encode('https://eea.gd.gov.cn/notice')).replaceAll('=', '');
+    final rssXml = '''
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>广东考试院公告</title>
+    <link>https://www.bing.com/ck/a?!&amp;&amp;u=a1$realUrl</link>
+    <description><![CDATA[<b>2026</b> 听说考试安排已发布。]]></description>
+  </item>
+  <item>
+    <title>占位域名</title>
+    <link>https://example.com/ignored</link>
+    <description>Should be skipped</description>
+  </item>
+</channel></rss>
+''';
+    final parsed = parseBingRss(rssXml, maxResults: 5);
+    expect(parsed.length, 1);
+    expect(parsed.single['url'], 'https://eea.gd.gov.cn/notice');
+    expect(parsed.single['title'], '广东考试院公告');
+    expect(parsed.single['snippet'], '2026 听说考试安排已发布。');
+
+    final mockClient = MockClient((req) async {
+      expect(req.url.host, anyOf('cn.bing.com', 'www.bing.com'));
+      return http.Response.bytes(
+        utf8.encode(rssXml),
+        200,
+        headers: const {'content-type': 'application/rss+xml; charset=utf-8'},
+      );
+    });
+    final ctx = await buildLocalSearchContext(
+      '帮我搜一下广东高考英语听说考试时间',
+      client: mockClient,
+    );
+    expect(ctx, isNotNull);
+    expect(ctx, contains('[网页实时检索结果（关键词：广东高考英语听说考试时间）]'));
+    expect(ctx, contains('https://eea.gd.gov.cn/notice'));
+    expect(ctx, isNot(contains('example.com')));
   });
 }

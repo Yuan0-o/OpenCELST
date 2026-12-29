@@ -75,10 +75,10 @@ String sanitizeXfErrorText(
   }
   out = out.replaceAllMapped(
     RegExp(
-      r'''([?&](?:authorization|signature|api_key|key|token)=)[^&\s"']+''',
+      r'''([?&;\s]|^)(authorization|signature|api_key|key|token)=[^&\s"';]+''',
       caseSensitive: false,
     ),
-    (m) => '${m.group(1)}***',
+    (m) => '${m.group(1)}${m.group(2)}=***',
   );
   out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (out.length > 300) {

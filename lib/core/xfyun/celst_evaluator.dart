@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import '../ai/ai_provider_channel.dart';
+import '../ai/assistant_service.dart';
 import '../ai/base_model_settings.dart';
 import '../ai/openai_compat_client.dart';
 import '../audio/dual_track_recorder.dart';
@@ -39,6 +40,7 @@ class CelstEvaluator {
   final String? Function()? authTokenProvider;
   final http.Client? httpClient;
   final Duration Function(int attempt, Duration suggested)? retryDelayProvider;
+  final bool preferDirectByok;
   final XfIseClient _ise;
   final XfIatClient _iat;
   final XfSparkGrader _spark = XfSparkGrader();
@@ -54,9 +56,11 @@ class CelstEvaluator {
     this.authTokenProvider,
     this.httpClient,
     this.retryDelayProvider,
+    bool? preferDirectByok,
     XfIseClient? iseClient,
     XfIatClient? iatClient,
-  })  : _ise = iseClient ?? const XfIseClient(),
+  })  : preferDirectByok = preferDirectByok ?? (httpClient == null),
+        _ise = iseClient ?? const XfIseClient(),
         _iat = iatClient ?? const XfIatClient();
 
   /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting
@@ -606,9 +610,38 @@ class CelstEvaluator {
     SparkGradeResult? grade;
     final gradeErrors = <String>[];
 
+    // 0) User-supplied OpenAI-compatible BYOK endpoint: grade directly from device (zero VPS usage).
+    if (preferDirectByok) {
+      try {
+        final custom = await AssistantCustomLlm.load();
+        if (custom.isActive &&
+            custom.protocol.trim().toLowerCase() == 'openai' &&
+            custom.apiKey.trim().isNotEmpty) {
+          final byokClient = OpenAiCompatClient(
+            id: 'custom_byok',
+            baseUrl: custom.baseUrl.trim(),
+            apiKey: custom.apiKey.trim(),
+            model: custom.model.trim().isEmpty
+                ? 'gpt-4o-mini'
+                : custom.model.trim(),
+          );
+          grade = await byokClient.gradeOpenAnswer(
+            taskType: taskType,
+            prompt: prompt,
+            studentTranscript: studentTranscript,
+            keyPoints: keyPoints,
+            fullScore: fullScore,
+            referenceAnswer: referenceAnswer,
+          );
+        }
+      } catch (e) {
+        gradeErrors.add('自定义模型直连判分: ${_sanitizeGradeError(e, '')}');
+      }
+    }
+
     // 1) Production backend proxy FIRST (keeps all API secrets strictly on VPS)
     final backendBase = _backendBaseUrl;
-    if (backendBase.isNotEmpty) {
+    if (grade == null && backendBase.isNotEmpty) {
       final token = _backendToken;
       final modelSettings = await BaseModelSettings.load();
       try {

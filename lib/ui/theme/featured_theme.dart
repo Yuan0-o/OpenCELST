@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class FeaturedThemeColors {
@@ -130,6 +131,28 @@ class FeaturedFireworksConfig {
         'maxConcurrent': maxConcurrent,
         'colors': colors.map(FeaturedThemeColors._toHex).toList(growable: false),
       };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is FeaturedFireworksConfig &&
+        other.enabled == enabled &&
+        other.opacityLight == opacityLight &&
+        other.opacityDark == opacityDark &&
+        other.burstPeriodSec == burstPeriodSec &&
+        other.maxConcurrent == maxConcurrent &&
+        listEquals(other.colors, colors);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        enabled,
+        opacityLight,
+        opacityDark,
+        burstPeriodSec,
+        maxConcurrent,
+        Object.hashAll(colors),
+      );
 }
 
 class FeaturedThemeConfig {
@@ -214,10 +237,14 @@ class FeaturedThemeConfig {
             .where((e) => e.isNotEmpty)
             .toList(growable: false)
         : const <String>[];
+    final motif = (json['motif']?.toString() ?? 'none').trim();
     final rawFireworks = json['fireworks'];
     final parsedFireworks = rawFireworks is Map<String, dynamic>
         ? FeaturedFireworksConfig.fromJson(rawFireworks)
-        : (parsedEffects.contains('fireworks') ? const FeaturedFireworksConfig() : null);
+        : ((parsedEffects.contains('fireworks') ||
+                motif.toLowerCase().contains('fireworks'))
+            ? const FeaturedFireworksConfig()
+            : null);
     final rawLabel = (json['label'] ?? json['short_name'] ?? json['shortName'])
         ?.toString()
         .trim();
@@ -230,7 +257,7 @@ class FeaturedThemeConfig {
       badge: (json['badge']?.toString() ?? '限定').trim(),
       version: (json['version'] as num?)?.toInt() ?? 1,
       active: active,
-      motif: (json['motif']?.toString() ?? 'none').trim(),
+      motif: motif,
       effects: parsedEffects,
       fireworks: parsedFireworks,
       light: lightMap is Map<String, dynamic>

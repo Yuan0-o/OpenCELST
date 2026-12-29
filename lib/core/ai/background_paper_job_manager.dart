@@ -20,6 +20,10 @@ class BackgroundPaperJob {
   final String message;
   final String? error;
   final CelstPaper? readyPaper;
+  final bool isQueued;
+  final int aheadCount;
+  final int queuePosition;
+  final int queueTotal;
 
   const BackgroundPaperJob({
     required this.jobId,
@@ -31,6 +35,10 @@ class BackgroundPaperJob {
     required this.message,
     this.error,
     this.readyPaper,
+    this.isQueued = false,
+    this.aheadCount = 0,
+    this.queuePosition = 0,
+    this.queueTotal = 0,
   });
 
   bool get isActive => status == BackgroundJobStatus.running;
@@ -45,13 +53,17 @@ class BackgroundPaperJob {
         'status': status.name,
         'progress': progress,
         'message': message,
+        'queued': isQueued,
+        'ahead_count': aheadCount,
+        'queue_position': queuePosition,
+        'queue_total': queueTotal,
       };
 
   static BackgroundPaperJob? fromCacheJson(Map<String, dynamic> json) {
     final jid = (json['job_id'] ?? '').toString().trim();
     if (jid.isEmpty) return null;
     final st = (json['status'] ?? '').toString().trim().toLowerCase();
-    if (st != 'running') return null;
+    if (st != 'running' && st != 'queued') return null;
     return BackgroundPaperJob(
       jobId: jid,
       paperId: (json['paper_id'] ?? '').toString().trim(),
@@ -60,6 +72,11 @@ class BackgroundPaperJob {
       status: BackgroundJobStatus.running,
       progress: ((json['progress'] as num?)?.toInt() ?? 0).clamp(0, 100),
       message: (json['message'] ?? '正在后台生成...').toString().trim(),
+      isQueued: json['queued'] == true || st == 'queued',
+      aheadCount: ((json['ahead_count'] as num?)?.toInt() ?? 0).clamp(0, 9999),
+      queuePosition:
+          ((json['queue_position'] as num?)?.toInt() ?? 0).clamp(0, 9999),
+      queueTotal: ((json['queue_total'] as num?)?.toInt() ?? 0).clamp(0, 9999),
     );
   }
 }
@@ -202,6 +219,13 @@ class BackgroundPaperJobManager extends ChangeNotifier {
         final diff = (raw['difficulty'] ?? 'standard').toString().trim();
         final dlUrl = raw['download_url']?.toString().trim();
         final stRaw = (raw['status'] ?? '').toString().trim().toLowerCase();
+        final isQueued = stRaw == 'queued' || raw['queued'] == true;
+        final aheadCount =
+            ((raw['ahead_count'] as num?)?.toInt() ?? 0).clamp(0, 9999);
+        final queuePosition =
+            ((raw['queue_position'] as num?)?.toInt() ?? 0).clamp(0, 9999);
+        final queueTotal =
+            ((raw['queue_total'] as num?)?.toInt() ?? 0).clamp(0, 9999);
         final status = switch (stRaw) {
           'succeeded' => BackgroundJobStatus.succeeded,
           'failed' => BackgroundJobStatus.failed,
@@ -286,6 +310,10 @@ class BackgroundPaperJobManager extends ChangeNotifier {
             message: msg,
             error: err,
             readyPaper: paper,
+            isQueued: isQueued,
+            aheadCount: aheadCount,
+            queuePosition: queuePosition,
+            queueTotal: queueTotal,
           ),
         );
       }

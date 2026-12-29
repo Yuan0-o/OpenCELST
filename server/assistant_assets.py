@@ -189,6 +189,62 @@ class AssistantAssetStore:
             os.replace(tmp_meta, meta_path)
         return self.public_meta(meta)
 
+    def save_asset_from_file(
+        self,
+        owner_id: str,
+        filename: str,
+        mime_type: str,
+        src_path: Path,
+    ) -> dict[str, Any]:
+        """Store an uploaded attachment from a temp file without buffering whole bytes in RAM."""
+        import shutil
+
+        owner = str(owner_id or "").strip()
+        if not owner:
+            raise ValueError("缺少用户信息")
+        src = Path(src_path)
+        if not src.is_file():
+            raise ValueError("附件内容无效")
+        size = src.stat().st_size
+        if size <= 0:
+            raise ValueError("不能上传空文件")
+        if size > MAX_FILE_BYTES:
+            raise ValueError(f"单个附件不能超过 {MAX_FILE_BYTES // (1024 * 1024)} MB")
+        with src.open("rb") as fh:
+            head = fh.read(4096)
+        clean_name = sanitize_filename(filename)
+        clean_mime = sanitize_mime(mime_type, clean_name)
+        seed = f"{time.time_ns()}:{size}:{hashlib.sha256(head).hexdigest()}"
+        asset_id = _make_asset_id(owner, seed)
+        owner_dir = self._owner_dir(owner)
+        with self._lock:
+            owner_dir.mkdir(parents=True, exist_ok=True)
+            self._evict_user_locked(owner_dir, incoming_size=size)
+            bin_path = owner_dir / f"{asset_id}.bin"
+            meta_path = owner_dir / f"{asset_id}.json"
+            tmp_bin = owner_dir / f".{asset_id}.bin.tmp"
+            tmp_meta = owner_dir / f".{asset_id}.json.tmp"
+            try:
+                os.replace(src, tmp_bin)
+            except OSError:
+                shutil.move(str(src), str(tmp_bin))
+            os.replace(tmp_bin, bin_path)
+            is_image = clean_mime in _SAFE_INLINE_IMAGE_MIMES or clean_mime.startswith("image/")
+            meta: dict[str, Any] = {
+                "id": asset_id,
+                "owner": _owner_hash(owner),
+                "name": clean_name,
+                "mimeType": clean_mime,
+                "size": size,
+                "isImage": is_image,
+                "createdAtEpoch": time.time(),
+                "url": f"/api/assistant/attachments/{asset_id}",
+                "downloadUrl": f"/api/assistant/attachments/{asset_id}?download=1",
+            }
+            tmp_meta.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_meta, meta_path)
+        return self.public_meta(meta)
+
     def public_meta(self, meta: dict[str, Any]) -> dict[str, Any]:
         return {
             "id": str(meta.get("id") or ""),

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 enum AssistantAttachmentStatus { queued, uploading, uploaded, failed }
@@ -5,14 +6,56 @@ enum AssistantAttachmentStatus { queued, uploading, uploaded, failed }
 const int kMaxAssistantAttachments = 3;
 const int kMaxAssistantAttachmentBytes = 20 * 1024 * 1024;
 
+const Set<String> _kLocalTextExts = {
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml',
+  'py', 'dart', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'css', 'html', 'htm',
+  'java', 'kt', 'swift', 'c', 'cpp', 'h', 'hpp', 'rs', 'go', 'sh',
+  'sql', 'toml', 'ini', 'cfg', 'log', 'env', 'tex', 'srt', 'vtt',
+};
+
+/// Mirrors `server/assistant_assets.py:extract_text_for_llm` on the user's device
+/// so attachment blobs never need to be uploaded to VPS memory/disk.
+String extractLocalAttachmentContext({
+  required String name,
+  required String mimeType,
+  required Uint8List bytes,
+  int maxChars = 4000,
+}) {
+  final cleanName = name.trim().isEmpty ? 'attachment' : name.trim();
+  final cleanMime = mimeType.split(';').first.trim().toLowerCase();
+  final effectiveMime = cleanMime.isEmpty ? 'application/octet-stream' : cleanMime;
+  final size = bytes.length;
+  final dotIdx = cleanName.lastIndexOf('.');
+  final ext = (dotIdx >= 0 && dotIdx < cleanName.length - 1)
+      ? cleanName.substring(dotIdx + 1).toLowerCase()
+      : '';
+  final isText = effectiveMime.startsWith('text/') ||
+      _kLocalTextExts.contains(ext) ||
+      effectiveMime == 'application/json' ||
+      effectiveMime == 'application/xml';
+  if (isText) {
+    final sliceEnd = (maxChars * 4) < bytes.length ? (maxChars * 4) : bytes.length;
+    var text = utf8.decode(Uint8List.sublistView(bytes, 0, sliceEnd), allowMalformed: true).trim();
+    if (text.length > maxChars) {
+      text = '${text.substring(0, maxChars)}\n…（内容已截断）';
+    }
+    return '[附件文件：$cleanName ($effectiveMime, $size B)]\n$text';
+  }
+  if (effectiveMime.startsWith('image/')) {
+    return '[图片附件：$cleanName ($effectiveMime, $size B)]（用户已附上图片）';
+  }
+  return '[附件：$cleanName ($effectiveMime, $size B)]';
+}
+
 class AssistantAttachment {
-  final String id; // server asset_id (ast_...)
+  final String id; // server asset_id (ast_...) or local_...
   final String name;
   final String mimeType;
   final int size;
   final bool isImage;
   final String url;
   final String downloadUrl;
+  final String? localTextContext;
 
   const AssistantAttachment({
     required this.id,
@@ -22,7 +65,35 @@ class AssistantAttachment {
     required this.isImage,
     required this.url,
     required this.downloadUrl,
+    this.localTextContext,
   });
+
+  bool get isLocalOnly => id.startsWith('local_');
+
+  factory AssistantAttachment.localOnly({
+    required String id,
+    required String name,
+    required String mimeType,
+    required Uint8List bytes,
+  }) {
+    final cleanMime = mimeType.split(';').first.trim().toLowerCase();
+    final effectiveMime = cleanMime.isEmpty ? 'application/octet-stream' : cleanMime;
+    final safeId = id.startsWith('local_') ? id : 'local_$id';
+    return AssistantAttachment(
+      id: safeId,
+      name: name,
+      mimeType: effectiveMime,
+      size: bytes.length,
+      isImage: effectiveMime.startsWith('image/'),
+      url: '',
+      downloadUrl: '',
+      localTextContext: extractLocalAttachmentContext(
+        name: name,
+        mimeType: effectiveMime,
+        bytes: bytes,
+      ),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -32,12 +103,15 @@ class AssistantAttachment {
         'isImage': isImage,
         'url': url,
         'downloadUrl': downloadUrl,
+        if (localTextContext != null && localTextContext!.isNotEmpty)
+          'localTextContext': localTextContext,
       };
 
   static AssistantAttachment? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final id = (raw['id'] ?? '').toString().trim();
     if (id.isEmpty) return null;
+    final ctx = raw['localTextContext']?.toString();
     return AssistantAttachment(
       id: id,
       name: (raw['name'] ?? 'attachment').toString(),
@@ -46,6 +120,7 @@ class AssistantAttachment {
       isImage: raw['isImage'] == true,
       url: (raw['url'] ?? '').toString(),
       downloadUrl: (raw['downloadUrl'] ?? '').toString(),
+      localTextContext: (ctx != null && ctx.isNotEmpty) ? ctx : null,
     );
   }
 }

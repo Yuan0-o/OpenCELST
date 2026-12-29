@@ -291,7 +291,7 @@ class _IssueScreenState extends State<IssueScreen> {
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     return Scaffold(
-      backgroundColor: p.canvasBg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: p.chromeBg,
         elevation: 0,
@@ -673,7 +673,7 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
     final p = CelstColors.of(context);
     final t = _thread;
     return Scaffold(
-      backgroundColor: p.canvasBg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: p.chromeBg,
         elevation: 0,

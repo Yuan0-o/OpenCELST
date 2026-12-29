@@ -615,4 +615,78 @@ void main() {
       expect(tester.takeException(), isNull, reason: spec.label);
     }
   });
+
+  test('resolveAmbientFireworksEnabled defaults on for featured fireworks and honors explicit disable', () {
+    final nyLight = CelstColors.theme(
+      featuredTheme: FeaturedThemeConfig.newYear2027,
+    ).extension<CelstPalette>()!;
+    expect(resolveAmbientFireworksEnabled(nyLight, running: true), isTrue);
+    expect(resolveAmbientFireworksEnabled(nyLight, running: false), isFalse);
+
+    const customTheme = FeaturedThemeConfig(
+      id: 'autumn_gala',
+      name: '庆典',
+      badge: '限定',
+      motif: 'none',
+      effects: [],
+      fireworks: FeaturedFireworksConfig(enabled: true),
+      light: FeaturedThemeConfig.newYear2027.light,
+      dark: FeaturedThemeConfig.newYear2027.dark,
+    );
+    final customPalette = CelstColors.darkTheme(
+      featuredTheme: customTheme,
+    ).extension<CelstPalette>()!;
+    expect(resolveAmbientFireworksEnabled(customPalette, running: true), isTrue);
+
+    const disabledTheme = FeaturedThemeConfig(
+      id: 'new_year_2027',
+      name: '元旦限定',
+      badge: '2027 元旦',
+      motif: 'new_year_fireworks',
+      effects: ['lanterns', 'fireworks', 'embers'],
+      fireworks: FeaturedFireworksConfig(enabled: false),
+      light: FeaturedThemeConfig.newYear2027.light,
+      dark: FeaturedThemeConfig.newYear2027.dark,
+    );
+    final disabledPalette = CelstColors.theme(
+      featuredTheme: disabledTheme,
+    ).extension<CelstPalette>()!;
+    expect(resolveAmbientFireworksEnabled(disabledPalette, running: true), isFalse);
+
+    final plainPalette = CelstColors.theme().extension<CelstPalette>()!;
+    expect(resolveAmbientFireworksEnabled(plainPalette, running: true), isFalse);
+  });
+
+  testWidgets('CelstAmbientBackground renders featured fireworks cleanly in light and dark modes',
+      (tester) async {
+    for (final spec in [
+      (
+        label: 'light',
+        theme: CelstColors.theme(featuredTheme: FeaturedThemeConfig.newYear2027),
+      ),
+      (
+        label: 'dark',
+        theme: CelstColors.darkTheme(featuredTheme: FeaturedThemeConfig.newYear2027),
+      ),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('fw-${spec.label}'),
+          theme: spec.theme,
+          home: const CelstAmbientBackground(
+            animate: true,
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              body: Center(child: Text('烟花测试')),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull, reason: spec.label);
+      expect(find.text('烟花测试'), findsOneWidget, reason: spec.label);
+    }
+  });
 }

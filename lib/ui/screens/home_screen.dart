@@ -873,7 +873,11 @@ class _HomeScreenState extends State<HomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '后台生成中 · ${job.progress}%',
+                              job.isQueued
+                                  ? (job.aheadCount > 0
+                                      ? '排队中 · 前方 ${job.aheadCount} 人'
+                                      : '排队中 · 即将开始')
+                                  : '后台生成中 · ${job.progress}%',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: IosText.subheadline(color: p.label).copyWith(

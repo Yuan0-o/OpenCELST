@@ -16,6 +16,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
 import 'package:opencelst/core/ai/ai_provider_channel.dart';
+import 'package:opencelst/core/ai/edge_tts_client.dart';
 import 'package:opencelst/core/ai/openai_compat_client.dart';
 import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
@@ -34,7 +35,9 @@ import 'package:opencelst/core/video/video_source_resolver.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_iat_client.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
+import 'package:opencelst/core/xfyun/xf_signer.dart';
 import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
+import 'package:opencelst/ui/theme/celst_theme.dart';
 import 'package:opencelst/ui/theme/featured_theme.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
 
@@ -5136,6 +5139,113 @@ Welcome to CELST.
       expect(ctrl.featuredTheme?.displayLabel, '春节限定');
     });
 
+    test('CelstPalette preserves and lerps featuredFireworks config from theme', () {
+      const preset = FeaturedThemeConfig.newYear2027;
+      final lightPalette = CelstColors.theme(featuredTheme: preset)
+          .extension<CelstPalette>()!;
+      final darkPalette = CelstColors.darkTheme(featuredTheme: preset)
+          .extension<CelstPalette>()!;
+      expect(lightPalette.featuredFireworks, isNotNull);
+      expect(lightPalette.featuredFireworks!.enabled, isTrue);
+      expect(lightPalette.featuredFireworks!.maxConcurrent, 6);
+      expect(lightPalette.featuredFireworks!.colors, preset.fireworks!.colors);
+      expect(darkPalette.featuredFireworks, equals(preset.fireworks));
+
+      final plainLight = CelstColors.theme().extension<CelstPalette>()!;
+      expect(plainLight.featuredFireworks, isNull);
+      expect(plainLight.lerp(lightPalette, 0.25).featuredFireworks, isNull);
+      expect(
+        plainLight.lerp(lightPalette, 0.75).featuredFireworks,
+        equals(preset.fireworks),
+      );
+    });
+
+    test('FeaturedThemeConfig defaults fireworks enabled from motif/effects and honors explicit false', () {
+      final fromMotif = FeaturedThemeConfig.fromJson({
+        'id': 'spring_fest',
+        'name': '春节限定',
+        'motif': 'spring_fireworks',
+      });
+      expect(fromMotif, isNotNull);
+      expect(fromMotif!.fireworks, isNotNull);
+      expect(fromMotif.fireworks!.enabled, isTrue);
+
+      final fromEffects = FeaturedThemeConfig.fromJson({
+        'id': 'gala',
+        'name': '庆典限定',
+        'motif': 'none',
+        'effects': ['fireworks'],
+      });
+      expect(fromEffects, isNotNull);
+      expect(fromEffects!.fireworks, isNotNull);
+      expect(fromEffects.fireworks!.enabled, isTrue);
+
+      final disabled = FeaturedThemeConfig.fromJson({
+        ...FeaturedThemeConfig.newYear2027.toJson(),
+        'fireworks': {'enabled': false},
+      });
+      expect(disabled, isNotNull);
+      expect(disabled!.fireworks, isNotNull);
+      expect(disabled.fireworks!.enabled, isFalse);
+    });
+
+    test('ThemeController does not cache staleness on failure and retries on refresh', () async {
+      SharedPreferences.setMockInitialValues({});
+      var calls = 0;
+      final client = MockClient((req) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response('err', 500);
+        }
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'theme': FeaturedThemeConfig.newYear2027.toJson(),
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      addTearDown(client.close);
+
+      final ctrl = ThemeController(httpClient: client);
+      await ctrl.refreshFeaturedTheme('https://api.opencelst.cv');
+      expect(calls, 1);
+      expect(ctrl.featuredTheme, isNull);
+
+      // Should retry immediately because the first fetch failed.
+      await ctrl.refreshFeaturedThemeIfStale('https://api.opencelst.cv');
+      expect(calls, 2);
+      expect(ctrl.featuredTheme?.id, 'new_year_2027');
+
+      // Multi-attempt startup retry recovers when attempt 1 fails.
+      var retryCalls = 0;
+      final retryClient = MockClient((req) async {
+        retryCalls++;
+        if (retryCalls == 1) {
+          throw Exception('transient network error');
+        }
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'theme': FeaturedThemeConfig.newYear2027.toJson(),
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      addTearDown(retryClient.close);
+
+      final retryCtrl = ThemeController(httpClient: retryClient);
+      await retryCtrl.refreshFeaturedTheme(
+        'https://api.opencelst.cv',
+        maxAttempts: 2,
+        retryDelay: Duration.zero,
+      );
+      expect(retryCalls, 2);
+      expect(retryCtrl.featuredTheme?.fireworks?.enabled, isTrue);
+    });
+
     test('ExamHistoryStore archives and restores entries with source metadata', () async {
       SharedPreferences.setMockInitialValues({});
       final store = ExamHistoryStore();
@@ -5354,6 +5464,84 @@ Welcome to CELST.
       expect(auth.activeToken, isNull);
       expect(logoutCalls, 0);
       expect(auth.consumePendingSessionInvalidNotice().message, isNull);
+    });
+
+    test('AuthController handles session_revoked_banned with appeal notice', () async {
+      SharedPreferences.setMockInitialValues({
+        'opencelst_auth_token_v1': 'tok-banned',
+        'opencelst_auth_user_v1': jsonEncode({
+          'user_id': '10008899',
+          'username': 'Dave',
+          'email': 'dave@example.com',
+        }),
+      });
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'code': 'session_revoked_banned',
+              'error': '账号已被封禁，请联系 support@opencelst.cv 并附上 ID 10008899 申诉',
+            }),
+            401,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      await auth.initialize();
+      expect(auth.isAuthenticated, isFalse);
+      final notice = auth.consumePendingSessionInvalidNotice();
+      expect(notice.code, 'session_revoked_banned');
+      expect(notice.message, contains('support@opencelst.cv'));
+    });
+
+    test('AiGenerationProgress parses unified single-concurrency queue metrics', () {
+      final p = AiGenerationProgress.fromJobJson({
+        'job_id': 'j1',
+        'section': 'part_a',
+        'status': 'queued',
+        'queued': true,
+        'ahead_count': 3,
+        'queue_position': 4,
+        'queue_total': 5,
+        'progress': 0,
+        'message': '排队等待中，前方还有 3 人（整卷与专项共享队列）',
+        'elapsed_sec': 12,
+      });
+      expect(p.queued, isTrue);
+      expect(p.aheadCount, 3);
+      expect(p.queuePosition, 4);
+      expect(p.queueTotal, 5);
+      expect(p.stageLabel, contains('前方 3 人'));
+      final copied = p.copyWith(aheadCount: 1);
+      expect(copied.queued, isTrue);
+      expect(copied.aheadCount, 1);
+    });
+
+    test('sanitizeXfErrorText redacts authorization and signature parameters', () {
+      final raw =
+          'wss://ise-api.xfyun.cn/v2/open-ise?authorization=SECRET123&date=Tue&host=ise-api.xfyun.cn api_key=RAWKEY token=TOKVAL';
+      final cleaned = sanitizeXfErrorText(raw);
+      expect(cleaned, isNot(contains('SECRET123')));
+      expect(cleaned, isNot(contains('RAWKEY')));
+      expect(cleaned, isNot(contains('TOKVAL')));
+    });
+
+    test('EdgeTtsClient helpers generate deterministic silence MP3 and subtitles', () {
+      final mp3 = EdgeTtsClient.buildSilence500msMp3();
+      expect(mp3.length, greaterThan(100));
+      final cues = EdgeTtsClient.buildSubtitlesFromBoundaries(
+        'Hello world. Good morning.',
+        const [],
+      );
+      expect(cues, isNotEmpty);
     });
   });
 }

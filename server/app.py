@@ -15,6 +15,7 @@
 import asyncio
 import base64
 import datetime
+import gc
 import hmac
 import json
 import os
@@ -54,6 +55,7 @@ from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
 from server import community  # noqa: E402
 from server import featured_theme_core  # noqa: E402
+from server import lightweight_tts  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import online_bank  # noqa: E402
 from server import online_feed  # noqa: E402
@@ -240,6 +242,25 @@ _NO_CACHE_HEADERS = {
 
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
+    path = request.url.path or ""
+    ip = auth._client_ip(request)
+    is_local_health = path == "/health" and ip in ("127.0.0.1", "::1", "localhost")
+    if not is_local_health:
+        try:
+            if auth.get_store().is_ip_blacklisted(ip):
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "code": "ip_blacklisted",
+                        "detail": auth.core.IP_BLACKLISTED_MSG,
+                        "error": auth.core.IP_BLACKLISTED_MSG,
+                        "appeal_email": auth.core.SUPPORT_APPEAL_EMAIL,
+                    },
+                    status_code=403,
+                    headers=_NO_CACHE_HEADERS,
+                )
+        except Exception:
+            pass
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -295,7 +316,7 @@ app.include_router(announcement.router)
 app.include_router(secret_vault.router)
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
-MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "2")))
+MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "50")))
 JOB_CLIENT_STALE_SEC = max(60.0, float(os.environ.get("JOB_CLIENT_STALE_SEC", "120")))
 GEN_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_PAPER_JOBS)
 XF_MAX_CONCURRENT = max(1, int(os.environ.get("XF_MAX_CONCURRENT", "2")))
@@ -325,7 +346,20 @@ GRADE_OPEN_LIMITER = xf_proxy.BoundedConcurrencyLimiter(
     busy_message="开放题判分队列繁忙，请稍后重试",
 )
 PAPER_JOBS_FILE = Path(os.environ.get("PAPER_JOBS_FILE", str(Path(__file__).resolve().parent / "data" / "paper_jobs.json")))
-PAPER_JOBS = paper_job_store.PaperJobStore(persist_path=PAPER_JOBS_FILE)
+PAPER_JOBS = paper_job_store.PaperJobStore(
+    max_jobs=max(1, int(os.environ.get("PAPER_JOBS_MAX", "64"))),
+    ttl_seconds=max(60.0, float(os.environ.get("PAPER_JOBS_TTL_SEC", "3600"))),
+    persist_path=PAPER_JOBS_FILE,
+)
+
+
+def _use_lightweight_tts() -> bool:
+    return os.environ.get("VPS_LIGHTWEIGHT_TTS", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
 _BACKGROUND_JOB_TASKS_BY_ID: dict[str, asyncio.Task] = {}
 _GENERATED_INDEX_LOCK = threading.Lock()
@@ -1289,6 +1323,13 @@ def download_exercise_zip(paper_id: str):
     filename = str(raw.get("filename") or f"{paper_id}.zip")
     if r2_key:
         r2 = r2_storage.get_r2_client()
+        presigned = r2.presigned_get_url(
+            r2_key,
+            expires=300,
+            content_disposition=f'attachment; filename="{filename}"',
+        )
+        if presigned:
+            return RedirectResponse(url=presigned, status_code=302)
         data = r2.download_bytes(r2_key)
         if data:
             return Response(
@@ -1357,8 +1398,38 @@ def get_online_papers_bank(
     return JSONResponse(resp, headers=_NO_CACHE_HEADERS)
 
 
+def _r2_redirect_for_filename(filename: str) -> Optional[Response]:
+    """Redirect ZIP downloads to public R2 URL or short-lived presigned GET URL (zero VPS bandwidth/RAM)."""
+    from fastapi.responses import RedirectResponse
+
+    stem = Path(filename).stem
+    if not stem:
+        return None
+    raw = EXERCISE_CATALOG.get_item_raw(stem)
+    if not isinstance(raw, dict):
+        return None
+    r2_url = str(raw.get("r2Url") or "").strip()
+    if r2_url:
+        return RedirectResponse(url=r2_url, status_code=302)
+    r2_key = str(raw.get("r2Key") or "").strip()
+    if r2_key:
+        r2 = r2_storage.get_r2_client()
+        presigned = r2.presigned_get_url(
+            r2_key,
+            expires=300,
+            content_disposition=f'attachment; filename="{filename}"',
+        )
+        if presigned:
+            return RedirectResponse(url=presigned, status_code=302)
+    return None
+
+
 @app.get("/api/papers/online-bank/download/{kind}/{filename}")
 def download_online_bank_file(kind: str, filename: str):
+    if "/" not in filename and "\\" not in filename and ".." not in filename and filename.endswith(".zip"):
+        redirect = _r2_redirect_for_filename(filename)
+        if redirect is not None:
+            return redirect
     target = BANK_MANAGER.zip_path_for(kind, filename)
     if target is None:
         raise HTTPException(status_code=404, detail="在线题库资源不存在")
@@ -1395,8 +1466,8 @@ async def proxy_real_paper_audio(paper_id: str, part: str):
                 media_type=mime,
                 headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
             )
-    # 1b) For Part A, extract audio track from local partA.mp4 via ffmpeg if present
-    if canon_part == "partA":
+    # 1b) Optional on-demand ffmpeg extraction (disabled by default to keep VPS RAM low)
+    if canon_part == "partA" and os.environ.get("ALLOW_ON_DEMAND_FFMPEG_AUDIO", "0").strip() == "1":
         local_mp4 = media_root / "papers" / pid / "partA.mp4"
         if local_mp4.is_file() and local_mp4.stat().st_size > 1024:
             import subprocess
@@ -1445,18 +1516,32 @@ async def proxy_real_paper_audio(paper_id: str, part: str):
             continue
         try:
             async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
-                r = await client.get(us)
-            if r.status_code == 200 and len(r.content) > 1024:
-                is_mp3 = ".mp3" in us.lower() or "mpeg" in r.headers.get("content-type", "").lower()
-                dest = cached_mp3 if is_mp3 else cached_m4a
-                tmp = dest.with_suffix(dest.suffix + ".tmp")
-                tmp.write_bytes(r.content)
-                os.replace(tmp, dest)
-                return FileResponse(
-                    dest,
-                    media_type="audio/mpeg" if is_mp3 else "audio/mp4",
-                    headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
-                )
+                async with client.stream("GET", us) as r:
+                    if r.status_code != 200:
+                        continue
+                    is_mp3 = ".mp3" in us.lower() or "mpeg" in r.headers.get("content-type", "").lower()
+                    dest = cached_mp3 if is_mp3 else cached_m4a
+                    tmp = dest.with_suffix(dest.suffix + ".tmp")
+                    written = 0
+                    try:
+                        with tmp.open("wb") as fh:
+                            async for chunk in r.aiter_bytes(chunk_size=65536):
+                                if chunk:
+                                    fh.write(chunk)
+                                    written += len(chunk)
+                        if written > 1024:
+                            os.replace(tmp, dest)
+                            return FileResponse(
+                                dest,
+                                media_type="audio/mpeg" if is_mp3 else "audio/mp4",
+                                headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+                            )
+                    finally:
+                        if tmp.exists():
+                            try:
+                                tmp.unlink()
+                            except OSError:
+                                pass
         except Exception:
             continue
     raise HTTPException(status_code=503, detail="上游真题音频暂时不可达")
@@ -1466,6 +1551,9 @@ async def proxy_real_paper_audio(paper_id: str, part: str):
 def get_online_feed_paper_file(filename: str):
     if "/" in filename or ".." in filename or not filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="非法文件名")
+    redirect = _r2_redirect_for_filename(filename)
+    if redirect is not None:
+        return redirect
     target = FEED_MANAGER.zips_dir / filename
     if not target.exists():
         raise HTTPException(status_code=404, detail="在线试卷不存在")
@@ -2236,7 +2324,23 @@ async def _run_section_generation(
             staged_papers_dir.mkdir(parents=True, exist_ok=True)
             zip_path = staged_papers_dir / f"{paper_id}.zip"
 
-            if section == "part_a":
+            if _use_lightweight_tts():
+                step_key = "part_a_audio" if section == "part_a" else "tts_packaging"
+                _emit(step_key, "running", f"正在轻量合成 {_section_label_zh(section)} 考试配音...")
+                video_meta = await lightweight_tts.package_paper_lightweight(
+                    manifest,
+                    dialogue_lines,
+                    zip_path,
+                    section=section,
+                    prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
+                    on_progress=lambda frac, msg: _emit_prog(step_key, frac, msg),
+                    is_cancelled=is_cancelled,
+                )
+                if section == "part_a":
+                    _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕")
+                else:
+                    _emit("tts_packaging", "done", f"{_section_label_zh(section)} 配音已打包")
+            elif section == "part_a":
                 _emit("part_a_audio", "running", "正在合成 Part A 朗读音频与毫秒级字幕...")
                 vid_out_dir = Path(tmpdir) / "partA_audio"
                 try:
@@ -2334,6 +2438,7 @@ async def _run_section_generation(
             return final_zip, resp_headers
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+            gc.collect()
 
 
 async def _run_paper_generation(
@@ -2521,123 +2626,150 @@ async def _run_paper_generation(
             _emit(current_step, "done", f"校验通过（Part A {part_a_words} 词）")
 
             current_step = "tts_packaging"
-            _emit(current_step, "running", "正在合成 Part B / Part C 考试配音...")
-            work_dir = Path(tmpdir) / "work"
             staged_papers_dir = Path(tmpdir) / "staged_papers"
-            tts_tmp_dir = Path(tmpdir) / "tts_tmp"
-            work_dir.mkdir(parents=True, exist_ok=True)
             staged_papers_dir.mkdir(parents=True, exist_ok=True)
-            tts_tmp_dir.mkdir(parents=True, exist_ok=True)
-            (work_dir / "manifest.json").write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            (work_dir / "dialogue_lines.json").write_text(
-                json.dumps(dialogue_lines, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-
-            _check_cancelled()
-            _progress_re = re.compile(r"^PROGRESS\s+(\d+)/(\d+)\s*(.*)$")
-
-            def _on_tts_line(line: str) -> None:
-                m = _progress_re.match(line.strip())
-                if not m:
-                    return
-                done_n = int(m.group(1))
-                total_n = max(1, int(m.group(2)))
-                detail_msg = (m.group(3) or "").strip() or f"已完成配音步骤 {done_n}/{total_n}"
-                frac = max(0.05, min(0.92, (done_n / total_n) * 0.92))
-                _emit_prog("tts_packaging", frac, detail_msg)
-
-            # NOTE: keep _run_subprocess_streaming_async backed by the same process-group
-            # termination logic as _run_subprocess_async.
-            try:
-                rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_streaming_async(
-                    [
-                        sys.executable,
-                        str(TOOLS_DIR / "tts_packager.py"),
-                        "--in",
-                        str(work_dir),
-                        "--topic",
-                        topic,
-                        "--papers-dir",
-                        str(staged_papers_dir),
-                    ],
-                    on_stdout_line=_on_tts_line,
-                    timeout=210.0,
-                    env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
-                )
-            except asyncio.TimeoutError:
-                raise HTTPException(status_code=500, detail="配音打包超时")
-            if rc != 0:
-                detail = (proc_stderr or proc_stdout).decode("utf-8", "replace").strip()
-                raise HTTPException(status_code=500, detail=f"配音打包失败: {detail}")
-            _check_cancelled()
-
             zip_path = staged_papers_dir / f"{paper_id}.zip"
-            v_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
-            if v_errors:
-                raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
-            _emit(current_step, "done", "Part B/C 配音已打包")
-
-            # Synthesize Part A audio narration & attach remote stock clip playlist (zero .mp4 stored on VPS)
-            current_step = "part_a_audio"
-            _emit(current_step, "running", "正在合成 Part A 朗读音频与毫秒级字幕时间轴...")
             video_meta = None
-            repacked_ok = False
-            try:
-                vid_out_dir = Path(tmpdir) / "partA_audio"
-                video_meta = await part_a_video.build_part_a_audio_and_playlist(
-                    part_a_text=manifest["partA"]["text"],
-                    out_dir=vid_out_dir,
+
+            if _use_lightweight_tts():
+                _emit(current_step, "running", "正在轻量合成全卷考试配音（零 ffmpeg）...")
+
+                def _on_lw_progress(frac: float, msg: str) -> None:
+                    if frac < 0.72:
+                        _emit_prog("tts_packaging", min(0.95, frac / 0.72), msg)
+                    else:
+                        _emit_prog("part_a_audio", min(0.98, (frac - 0.72) / 0.28), msg)
+
+                video_meta = await lightweight_tts.package_paper_lightweight(
+                    manifest,
+                    dialogue_lines,
+                    zip_path,
+                    section="full",
                     prefetched=prefetched,
-                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    on_progress=_on_lw_progress,
+                    is_cancelled=is_cancelled,
                 )
                 _check_cancelled()
-                _emit_prog("part_a_audio", 0.95, "正在封装 Part A 字幕与播放列表...")
-                repacked_ok = await asyncio.to_thread(
-                    _repack_part_a_metadata,
-                    zip_path,
-                    Path(tmpdir),
-                    paper_id,
-                    video_meta,
-                    replace_audio=True,
+                _emit("tts_packaging", "done", "Part B/C 配音已打包")
+                _emit(
+                    "part_a_audio",
+                    "done",
+                    f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
                 )
-                if repacked_ok:
-                    _emit(
-                        current_step,
-                        "done",
-                        f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
+            else:
+                _emit(current_step, "running", "正在合成 Part B / Part C 考试配音...")
+                work_dir = Path(tmpdir) / "work"
+                tts_tmp_dir = Path(tmpdir) / "tts_tmp"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                tts_tmp_dir.mkdir(parents=True, exist_ok=True)
+                (work_dir / "manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                (work_dir / "dialogue_lines.json").write_text(
+                    json.dumps(dialogue_lines, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
 
-            _check_cancelled()
-            if not repacked_ok:
-                fallback_meta = await asyncio.to_thread(
-                    _build_fallback_part_a_meta,
-                    zip_path,
-                    manifest["partA"]["text"],
-                    prefetched,
-                    Path(tmpdir),
-                )
-                if fallback_meta and await asyncio.to_thread(
-                    _repack_part_a_metadata,
-                    zip_path,
-                    Path(tmpdir),
-                    paper_id,
-                    fallback_meta,
-                    replace_audio=False,
-                ):
-                    video_meta = fallback_meta
-                    _emit(
-                        current_step,
-                        "done",
-                        f"已保留基础配音并兜底挂载 {len(fallback_meta['video_source'].get('clips') or [])} 段视频与估算字幕",
+                _check_cancelled()
+                _progress_re = re.compile(r"^PROGRESS\s+(\d+)/(\d+)\s*(.*)$")
+
+                def _on_tts_line(line: str) -> None:
+                    m = _progress_re.match(line.strip())
+                    if not m:
+                        return
+                    done_n = int(m.group(1))
+                    total_n = max(1, int(m.group(2)))
+                    detail_msg = (m.group(3) or "").strip() or f"已完成配音步骤 {done_n}/{total_n}"
+                    frac = max(0.05, min(0.92, (done_n / total_n) * 0.92))
+                    _emit_prog("tts_packaging", frac, detail_msg)
+
+                # NOTE: keep _run_subprocess_streaming_async backed by the same process-group
+                # termination logic as _run_subprocess_async.
+                try:
+                    rc, proc_stdout, proc_stderr = await part_a_video._run_subprocess_streaming_async(
+                        [
+                            sys.executable,
+                            str(TOOLS_DIR / "tts_packager.py"),
+                            "--in",
+                            str(work_dir),
+                            "--topic",
+                            topic,
+                            "--papers-dir",
+                            str(staged_papers_dir),
+                        ],
+                        on_stdout_line=_on_tts_line,
+                        timeout=210.0,
+                        env={**os.environ, "TMPDIR": str(tts_tmp_dir)},
                     )
-                else:
-                    _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
+                except asyncio.TimeoutError:
+                    raise HTTPException(status_code=500, detail="配音打包超时")
+                if rc != 0:
+                    detail = (proc_stderr or proc_stdout).decode("utf-8", "replace").strip()
+                    raise HTTPException(status_code=500, detail=f"配音打包失败: {detail}")
+                _check_cancelled()
+
+                v_errors = await asyncio.to_thread(validate_pack.validate, str(zip_path))
+                if v_errors:
+                    raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
+                _emit(current_step, "done", "Part B/C 配音已打包")
+
+                # Synthesize Part A audio narration & attach remote stock clip playlist (zero .mp4 stored on VPS)
+                current_step = "part_a_audio"
+                _emit(current_step, "running", "正在合成 Part A 朗读音频与毫秒级字幕时间轴...")
+                repacked_ok = False
+                try:
+                    vid_out_dir = Path(tmpdir) / "partA_audio"
+                    video_meta = await part_a_video.build_part_a_audio_and_playlist(
+                        part_a_text=manifest["partA"]["text"],
+                        out_dir=vid_out_dir,
+                        prefetched=prefetched,
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    )
+                    _check_cancelled()
+                    _emit_prog("part_a_audio", 0.95, "正在封装 Part A 字幕与播放列表...")
+                    repacked_ok = await asyncio.to_thread(
+                        _repack_part_a_metadata,
+                        zip_path,
+                        Path(tmpdir),
+                        paper_id,
+                        video_meta,
+                        replace_audio=True,
+                    )
+                    if repacked_ok:
+                        _emit(
+                            current_step,
+                            "done",
+                            f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
+
+                _check_cancelled()
+                if not repacked_ok:
+                    fallback_meta = await asyncio.to_thread(
+                        _build_fallback_part_a_meta,
+                        zip_path,
+                        manifest["partA"]["text"],
+                        prefetched,
+                        Path(tmpdir),
+                    )
+                    if fallback_meta and await asyncio.to_thread(
+                        _repack_part_a_metadata,
+                        zip_path,
+                        Path(tmpdir),
+                        paper_id,
+                        fallback_meta,
+                        replace_audio=False,
+                    ):
+                        video_meta = fallback_meta
+                        _emit(
+                            current_step,
+                            "done",
+                            f"已保留基础配音并兜底挂载 {len(fallback_meta['video_source'].get('clips') or [])} 段视频与估算字幕",
+                        )
+                    else:
+                        _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
 
             current_step = "zip_verify"
             _emit(current_step, "running", "正在执行最终题包完整性校验...")
@@ -2668,6 +2800,227 @@ async def _run_paper_generation(
             return final_zip, resp_headers
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+            gc.collect()
+
+
+async def _generate_validated_paper_script(
+    *,
+    paper_id: str,
+    difficulty: str,
+    topic: str,
+    section: str = "full",
+    model: Optional[str] = None,
+    prefetched_override: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Generate and contract-validate only the JSON exam script (zero TTS, zero ffmpeg, zero ZIP on VPS)."""
+    label, guidance = DIFFICULTY_GUIDANCE[difficulty]
+    async with GEN_SEMAPHORE:
+        prefetched: Optional[dict[str, Any]] = prefetched_override
+        if section in ("full", "part_a") and prefetched is None:
+            prefetched = await part_a_video.prefetch_random_part_a_clips(target_duration_sec=60.0)
+        gen_kwargs = {"model": model} if model else {}
+
+        if section in ("part_a", "part_b", "part_c"):
+            if section == "part_a":
+                prompt_text = (
+                    f"主题：{topic}\n难度要求（{label}）：{guidance}\n"
+                    f"【Part A 真实视频素材描述】\n{_format_clip_descriptions(prefetched or {})}\n"
+                    "请紧紧围绕上述视频素材画面编写 95~110 词（7~9 句简洁短句，每句约 10~17 词，避免超长复合句）朗读短文，严禁括号。只输出 JSON。"
+                )
+            else:
+                prompt_text = (
+                    f"主题：{topic}\n难度要求（{label}）：{guidance}\n"
+                    f"请仅命制 {_section_label_zh(section)} 专项内容，只输出 JSON。"
+                )
+            llm_result = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                prefetched=prefetched,
+                override_prompt=prompt_text,
+                system_text=_SECTION_SYSTEM_PROMPTS[section],
+                parse_fn=lambda raw: _parse_section_response(raw, section),
+                **gen_kwargs,
+            )
+            sec_payload, dialogue_lines = llm_result.parsed
+            manifest: dict[str, Any] = {
+                "section": section,
+                "id": paper_id,
+                "title": f"{_section_label_zh(section)} · {topic}",
+                "description": f"由 OpenCELST AI 专项特训生成（{label}）",
+                "flow": _default_flow_dict(),
+                "partA": sec_payload.get("partA") or {"title": "Part A", "fullScore": 20, "modelAudio": "", "text": ""},
+                "partB": sec_payload.get("partB") or {"title": "Part B", "fullScore": 16, "scenarioZh": "", "dialogueAudio": "", "threeQuestions": [], "fiveAnswers": []},
+                "partC": sec_payload.get("partC") or {"title": "Part C", "fullScore": 24, "storyHintZh": "", "keywords": [], "storyAudio": "", "keyPoints": []},
+            }
+            part_a_words = 0
+            if section == "part_a":
+                raw_txt = str(manifest["partA"].get("text", ""))
+                cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_txt)).strip()
+                if not (95 <= count_english_words(cleaned) <= 115):
+                    cleaned = await _adjust_part_a_text_length(
+                        cleaned, prefetched or {}, topic, paper_id, difficulty, **gen_kwargs
+                    )
+                manifest["partA"]["text"] = cleaned
+                manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
+                sents = part_a_video.split_sentences(cleaned)
+                if sents:
+                    manifest["partA"]["highlightSentence"] = max(sents, key=len)
+                part_a_words = count_english_words(cleaned)
+            elif section == "part_b":
+                pb = manifest["partB"]
+                pb["dialogueAudio"] = "media/partB/dialogue.mp3"
+                pb["dialoguePlayCount"] = 1
+                pb.setdefault("vocabHints", [])
+                for i, q in enumerate(pb.get("threeQuestions", []), 1):
+                    q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
+                    q.setdefault("prepareSec", 20)
+                    q.setdefault("recordSec", 10)
+                for i, q in enumerate(pb.get("fiveAnswers", []), 1):
+                    q["questionAudio"] = f"media/partB/question{i}.mp3"
+                    q.setdefault("prepareSec", 10)
+                    q.setdefault("recordSec", 10)
+            else:
+                raw_story = str(manifest["partC"].get("storyTranscript", ""))
+                cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_story)).strip()
+                if not (160 <= count_english_words(cleaned) <= 240):
+                    cleaned = await _adjust_part_c_story_length(
+                        cleaned, topic, paper_id, difficulty, **gen_kwargs
+                    )
+                manifest["partC"]["storyTranscript"] = cleaned
+                manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
+                manifest["partC"]["recordSec"] = 120
+        else:
+            llm_result = await _generate_with_failover(
+                topic,
+                paper_id,
+                difficulty,
+                prefetched=prefetched,
+                parse_fn=_parse_paper_response,
+                **gen_kwargs,
+            )
+            manifest, dialogue_lines = llm_result.parsed
+            manifest.pop("schemaVersion", None)
+            manifest["id"] = paper_id
+            manifest["title"] = f"AI 模拟卷 · {topic}"
+            manifest.setdefault("flow", _default_flow_dict())
+            manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
+            manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
+            manifest["partB"]["dialoguePlayCount"] = 1
+            manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
+            manifest["partC"]["recordSec"] = 120
+            for field_obj, key in ((manifest["partA"], "text"), (manifest["partC"], "storyTranscript")):
+                txt = str(field_obj.get(key, ""))
+                field_obj[key] = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", txt)).strip()
+            part_a_text = manifest["partA"]["text"]
+            part_c_story = manifest["partC"]["storyTranscript"]
+            need_a = not (95 <= count_english_words(part_a_text) <= 115)
+            need_c = not (160 <= count_english_words(part_c_story) <= 240)
+            if need_a and need_c:
+                adjusted_a, adjusted_c = await asyncio.gather(
+                    _adjust_part_a_text_length(
+                        part_a_text, prefetched or {}, topic, paper_id, difficulty, **gen_kwargs
+                    ),
+                    _adjust_part_c_story_length(
+                        part_c_story, topic, paper_id, difficulty, **gen_kwargs
+                    ),
+                )
+                manifest["partA"]["text"] = adjusted_a
+                manifest["partC"]["storyTranscript"] = adjusted_c
+            elif need_a:
+                manifest["partA"]["text"] = await _adjust_part_a_text_length(
+                    part_a_text, prefetched or {}, topic, paper_id, difficulty, **gen_kwargs
+                )
+            elif need_c:
+                manifest["partC"]["storyTranscript"] = await _adjust_part_c_story_length(
+                    part_c_story, topic, paper_id, difficulty, **gen_kwargs
+                )
+            sents = part_a_video.split_sentences(manifest["partA"]["text"])
+            if sents:
+                manifest["partA"]["highlightSentence"] = max(sents, key=len)
+            for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
+                q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
+            for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
+                q["questionAudio"] = f"media/partB/question{i}.mp3"
+            errors = apg.check(manifest, dialogue_lines)
+            if errors:
+                raise HTTPException(status_code=503, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")
+            part_a_words = count_english_words(manifest["partA"]["text"])
+
+        part_a_video_source: Optional[dict[str, Any]] = None
+        if section in ("full", "part_a") and prefetched:
+            est_sec = max(45.0, min(75.0, part_a_words * 0.52))
+            est_subs = lightweight_tts.build_subtitles_from_boundaries(
+                str(manifest["partA"].get("text") or ""),
+                [],
+                int(round(est_sec * 1000)),
+            )
+            part_a_video_source = lightweight_tts._build_video_source_simple(est_subs, prefetched, est_sec)
+            manifest["partA"]["videoSource"] = part_a_video_source
+
+        return {
+            "ok": True,
+            "paper_id": paper_id,
+            "section": section,
+            "difficulty": difficulty,
+            "topic": topic,
+            "provider": llm_result.provider,
+            "fallback_from": llm_result.fallback_from,
+            "fallback_reason": llm_result.fallback_reason,
+            "manifest": manifest,
+            "dialogue_lines": dialogue_lines,
+            "part_a_video_source": part_a_video_source,
+            "part_a_words": part_a_words,
+        }
+
+
+@app.post("/api/generate-paper/script")
+async def generate_paper_script_only(
+    req: GenerateRequest,
+    request: Request,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    """Lightweight script-only endpoint so native clients synthesize Edge TTS audio locally (zero VPS TTS/ZIP/RAM)."""
+    _check_token(x_access_token, request=request)
+    user = auth.require_current_user(request)
+    topic = (req.topic or "").strip()
+    if not topic or topic == "随机":
+        topic = random.choice(RANDOM_TOPICS)
+    difficulty = _normalize_difficulty(req.difficulty)
+    section = _normalize_section(req.section)
+    paper_id = _sanitize_id(req.paper_id)
+    try:
+        ai_gen_id = auth.get_store().reserve_ai_paper_generation(
+            user_id=str(user["user_id"]),
+            paper_id=paper_id,
+        )
+    except auth.core.ProRequiredError as exc:
+        return JSONResponse(
+            {
+                "ok": False,
+                "detail": str(exc),
+                "error": str(exc),
+                "code": exc.extra.get("code", "pro_required_ai_gen"),
+            },
+            status_code=403,
+            headers=_NO_CACHE_HEADERS,
+        )
+    try:
+        payload = await _generate_validated_paper_script(
+            paper_id=paper_id,
+            difficulty=difficulty,
+            topic=topic,
+            section=section,
+            model=req.model,
+        )
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="succeeded")
+        return JSONResponse(payload, headers=_NO_CACHE_HEADERS)
+    except asyncio.CancelledError:
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="cancelled")
+        raise
+    except Exception:
+        auth.get_store().finish_ai_paper_generation(ai_gen_id, status="failed")
+        raise
 
 
 @app.post("/api/generate-paper")
@@ -2678,7 +3031,7 @@ async def generate_paper(
 ):
     _check_token(x_access_token, request=request)
     user = auth.require_current_user(request)
-    if not shutil.which("ffmpeg"):
+    if not _use_lightweight_tts() and not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
     topic = random.choice(RANDOM_TOPICS)
@@ -2816,6 +3169,8 @@ async def _execute_paper_job(
         if ai_gen_id is not None:
             auth.get_store().finish_ai_paper_generation(ai_gen_id, status="failed")
         PAPER_JOBS.mark_failed(job_id, exc, step_key=last_step)
+    finally:
+        gc.collect()
 
 
 def _cancel_job_id(job_id: str, reason: str = "用户已取消出卷") -> Optional[dict]:
@@ -2881,7 +3236,7 @@ async def create_generate_paper_job(
 ):
     _check_token(x_access_token, request=request)
     user = auth.require_current_user(request)
-    if not shutil.which("ffmpeg"):
+    if not _use_lightweight_tts() and not shutil.which("ffmpeg"):
         raise HTTPException(status_code=500, detail="服务器缺少 ffmpeg，请先运行 deploy.sh 安装")
 
     _reap_stale_jobs()

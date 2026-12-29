@@ -4,7 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../theme/celst_theme.dart';
+import '../theme/featured_theme.dart';
 import '../theme/ios_tokens.dart';
+
+/// Determines whether ambient fireworks should render for the active [palette].
+@visibleForTesting
+bool resolveAmbientFireworksEnabled(
+  CelstPalette palette, {
+  required bool running,
+}) {
+  if (!running) return false;
+  final fwConfig = palette.featuredFireworks;
+  if (fwConfig != null) {
+    return fwConfig.enabled;
+  }
+  final motif = (palette.featuredThemeMotif ?? '').toLowerCase();
+  final effects = {for (final e in palette.featuredThemeEffects) e.toLowerCase()};
+  final themeIdNewYear = palette.featuredThemeId?.contains('new_year') ?? false;
+  final newYear = motif.contains('new_year') || themeIdNewYear;
+  return effects.contains('fireworks') || motif.contains('fireworks') || newYear;
+}
 
 /// Soft iOS mesh/blob ambient gradient background with subtle anti-banding noise.
 ///
@@ -109,10 +128,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     final showLanterns = effects.contains('lanterns') || newYear;
     final showEmbers =
         effects.contains('embers') || effects.contains('lanterns') || newYear;
-    final showFireworks = _running &&
-        (effects.contains('fireworks') ||
-            motif.contains('fireworks') ||
-            newYear);
+    final showFireworks = resolveAmbientFireworksEnabled(p, running: _running);
 
     return Stack(
       fit: StackFit.expand,
@@ -134,6 +150,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
                   showLanterns: showLanterns,
                   showEmbers: showEmbers,
                   showFireworks: showFireworks,
+                  fireworksConfig: p.featuredFireworks,
                   crimsonBase: p.isDark
                       ? IosColors.systemRedDark
                       : IosColors.systemRedLight,
@@ -382,6 +399,7 @@ class _AmbientMeshPainter extends CustomPainter {
   final bool showLanterns;
   final bool showEmbers;
   final bool showFireworks;
+  final FeaturedFireworksConfig? fireworksConfig;
   final Color crimsonBase;
   final Color amberBase;
   final Color accentBase;
@@ -397,6 +415,7 @@ class _AmbientMeshPainter extends CustomPainter {
     required this.showLanterns,
     required this.showEmbers,
     required this.showFireworks,
+    required this.fireworksConfig,
     required this.crimsonBase,
     required this.amberBase,
     required this.accentBase,
@@ -406,13 +425,16 @@ class _AmbientMeshPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     if (isDark) {
+      final gradientColors = baseBg != IosColors.systemGroupedBgDark
+          ? [baseBg, Color.lerp(baseBg, IosColors.ambientDarkEnd, 0.55)!]
+          : const [IosColors.systemGroupedBgDark, IosColors.ambientDarkEnd];
       canvas.drawRect(
         rect,
         Paint()
-          ..shader = const LinearGradient(
+          ..shader = LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [IosColors.systemGroupedBgDark, IosColors.ambientDarkEnd],
+            colors: gradientColors,
           ).createShader(rect),
       );
     } else {
@@ -490,7 +512,13 @@ class _AmbientMeshPainter extends CustomPainter {
     }
 
     if (showFireworks) {
-      _paintNewYearFireworks(canvas, size, elapsedSec, isDark);
+      _paintNewYearFireworks(
+        canvas,
+        size,
+        elapsedSec,
+        isDark,
+        fireworksConfig,
+      );
     }
     if (showEmbers) {
       _paintSeasonalEmbers(canvas, size, elapsedSec, isDark);
@@ -514,7 +542,37 @@ class _AmbientMeshPainter extends CustomPainter {
     }
   }
 
-  /// New Year fireworks: six independent launch slots across the upper sky
+  List<_FireworkPalette> _resolveFireworkPalettes(
+    FeaturedFireworksConfig? config, {
+    required bool dark,
+  }) {
+    final raw = config?.colors;
+    if (raw == null || raw.isEmpty) {
+      return dark ? _kFireworkPalettesDark : _kFireworkPalettesLight;
+    }
+    Color tune(Color c) {
+      final hsl = HSLColor.fromColor(c);
+      if (dark) {
+        return hsl.withLightness(hsl.lightness.clamp(0.58, 0.80)).toColor();
+      }
+      return hsl
+          .withSaturation(math.max(hsl.saturation, 0.72))
+          .withLightness(hsl.lightness.clamp(0.28, 0.46))
+          .toColor();
+    }
+
+    final tuned = raw.map(tune).toList(growable: false);
+    final len = tuned.length;
+    return List<_FireworkPalette>.generate(len, (i) {
+      return _FireworkPalette(
+        primary: tuned[i],
+        secondary: tuned[(i + 1) % len],
+        glitter: tuned[(i + 2) % len],
+      );
+    }, growable: false);
+  }
+
+  /// New Year fireworks: independent launch slots across the upper sky
   /// band (clear of the central reading band), each cycling through
   /// ascent -> burst & bloom -> glitter fall & fade with per-cycle hashed
   /// variation so no two bursts ever look or time the same.
@@ -523,11 +581,20 @@ class _AmbientMeshPainter extends CustomPainter {
     Size size,
     double t,
     bool dark,
+    FeaturedFireworksConfig? config,
   ) {
     final viewportScale = (size.width / 1080.0).clamp(0.62, 1.06);
     final dot = math.max(0.85, viewportScale);
     final compact = size.width < 600.0;
-    final palettes = dark ? _kFireworkPalettesDark : _kFireworkPalettesLight;
+    final activeSlots = (config?.maxConcurrent ?? _kFireworks.length)
+        .clamp(2, _kFireworks.length);
+    final periodScale = ((config?.burstPeriodSec ?? 4.4) / 4.4).clamp(0.5, 2.5);
+    final baseOpacity = dark ? 0.72 : 0.56;
+    final configuredOpacity = dark
+        ? (config?.opacityDark ?? baseOpacity)
+        : (config?.opacityLight ?? baseOpacity);
+    final opacityFactor = (configuredOpacity / baseOpacity).clamp(0.35, 1.5);
+    final palettes = _resolveFireworkPalettes(config, dark: dark);
     final blend = dark ? BlendMode.plus : BlendMode.srcOver;
     final gravity = 34.0 * viewportScale;
     final rise = (size.height * 0.20).clamp(110.0, 260.0);
@@ -553,12 +620,12 @@ class _AmbientMeshPainter extends CustomPainter {
       final haloPaint = Paint()
         ..blendMode = blend
         ..color = halo.withValues(
-          alpha: (alpha * (dark ? 0.42 : 0.30)).clamp(0.0, 1.0),
+          alpha: (alpha * (dark ? 0.45 : 0.36) * opacityFactor).clamp(0.0, 1.0),
         );
       final corePaint = Paint()
         ..blendMode = blend
         ..color = core.withValues(
-          alpha: (alpha * (dark ? 0.92 : 0.82)).clamp(0.0, 1.0),
+          alpha: (alpha * (dark ? 0.92 : 0.86) * opacityFactor).clamp(0.0, 1.0),
         );
       for (final pt in pts) {
         canvas.drawCircle(pt, rHalo, haloPaint);
@@ -566,10 +633,12 @@ class _AmbientMeshPainter extends CustomPainter {
       }
     }
 
-    for (final spec in _kFireworks) {
+    for (var idx = 0; idx < activeSlots; idx++) {
+      final spec = _kFireworks[idx];
       if (compact && spec.wideOnly) continue;
 
-      final cyclePos = t / spec.period + spec.offset;
+      final effectivePeriod = spec.period * periodScale;
+      final cyclePos = t / effectivePeriod + spec.offset;
       final cycle = cyclePos.floor();
       final u = cyclePos - cycle;
 
@@ -584,8 +653,8 @@ class _AmbientMeshPainter extends CustomPainter {
         (spec.fy + (h1 - 0.5) * 0.06) * size.height,
       );
       final reach = spec.radius * viewportScale * (0.84 + h2 * 0.32);
-      final palette =
-          palettes[(spec.palette + (h3 * 4.0).floor()) % palettes.length];
+      final palette = palettes[
+          (spec.palette + (h3 * palettes.length).floor()) % palettes.length];
       final hot = dark
           ? Color.lerp(palette.primary, _kFwIvoryDark, 0.45)!
           : palette.primary;
@@ -619,7 +688,13 @@ class _AmbientMeshPainter extends CustomPainter {
           final flick = 0.6 + 0.4 * math.sin(t * 23.0 + k * 1.7 + spec.seed);
           final fade = 1.0 - k / 9.0;
           fillPaint.color = trailColor.withValues(
-            alpha: (dark ? 0.62 : 0.46) * fade * fade * flick * fadeIn,
+            alpha: ((dark ? 0.62 : 0.48) *
+                    fade *
+                    fade *
+                    flick *
+                    fadeIn *
+                    opacityFactor)
+                .clamp(0.0, 1.0),
           );
           canvas.drawCircle(pt, math.max(0.6, (1.9 - k * 0.15) * dot), fillPaint);
         }
@@ -627,21 +702,21 @@ class _AmbientMeshPainter extends CustomPainter {
         // Concentric soft comet head glow.
         final pulse = 0.85 + 0.15 * math.sin(t * 31.0 + spec.seed);
         fillPaint.color = palette.primary.withValues(
-          alpha: (dark ? 0.16 : 0.10) * fadeIn,
+          alpha: ((dark ? 0.16 : 0.12) * fadeIn * opacityFactor).clamp(0.0, 1.0),
         );
         canvas.drawCircle(head, 9.0 * dot * pulse, fillPaint);
         fillPaint.color = trailColor.withValues(
-          alpha: (dark ? 0.34 : 0.24) * fadeIn,
+          alpha: ((dark ? 0.34 : 0.28) * fadeIn * opacityFactor).clamp(0.0, 1.0),
         );
         canvas.drawCircle(head, 4.6 * dot * pulse, fillPaint);
         fillPaint.color = (dark ? _kFwIvoryDark : palette.primary).withValues(
-          alpha: (dark ? 0.96 : 0.82) * fadeIn,
+          alpha: ((dark ? 0.96 : 0.86) * fadeIn * opacityFactor).clamp(0.0, 1.0),
         );
         canvas.drawCircle(head, 2.1 * dot, fillPaint);
         continue;
       }
 
-      final tau = (u - _kFwAscentEnd) * spec.period;
+      final tau = (u - _kFwAscentEnd) * effectivePeriod;
       final inBloom = u < _kFwBloomEnd;
       final bloomT = inBloom
           ? (u - _kFwAscentEnd) / (_kFwBloomEnd - _kFwAscentEnd)
@@ -657,8 +732,8 @@ class _AmbientMeshPainter extends CustomPainter {
         final flashCore = dark
             ? _kFwIvoryDark
             : Color.lerp(palette.primary, Colors.white, 0.45)!;
-        final coreA = dark ? 0.82 : 0.40;
-        final glowA = dark ? 0.13 : 0.07;
+        final coreA = (dark ? 0.84 : 0.52) * opacityFactor;
+        final glowA = (dark ? 0.15 : 0.11) * opacityFactor;
         final glowShader = RadialGradient(
           colors: [
             flashCore.withValues(
@@ -668,7 +743,9 @@ class _AmbientMeshPainter extends CustomPainter {
               alpha: (flash * coreA * 0.45 + skyGlow * glowA * 0.8)
                   .clamp(0.0, 1.0),
             ),
-            palette.primary.withValues(alpha: skyGlow * glowA * 0.35),
+            palette.primary.withValues(
+              alpha: (skyGlow * glowA * 0.35).clamp(0.0, 1.0),
+            ),
             palette.primary.withValues(alpha: 0.0),
           ],
           stops: const [0.0, 0.16, 0.48, 1.0],
@@ -750,12 +827,16 @@ class _AmbientMeshPainter extends CustomPainter {
       if (tailAlpha > 0.004) {
         strokePaint
           ..color = palette.primary.withValues(
-            alpha: tailAlpha * (dark ? 0.50 : 0.38),
+            alpha: (tailAlpha * (dark ? 0.52 : 0.46) * opacityFactor)
+                .clamp(0.0, 1.0),
           )
           ..strokeWidth = 3.4 * dot;
         canvas.drawPath(outerTail, strokePaint);
         strokePaint
-          ..color = hot.withValues(alpha: tailAlpha * (dark ? 0.88 : 0.72))
+          ..color = hot.withValues(
+            alpha: (tailAlpha * (dark ? 0.90 : 0.80) * opacityFactor)
+                .clamp(0.0, 1.0),
+          )
           ..strokeWidth = 1.65 * dot;
         canvas.drawPath(innerTail, strokePaint);
       }
@@ -806,7 +887,8 @@ class _AmbientMeshPainter extends CustomPainter {
 
         strokePaint
           ..color = palette.secondary.withValues(
-            alpha: ringFade * (dark ? 0.55 : 0.42),
+            alpha: (ringFade * (dark ? 0.55 : 0.42) * opacityFactor)
+                .clamp(0.0, 1.0),
           )
           ..strokeWidth = 1.2 * dot;
         canvas.drawPath(ringTail, strokePaint);
@@ -1168,6 +1250,7 @@ class _AmbientMeshPainter extends CustomPainter {
         oldDelegate.showLanterns != showLanterns ||
         oldDelegate.showEmbers != showEmbers ||
         oldDelegate.showFireworks != showFireworks ||
+        oldDelegate.fireworksConfig != fireworksConfig ||
         oldDelegate.crimsonBase != crimsonBase ||
         oldDelegate.amberBase != amberBase ||
         oldDelegate.accentBase != accentBase;

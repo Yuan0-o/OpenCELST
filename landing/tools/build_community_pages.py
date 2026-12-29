@@ -744,6 +744,21 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
 @media (prefers-reduced-transparency:reduce){.auth-card,.oc-alert{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--bg2)}}
 @media (prefers-reduced-motion:reduce){.auth-spin{animation:none}.auth-code-btn:active:not(:disabled){transform:none}}
 @media (max-width:720px){.auth-card{padding:22px 18px;border-radius:24px}}
+.client-banner{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:12px 12px 12px 14px;border-radius:20px;background:var(--glass-regular,rgba(255,255,255,.72));-webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px);border:.75px solid var(--line2,rgba(0,0,0,.09));box-shadow:0 8px 24px rgba(0,0,0,.08),inset 0 .75px 0 rgba(255,255,255,.55);-webkit-tap-highlight-color:transparent;outline:none}
+.client-banner[hidden]{display:none!important}
+html[data-theme=dark] .client-banner{background:rgba(28,28,32,.74);border-color:rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.35),inset 0 .75px 0 rgba(255,255,255,.14)}
+.client-banner-ico{width:38px;height:38px;border-radius:11px;flex:none;display:grid;place-items:center;background:linear-gradient(135deg,#007AFF,#5856D6);color:#fff;font-size:16px;font-weight:700;box-shadow:0 4px 12px rgba(0,122,255,.28)}
+.client-banner-ico img{width:100%;height:100%;border-radius:11px;object-fit:cover;display:block}
+.client-banner-copy{flex:1;min-width:0}
+.client-banner-title{font-size:14px;font-weight:700;line-height:1.3;color:var(--text);margin:0}
+.client-banner-sub{font-size:12px;line-height:1.4;color:var(--muted);margin:2px 0 0}
+.client-banner-actions{display:flex;align-items:center;gap:4px;flex:none}
+.client-banner-dl{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 14px;border-radius:999px;background:linear-gradient(180deg,#1A8CFF,#007AFF);color:#fff;font-size:13px;font-weight:600;text-decoration:none;box-shadow:0 4px 14px rgba(0,122,255,.32);transition:transform .16s ease;-webkit-tap-highlight-color:transparent;outline:none}
+.client-banner-dl:active{transform:scale(.96)}
+.client-banner-close{width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:var(--muted);display:grid;place-items:center;font-size:20px;line-height:1;cursor:pointer;padding:0;-webkit-tap-highlight-color:transparent;outline:none}
+.client-banner-close:hover{background:var(--fill,rgba(120,120,128,.14));color:var(--text)}
+.client-banner-close:active{transform:scale(.94)}
+@media (max-width:480px){.client-banner{gap:10px;padding:10px 8px 10px 12px}.client-banner-sub{display:none}}
 """
 
 AUTH_JS_HELPERS = r"""
@@ -769,6 +784,31 @@ var NEXT_URL = safeNextUrl(new URLSearchParams(location.search).get('next'));
 function withNext(base){
   return base + '?next=' + encodeURIComponent(NEXT_URL);
 }
+var CLIENT_BANNER_DISMISS_KEY = 'oc_client_banner_dismissed_v1';
+function isClientBannerDismissed(){
+  try { return sessionStorage.getItem(CLIENT_BANNER_DISMISS_KEY) === '1'; } catch (e) { return false; }
+}
+function syncClientBanner(isLoggedIn){
+  var el = document.getElementById('clientAppBanner');
+  if (!el) return;
+  if (isLoggedIn || isClientBannerDismissed()) {
+    el.hidden = true;
+  } else {
+    el.hidden = false;
+  }
+}
+(function initClientBanner(){
+  var btn = document.getElementById('dismissClientBanner');
+  if (btn) {
+    btn.addEventListener('click', function(){
+      try { sessionStorage.setItem(CLIENT_BANNER_DISMISS_KEY, '1'); } catch (e) {}
+      syncClientBanner(true);
+    });
+  }
+  var hasHint = false;
+  try { hasHint = /(?:^|;\s*)oc_auth_hint=1(?:;|$)/.test(document.cookie || ''); } catch (e) {}
+  if (!hasHint) syncClientBanner(false);
+})();
 function broadcastAuth(type, userId){
   try {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -1141,6 +1181,17 @@ LOGIN_BODY = r"""<main>
     </section>
 
     <div class="auth-wrap">
+      <aside class="client-banner" id="clientAppBanner" role="region" aria-label="客户端下载推荐" hidden>
+        <div class="client-banner-ico" aria-hidden="true">OC</div>
+        <div class="client-banner-copy">
+          <p class="client-banner-title">推荐使用 OpenCELST 客户端</p>
+          <p class="client-banner-sub">原生录音评测、离线题包与通知体验更稳定</p>
+        </div>
+        <div class="client-banner-actions">
+          <a class="client-banner-dl" id="clientBannerDownload" href="https://opencelst.cv/download" target="_blank" rel="noopener noreferrer">Download</a>
+          <button class="client-banner-close" type="button" id="dismissClientBanner" aria-label="关闭横幅">×</button>
+        </div>
+      </aside>
       <section class="auth-card">
         <div class="auth-active" id="activeBox" hidden>
           <div class="auth-avatar" id="activeAvatar"></div>
@@ -1280,6 +1331,8 @@ if (Q.get('deleted') === '1') {
     toast('<span>账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录</span>');
   } else if (reasonCode === 'password_change') {
     toast('<span>账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录</span>');
+  } else if (reasonCode === 'account_banned') {
+    toast('<span>账号已被封禁，所有设备已退出登录。如有异议请发送邮件至 support@opencelst.cv 并附用户 ID 申请人工审核</span>');
   } else if (reasonCode === 'session_expired') {
     toast('<span>登录态已失效，请重新登录</span>');
   }
@@ -1351,6 +1404,7 @@ function revealLoginForm(){
   $('loginHvGate').hidden = true;
   $('resetForm').hidden = true;
   $('loginForm').hidden = false;
+  syncClientBanner(false);
   if (!loginCaptchaToken) refreshLoginCaptcha(false);
 }
 
@@ -1409,6 +1463,7 @@ function showActive(user){
   $('loginForm').hidden = true;
   $('resetForm').hidden = true;
   $('activeBox').hidden = false;
+  syncClientBanner(true);
   $('activeName').textContent = user.username;
   $('activeUid').textContent = 'ID: ' + user.user_id + (user.email ? (' · ' + user.email) : ' · 未绑定邮箱');
   renderAvatarNode($('activeAvatar'), user);
@@ -1759,6 +1814,17 @@ SIGNUP_BODY = r"""<main>
     </section>
 
     <div class="auth-wrap">
+      <aside class="client-banner" id="clientAppBanner" role="region" aria-label="客户端下载推荐" hidden>
+        <div class="client-banner-ico" aria-hidden="true">OC</div>
+        <div class="client-banner-copy">
+          <p class="client-banner-title">推荐使用 OpenCELST 客户端</p>
+          <p class="client-banner-sub">原生录音评测、离线题包与通知体验更稳定</p>
+        </div>
+        <div class="client-banner-actions">
+          <a class="client-banner-dl" id="clientBannerDownload" href="https://opencelst.cv/download" target="_blank" rel="noopener noreferrer">Download</a>
+          <button class="client-banner-close" type="button" id="dismissClientBanner" aria-label="关闭横幅">×</button>
+        </div>
+      </aside>
       <section class="auth-card">
         <div class="auth-active" id="activeBox" hidden>
           <div class="auth-avatar" id="activeAvatar"></div>
@@ -1813,7 +1879,7 @@ SIGNUP_BODY = r"""<main>
               <strong>绑定邮箱（非强制，建议填写）</strong>
               <span>支持找回密码</span>
             </div>
-            <p class="auth-opt-note">每个邮箱仅可对应一个账号与 ID；若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。注册时绑定邮箱当日即有 1 次改绑或解绑后重绑机会，注册后再绑定将直接进入 15 天冷却期。</p>
+            <p class="auth-opt-note">一邮箱一用户（仅可对应一个账号与 ID），使用兑换码开通 Premium 前须先绑定邮箱。不支持子域名/二级域名、临时、批量或带 + 别名的邮箱；若未绑定邮箱，忘记密码将<strong>无法找回账号</strong>。</p>
             <div class="auth-field">
               <input class="auth-input" type="email" id="email" placeholder="name@example.com（可选）" autocomplete="email" maxlength="120">
             </div>
@@ -1946,6 +2012,7 @@ function showActive(user){
   $('signupHvGate').hidden = true;
   $('signupForm').hidden = true;
   $('activeBox').hidden = false;
+  syncClientBanner(true);
   $('activeName').textContent = user.username;
   $('activeUid').textContent = 'ID: ' + user.user_id;
   renderAvatarNode($('activeAvatar'), user);
@@ -1957,6 +2024,7 @@ $('logoutBtn').addEventListener('click', async function(){
   $('activeBox').hidden = true;
   $('signupForm').hidden = true;
   $('signupHvGate').hidden = false;
+  syncClientBanner(false);
   refreshCaptcha();
   hvSlider.reset();
   toast('<span class="ck">✓</span><span>已退出登录</span>');

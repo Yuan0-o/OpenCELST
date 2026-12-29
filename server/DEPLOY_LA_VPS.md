@@ -40,11 +40,13 @@ nano server/.env
 ```
 
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
-- **阶段性最终规则**：
-  - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（已下线 Spark Lite）。
-  - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞（带全局与单账号有界并发/队列限流，超限返回 HTTP `429` + `Retry-After`），客户端绝不下发任何讯飞密钥。
+- **最终架构划分（原 key 不泄露第一，负载第二）**：
+  - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）内置通道统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（已下线 Spark Lite）；因该接口使用静态 Bearer Key，`SPARK_API_KEY` 严禁下发客户端。用户填写 BYOK 自定义模型时，客户端直连目标接口（零经由 VPS）。
+  - 语音评测/听写：**所有平台讯飞密钥 `XF_KEY_POOL_B64` / `XF_API_KEY` / `XF_API_SECRET` 严格仅存 VPS `server/.env`，绝不打入任何客户端安装包，也不通过 `/api/xf/sign` 下发含 `api_key` 的签名 URL**。平台语音评测/听写统一走 VPS 代理 `POST /api/xf/ise`、`POST /api/xf/iat`（配备 `XF_LIMITER` / `GRADE_OPEN_LIMITER` 有界并发队列 + HTTP 429 `Retry-After` 客户端自动退避重试 + 显式释放 PCM 内存）。仅用户自带 BYOK 密钥可从端侧直连。
+  - 无密钥泄漏负载卸载：AI 出卷默认走 VPS 统一单并发队列（零 ffmpeg `VPS_LIGHTWEIGHT_TTS=1`，可选 `POST /api/generate-paper/script` + 端侧 `EdgeTtsClient`）；附件正文在端侧提取并随对话内联发送；原生端 Aure 静默检索在端侧直连 Bing RSS（Web 因 CORS 兜底 VPS）。
+  - 存储下载：R2 密钥仅存 VPS，题包/在线题库下载优先 302 跳转至 R2 公开地址或短时 SigV4 预签名 URL（同时提供 `presigned_put_url` 支持无密钥客户端直传）。
 - 主链路 HTTP 配置：`SPARK_API_KEY=ak-...`（默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=spark-x2.6-4b`；密钥仅留 VPS secrets / `.env`，严禁明文提交）
-- `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，仅存放于 VPS `server/.env` 供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用，严禁注入客户端构建）
+- `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，严格仅在 VPS `/api/xf/ise`、`/api/xf/iat` 代理中使用；严禁注入 `flutter build --dart-define`）
 - （可选，未来扩展多供应商）`LLM_BASE_URL` + `LLM_API_KEY` + `LLM_MODEL`、`LLM_EXTRA_PROVIDERS=deepseek,qwen` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`（支持 `<ID>_CAPABILITIES` 与 `<ID>_WEIGHT`），或 `LLM_PROVIDERS_JSON=[...]`；可通过 `LLM_GENERATION_ORDER`（单 AI 出卷）、`LLM_GRADING_ORDER` + `LLM_GRADING_ENSEMBLE=true` + `LLM_GRADING_WEIGHTS`（多 AI 加权评分）、`LLM_ASSISTANT_ORDER`（预留 AI 助手）独立配置，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测。
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`、`COVERR_API_KEY_2=...`（**首选**，免费 Demo 档 50 次/小时；支持多 Key 轮询及 `COVERR_API_KEYS`，遇限流/鉴权/请求失败自动切下一个并回传 `stats/downloads`）

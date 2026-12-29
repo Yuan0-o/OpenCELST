@@ -58,7 +58,14 @@ After=network.target
 Type=simple
 WorkingDirectory=$APP_DIR
 EnvironmentFile=-$SERVER_DIR/.env
-ExecStart=$VENV_DIR/bin/uvicorn server.app:app --host 127.0.0.1 --port 8000
+Environment=MALLOC_ARENA_MAX=2
+Environment=PYTHONMALLOC=malloc
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=ONLINE_FEED_ENABLED=0
+Environment=VPS_LIGHTWEIGHT_TTS=1
+Environment=VPS_LOCAL_RELEASE_MIRROR=0
+MemoryHigh=380M
+ExecStart=$VENV_DIR/bin/uvicorn server.app:app --host 127.0.0.1 --port 8000 --limit-concurrency 64 --timeout-keep-alive 15
 Restart=always
 RestartSec=3
 

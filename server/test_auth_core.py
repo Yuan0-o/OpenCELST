@@ -649,6 +649,10 @@ class AuthCoreTests(unittest.TestCase):
             self.assertTrue((out_dir / "premium_thank_you.light.html").is_file())
             self.assertTrue((out_dir / "invite_reward_inviter.light.html").is_file())
             self.assertTrue((out_dir / "invite_reward_invitee.light.html").is_file())
+            inv_light = (out_dir / "invite_reward_inviter.light.html").read_text(encoding="utf-8")
+            ine_light = (out_dir / "invite_reward_invitee.light.html").read_text(encoding="utf-8")
+            self.assertIn("Premium-K7M4-Q9W2-X8N5", inv_light)
+            self.assertIn("Premium-P3R6-T8V4-Y2H9", ine_light)
             for item in manifest:
                 self.assertTrue((out_dir / item["light"]).is_file())
                 self.assertTrue((out_dir / item["dark"]).is_file())
@@ -1088,8 +1092,22 @@ class AuthCoreTests(unittest.TestCase):
 
     def test_redeem_codes_single_use_stacking_expiry_and_revoke(self) -> None:
         t0 = 1_760_000_000
-        u1 = self.store.register_user(username="Alice", password="password1", current_ts=t0)
-        u2 = self.store.register_user(username="Bob", password="password1", current_ts=t0)
+        c_alice = self.store.create_email_code(email="alice_redeem@example.com", purpose="bind_signup", current_ts=t0)
+        c_bob = self.store.create_email_code(email="bob_redeem@example.com", purpose="bind_signup", current_ts=t0)
+        u1 = self.store.register_user(
+            username="Alice",
+            password="password1",
+            email="alice_redeem@example.com",
+            email_code=c_alice,
+            current_ts=t0,
+        )
+        u2 = self.store.register_user(
+            username="Bob",
+            password="password1",
+            email="bob_redeem@example.com",
+            email_code=c_bob,
+            current_ts=t0,
+        )
 
         c1, c2, c3 = self.store.create_redeem_codes(count=3, duration_days=30, note="test", current_ts=t0)
         self.assertRegex(c1["code"], r"^Premium-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
@@ -1146,7 +1164,14 @@ class AuthCoreTests(unittest.TestCase):
             mig_db = Path(td) / "legacy_pro.db"
             s1 = ac.AccountStore(mig_db, secret="mig-test")
             u_hist = s1.register_user(username="HistPro", password="password1", current_ts=t0)
-            u_new = s1.register_user(username="NewUser", password="password1", current_ts=t0)
+            c_new_em = s1.create_email_code(email="newuser_mig@example.com", purpose="bind_signup", current_ts=t0)
+            u_new = s1.register_user(
+                username="NewUser",
+                password="password1",
+                email="newuser_mig@example.com",
+                email_code=c_new_em,
+                current_ts=t0,
+            )
 
             legacy_unused = "PRO-AAAA-BBBB-CCCC"
             legacy_used = "PRO-DDDD-EEEE-FFFF"
@@ -1252,7 +1277,13 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(pub["quota"]["ai_gen_remaining"], 0)
         self.assertEqual(pub["quota"]["allowed_ai_paper_ids"], ["ai-ok"])
 
-        # 升级 Pro 后无限次生卷
+        # 升级 Pro 后无限次生卷（须先绑定邮箱才可使用兑换码）
+        em_code = self.store.create_email_code(
+            email="ai_pro_user@example.com", purpose="bind_account", user_id=uid, current_ts=t_after_stale + 20
+        )
+        self.store.bind_email(
+            user_id=uid, email="ai_pro_user@example.com", code=em_code, current_ts=t_after_stale + 20
+        )
         code = self.store.create_redeem_codes(count=1, duration_days=30, current_ts=t_after_stale + 20)[0]
         self.store.redeem_pro_code(user_id=uid, code=code["code"], current_ts=t_after_stale + 30)
         g5 = self.store.reserve_ai_paper_generation(user_id=uid, paper_id="ai-pro-1", current_ts=t_after_stale + 40)
@@ -1547,7 +1578,26 @@ class AuthCoreTests(unittest.TestCase):
         self.store.finish_ai_paper_generation(gen_id, status="succeeded", current_ts=t0)
         self.store.check_and_record_exam_start(user_id=uid, paper_id="2026-A", current_ts=t0)
         code_item = self.store.create_redeem_codes(count=1, duration_days=30, current_ts=t0)[0]
-        self.store.redeem_pro_code(user_id=uid, code=code_item["code"], current_ts=t0)
+        # 未绑定邮箱的账号不可直接核销兑换码
+        with self.assertRaises(ac.AuthError) as ctx_unbound:
+            self.store.redeem_pro_code(user_id=uid, code=code_item["code"], current_ts=t0)
+        self.assertEqual(ctx_unbound.exception.extra.get("code"), "email_required")
+        # 由另一个已绑定邮箱的用户核销一次，随后验证注销不影响已兑换记录
+        helper_em = self.store.create_email_code(email="helper_redeem@example.com", purpose="bind_signup", current_ts=t0)
+        u_helper = self.store.register_user(
+            username="HelperBound",
+            password="password1",
+            email="helper_redeem@example.com",
+            email_code=helper_em,
+            current_ts=t0,
+        )
+        self.store.redeem_pro_code(user_id=u_helper["user_id"], code=code_item["code"], current_ts=t0)
+        helper_code_del = self.store.create_email_code(
+            email="helper_redeem@example.com", purpose="delete_account", user_id=u_helper["user_id"], current_ts=t0 + 5
+        )
+        self.store.delete_account(
+            user_id=u_helper["user_id"], password="password1", email_code=helper_code_del, current_ts=t0 + 5
+        )
 
         # Wrong / empty password rejected without deleting
         with self.assertRaises(ac.AuthError):
@@ -1587,8 +1637,15 @@ class AuthCoreTests(unittest.TestCase):
             self.assertIsNone(code_row["redeemed_by"])
             self.assertIsNotNone(code_row["redeemed_at"])
 
-        # Username freed and redeemed code remains unusable
-        u_new = self.store.register_user(username="DelUnbound", password="password2", current_ts=t0 + 30)
+        # Username freed and redeemed code remains unusable (requires bound email for new user too)
+        new_em_code = self.store.create_email_code(email="del_new_em@example.com", purpose="bind_signup", current_ts=t0 + 30)
+        u_new = self.store.register_user(
+            username="DelUnbound",
+            password="password2",
+            email="del_new_em@example.com",
+            email_code=new_em_code,
+            current_ts=t0 + 30,
+        )
         self.assertNotEqual(u_new["user_id"], uid)
         with self.assertRaises(ac.ConflictError):
             self.store.redeem_pro_code(user_id=u_new["user_id"], code=code_item["code"], current_ts=t0 + 35)
@@ -1653,16 +1710,30 @@ class AuthCoreTests(unittest.TestCase):
                 0,
             )
 
-        # Email can be used to register a brand new account afterwards
+        # Permanently deleted account's bound email is blacklisted and blocked from re-registration
+        self.assertTrue(self.store.is_email_blacklisted("delme@example.com"))
         signup_code2 = self.store.create_email_code(
             email="delme@example.com", purpose="bind_signup", current_ts=t0 + 40
         )
+        with self.assertRaises(ac.AuthError) as ctx_bl:
+            self.store.register_user(
+                username="DelBoundNew",
+                password="password2",
+                email="delme@example.com",
+                email_code=signup_code2,
+                current_ts=t0 + 40,
+            )
+        self.assertEqual(ctx_bl.exception.status_code, 403)
+        self.assertEqual(ctx_bl.exception.extra.get("code"), "email_blacklisted")
+
+        # Explicit admin removal from blacklist allows re-use
+        self.assertTrue(self.store.unblacklist_email("delme@example.com", current_ts=t0 + 45))
         u2 = self.store.register_user(
             username="DelBoundNew",
             password="password2",
             email="delme@example.com",
             email_code=signup_code2,
-            current_ts=t0 + 40,
+            current_ts=t0 + 50,
         )
         self.assertNotEqual(u2["user_id"], uid)
 
@@ -2150,10 +2221,13 @@ class AuthCoreTests(unittest.TestCase):
             )
         self.assertIn("请先绑定邮箱后再使用邀请码", str(unbound_err.exception))
 
-        # First 4 invitees register WITH verified email + invite code -> both sides get +7d Premium each time
+        # First 4 invitees register WITH verified email + invite code -> two distinct 7d vouchers created, NO direct pro_expires_at mutation
+        seen_vouchers: set[str] = set()
+        redeem_pairs: list[tuple[str, str, str]] = []
         for idx in range(1, 5):
             em = f"invitee{idx}@example.com"
             ec = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0 + 10 + idx)
+            out_rewards: list[dict] = []
             inv_u = self.store.register_user(
                 username=f"Invitee{idx}",
                 password="password2",
@@ -2161,15 +2235,40 @@ class AuthCoreTests(unittest.TestCase):
                 email_code=ec,
                 invite_code=first_code,
                 current_ts=t0 + 10 + idx,
+                out_rewards=out_rewards,
             )
-            self.assertEqual(int(inv_u["pro_expires_at"]), (t0 + 10 + idx) + 7 * 86400)
+            self.assertIsNone(inv_u["pro_expires_at"])
+            self.assertEqual(len(out_rewards), 1)
+            bundle = out_rewards[0]
+            self.assertEqual(bundle["reward_days"], 7)
+            v_inviter = bundle["inviter"]["voucher_code"]
+            v_invitee = bundle["invitee"]["voucher_code"]
+            self.assertTrue(v_inviter.startswith("Premium-"))
+            self.assertTrue(v_invitee.startswith("Premium-"))
+            self.assertNotEqual(v_inviter, v_invitee)
+            self.assertNotIn(v_inviter, seen_vouchers)
+            self.assertNotIn(v_invitee, seen_vouchers)
+            seen_vouchers.update({v_inviter, v_invitee})
+            redeem_pairs.append((str(inv_u["user_id"]), v_inviter, v_invitee))
+
         after4 = self.store.list_user_invite_codes(inviter["user_id"])
         self.assertEqual(after4["invited_count"], 4)
         self.assertEqual(after4["remaining_uses"], 1)
         inviter_after4 = self.store.get_user_row(inviter["user_id"])
-        self.assertGreaterEqual(int(inviter_after4["pro_expires_at"]), t0 + 4 * 7 * 86400)
+        self.assertIsNone(inviter_after4["pro_expires_at"])
 
-        # 5th redemption via apply_invite_code on an already-registered email-bound user succeeds
+        # Redeem the first pair of vouchers; each grants +7d and cannot be reused
+        first_invitee_uid, v1_inviter, v1_invitee = redeem_pairs[0]
+        inv_after_r, r_info1 = self.store.redeem_pro_code(user_id=inviter["user_id"], code=v1_inviter, current_ts=t0 + 18)
+        self.assertEqual(r_info1["duration_days"], 7)
+        self.assertEqual(int(inv_after_r["pro_expires_at"]), (t0 + 18) + 7 * 86400)
+        ine_after_r, r_info2 = self.store.redeem_pro_code(user_id=first_invitee_uid, code=v1_invitee, current_ts=t0 + 19)
+        self.assertEqual(r_info2["duration_days"], 7)
+        self.assertEqual(int(ine_after_r["pro_expires_at"]), (t0 + 19) + 7 * 86400)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=inviter["user_id"], code=v1_inviter, current_ts=t0 + 20)
+
+        # 5th redemption via apply_invite_code on an already-registered email-bound user succeeds with email vouchers
         ec5 = self.store.create_email_code(email="invitee5@example.com", purpose="bind_signup", current_ts=t0 + 20)
         invitee5 = self.store.register_user(
             username="Invitee5",
@@ -2181,14 +2280,36 @@ class AuthCoreTests(unittest.TestCase):
         prev_inviter_exp = int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"])
         res5 = self.store.apply_invite_code(user_id=invitee5["user_id"], code=first_code, current_ts=t0 + 25)
         self.assertEqual(res5["reward_days"], 7)
-        self.assertEqual(int(self.store.get_user_row(invitee5["user_id"])["pro_expires_at"]), (t0 + 25) + 7 * 86400)
-        self.assertEqual(
-            int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"]),
-            prev_inviter_exp + 7 * 86400,
-        )
+        self.assertEqual(res5["reward_mode"], "email_voucher")
+        self.assertIsNone(self.store.get_user_row(invitee5["user_id"])["pro_expires_at"])
+        self.assertEqual(int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"]), prev_inviter_exp)
+        self.assertTrue(res5["inviter_voucher_code"].startswith("Premium-"))
+        self.assertTrue(res5["invitee_voucher_code"].startswith("Premium-"))
+        self.assertNotEqual(res5["inviter_voucher_code"], res5["invitee_voucher_code"])
+        # Redeem 5th invite vouchers -> +7d each
+        self.store.redeem_pro_code(user_id=inviter["user_id"], code=res5["inviter_voucher_code"], current_ts=t0 + 26)
+        self.store.redeem_pro_code(user_id=invitee5["user_id"], code=res5["invitee_voucher_code"], current_ts=t0 + 26)
+        self.assertEqual(int(self.store.get_user_row(invitee5["user_id"])["pro_expires_at"]), (t0 + 26) + 7 * 86400)
+        self.assertEqual(int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"]), prev_inviter_exp + 7 * 86400)
+
         after5 = self.store.list_user_invite_codes(inviter["user_id"])
         self.assertEqual(after5["invited_count"], 5)
         self.assertEqual(after5["remaining_uses"], 0)
+
+        # Verify invite_redemptions stores reward metadata & hashes
+        with self.store._lock:
+            ir_rows = self.store._conn.execute(
+                "SELECT reward_days, reward_issued_at, inviter_voucher_hash, inviter_voucher_hint, invitee_voucher_hash, invitee_voucher_hint FROM invite_redemptions WHERE code = ?",
+                (first_code,),
+            ).fetchall()
+        self.assertEqual(len(ir_rows), 5)
+        for r in ir_rows:
+            self.assertEqual(int(r["reward_days"]), 7)
+            self.assertIsNotNone(r["reward_issued_at"])
+            self.assertTrue(r["inviter_voucher_hash"])
+            self.assertTrue(str(r["inviter_voucher_hint"]).startswith("Premium-"))
+            self.assertTrue(r["invitee_voucher_hash"])
+            self.assertTrue(str(r["invitee_voucher_hint"]).startswith("Premium-"))
 
         # 6th attempt hits the 5-use cap
         ec6 = self.store.create_email_code(email="invitee6@example.com", purpose="bind_signup", current_ts=t0 + 30)
@@ -2201,6 +2322,78 @@ class AuthCoreTests(unittest.TestCase):
                 invite_code=first_code,
                 current_ts=t0 + 30,
             )
+
+        # If an inviter unbinds their email, their invite code is rejected at BOTH register_user and apply_invite_code
+        unbind_code = self.store.create_email_code(
+            email="inviter-other@example.com", purpose="unbind_email", user_id=inviter2["user_id"], current_ts=t0 + 32
+        )
+        self.store.unbind_email(user_id=inviter2["user_id"], code=unbind_code, current_ts=t0 + 33)
+        inviter2_code = info2["invite_code"]
+        ec_unavail = self.store.create_email_code(email="invitee-unavail@example.com", purpose="bind_signup", current_ts=t0 + 34)
+        with self.assertRaises(ac.AuthError) as reg_unavail_err:
+            self.store.register_user(
+                username="InviteeUnavail",
+                password="password4",
+                email="invitee-unavail@example.com",
+                email_code=ec_unavail,
+                invite_code=inviter2_code,
+                current_ts=t0 + 34,
+            )
+        self.assertEqual(reg_unavail_err.exception.extra.get("code"), "invite_unavailable")
+        invitee_bound_other = self.store.register_user(
+            username="InviteeOtherBound",
+            password="password4",
+            email="invitee-unavail@example.com",
+            email_code=ec_unavail,
+            current_ts=t0 + 35,
+        )
+        with self.assertRaises(ac.AuthError) as app_unavail_err:
+            self.store.apply_invite_code(user_id=invitee_bound_other["user_id"], code=inviter2_code, current_ts=t0 + 36)
+        self.assertEqual(app_unavail_err.exception.extra.get("code"), "invite_unavailable")
+
+        # bind_email safety net: unrewarded invite_redemptions row issues 2 vouchers once when both sides become bound
+        pending_inviter = self.store.register_user(username="PendInv", password="password1", current_ts=t0 + 37)
+        p_inv_bind = self.store.create_email_code(
+            email="pend-inv@example.com", purpose="bind_account", user_id=pending_inviter["user_id"], current_ts=t0 + 37
+        )
+        self.store.bind_email(user_id=pending_inviter["user_id"], email="pend-inv@example.com", code=p_inv_bind, current_ts=t0 + 37)
+        p_code = self.store.list_user_invite_codes(pending_inviter["user_id"])["invite_code"]
+        pending_invitee = self.store.register_user(username="PendIne", password="password1", current_ts=t0 + 38)
+        with self.store._lock:
+            self.store._conn.execute(
+                "INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at) VALUES (?, ?, ?, ?)",
+                (p_code, pending_inviter["user_id"], pending_invitee["user_id"], t0 + 38),
+            )
+            self.store._conn.commit()
+        p_ine_bind = self.store.create_email_code(
+            email="pend-ine@example.com", purpose="bind_account", user_id=pending_invitee["user_id"], current_ts=t0 + 39
+        )
+        pending_out: list[dict] = []
+        self.store.bind_email(
+            user_id=pending_invitee["user_id"],
+            email="pend-ine@example.com",
+            code=p_ine_bind,
+            current_ts=t0 + 39,
+            out_rewards=pending_out,
+        )
+        self.assertEqual(len(pending_out), 1)
+        self.assertNotEqual(
+            pending_out[0]["inviter"]["voucher_code"],
+            pending_out[0]["invitee"]["voucher_code"],
+        )
+        # Subsequent rebind must NOT re-issue vouchers
+        p_ine_rebind = self.store.create_email_code(
+            email="pend-ine2@example.com", purpose="change_email", user_id=pending_invitee["user_id"], current_ts=t0 + 16 * 86400
+        )
+        rebind_out: list[dict] = []
+        self.store.bind_email(
+            user_id=pending_invitee["user_id"],
+            email="pend-ine2@example.com",
+            code=p_ine_rebind,
+            current_ts=t0 + 16 * 86400,
+            out_rewards=rebind_out,
+        )
+        self.assertEqual(rebind_out, [])
 
         # Email OTP login works for bound users
         login_otp = self.store.create_email_code(
@@ -2222,6 +2415,250 @@ class AuthCoreTests(unittest.TestCase):
                 invite_code="ZZZZZZZZ",
                 current_ts=t0 + 50,
             )
+
+    def test_invite_reward_email_render_and_api_dispatch(self) -> None:
+        import asyncio
+        import importlib
+        import sys
+        import types
+        from unittest.mock import AsyncMock, patch
+
+        # 1. Template renders role-specific copy + distinct voucher code + redemption steps
+        inv_subj, inv_html, inv_txt = ac.render_invite_reward_email(
+            "Host",
+            "10002026",
+            role="inviter",
+            partner_nickname="Guest",
+            reward_days=7,
+            voucher_code="Premium-AAAA-BBBB-CCCC",
+            invite_code="INV-1234-5678",
+        )
+        self.assertIn("Premium-AAAA-BBBB-CCCC", inv_html)
+        self.assertIn("Premium-AAAA-BBBB-CCCC", inv_txt)
+        self.assertIn("INV-1234-5678", inv_html)
+        self.assertIn("兑换步骤", inv_html)
+        self.assertIn("邀请人专属奖励", inv_txt)
+        self.assertIn("7 天", inv_subj)
+
+        ine_subj, ine_html, ine_txt = ac.render_invite_reward_email(
+            "Guest",
+            "10002088",
+            role="invitee",
+            partner_nickname="Host",
+            reward_days=7,
+            voucher_code="Premium-DDDD-EEEE-FFFF",
+            invite_code="INV-1234-5678",
+        )
+        self.assertIn("Premium-DDDD-EEEE-FFFF", ine_html)
+        self.assertIn("Premium-DDDD-EEEE-FFFF", ine_txt)
+        self.assertIn("受邀好友专属奖励", ine_txt)
+        self.assertIn("7 天", ine_subj)
+
+        # 2. FastAPI route dispatch for /api/auth/register and /api/account/invites/apply
+        stubs: dict[str, types.ModuleType] = {}
+
+        class _StubRouter:
+            def __init__(self, **_kw):
+                pass
+
+            def _dec(self, *_a, **_kw):
+                return lambda fn: fn
+
+            get = post = put = delete = _dec
+
+        class _StubJSONResponse:
+            def __init__(self, content=None, status_code=200, headers=None):
+                self.content = content
+                self.status_code = status_code
+                self.headers = dict(headers or {})
+
+            def delete_cookie(self, *_a, **_kw):
+                pass
+
+            def set_cookie(self, *_a, **_kw):
+                pass
+
+        class _StubRequest:
+            def __init__(self, body: dict):
+                self._body = body
+                self.headers = {"user-agent": "OpenCELST-Test"}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="127.0.0.1")
+                self.url = types.SimpleNamespace(scheme="https", hostname="api.opencelst.cv", port=443)
+
+            async def json(self):
+                return self._body
+
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+                auth_mod.reset_security_state_for_tests()
+                t0 = ac.now_ts()
+
+                # Prepare bound inviter
+                inviter = self.store.register_user(username="ApiInviter", password="password1", current_ts=t0)
+                bc = self.store.create_email_code(email="api-inv@example.com", purpose="bind_account", user_id=inviter["user_id"], current_ts=t0)
+                self.store.bind_email(user_id=inviter["user_id"], email="api-inv@example.com", code=bc, current_ts=t0)
+                inv_code = self.store.list_user_invite_codes(inviter["user_id"])["invite_code"]
+
+                # Case A: /api/auth/register with invite code sends 2 emails, records sent timestamps, and never leaks plaintext codes
+                ec_reg = self.store.create_email_code(email="api-reg@example.com", purpose="bind_signup", current_ts=t0)
+                sent_mails: list[tuple[str, str, str, str]] = []
+
+                async def _fake_send(to_email, subject, html_body, text_body):
+                    sent_mails.append((to_email, subject, html_body, text_body))
+                    return True
+
+                async def _run_register_and_apply():
+                    with patch.object(auth_mod, "get_store", return_value=self.store), \
+                         patch.object(auth_mod, "_check_graphic_captcha", return_value=None), \
+                         patch.object(auth_mod, "_consume_graphic_captcha", return_value=None), \
+                         patch.object(auth_mod, "_verify_human_proof", new=AsyncMock(return_value=True)), \
+                         patch.object(auth_mod.core, "verify_challenge", return_value=True), \
+                         patch.object(auth_mod, "send_email", new=_fake_send):
+                        reg_resp = await auth_mod.register(
+                            _StubRequest({
+                                "username": "ApiInviteeReg",
+                                "password": "password2",
+                                "email": "api-reg@example.com",
+                                "email_code": ec_reg,
+                                "invite_code": inv_code,
+                            })
+                        )
+                        if auth_mod._bg_mail_tasks:
+                            await asyncio.gather(*list(auth_mod._bg_mail_tasks))
+
+                        # Case B: /api/account/invites/apply on another bound user
+                        ec_app = self.store.create_email_code(email="api-app@example.com", purpose="bind_signup", current_ts=t0)
+                        ine_app = self.store.register_user(
+                            username="ApiInviteeApp",
+                            password="password3",
+                            email="api-app@example.com",
+                            email_code=ec_app,
+                            current_ts=t0,
+                        )
+                        app_resp = await auth_mod.account_apply_invite_code(
+                            _StubRequest({"code": inv_code}),
+                            user={"user_id": ine_app["user_id"]},
+                        )
+                        if auth_mod._bg_mail_tasks:
+                            await asyncio.gather(*list(auth_mod._bg_mail_tasks))
+                        return reg_resp, app_resp
+
+                reg_resp, app_resp = asyncio.run(_run_register_and_apply())
+                self.assertEqual(reg_resp.status_code, 201)
+                self.assertNotIn("Premium-", str(reg_resp.content))
+                self.assertEqual(app_resp.status_code, 200)
+                self.assertEqual(app_resp.content.get("reward_mode"), "email_voucher")
+                self.assertTrue(app_resp.content.get("voucher_emailed"))
+                self.assertNotIn("Premium-", str(app_resp.content))
+
+                # 1 welcome email + 2 voucher emails (register) + 2 voucher emails (apply) = 5
+                voucher_mails = [m for m in sent_mails if "Premium-" in m[3]]
+                self.assertEqual(len(voucher_mails), 4)
+                codes_found = set()
+                for _to, _subj, _html, txt in voucher_mails:
+                    import re as _re
+                    found = _re.findall(r"Premium-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", txt)
+                    self.assertEqual(len(found), 1)
+                    codes_found.add(found[0])
+                self.assertEqual(len(codes_found), 4)
+                recipients = [m[0] for m in voucher_mails]
+                self.assertEqual(recipients.count("api-inv@example.com"), 2)
+                self.assertEqual(recipients.count("api-reg@example.com"), 1)
+                self.assertEqual(recipients.count("api-app@example.com"), 1)
+
+                with self.store._lock:
+                    rows = self.store._conn.execute(
+                        "SELECT inviter_email_sent_at, invitee_email_sent_at FROM invite_redemptions WHERE code = ?",
+                        (inv_code,),
+                    ).fetchall()
+                self.assertEqual(len(rows), 2)
+                for r in rows:
+                    self.assertIsNotNone(r["inviter_email_sent_at"])
+                    self.assertIsNotNone(r["invitee_email_sent_at"])
+        finally:
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+            else:
+                sys.modules.pop("server.auth", None)
+
+    def test_legacy_invite_redemptions_migration_marks_existing_rows_issued(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "legacy.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    username_lower TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    email TEXT,
+                    email_lower TEXT,
+                    email_bound_at INTEGER,
+                    email_bound_at_signup INTEGER NOT NULL DEFAULT 0,
+                    password_changed_at INTEGER,
+                    avatar_file TEXT,
+                    avatar_version INTEGER NOT NULL DEFAULT 0,
+                    pro_permanent INTEGER NOT NULL DEFAULT 0,
+                    pro_expires_at INTEGER,
+                    invited_by TEXT,
+                    invite_code_used TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE TABLE invite_redemptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code TEXT NOT NULL,
+                    inviter_user_id TEXT NOT NULL,
+                    invitee_user_id TEXT NOT NULL UNIQUE,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO users (user_id, username, username_lower, password_hash, email, email_lower, created_at, updated_at)
+                VALUES ('10000001', 'OldInv', 'oldinv', 'h', 'oldinv@example.com', 'oldinv@example.com', 100, 100),
+                       ('10000002', 'OldIne', 'oldine', 'h', 'oldine@example.com', 'oldine@example.com', 110, 110);
+                INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
+                VALUES ('INV-AAAA-BBBB', '10000001', '10000002', 110);
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            migrated = ac.AccountStore(db_path, secret="mig-secret")
+            try:
+                with migrated._lock:
+                    row = migrated._conn.execute(
+                        "SELECT reward_days, reward_issued_at FROM invite_redemptions WHERE code = 'INV-AAAA-BBBB'"
+                    ).fetchone()
+                    self.assertIsNotNone(row)
+                    self.assertEqual(int(row["reward_days"]), 7)
+                    self.assertEqual(int(row["reward_issued_at"]), 110)
+                    # Calling pending-reward helper must NOT re-issue vouchers for legacy rows
+                    issued = migrated._issue_pending_invite_rewards_for_user_locked("10000001", 200)
+                    self.assertEqual(issued, [])
+            finally:
+                migrated.close()
 
     def test_online_feed_paper_allowed_and_mail_hooks_contracts(self) -> None:
         t0 = 1_760_000_000
@@ -2503,6 +2940,196 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("def _schedule_password_changed_email(", auth_src)
         self.assertIn('method="reset"', auth_src)
         self.assertIn('method="change"', auth_src)
+
+    def test_low_memory_sqlite_pragmas_and_lazy_pillow(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ac.AccountStore(Path(td) / "mem.db", secret="mem-test")
+            try:
+                cache_size = store._conn.execute("PRAGMA cache_size;").fetchone()[0]
+                mmap_size = store._conn.execute("PRAGMA mmap_size;").fetchone()[0]
+                self.assertEqual(cache_size, -2000)
+                self.assertEqual(mmap_size, 0)
+            finally:
+                store.close()
+        auth_core_src = (SERVER_DIR / "auth_core.py").read_text(encoding="utf-8")
+        self.assertIn("def _ensure_pillow():", auth_core_src)
+        self.assertIn("find_spec(\"PIL\")", auth_core_src)
+
+    def test_validate_email_rejects_subdomains_aliases_and_disposable(self) -> None:
+        # Allowed standard personal / ccTLD / numeric QQ emails
+        for ok in (
+            "123456789@qq.com",
+            "alice@example.com",
+            "stu@pku.edu.cn",
+            "u@sina.com.cn",
+            "bob@ox.ac.uk",
+        ):
+            self.assertEqual(ac.validate_email(ok), ok)
+        # Rejected subdomains, free secondary suffixes, + aliases, disposable/relay domains
+        for bad in (
+            "a@sub.example.com",
+            "a@mail.sub.qq.com",
+            "a@x.eu.org",
+            "a@foo.us.kg",
+            "a+1@gmail.com",
+            "a@mailinator.com",
+            "a@tempmail.com",
+            "a@simplelogin.com",
+            "a@dept.pku.edu.cn",
+        ):
+            with self.assertRaises(ac.AuthError, msg=bad):
+                ac.validate_email(bad)
+
+    def test_redeem_requires_bound_email_and_reusable_codes(self) -> None:
+        t0 = 1_760_000_000
+        unbound = self.store.register_user(username="NoEmailR", password="password1", current_ts=t0)
+        c_one = self.store.create_redeem_codes(count=1, duration_days=7, current_ts=t0)[0]
+        with self.assertRaises(ac.AuthError) as ctx_em:
+            self.store.redeem_pro_code(user_id=unbound["user_id"], code=c_one["code"], current_ts=t0)
+        self.assertEqual(ctx_em.exception.extra.get("code"), "email_required")
+
+        users = []
+        for idx in range(3):
+            em = f"reuser{idx}@example.com"
+            otp = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0)
+            users.append(
+                self.store.register_user(
+                    username=f"ReuseU{idx}",
+                    password="password1",
+                    email=em,
+                    email_code=otp,
+                    current_ts=t0,
+                )
+            )
+        # Default code is strictly one-time
+        self.store.redeem_pro_code(user_id=users[0]["user_id"], code=c_one["code"], current_ts=t0 + 1)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[1]["user_id"], code=c_one["code"], current_ts=t0 + 2)
+
+        # Explicit reusable code with max_uses=2: 2 distinct users OK, duplicate user rejected, 3rd user rejected
+        c_reuse = self.store.create_redeem_codes(
+            count=1, duration_days=14, reusable=True, max_uses=2, current_ts=t0
+        )[0]
+        self.assertTrue(c_reuse["reusable"])
+        self.assertEqual(c_reuse["max_uses"], 2)
+        self.store.redeem_pro_code(user_id=users[0]["user_id"], code=c_reuse["code"], current_ts=t0 + 10)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[0]["user_id"], code=c_reuse["code"], current_ts=t0 + 11)
+        self.store.redeem_pro_code(user_id=users[1]["user_id"], code=c_reuse["code"], current_ts=t0 + 12)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[2]["user_id"], code=c_reuse["code"], current_ts=t0 + 13)
+
+    def test_ip_hourly_register_limit_two_per_hour(self) -> None:
+        from server import auth as auth_mod
+
+        auth_mod.LIMIT_REG_IP_1H.clear()
+        try:
+            self.assertTrue(auth_mod.LIMIT_REG_IP_1H.hit("iphash-a", now=1000.0))
+            self.assertTrue(auth_mod.LIMIT_REG_IP_1H.hit("iphash-a", now=1100.0))
+            self.assertFalse(auth_mod.LIMIT_REG_IP_1H.hit("iphash-a", now=1200.0))
+            # Allowed again after 1 hour window passes
+            self.assertTrue(auth_mod.LIMIT_REG_IP_1H.hit("iphash-a", now=4601.0))
+        finally:
+            auth_mod.LIMIT_REG_IP_1H.clear()
+
+    def test_delete_account_invalidates_invite_codes_and_blacklists_email(self) -> None:
+        t0 = 1_760_000_000
+        inv_em = "inviter_del@example.com"
+        otp1 = self.store.create_email_code(email=inv_em, purpose="bind_signup", current_ts=t0)
+        inviter = self.store.register_user(
+            username="InviterDel", password="password1", email=inv_em, email_code=otp1, current_ts=t0
+        )
+        inv_code = self.store.list_user_invite_codes(inviter["user_id"])["codes"][0]["code"]
+        del_otp = self.store.create_email_code(
+            email=inv_em, purpose="delete_account", user_id=inviter["user_id"], current_ts=t0 + 5
+        )
+        self.store.delete_account(
+            user_id=inviter["user_id"], password="password1", email_code=del_otp, current_ts=t0 + 5
+        )
+        self.assertTrue(self.store.is_email_blacklisted(inv_em))
+        # Deleted owner's invite code must no longer work
+        new_em = "late_invitee@example.com"
+        otp2 = self.store.create_email_code(email=new_em, purpose="bind_signup", current_ts=t0 + 10)
+        with self.assertRaises(ac.AuthError) as ctx_inv:
+            self.store.register_user(
+                username="LateInvitee",
+                password="password1",
+                email=new_em,
+                email_code=otp2,
+                invite_code=inv_code,
+                current_ts=t0 + 10,
+            )
+        self.assertEqual(ctx_inv.exception.extra.get("code"), "invalid_invite_code")
+
+    def test_30min_4_ip_jump_auto_ban_lenient_subnet_logout_and_email(self) -> None:
+        t0 = 1_760_000_000
+        em = "jump_user@example.com"
+        otp = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="JumpUser", password="password1", email=em, email_code=otp, current_ts=t0
+        )
+        uid = u["user_id"]
+        tok1 = self.store.create_session(uid, current_ts=t0)
+        tok2 = self.store.create_session(uid, current_ts=t0 + 1)
+
+        # Same /24 IPv4 and same /48 IPv6 rotation must NOT trigger ban (lenient against CGNAT)
+        for idx, same_net_ip in enumerate(("10.1.2.10", "10.1.2.55", "10.1.2.99", "10.1.2.200")):
+            self.assertIsNone(
+                self.store.record_user_ip_and_check_jump(user_id=uid, ip=same_net_ip, current_ts=t0 + idx * 10)
+            )
+        for idx, same_v6 in enumerate(("2001:db8:abcd:1::1", "2001:db8:abcd:2::2", "2001:db8:abcd:3::3")):
+            self.assertIsNone(
+                self.store.record_user_ip_and_check_jump(user_id=uid, ip=same_v6, current_ts=t0 + 100 + idx * 10)
+            )
+
+        # Distinct 3rd subnet (already have 10.1.2.0/24 + 2001:db8:abcd::/48) -> still allowed (3 total)
+        self.assertIsNone(
+            self.store.record_user_ip_and_check_jump(user_id=uid, ip="203.0.113.5", current_ts=t0 + 200)
+        )
+        # 4th distinct subnet within 30 minutes -> auto ban!
+        ban_ev = self.store.record_user_ip_and_check_jump(user_id=uid, ip="198.51.100.7", current_ts=t0 + 250)
+        self.assertIsNotNone(ban_ev)
+        self.assertEqual(ban_ev["user_id"], uid)
+        # All sessions across all devices immediately invalidated
+        self.assertIsNone(self.store.get_user_by_session(tok1, current_ts=t0 + 260))
+        self.assertIsNone(self.store.get_user_by_session(tok2, current_ts=t0 + 260))
+        rev = self.store.get_session_revocation_detail(tok1, current_ts=t0 + 260)
+        self.assertEqual(rev["reason"], ac.SESSION_REVOKED_REASON_BANNED)
+        # Password & email login blocked with appeal email and user ID
+        with self.assertRaises(ac.AuthError) as ctx_pw:
+            self.store.verify_login("JumpUser", "password1")
+        self.assertEqual(ctx_pw.exception.status_code, 403)
+        self.assertEqual(ctx_pw.exception.extra.get("code"), "account_banned")
+        self.assertIn(uid, str(ctx_pw.exception))
+        self.assertIn("support@opencelst.cv", str(ctx_pw.exception))
+        subj, html_b, txt_b = ac.render_account_banned_email(
+            "JumpUser", uid, reason=ban_ev["reason"], banned_at=ban_ev["banned_at"]
+        )
+        self.assertIn(uid, subj)
+        self.assertIn(uid, html_b)
+        self.assertIn("support@opencelst.cv", html_b)
+        self.assertIn("support@opencelst.cv", txt_b)
+
+    def test_five_banned_accounts_auto_blacklists_ip_and_unban_lifts(self) -> None:
+        t0 = 1_760_000_000
+        bad_ip = "192.0.2.88"
+        uids = []
+        for idx in range(5):
+            u = self.store.register_user(username=f"AbuseU{idx}", password="password1", current_ts=t0 + idx)
+            uids.append(u["user_id"])
+            res = self.store.ban_user(
+                user_id=u["user_id"], reason="abusive", actor="admin", trigger_ip=bad_ip, current_ts=t0 + 10 + idx
+            )
+            if idx < 4:
+                self.assertFalse(res["ip_blacklisted"])
+                self.assertFalse(self.store.is_ip_blacklisted(bad_ip))
+            else:
+                self.assertTrue(res["ip_blacklisted"])
+                self.assertTrue(self.store.is_ip_blacklisted(bad_ip))
+        # Unbanning 1 user drops strikes below 5 and lifts the auto-blacklist
+        unban_res = self.store.unban_user(user_id=uids[0], actor="admin", current_ts=t0 + 100)
+        self.assertTrue(len(unban_res["lifted_ip_hashes"]) == 1)
+        self.assertFalse(self.store.is_ip_blacklisted(bad_ip))
 
 
 if __name__ == "__main__":

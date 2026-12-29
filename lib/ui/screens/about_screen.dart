@@ -252,7 +252,7 @@ class _AboutScreenState extends State<AboutScreen> {
         !(_checkedOnce && _errorMessage == null);
 
     return Scaffold(
-      backgroundColor: p.canvasBg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: p.chromeBg,
         elevation: 0,

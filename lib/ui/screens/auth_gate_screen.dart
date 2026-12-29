@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/auth_controller.dart';
 import '../ios/ios_ui.dart';
@@ -57,6 +59,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   String? _loginHumanToken;
   bool _checkingLoginRisk = true;
   bool _requireLoginHvGate = false;
+  bool _clientBannerDismissed = false;
   String? _loginHvSummary;
   String? _sessionNotice;
   bool _busy = false;
@@ -630,13 +633,79 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
-                child: GlassSurface(
-                  material: GlassMaterial.modal,
-                  shape: CelstShape.squircle(
-                    IosRadius.xl,
-                    side: BorderSide(color: p.borderSubtle, width: 0.7),
-                  ),
-                  child: Stack(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (kIsWeb &&
+                        !_clientBannerDismissed &&
+                        !widget.authController.isAuthenticated) ...[
+                      GlassSurface(
+                        material: GlassMaterial.regular,
+                        shape: CelstShape.squircle(
+                          IosRadius.lg,
+                          side: BorderSide(color: p.borderSubtle, width: 0.7),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '推荐使用 OpenCELST 客户端',
+                                    style: IosText.footnote(color: p.label)
+                                        .copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '原生录音评测与离线题包更稳定',
+                                    style: IosText.caption2(
+                                      color: p.secondaryLabel,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GlassButton(
+                              variant: GlassButtonVariant.filled,
+                              onPressed: () {
+                                launchUrl(
+                                  Uri.parse('https://opencelst.cv/download'),
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              },
+                              child: const Text('Download'),
+                            ),
+                            SizedBox(
+                              width: IosSpacing.s44,
+                              height: IosSpacing.s44,
+                              child: IconButton(
+                                tooltip: '关闭横幅',
+                                onPressed: () => setState(
+                                  () => _clientBannerDismissed = true,
+                                ),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: p.secondaryLabel,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    GlassSurface(
+                      material: GlassMaterial.modal,
+                      shape: CelstShape.squircle(
+                        IosRadius.xl,
+                        side: BorderSide(color: p.borderSubtle, width: 0.7),
+                      ),
+                      child: Stack(
                     children: [
                       Padding(
                         padding: const EdgeInsets.all(24),
@@ -1008,6 +1077,8 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       ),
                     ],
                   ),
+                ),
+                  ],
                 ),
               ),
             ),
