@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
+import '../../core/navigation/web_focus_guard.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -28,6 +29,7 @@ class SoundCheckScreen extends StatefulWidget {
   final void Function(double playbackVolume, double recordVolume) onConfirmed;
   final VoidCallback onBack;
   final BoostedAudioPlayer? audioPlayer;
+  final DualTrackRecorder? recorder;
   final Uint8List? initialSampleBytes;
 
   const SoundCheckScreen({
@@ -39,6 +41,7 @@ class SoundCheckScreen extends StatefulWidget {
     required this.onConfirmed,
     required this.onBack,
     this.audioPlayer,
+    this.recorder,
     this.initialSampleBytes,
   });
 
@@ -53,8 +56,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   late final BoostedAudioPlayer _player;
   late final bool _ownsPlayer;
-  final DualTrackRecorder _recorder = DualTrackRecorder();
+  late final DualTrackRecorder _recorder;
+  late final bool _ownsRecorder;
 
+  AppLifecycleListener? _lifecycleListener;
+  WebFocusGuardHandle? _webFocusGuard;
   StreamSubscription<double>? _levelSub;
   StreamSubscription<void>? _completeSub;
   Timer? _initialDelayTimer;
@@ -69,8 +75,18 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   double _recordVolume = 0.85;
   double _currentLevel = 0.0;
   int _recordRemainSec = kRecordDurationSec;
+  int _initialDelayRemainMs = kInitialPlaybackDelay.inMilliseconds;
+  int _fallbackRemainMs = 15000;
+  int _recordRemainMs = kRecordDurationSec * 1000;
   bool _firstSampleCompleted = false;
   bool _isPlayingBack = false;
+  bool _isPaused = false;
+  bool _leftExamForeground = false;
+  bool _resumeDialogOpen = false;
+  bool _resumeDialogScheduled = false;
+  bool _sampleAudioActive = false;
+  bool _pendingSamplePlayOnResume = false;
+  bool _requestingMicPermission = false;
   Uint8List? _sampleBytes;
   Uint8List? _recordedWav;
   int _recordedDurationMs = 0;
@@ -78,18 +94,35 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   bool _exitDialogOpen = false;
   bool _exiting = false;
   bool _transitioningOut = false;
+  BuildContext? _exitDialogContext;
+  BuildContext? _resumeDialogContext;
 
   @override
   void initState() {
     super.initState();
     _ownsPlayer = widget.audioPlayer == null;
     _player = widget.audioPlayer ?? BoostedAudioPlayer();
+    _ownsRecorder = widget.recorder == null;
+    _recorder = widget.recorder ?? DualTrackRecorder();
     _sampleBytes = widget.initialSampleBytes;
     _volume = widget.initialVolume;
     _recordVolume = widget.initialRecordVolume;
     _recorder.recordVolume = _recordVolume;
+    _lifecycleListener = AppLifecycleListener(
+      onStateChange: _handleAppLifecycleStateChanged,
+    );
+    _webFocusGuard = installWebFocusGuard(
+      onFocusLost: () => _handleExamFocusLost(fromInactiveOnly: false),
+      onFocusRegained: _handleExamFocusRegained,
+    );
+    final initLifecycle = WidgetsBinding.instance.lifecycleState;
+    if ((initLifecycle != null && initLifecycle != AppLifecycleState.resumed) ||
+        isWebDocumentHiddenOrUnfocused()) {
+      _isPaused = true;
+      _leftExamForeground = true;
+    }
     _levelSub = _recorder.levelStream.listen((lvl) {
-      if (!mounted) return;
+      if (!mounted || _isPaused) return;
       setState(() {
         _currentLevel = lvl;
         _waveLevels.add(lvl);
@@ -97,9 +130,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       });
     });
     _completeSub = _player.onPlayerComplete.listen((_) {
-      if (!mounted) return;
+      if (!mounted || _isPaused) return;
       if (_phase == SoundCheckPhase.listening) {
+        _sampleAudioActive = false;
         _fallbackTimer?.cancel();
+        _fallbackTimer = null;
         setState(() {
           _firstSampleCompleted = true;
           _phase = SoundCheckPhase.readyToRecord;
@@ -108,10 +143,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         setState(() => _isPlayingBack = false);
       }
     });
-    _initialDelayTimer = Timer(kInitialPlaybackDelay, () {
-      if (!mounted || _phase != SoundCheckPhase.preparing) return;
-      _playSample();
-    });
+    _startInitialDelayTimer();
     // Pre-warm Welcome prompt audio so skipping SoundCheck starts immediately.
     unawaited(rootBundle.load('assets/audio/exam_intro.mp3').then((_) {}, onError: (_) {}));
   }
@@ -119,12 +151,23 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   @override
   void dispose() {
     _audioOpGen += 1;
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    _webFocusGuard?.dispose();
+    _webFocusGuard = null;
     _initialDelayTimer?.cancel();
+    _initialDelayTimer = null;
     _fallbackTimer?.cancel();
+    _fallbackTimer = null;
     _recordTimer?.cancel();
+    _recordTimer = null;
     _completeSub?.cancel();
     _levelSub?.cancel();
-    _recorder.dispose();
+    if (_ownsRecorder) {
+      _recorder.dispose();
+    } else {
+      unawaited(_recorder.stop());
+    }
     if (_ownsPlayer) {
       _player.dispose();
     } else {
@@ -133,14 +176,208 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     super.dispose();
   }
 
+  void _startInitialDelayTimer() {
+    _initialDelayTimer?.cancel();
+    _initialDelayTimer = Timer.periodic(const Duration(milliseconds: 100), (t) {
+      if (!mounted || _phase != SoundCheckPhase.preparing) {
+        t.cancel();
+        if (identical(_initialDelayTimer, t)) _initialDelayTimer = null;
+        return;
+      }
+      if (!_isPaused && isWebDocumentHidden()) {
+        _handleExamFocusLost(fromInactiveOnly: false);
+        return;
+      }
+      if (_isPaused) return;
+      _initialDelayRemainMs -= 100;
+      if (_initialDelayRemainMs <= 0) {
+        t.cancel();
+        if (identical(_initialDelayTimer, t)) _initialDelayTimer = null;
+        _playSample();
+      }
+    });
+  }
+
+  void _startFallbackTimer(int opGen) {
+    _fallbackTimer?.cancel();
+    _fallbackRemainMs = 15000;
+    _fallbackTimer = Timer.periodic(const Duration(milliseconds: 250), (t) {
+      if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) {
+        t.cancel();
+        if (identical(_fallbackTimer, t)) _fallbackTimer = null;
+        return;
+      }
+      if (!_isPaused && isWebDocumentHidden()) {
+        _handleExamFocusLost(fromInactiveOnly: false);
+        return;
+      }
+      if (_isPaused) return;
+      _fallbackRemainMs -= 250;
+      if (_fallbackRemainMs <= 0) {
+        t.cancel();
+        if (identical(_fallbackTimer, t)) _fallbackTimer = null;
+        _sampleAudioActive = false;
+        setState(() {
+          _firstSampleCompleted = true;
+          _phase = SoundCheckPhase.readyToRecord;
+        });
+      }
+    });
+  }
+
+  void _startRecordTimer(int opGen) {
+    _recordTimer?.cancel();
+    _recordRemainMs = kRecordDurationSec * 1000;
+    _recordTimer = Timer.periodic(const Duration(milliseconds: 100), (t) {
+      if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.recording) {
+        t.cancel();
+        if (identical(_recordTimer, t)) _recordTimer = null;
+        return;
+      }
+      if (!_isPaused && isWebDocumentHidden()) {
+        _handleExamFocusLost(fromInactiveOnly: false);
+        return;
+      }
+      if (_isPaused) return;
+      _recordRemainMs = (_recordRemainMs - 100).clamp(0, kRecordDurationSec * 1000);
+      if (_recordRemainMs <= 0) {
+        t.cancel();
+        if (identical(_recordTimer, t)) _recordTimer = null;
+        setState(() => _recordRemainSec = 0);
+        _stopRecording();
+        return;
+      }
+      final nextSec = (_recordRemainMs / 1000.0).ceil();
+      if (nextSec != _recordRemainSec) {
+        setState(() => _recordRemainSec = nextSec);
+      }
+    });
+  }
+
+  void _setPaused(bool nextPaused) {
+    if (!mounted || _exiting || _transitioningOut || _isPaused == nextPaused) {
+      return;
+    }
+    setState(() {
+      _isPaused = nextPaused;
+      if (nextPaused) _currentLevel = 0;
+    });
+    if (nextPaused) {
+      if (_phase == SoundCheckPhase.listening || _isPlayingBack) {
+        unawaited(_player.pause());
+      }
+      if (_phase == SoundCheckPhase.recording && _recorder.isRecording) {
+        unawaited(_recorder.pause());
+      }
+    } else {
+      if (_phase == SoundCheckPhase.listening) {
+        if (_pendingSamplePlayOnResume) {
+          _pendingSamplePlayOnResume = false;
+          unawaited(_playSample());
+        } else if (_sampleAudioActive) {
+          unawaited(_player.resume());
+        }
+      } else if (_isPlayingBack) {
+        unawaited(_player.resume());
+      }
+      if (_phase == SoundCheckPhase.recording && _recorder.isRecording) {
+        unawaited(_recorder.resume());
+      }
+    }
+  }
+
+  void _handleAppLifecycleStateChanged(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+        _handleExamFocusLost(fromInactiveOnly: true);
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _handleExamFocusLost(fromInactiveOnly: false);
+      case AppLifecycleState.resumed:
+        _handleExamFocusRegained();
+    }
+  }
+
+  void _handleExamFocusLost({required bool fromInactiveOnly}) {
+    if (!mounted || _exiting || _transitioningOut) return;
+    if (fromInactiveOnly && (isWebFocusInsideIframe() || _requestingMicPermission)) {
+      return;
+    }
+    if (!_isPaused) {
+      _setPaused(true);
+    }
+    if (_exitDialogOpen || _resumeDialogOpen) return;
+    _leftExamForeground = true;
+  }
+
+  void _handleExamFocusRegained() {
+    if (!mounted || _exiting || _transitioningOut) return;
+    if (!_leftExamForeground) return;
+    if (_resumeDialogOpen || _resumeDialogScheduled || _exitDialogOpen) return;
+    _leftExamForeground = false;
+    _resumeDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resumeDialogScheduled = false;
+      if (!mounted ||
+          _exiting ||
+          _transitioningOut ||
+          _resumeDialogOpen ||
+          _exitDialogOpen ||
+          _leftExamForeground) {
+        return;
+      }
+      unawaited(_promptResumeAfterBackgroundPause());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _promptResumeAfterBackgroundPause() async {
+    if (!mounted ||
+        _exiting ||
+        _transitioningOut ||
+        _resumeDialogOpen ||
+        _exitDialogOpen) {
+      return;
+    }
+    _resumeDialogOpen = true;
+    var shouldContinue = true;
+    try {
+      shouldContinue = await showExamResumeAfterPauseDialog(
+        context,
+        onDialogContextChanged: (ctx) => _resumeDialogContext = ctx,
+      );
+    } finally {
+      _resumeDialogOpen = false;
+      _resumeDialogContext = null;
+    }
+    if (!mounted || _exiting || _transitioningOut) return;
+    if (shouldContinue) {
+      unlockAudioOnUserGesture();
+      if (_isPaused) {
+        _setPaused(false);
+      }
+    } else {
+      _exiting = true;
+      await _stopAllSoundCheckMedia();
+      if (!mounted) return;
+      widget.onBack();
+    }
+  }
+
   Future<void> _playSample() async {
     unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
+    _initialDelayTimer = null;
     _fallbackTimer?.cancel();
+    _fallbackTimer = null;
+    _sampleAudioActive = false;
+    _pendingSamplePlayOnResume = false;
     if (_phase == SoundCheckPhase.recording) {
       await _recorder.stop();
       _recordTimer?.cancel();
+      _recordTimer = null;
     }
     if (!mounted || opGen != _audioOpGen) return;
     setState(() {
@@ -154,20 +391,28 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .buffer
           .asUint8List();
       if (!mounted || opGen != _audioOpGen) return;
+      if (_isPaused) {
+        _pendingSamplePlayOnResume = true;
+        return;
+      }
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(kSamplePlaybackRate);
       if (!mounted || opGen != _audioOpGen) return;
+      if (_isPaused) {
+        _pendingSamplePlayOnResume = true;
+        return;
+      }
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
-      _fallbackTimer = Timer(const Duration(seconds: 15), () {
-        if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
-        setState(() {
-          _firstSampleCompleted = true;
-          _phase = SoundCheckPhase.readyToRecord;
-        });
-      });
+      _sampleAudioActive = true;
+      if (_isPaused) {
+        unawaited(_player.pause());
+      }
+      _startFallbackTimer(opGen);
     } catch (_) {
       if (!mounted || opGen != _audioOpGen) return;
+      _sampleAudioActive = false;
+      _pendingSamplePlayOnResume = false;
       setState(() {
         _firstSampleCompleted = true;
         _phase = SoundCheckPhase.readyToRecord;
@@ -176,15 +421,25 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _startRecording() async {
-    if (!_firstSampleCompleted) return;
+    if (!_firstSampleCompleted || _isPaused) return;
     unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     _initialDelayTimer?.cancel();
+    _initialDelayTimer = null;
     _fallbackTimer?.cancel();
+    _fallbackTimer = null;
+    _sampleAudioActive = false;
+    _pendingSamplePlayOnResume = false;
     await _player.stop();
     if (!mounted || opGen != _audioOpGen) return;
     _recorder.recordVolume = _recordVolume;
-    final ok = await _recorder.start();
+    _requestingMicPermission = true;
+    final bool ok;
+    try {
+      ok = await _recorder.start();
+    } finally {
+      _requestingMicPermission = false;
+    }
     if (!mounted || opGen != _audioOpGen) {
       if (ok) await _recorder.stop();
       return;
@@ -196,7 +451,9 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       });
       return;
     }
-    _recordTimer?.cancel();
+    if (_isPaused) {
+      unawaited(_recorder.pause());
+    }
     setState(() {
       _errorMsg = null;
       _isPlayingBack = false;
@@ -204,23 +461,12 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
       _currentLevel = 0;
       _phase = SoundCheckPhase.recording;
     });
-    _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || _phase != SoundCheckPhase.recording) {
-        t.cancel();
-        return;
-      }
-      if (_recordRemainSec <= 1) {
-        t.cancel();
-        setState(() => _recordRemainSec = 0);
-        _stopRecording();
-      } else {
-        setState(() => _recordRemainSec -= 1);
-      }
-    });
+    _startRecordTimer(opGen);
   }
 
   Future<void> _stopRecording() async {
     _recordTimer?.cancel();
+    _recordTimer = null;
     final recorded = await _recorder.stop();
     if (!mounted) return;
     setState(() {
@@ -232,6 +478,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   }
 
   Future<void> _togglePlayback() async {
+    if (_isPaused) return;
     unlockAudioOnUserGesture();
     final opGen = ++_audioOpGen;
     if (_isPlayingBack) {
@@ -248,12 +495,16 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     try {
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(1.0);
-      if (!mounted || opGen != _audioOpGen) return;
+      if (!mounted || opGen != _audioOpGen || _isPaused) return;
       setState(() {
         _errorMsg = null;
         _isPlayingBack = true;
       });
       await _player.playBytes(wav, mimeType: 'audio/wav');
+      if (!mounted || opGen != _audioOpGen) return;
+      if (_isPaused) {
+        unawaited(_player.pause());
+      }
     } catch (_) {
       if (!mounted || opGen != _audioOpGen) return;
       setState(() {
@@ -269,8 +520,23 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     setState(() => _transitioningOut = true);
     _audioOpGen += 1;
     _initialDelayTimer?.cancel();
+    _initialDelayTimer = null;
     _fallbackTimer?.cancel();
+    _fallbackTimer = null;
     _recordTimer?.cancel();
+    _recordTimer = null;
+    if (_resumeDialogOpen) {
+      final dlgCtx = _resumeDialogContext;
+      if (dlgCtx != null && dlgCtx.mounted) {
+        Navigator.of(dlgCtx).pop(true);
+      }
+    }
+    if (_exitDialogOpen) {
+      final dlgCtx = _exitDialogContext;
+      if (dlgCtx != null && dlgCtx.mounted) {
+        Navigator.of(dlgCtx).pop(false);
+      }
+    }
     try {
       unawaited(_player.stop().catchError((_) {}));
       if (_phase == SoundCheckPhase.recording) {
@@ -284,8 +550,11 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   Future<void> _stopAllSoundCheckMedia() async {
     _audioOpGen += 1;
     _initialDelayTimer?.cancel();
+    _initialDelayTimer = null;
     _fallbackTimer?.cancel();
+    _fallbackTimer = null;
     _recordTimer?.cancel();
+    _recordTimer = null;
     if (_phase == SoundCheckPhase.recording) {
       try {
         await _recorder.stop();
@@ -299,10 +568,27 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   Future<bool> _confirmExitExam() async {
     if (!mounted || _exiting || _exitDialogOpen) return false;
     _exitDialogOpen = true;
+    final autoPaused = !_isPaused;
+    if (autoPaused) {
+      _setPaused(true);
+    }
+    var confirmed = false;
     try {
-      return await showExamExitConfirmDialog(context);
+      confirmed = await showExamExitConfirmDialog(
+        context,
+        onDialogContextChanged: (ctx) => _exitDialogContext = ctx,
+      );
+      return confirmed;
     } finally {
       _exitDialogOpen = false;
+      _exitDialogContext = null;
+      if (!confirmed && mounted && !_exiting && !_transitioningOut) {
+        if (_leftExamForeground && !_resumeDialogOpen) {
+          _handleExamFocusRegained();
+        } else if (autoPaused && _isPaused && !_resumeDialogOpen) {
+          _setPaused(false);
+        }
+      }
     }
   }
 
@@ -458,7 +744,14 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   Widget _buildStatusSection({required bool desktop}) {
     final p = CelstColors.of(context);
-    final (statusText, statusColor, statusBg, statusIcon) = switch (_phase) {
+    final (statusText, statusColor, statusBg, statusIcon) = _isPaused
+        ? (
+            '已暂停',
+            p.orangeText,
+            p.orangeBg,
+            Icons.pause_rounded,
+          )
+        : switch (_phase) {
       SoundCheckPhase.preparing => (
           '即将播放试音音频...',
           p.accentDark,
@@ -514,7 +807,8 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
             color: statusColor,
           ),
         ),
-        if (_phase == SoundCheckPhase.listening || _phase == SoundCheckPhase.preparing) ...[
+        if (!_isPaused &&
+            (_phase == SoundCheckPhase.listening || _phase == SoundCheckPhase.preparing)) ...[
           const SizedBox(height: 20),
           SizedBox(
             width: desktop ? 220 : 180,

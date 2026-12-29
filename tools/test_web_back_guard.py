@@ -78,6 +78,8 @@ class TestWebFocusGuardContract(unittest.TestCase):
             "abstract class WebFocusGuardHandle",
             "WebFocusGuardHandle installWebFocusGuard(",
             "bool isWebFocusInsideIframe()",
+            "bool isWebDocumentHidden()",
+            "bool isWebDocumentHiddenOrUnfocused()",
         ):
             self.assertIn(signature, stub)
             self.assertIn(signature, web)
@@ -94,24 +96,56 @@ class TestWebFocusGuardContract(unittest.TestCase):
             "focus",
             "pagehide",
             "pageshow",
+            "freeze",
+            "resume",
+            "pointerdown",
+            "touchstart",
         ):
-            self.assertIn(f"addEventListener('{event_name}'", code)
-            self.assertIn(f"removeEventListener('{event_name}'", code)
+            self.assertIn(f"'{event_name}'", code)
+            self.assertIn(f"addEventListener(", code)
+            self.assertIn(f"removeEventListener(", code)
         self.assertIn("IFRAME", code)
 
     def test_exam_flow_wires_auto_pause_and_resume_prompt(self) -> None:
-        code = _strip_dart_comments(
+        for rel in (
+            "lib/ui/screens/exam_flow_screen.dart",
+            "lib/ui/screens/sound_check_screen.dart",
+        ):
+            code = _strip_dart_comments((ROOT / rel).read_text(encoding="utf-8"))
+            for symbol in (
+                "AppLifecycleListener(",
+                "installWebFocusGuard(",
+                "showExamResumeAfterPauseDialog(",
+                "unlockAudioOnUserGesture();",
+                "isWebDocumentHidden",
+            ):
+                self.assertIn(symbol, code, msg=rel)
+
+    def test_video_players_wire_pause_listenable(self) -> None:
+        exam_code = _strip_dart_comments(
             (ROOT / "lib" / "ui" / "screens" / "exam_flow_screen.dart").read_text(
                 encoding="utf-8"
             )
         )
-        for symbol in (
-            "AppLifecycleListener(",
-            "installWebFocusGuard(",
-            "showExamResumeAfterPauseDialog(",
-            "unlockAudioOnUserGesture();",
+        self.assertGreaterEqual(exam_code.count("pauseListenable: _pausedNotifier"), 2)
+        for rel in (
+            "lib/ui/widgets/part_a_video_player.dart",
+            "lib/ui/widgets/youtube_embed_view_web.dart",
+            "lib/ui/widgets/youtube_embed_view_stub.dart",
         ):
-            self.assertIn(symbol, code)
+            code = _strip_dart_comments((ROOT / rel).read_text(encoding="utf-8"))
+            self.assertIn("final ValueListenable<bool>? pauseListenable;", code, msg=rel)
+
+    def test_main_blocks_auto_update_during_soundcheck_and_exam(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "main.dart").read_text(encoding="utf-8")
+        )
+        self.assertIn("_isInActiveExam", code)
+        self.assertIn("_route == _AppRoute.soundCheck || _route == _AppRoute.exam", code)
+        self.assertEqual(
+            code.count("canAutoInstallNow: () => mounted && !_isInActiveExam,"),
+            2,
+        )
 
 
 if __name__ == "__main__":

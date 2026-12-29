@@ -212,6 +212,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   BuildContext? _exitDialogContext;
   AppLifecycleListener? _lifecycleListener;
   WebFocusGuardHandle? _webFocusGuard;
+  final ValueNotifier<bool> _pausedNotifier = ValueNotifier<bool>(false);
+  Completer<void>? _resumeCompleter;
+  bool _requestingMicPermission = false;
   bool _leftExamForeground = false;
   bool _resumeDialogOpen = false;
   bool _resumeDialogScheduled = false;
@@ -305,6 +308,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       onFocusLost: () => _handleExamFocusLost(fromInactiveOnly: false),
       onFocusRegained: _handleExamFocusRegained,
     );
+    final initLifecycle = WidgetsBinding.instance.lifecycleState;
+    if ((initLifecycle != null && initLifecycle != AppLifecycleState.resumed) ||
+        isWebDocumentHiddenOrUnfocused()) {
+      _isPaused = true;
+      _pausedNotifier.value = true;
+      _leftExamForeground = true;
+    }
     _levelSub = _recorder.levelStream.listen((lvl) {
       if (!mounted || _isPaused) return;
       setState(() {
@@ -382,6 +392,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   @override
   void dispose() {
     _stageEpoch += 1;
+    final resumeWaiter = _resumeCompleter;
+    _resumeCompleter = null;
+    if (resumeWaiter != null && !resumeWaiter.isCompleted) {
+      resumeWaiter.complete();
+    }
+    _pausedNotifier.dispose();
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
     _webFocusGuard?.dispose();
@@ -396,19 +412,34 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     super.dispose();
   }
 
+  Future<bool> _waitUntilResumed(int epoch) async {
+    while (mounted && epoch == _stageEpoch && _isPaused) {
+      final waiter = _resumeCompleter ??= Completer<void>();
+      await waiter.future;
+    }
+    return mounted && epoch == _stageEpoch && !_isPaused;
+  }
+
   void _setPaused(bool nextPaused, {bool force = false}) {
     if ((!force && widget.config.strictExamMode) ||
         _stage == _Stage.grading ||
         _isPaused == nextPaused) {
       return;
     }
-    setState(() {
-      _isPaused = nextPaused;
-      if (!nextPaused) {
-        _lastClockTick = DateTime.now();
-        _lastSubtitleTick = DateTime.now();
+    _isPaused = nextPaused;
+    _pausedNotifier.value = nextPaused;
+    if (!nextPaused) {
+      _lastClockTick = DateTime.now();
+      _lastSubtitleTick = DateTime.now();
+      final waiter = _resumeCompleter;
+      _resumeCompleter = null;
+      if (waiter != null && !waiter.isCompleted) {
+        waiter.complete();
       }
-    });
+    }
+    if (mounted) {
+      setState(() {});
+    }
     if (nextPaused) {
       unawaited(_player.pause());
       if (_isRecordingStage && _recorder.isRecording) {
@@ -437,7 +468,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   void _handleExamFocusLost({required bool fromInactiveOnly}) {
     if (!mounted || _exiting || _stage == _Stage.grading) return;
-    if (fromInactiveOnly && isWebFocusInsideIframe()) return;
+    if (fromInactiveOnly && (isWebFocusInsideIframe() || _requestingMicPermission)) {
+      return;
+    }
     if (!_isPaused) {
       _setPaused(true, force: true);
     }
@@ -549,6 +582,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         t.cancel();
         return;
       }
+      if (!_isPaused && isWebDocumentHidden()) {
+        _handleExamFocusLost(fromInactiveOnly: false);
+        return;
+      }
       final now = DateTime.now();
       final prev = _lastClockTick ?? now;
       _lastClockTick = now;
@@ -645,6 +682,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
     final completer = Completer<bool>();
     var last = DateTime.now();
+    var wasPaused = _isPaused;
     _beepWaitTimer = Timer.periodic(const Duration(milliseconds: 40), (t) {
       if (!mounted || epoch != _stageEpoch) {
         t.cancel();
@@ -652,12 +690,25 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (!completer.isCompleted) completer.complete(false);
         return;
       }
+      if (!_isPaused && isWebDocumentHidden()) {
+        wasPaused = true;
+        _handleExamFocusLost(fromInactiveOnly: false);
+        return;
+      }
       final now = DateTime.now();
+      if (_isPaused) {
+        wasPaused = true;
+        last = now;
+        return;
+      }
+      if (wasPaused) {
+        wasPaused = false;
+        last = now;
+        return;
+      }
       final dt = now.difference(last).inMilliseconds;
       last = now;
-      if (!_isPaused) {
-        left -= dt * _playbackSpeed;
-      }
+      left -= dt * _playbackSpeed;
       if (left <= 0) {
         t.cancel();
         if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
@@ -674,6 +725,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _subtitleTicker = Timer.periodic(const Duration(milliseconds: 80), (t) {
       if (!mounted) {
         t.cancel();
+        return;
+      }
+      if (!_isPaused && isWebDocumentHidden()) {
+        _handleExamFocusLost(fromInactiveOnly: false);
         return;
       }
       final now = DateTime.now();
@@ -798,11 +853,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         _bundledAudioCache[assetPath] = bytes;
       }
       if (!mounted || epoch != _stageEpoch) return;
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(
         (_playbackSpeed * kOfficialPromptSpeedFactor).clamp(0.5, 2.5),
       );
       if (!mounted || epoch != _stageEpoch) return;
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       final dur = await _player.playBytes(bytes, mimeType: 'audio/mpeg');
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused) {
@@ -873,9 +930,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _remainMs = expectedMs;
     });
     try {
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(_playbackSpeed);
       if (!mounted || epoch != _stageEpoch) return;
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       final dur = await _player.playUrlSegment(
         effectiveUrls,
         startSec: startSec ?? 0,
@@ -886,6 +945,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         // Retry once after a short delay with the alternate mirror order
         await Future<void>.delayed(const Duration(milliseconds: 250));
         if (!mounted || epoch != _stageEpoch) return;
+        if (_isPaused && !(await _waitUntilResumed(epoch))) return;
         final retryUrls = effectiveUrls.length > 1
             ? [...effectiveUrls.sublist(1), effectiveUrls.first]
             : effectiveUrls;
@@ -934,9 +994,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _remainMs = fallbackMs;
     });
     try {
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(_playbackSpeed);
       if (!mounted || epoch != _stageEpoch) return;
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       final mime = key.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
       final dur = await _player.playBytes(bytes, mimeType: mime);
       if (!mounted || epoch != _stageEpoch) return;
@@ -963,9 +1025,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }) async {
     _waitingBeep = true;
     try {
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.setPlaybackRate(_playbackSpeed);
       await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
       if (!mounted || epoch != _stageEpoch) return;
+      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.playBytes(_beepWav, mimeType: 'audio/wav');
       if (_isPaused) {
         await _player.pause();
@@ -975,11 +1039,19 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     } catch (_) {}
     _waitingBeep = false;
     if (!mounted || epoch != _stageEpoch) return;
-    var started = await _recorder.start();
-    if (!started && mounted && epoch == _stageEpoch) {
-      await Future.delayed(const Duration(milliseconds: 200));
-      if (!mounted || epoch != _stageEpoch) return;
+    if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+    _requestingMicPermission = true;
+    var started = false;
+    try {
       started = await _recorder.start();
+      if (!started && mounted && epoch == _stageEpoch) {
+        await Future.delayed(const Duration(milliseconds: 200));
+        if (!mounted || epoch != _stageEpoch) return;
+        if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+        started = await _recorder.start();
+      }
+    } finally {
+      _requestingMicPermission = false;
     }
     if (!mounted || epoch != _stageEpoch) {
       if (started) await _recorder.stop();
@@ -1535,15 +1607,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     } finally {
       _exitDialogOpen = false;
       _exitDialogContext = null;
-      if (!confirmed &&
-          autoPaused &&
-          mounted &&
-          !_exiting &&
-          _isPaused &&
-          _stage != _Stage.grading &&
-          !_resumeDialogOpen &&
-          !_leftExamForeground) {
-        _setPaused(false, force: true);
+      if (!confirmed && mounted && !_exiting && _stage != _Stage.grading) {
+        if (_leftExamForeground && !_resumeDialogOpen) {
+          _handleExamFocusRegained();
+        } else if (autoPaused && _isPaused && !_resumeDialogOpen) {
+          _setPaused(false, force: true);
+        }
       }
     }
   }
@@ -2337,6 +2406,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           volume: _volume,
           muted: _stage == _Stage.aRecord,
           playing: !_isPaused && (_stage == _Stage.aListen || _partARecordingStarted),
+          pauseListenable: _pausedNotifier,
           playbackRate: _playbackSpeed,
           showSubtitleOverlay: !paper.partA.burnedInSubtitles,
           startSec: segStart,
@@ -2385,6 +2455,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                     volume: _volume,
                     muted: false,
                     playing: !_isPaused,
+                    pauseListenable: _pausedNotifier,
                     playbackRate: _playbackSpeed,
                     showSubtitleOverlay: false,
                     startSec: paper.effectivePartAListenStartSec,

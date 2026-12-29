@@ -20,3 +20,7 @@ WebFocusGuardHandle installWebFocusGuard({
 }
 
 bool isWebFocusInsideIframe() => false;
+
+bool isWebDocumentHidden() => false;
+
+bool isWebDocumentHiddenOrUnfocused() => false;

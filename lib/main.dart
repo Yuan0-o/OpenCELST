@@ -138,6 +138,8 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   );
 
   _AppRoute _route = _AppRoute.home;
+  bool get _isInActiveExam =>
+      _route == _AppRoute.soundCheck || _route == _AppRoute.exam;
   ExamStartConfig? _activeConfig;
   ExamRecord? _lastRecord;
   bool _showWelcome = false;
@@ -359,7 +361,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           CelstToast.show(ctx, '已复制下载链接');
         }
       },
-      canAutoInstallNow: () => mounted && _route != _AppRoute.exam,
+      canAutoInstallNow: () => mounted && !_isInActiveExam,
     ).whenComplete(() {
       _updateDialogShowing = false;
     });
@@ -405,7 +407,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
             CelstToast.show(ctx, '已复制下载链接');
           }
         },
-        canAutoInstallNow: () => mounted && _route != _AppRoute.exam,
+        canAutoInstallNow: () => mounted && !_isInActiveExam,
       ).whenComplete(() {
         _updateDialogShowing = false;
       });

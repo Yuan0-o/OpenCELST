@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Native/test fallback for YouTube IFrame embed (keeps Android/Windows CI free of WebView plugins).
@@ -9,6 +10,7 @@ class YouTubeEmbedView extends StatefulWidget {
   final int startMs;
   final int? endMs;
   final bool playing;
+  final ValueListenable<bool>? pauseListenable;
   final bool muted;
   final double volume; // 0.0..1.0
   final double playbackRate;
@@ -24,6 +26,7 @@ class YouTubeEmbedView extends StatefulWidget {
     this.startMs = 0,
     this.endMs,
     this.playing = true,
+    this.pauseListenable,
     this.muted = false,
     this.volume = 1.0,
     this.playbackRate = 1.0,
@@ -43,10 +46,23 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   DateTime? _lastTickAt;
   Timer? _ticker;
   bool _completed = false;
+  bool _lastEffectivePlaying = true;
+
+  bool get _effectivePlaying =>
+      widget.playing && !(widget.pauseListenable?.value ?? false);
+
+  void _handleExternalPauseChanged() {
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay == _lastEffectivePlaying) return;
+    _lastEffectivePlaying = shouldPlay;
+    _syncPlayback();
+  }
 
   @override
   void initState() {
     super.initState();
+    _lastEffectivePlaying = _effectivePlaying;
+    widget.pauseListenable?.addListener(_handleExternalPauseChanged);
     _accumulatedMs = widget.startMs.toDouble();
     if (widget.endMs != null && widget.endMs! > widget.startMs) {
       widget.onDurationMs?.call(widget.endMs! - widget.startMs);
@@ -58,13 +74,17 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   }
 
   void _syncPlayback() {
-    if (widget.playing) {
+    if (_effectivePlaying && !_completed) {
       _lastTickAt = DateTime.now();
       _ticker ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
-        if (!mounted || !widget.playing) return;
+        if (!mounted || !_effectivePlaying) {
+          _lastTickAt = null;
+          return;
+        }
         final now = DateTime.now();
-        final prev = _lastTickAt ?? now;
+        final prev = _lastTickAt;
         _lastTickAt = now;
+        if (prev == null) return;
         _accumulatedMs += now.difference(prev).inMilliseconds * widget.playbackRate;
         final pos = _accumulatedMs.round();
         widget.onPositionMs?.call(pos);
@@ -86,22 +106,30 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   @override
   void didUpdateWidget(covariant YouTubeEmbedView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.pauseListenable != widget.pauseListenable) {
+      oldWidget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+      widget.pauseListenable?.addListener(_handleExternalPauseChanged);
+    }
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startMs != widget.startMs) {
       _accumulatedMs = widget.startMs.toDouble();
-      _lastTickAt = widget.playing ? DateTime.now() : null;
+      _lastEffectivePlaying = _effectivePlaying;
+      _lastTickAt = _effectivePlaying ? DateTime.now() : null;
       _completed = false;
       widget.onPositionMs?.call(widget.startMs);
       _syncPlayback();
       return;
     }
-    if (oldWidget.playing != widget.playing) {
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay != _lastEffectivePlaying) {
+      _lastEffectivePlaying = shouldPlay;
       _syncPlayback();
     }
   }
 
   @override
   void dispose() {
+    widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
     _ticker?.cancel();
     super.dispose();
   }

@@ -9,12 +9,31 @@ abstract class WebFocusGuardHandle {
   void dispose();
 }
 
+bool isWebDocumentHidden() {
+  try {
+    return web.document.hidden || web.document.visibilityState != 'visible';
+  } catch (_) {
+    return false;
+  }
+}
+
 bool isWebFocusInsideIframe() {
   try {
-    if (web.document.hidden || web.document.visibilityState != 'visible') {
+    if (isWebDocumentHidden()) {
       return false;
     }
     return web.document.activeElement?.tagName.toUpperCase() == 'IFRAME';
+  } catch (_) {
+    return false;
+  }
+}
+
+bool isWebDocumentHiddenOrUnfocused() {
+  try {
+    if (isWebDocumentHidden()) {
+      return true;
+    }
+    return !web.document.hasFocus() && !isWebFocusInsideIframe();
   } catch (_) {
     return false;
   }
@@ -30,6 +49,10 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
   JSFunction? _focusListener;
   JSFunction? _pageHideListener;
   JSFunction? _pageShowListener;
+  JSFunction? _freezeListener;
+  JSFunction? _resumeListener;
+  JSFunction? _pointerDownListener;
+  JSFunction? _touchStartListener;
 
   _BrowserWebFocusGuardHandle({
     required FocusLostCallback onFocusLost,
@@ -40,7 +63,7 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
       _visibilityListener = ((web.Event _) {
         if (_disposed) return;
         try {
-          if (web.document.hidden || web.document.visibilityState != 'visible') {
+          if (isWebDocumentHidden()) {
             _onFocusLost();
           } else {
             _onFocusRegained();
@@ -64,8 +87,7 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
       _focusListener = ((web.Event _) {
         if (_disposed) return;
         try {
-          if (!web.document.hidden &&
-              web.document.visibilityState == 'visible') {
+          if (!isWebDocumentHidden()) {
             _onFocusRegained();
           }
         } catch (_) {}
@@ -85,13 +107,62 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
       _pageShowListener = ((web.Event _) {
         if (_disposed) return;
         try {
-          if (!web.document.hidden &&
-              web.document.visibilityState == 'visible') {
+          if (!isWebDocumentHidden()) {
             _onFocusRegained();
           }
         } catch (_) {}
       }).toJS;
       web.window.addEventListener('pageshow', _pageShowListener);
+    } catch (_) {}
+
+    try {
+      _freezeListener = ((web.Event _) {
+        if (_disposed) return;
+        _onFocusLost();
+      }).toJS;
+      web.document.addEventListener('freeze', _freezeListener);
+    } catch (_) {}
+
+    try {
+      _resumeListener = ((web.Event _) {
+        if (_disposed) return;
+        try {
+          if (!isWebDocumentHidden()) {
+            _onFocusRegained();
+          }
+        } catch (_) {}
+      }).toJS;
+      web.document.addEventListener('resume', _resumeListener);
+    } catch (_) {}
+
+    final recoveryOpts =
+        web.AddEventListenerOptions(capture: true, passive: true);
+    try {
+      _pointerDownListener = ((web.Event _) {
+        if (_disposed) return;
+        if (!isWebDocumentHidden()) {
+          _onFocusRegained();
+        }
+      }).toJS;
+      web.document.addEventListener(
+        'pointerdown',
+        _pointerDownListener,
+        recoveryOpts,
+      );
+    } catch (_) {}
+
+    try {
+      _touchStartListener = ((web.Event _) {
+        if (_disposed) return;
+        if (!isWebDocumentHidden()) {
+          _onFocusRegained();
+        }
+      }).toJS;
+      web.document.addEventListener(
+        'touchstart',
+        _touchStartListener,
+        recoveryOpts,
+      );
     } catch (_) {}
   }
 
@@ -137,6 +208,48 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
     if (pageShow != null) {
       try {
         web.window.removeEventListener('pageshow', pageShow);
+      } catch (_) {}
+    }
+
+    final freeze = _freezeListener;
+    _freezeListener = null;
+    if (freeze != null) {
+      try {
+        web.document.removeEventListener('freeze', freeze);
+      } catch (_) {}
+    }
+
+    final resume = _resumeListener;
+    _resumeListener = null;
+    if (resume != null) {
+      try {
+        web.document.removeEventListener('resume', resume);
+      } catch (_) {}
+    }
+
+    final recoveryOpts =
+        web.EventListenerOptions(capture: true);
+    final pointerDown = _pointerDownListener;
+    _pointerDownListener = null;
+    if (pointerDown != null) {
+      try {
+        web.document.removeEventListener(
+          'pointerdown',
+          pointerDown,
+          recoveryOpts,
+        );
+      } catch (_) {}
+    }
+
+    final touchStart = _touchStartListener;
+    _touchStartListener = null;
+    if (touchStart != null) {
+      try {
+        web.document.removeEventListener(
+          'touchstart',
+          touchStart,
+          recoveryOpts,
+        );
       } catch (_) {}
     }
   }

@@ -86,8 +86,10 @@ class BoostedAudioPlayer {
   double _playbackRate = 1.0;
   double _volume = 1.0;
   bool _isPaused = false;
+  bool _disposed = false;
   bool _usingWebAudio = false;
   bool _suppressEndEvent = false;
+  Future<void> Function()? _deferredStart;
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
   int _playGen = 0;
@@ -95,6 +97,7 @@ class BoostedAudioPlayer {
 
   BoostedAudioPlayer() {
     _fallbackCompleteSub = _fallbackPlayer.onPlayerComplete.listen((_) {
+      if (_disposed || _isPaused) return;
       _segmentTimer?.cancel();
       _segmentTimer = null;
       _segmentRemainingMs = null;
@@ -241,31 +244,42 @@ class BoostedAudioPlayer {
   }
 
   Future<void> pause() async {
-    if (_isPaused) return;
+    final wasPaused = _isPaused;
+    _isPaused = true;
     if (_usingWebAudio) {
-      final ctx = _sharedCtx;
-      if (ctx != null) {
-        final elapsed = (ctx.currentTime - _startedCtxTime).clamp(0.0, 3600.0);
-        _playedMediaSec = (_playedMediaSec + elapsed * _playbackRate).clamp(0.0, _segDurationSec);
+      if (!wasPaused) {
+        final ctx = _sharedCtx;
+        if (ctx != null && _source != null) {
+          final elapsed = (ctx.currentTime - _startedCtxTime).clamp(0.0, 3600.0);
+          _playedMediaSec =
+              (_playedMediaSec + elapsed * _playbackRate).clamp(0.0, _segDurationSec);
+        }
       }
-      _isPaused = true;
       _suppressEndEvent = true;
       _disconnectNodes();
       return;
     }
-    _isPaused = true;
-    if (_segmentTimer != null) {
+    if (!wasPaused && _segmentTimer != null) {
       _snapshotFallbackRemaining();
-      _segmentTimer?.cancel();
-      _segmentTimer = null;
     }
+    _segmentTimer?.cancel();
+    _segmentTimer = null;
     try {
-      await _fallbackPlayer.pause();
+      await _fallbackPlayer
+          .pause()
+          .timeout(const Duration(milliseconds: 800), onTimeout: () {});
     } catch (_) {}
   }
 
   Future<void> resume() async {
-    if (!_isPaused) return;
+    if (_disposed || !_isPaused) return;
+    final deferred = _deferredStart;
+    if (deferred != null) {
+      _deferredStart = null;
+      _isPaused = false;
+      await deferred();
+      return;
+    }
     if (_usingWebAudio && _activeBuffer != null) {
       final ctx = _ensureContext();
       if (ctx != null) {
@@ -274,6 +288,7 @@ class BoostedAudioPlayer {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
         }
+        if (_disposed || !_isPaused) return;
         if (ctx.state == 'running') {
           final remaining = (_segDurationSec - _playedMediaSec).clamp(0.0, _segDurationSec);
           if (remaining <= 0.02) {
@@ -299,7 +314,7 @@ class BoostedAudioPlayer {
       await _fallbackPlayer.setPlaybackRate(_playbackRate);
       await _fallbackPlayer.resume();
     } catch (_) {}
-    if (_segmentRemainingMs != null && _segmentRemainingMs! > 0) {
+    if (!_disposed && !_isPaused && _segmentRemainingMs != null && _segmentRemainingMs! > 0) {
       _scheduleFallbackTimer(_playGen, _segmentRemainingMs!);
     }
   }
@@ -362,14 +377,134 @@ class BoostedAudioPlayer {
     await _loadOrDecodeUrls(urls);
   }
 
+  Future<Duration?> _startFallbackUrlSegment(
+    List<String> validUrls, {
+    required double safeStart,
+    double? endSec,
+    required int gen,
+  }) async {
+    for (final candidate in validUrls) {
+      if (_disposed || gen != _playGen) return null;
+      if (_isPaused) {
+        final knownDur = (endSec != null && endSec > safeStart)
+            ? Duration(milliseconds: ((endSec - safeStart) * 1000).round())
+            : null;
+        _lastDuration = knownDur;
+        _deferredStart = () => _startFallbackUrlSegment(
+              validUrls,
+              safeStart: safeStart,
+              endSec: endSec,
+              gen: gen,
+            );
+        return knownDur;
+      }
+      try {
+        _usingWebAudio = false;
+        final targetVol = _mappedGain(_volume);
+        await _fallbackPlayer.setVolume(safeStart > 0 ? 0.0 : targetVol);
+        await _fallbackPlayer
+            .stop()
+            .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+        if (_disposed || gen != _playGen) return null;
+        if (_isPaused) {
+          final knownDur = (endSec != null && endSec > safeStart)
+              ? Duration(milliseconds: ((endSec - safeStart) * 1000).round())
+              : null;
+          _lastDuration = knownDur;
+          _deferredStart = () => _startFallbackUrlSegment(
+                validUrls,
+                safeStart: safeStart,
+                endSec: endSec,
+                gen: gen,
+              );
+          return knownDur;
+        }
+        await _fallbackPlayer.play(UrlSource(candidate));
+        if (_disposed || gen != _playGen) {
+          try {
+            await _fallbackPlayer
+                .stop()
+                .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+          } catch (_) {}
+          return null;
+        }
+        try {
+          await _fallbackPlayer.setPlaybackRate(_playbackRate);
+        } catch (_) {}
+        if (safeStart > 0) {
+          // Give HTML5 <audio> a brief chance to load metadata before seeking
+          try {
+            await _fallbackPlayer
+                .getDuration()
+                .timeout(const Duration(milliseconds: 1200));
+          } catch (_) {}
+          if (_disposed || gen != _playGen) {
+            try {
+              await _fallbackPlayer
+                  .stop()
+                  .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+            } catch (_) {}
+            return null;
+          }
+          try {
+            await _fallbackPlayer
+                .seek(Duration(milliseconds: (safeStart * 1000).round()))
+                .timeout(const Duration(milliseconds: 1800));
+          } catch (_) {}
+          try {
+            await _fallbackPlayer.setVolume(targetVol);
+          } catch (_) {}
+        }
+        if (_disposed || gen != _playGen) {
+          try {
+            await _fallbackPlayer
+                .stop()
+                .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+          } catch (_) {}
+          return null;
+        }
+        if (endSec != null && endSec > safeStart) {
+          final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
+          _lastDuration = dur;
+          if (_isPaused) {
+            _segmentRemainingMs = dur.inMilliseconds;
+            _segmentStartAt = null;
+            try {
+              await _fallbackPlayer
+                  .pause()
+                  .timeout(const Duration(milliseconds: 800), onTimeout: () {});
+            } catch (_) {}
+            return dur;
+          }
+          _scheduleFallbackTimer(gen, dur.inMilliseconds);
+          return dur;
+        }
+        _lastDuration = await _fallbackPlayer.getDuration();
+        if (_isPaused) {
+          try {
+            await _fallbackPlayer
+                .pause()
+                .timeout(const Duration(milliseconds: 800), onTimeout: () {});
+          } catch (_) {}
+        }
+        return _lastDuration;
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
   /// Plays an exact `[startSec, endSec]` segment from the first reachable URL in [urls].
   Future<Duration?> playUrlSegment(
     List<String> urls, {
     double startSec = 0,
     double? endSec,
   }) async {
-    await stop();
-    final gen = _playGen;
+    if (_disposed) return null;
+    final gen = ++_playGen;
+    await _stopUnderlyingPlayer(keepPaused: true);
+    if (_disposed || gen != _playGen) return null;
     final safeStart = startSec < 0 ? 0.0 : startSec;
 
     final ctx = _ensureContext();
@@ -379,9 +514,10 @@ class BoostedAudioPlayer {
           await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
         } catch (_) {}
       }
+      if (_disposed || gen != _playGen) return null;
       if (ctx.state == 'running') {
         final buffer = await _loadOrDecodeUrls(urls);
-        if (gen != _playGen) return _lastDuration;
+        if (_disposed || gen != _playGen) return null;
         if (buffer != null) {
           final totalDur = buffer.duration;
           final clampedStart = safeStart.clamp(0.0, totalDur);
@@ -396,6 +532,11 @@ class BoostedAudioPlayer {
           _playedMediaSec = 0.0;
           _lastDuration = Duration(milliseconds: (segDur * 1000).round());
 
+          if (_isPaused) {
+            _usingWebAudio = true;
+            _suppressEndEvent = true;
+            return _lastDuration;
+          }
           _startWebAudioBuffer(
             ctx: ctx,
             buffer: buffer,
@@ -411,73 +552,109 @@ class BoostedAudioPlayer {
     // Fallback to streaming URL via audioplayers trying ALL URLs with seek + precision timer
     final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (validUrls.isEmpty) return null;
-    for (final candidate in validUrls) {
-      try {
-        _isPaused = false;
-        _usingWebAudio = false;
-        final targetVol = _mappedGain(_volume);
-        await _fallbackPlayer.setVolume(safeStart > 0 ? 0.0 : targetVol);
-        await _fallbackPlayer.stop().timeout(const Duration(milliseconds: 350), onTimeout: () {});
-        await _fallbackPlayer.play(UrlSource(candidate));
-        try {
-          await _fallbackPlayer.setPlaybackRate(_playbackRate);
-        } catch (_) {}
-        if (safeStart > 0) {
-          // Give HTML5 <audio> a brief chance to load metadata before seeking
-          try {
-            await _fallbackPlayer
-                .getDuration()
-                .timeout(const Duration(milliseconds: 1200));
-          } catch (_) {}
-          try {
-            await _fallbackPlayer
-                .seek(Duration(milliseconds: (safeStart * 1000).round()))
-                .timeout(const Duration(milliseconds: 1800));
-          } catch (_) {}
-          try {
-            await _fallbackPlayer.setVolume(targetVol);
-          } catch (_) {}
-        }
-        if (endSec != null && endSec > safeStart) {
-          final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
-          _lastDuration = dur;
-          _scheduleFallbackTimer(gen, dur.inMilliseconds);
-          return dur;
-        }
-        _lastDuration = await _fallbackPlayer.getDuration();
-        return _lastDuration;
-      } catch (_) {
-        continue;
-      }
+    return _startFallbackUrlSegment(
+      validUrls,
+      safeStart: safeStart,
+      endSec: endSec,
+      gen: gen,
+    );
+  }
+
+  Future<Duration?> _startFallbackBytes(
+    Uint8List bytes, {
+    required String mimeType,
+    required int gen,
+    bool withTimeouts = false,
+  }) async {
+    if (_disposed || gen != _playGen) return null;
+    if (_isPaused) {
+      _deferredStart = () => _startFallbackBytes(
+            bytes,
+            mimeType: mimeType,
+            gen: gen,
+            withTimeouts: withTimeouts,
+          );
+      return _lastDuration;
     }
-    return null;
+    _usingWebAudio = false;
+    await _fallbackPlayer.setVolume(_mappedGain(_volume));
+    await _fallbackPlayer.stop();
+    if (_disposed || gen != _playGen) return null;
+    if (_isPaused) {
+      _deferredStart = () => _startFallbackBytes(
+            bytes,
+            mimeType: mimeType,
+            gen: gen,
+            withTimeouts: withTimeouts,
+          );
+      return _lastDuration;
+    }
+    if (withTimeouts) {
+      await _fallbackPlayer
+          .play(BytesSource(bytes, mimeType: mimeType))
+          .timeout(const Duration(seconds: 6));
+    } else {
+      await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
+    }
+    if (_disposed || gen != _playGen) {
+      try {
+        await _fallbackPlayer
+            .stop()
+            .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+      } catch (_) {}
+      return null;
+    }
+    try {
+      final rateFuture = _fallbackPlayer.setPlaybackRate(_playbackRate);
+      if (withTimeouts) {
+        await rateFuture.timeout(const Duration(seconds: 2));
+      } else {
+        await rateFuture;
+      }
+    } catch (_) {}
+    if (_isPaused) {
+      try {
+        await _fallbackPlayer
+            .pause()
+            .timeout(const Duration(milliseconds: 800), onTimeout: () {});
+      } catch (_) {}
+    }
+    if (withTimeouts) {
+      _lastDuration = await _fallbackPlayer
+          .getDuration()
+          .timeout(const Duration(seconds: 3), onTimeout: () => null);
+    } else {
+      _lastDuration = await _fallbackPlayer.getDuration();
+    }
+    if (_isPaused) {
+      try {
+        await _fallbackPlayer
+            .pause()
+            .timeout(const Duration(milliseconds: 800), onTimeout: () {});
+      } catch (_) {}
+    }
+    return _lastDuration;
   }
 
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
-    await stop();
-    final gen = _playGen;
+    if (_disposed) return null;
+    final gen = ++_playGen;
+    await _stopUnderlyingPlayer(keepPaused: true);
+    if (_disposed || gen != _playGen) return null;
 
     // When playback rate != 1.0 (e.g. soundcheck 0.93x / official prompts 1.08x), prefer
     // audioplayers HTML5 <audio> path first so browsers preserve natural pitch.
     if ((_playbackRate - 1.0).abs() > 0.01) {
       try {
-        _isPaused = false;
-        _usingWebAudio = false;
-        await _fallbackPlayer.setVolume(_mappedGain(_volume));
-        await _fallbackPlayer.stop();
-        await _fallbackPlayer
-            .play(BytesSource(bytes, mimeType: mimeType))
-            .timeout(const Duration(seconds: 6));
-        try {
-          await _fallbackPlayer
-              .setPlaybackRate(_playbackRate)
-              .timeout(const Duration(seconds: 2));
-        } catch (_) {}
-        _lastDuration = await _fallbackPlayer
-            .getDuration()
-            .timeout(const Duration(seconds: 3), onTimeout: () => null);
-        return _lastDuration;
-      } catch (_) {}
+        return await _startFallbackBytes(
+          bytes,
+          mimeType: mimeType,
+          gen: gen,
+          withTimeouts: true,
+        );
+      } catch (_) {
+        if (_disposed || gen != _playGen) return null;
+      }
     }
 
     final ctx = _ensureContext();
@@ -488,6 +665,7 @@ class BoostedAudioPlayer {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
         }
+        if (_disposed || gen != _playGen) return null;
         if (ctx.state == 'running') {
           // Copy bytes before decodeAudioData because browsers detach the transferred ArrayBuffer.
           final copied = Uint8List.fromList(bytes);
@@ -495,7 +673,7 @@ class BoostedAudioPlayer {
               .decodeAudioData(copied.buffer.toJS)
               .toDart
               .timeout(const Duration(seconds: 8));
-          if (gen != _playGen) return _lastDuration;
+          if (_disposed || gen != _playGen) return null;
 
           _activeBuffer = buffer;
           _segStartOffsetSec = 0.0;
@@ -503,6 +681,11 @@ class BoostedAudioPlayer {
           _playedMediaSec = 0.0;
           _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
 
+          if (_isPaused) {
+            _usingWebAudio = true;
+            _suppressEndEvent = true;
+            return _lastDuration;
+          }
           _startWebAudioBuffer(
             ctx: ctx,
             buffer: buffer,
@@ -517,17 +700,13 @@ class BoostedAudioPlayer {
       }
     }
 
+    if (_disposed || gen != _playGen) return null;
     try {
-      _isPaused = false;
-      _usingWebAudio = false;
-      await _fallbackPlayer.setVolume(_mappedGain(_volume));
-      await _fallbackPlayer.stop();
-      await _fallbackPlayer.play(BytesSource(bytes, mimeType: mimeType));
-      try {
-        await _fallbackPlayer.setPlaybackRate(_playbackRate);
-      } catch (_) {}
-      _lastDuration = await _fallbackPlayer.getDuration();
-      return _lastDuration;
+      return await _startFallbackBytes(
+        bytes,
+        mimeType: mimeType,
+        gen: gen,
+      );
     } catch (_) {
       return null;
     }
@@ -569,9 +748,11 @@ class BoostedAudioPlayer {
     }
   }
 
-  Future<void> stop() async {
-    _playGen += 1;
-    _isPaused = false;
+  Future<void> _stopUnderlyingPlayer({required bool keepPaused}) async {
+    if (!keepPaused) {
+      _isPaused = false;
+    }
+    _deferredStart = null;
     _usingWebAudio = false;
     _suppressEndEvent = true;
     _activeBuffer = null;
@@ -589,10 +770,19 @@ class BoostedAudioPlayer {
     } catch (_) {}
   }
 
+  Future<void> stop() async {
+    _playGen += 1;
+    await _stopUnderlyingPlayer(keepPaused: false);
+  }
+
   Future<void> dispose() async {
+    _disposed = true;
+    _deferredStart = null;
     await stop();
     await _fallbackCompleteSub?.cancel();
-    await _completeCtrl.close();
+    if (!_completeCtrl.isClosed) {
+      await _completeCtrl.close();
+    }
     try {
       await _fallbackPlayer.dispose();
     } catch (_) {}

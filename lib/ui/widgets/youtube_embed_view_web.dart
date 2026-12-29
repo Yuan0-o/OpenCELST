@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
@@ -15,6 +16,7 @@ class YouTubeEmbedView extends StatefulWidget {
   final int startMs;
   final int? endMs;
   final bool playing;
+  final ValueListenable<bool>? pauseListenable;
   final bool muted;
   final double volume; // 0.0..1.0
   final double playbackRate;
@@ -30,6 +32,7 @@ class YouTubeEmbedView extends StatefulWidget {
     this.startMs = 0,
     this.endMs,
     this.playing = true,
+    this.pauseListenable,
     this.muted = false,
     this.volume = 1.0,
     this.playbackRate = 1.0,
@@ -56,11 +59,42 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   bool _isReady = false;
   bool _isPlayingRemote = false;
   bool _completed = false;
+  bool _completedWhilePaused = false;
   bool _durationReported = false;
+  bool _lastEffectivePlaying = true;
+
+  bool get _effectivePlaying =>
+      widget.playing && !(widget.pauseListenable?.value ?? false);
+
+  void _handleExternalPauseChanged() {
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay == _lastEffectivePlaying) return;
+    _lastEffectivePlaying = shouldPlay;
+    if (!shouldPlay) {
+      _lastSyncAt = null;
+      if (_isReady) {
+        _sendCommand('pauseVideo');
+      }
+    } else {
+      if (_completedWhilePaused) {
+        _completedWhilePaused = false;
+        widget.onCompleted?.call();
+        return;
+      }
+      if (_isPlayingRemote) {
+        _lastSyncAt = DateTime.now();
+      }
+      if (_isReady) {
+        _sendCommand('playVideo');
+      }
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _lastEffectivePlaying = _effectivePlaying;
+    widget.pauseListenable?.addListener(_handleExternalPauseChanged);
     _viewCounter += 1;
     _viewType = 'opencelst-yt-iframe-$_viewCounter';
     _lastSyncMs = widget.startMs;
@@ -90,7 +124,7 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
     _interpTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (!mounted) return;
       final baseAt = _lastSyncAt;
-      if (baseAt == null || !widget.playing) return;
+      if (baseAt == null || !_effectivePlaying) return;
       if (!_isPlayingRemote && _isReady) return;
       final estMs = _lastSyncMs +
           (DateTime.now().difference(baseAt).inMilliseconds * widget.playbackRate).round();
@@ -135,13 +169,15 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
     _sendCommand('setPlaybackRate', [widget.playbackRate]);
     if (seek) {
       _completed = false;
+      _completedWhilePaused = false;
       _lastSyncMs = widget.startMs;
-      _lastSyncAt = DateTime.now();
+      _lastSyncAt = _effectivePlaying ? DateTime.now() : null;
       _sendCommand('seekTo', [widget.startMs / 1000.0, true]);
     }
-    if (widget.playing) {
+    if (_effectivePlaying) {
       _sendCommand('playVideo');
     } else {
+      _lastSyncAt = null;
       _sendCommand('pauseVideo');
     }
   }
@@ -172,13 +208,17 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
         if (currentTime != null) {
           final ms = (currentTime * 1000).round();
           _lastSyncMs = ms;
-          _lastSyncAt = DateTime.now();
+          _lastSyncAt = _effectivePlaying ? DateTime.now() : null;
           widget.onPositionMs?.call(ms);
           final end = widget.endMs;
           if (end != null && end > widget.startMs && ms >= end && !_completed) {
             _completed = true;
             _sendCommand('pauseVideo');
-            widget.onCompleted?.call();
+            if (_effectivePlaying) {
+              widget.onCompleted?.call();
+            } else {
+              _completedWhilePaused = true;
+            }
           }
         }
         final dur = (info['duration'] as num?)?.toDouble();
@@ -194,9 +234,17 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
         final state = (info['playerState'] as num?)?.toInt();
         if (state != null) {
           _isPlayingRemote = state == 1;
+          if (!_effectivePlaying && state == 1) {
+            _lastSyncAt = null;
+            _sendCommand('pauseVideo');
+          }
           if (state == 0 && !_completed) {
             _completed = true;
-            widget.onCompleted?.call();
+            if (_effectivePlaying) {
+              widget.onCompleted?.call();
+            } else {
+              _completedWhilePaused = true;
+            }
           }
         }
       }
@@ -206,16 +254,23 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   @override
   void didUpdateWidget(covariant YouTubeEmbedView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_isReady) return;
+    if (oldWidget.pauseListenable != widget.pauseListenable) {
+      oldWidget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+      widget.pauseListenable?.addListener(_handleExternalPauseChanged);
+    }
+    if (!_isReady) {
+      _lastEffectivePlaying = _effectivePlaying;
+      return;
+    }
     if (oldWidget.muted != widget.muted || oldWidget.volume != widget.volume) {
       if (widget.muted) {
         _sendCommand('mute');
       } else {
         _sendCommand('unMute');
         _sendCommand(
-        'setVolume',
-        [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
-      );
+          'setVolume',
+          [(perceptualPlaybackGain(widget.volume) * 100.0).round().clamp(0, 100)],
+        );
       }
     }
     if (oldWidget.playbackRate != widget.playbackRate) {
@@ -223,16 +278,33 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
     }
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startMs != widget.startMs) {
+      _lastEffectivePlaying = _effectivePlaying;
       _applyAudioAndPlaybackState(seek: true);
       return;
     }
-    if (oldWidget.playing != widget.playing) {
-      _sendCommand(widget.playing ? 'playVideo' : 'pauseVideo');
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay != _lastEffectivePlaying) {
+      _lastEffectivePlaying = shouldPlay;
+      if (shouldPlay) {
+        if (_completedWhilePaused) {
+          _completedWhilePaused = false;
+          widget.onCompleted?.call();
+          return;
+        }
+        if (_isPlayingRemote) {
+          _lastSyncAt = DateTime.now();
+        }
+        _sendCommand('playVideo');
+      } else {
+        _lastSyncAt = null;
+        _sendCommand('pauseVideo');
+      }
     }
   }
 
   @override
   void dispose() {
+    widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
     _interpTimer?.cancel();
     _msgSub?.cancel();
     super.dispose();
