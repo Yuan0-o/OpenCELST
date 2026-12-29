@@ -90,7 +90,17 @@ class LandingAndBuildCommunityPagesTests(unittest.TestCase):
     def test_license_page_contains_escaped_repo_license(self) -> None:
         license_text = (ROOT_DIR / "LICENSE").read_text(encoding="utf-8").strip()
         page_html = (LANDING_DIR / "license" / "index.html").read_text(encoding="utf-8")
+        onboarding_dart = (
+            ROOT_DIR / "lib" / "ui" / "screens" / "welcome_onboarding_screen.dart"
+        ).read_text(encoding="utf-8")
+        copyright_line = next(
+            line for line in license_text.splitlines() if line.startswith("Copyright (c)")
+        )
         self.assertIn(_html.escape(license_text), page_html)
+        self.assertIn(copyright_line, onboarding_dart)
+        self.assertNotIn("Jessica Martinez", license_text)
+        self.assertNotIn("Jessica Martinez", page_html)
+        self.assertNotIn("Jessica Martinez", onboarding_dart)
 
     def test_all_landing_pages_enforce_ios_ui_accessibility_and_no_tap_box(self) -> None:
         pages = [
