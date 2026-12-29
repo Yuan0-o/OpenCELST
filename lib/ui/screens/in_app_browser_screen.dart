@@ -259,6 +259,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     final p = CelstColors.of(context);
     showCelstSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),

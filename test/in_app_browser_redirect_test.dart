@@ -930,17 +930,17 @@ void main() {
 
       // 2. Downloads button opens sheet and stays open.
       await tester.tap(find.byKey(const Key('chrome-downloads-button')));
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleBounded(tester);
       expect(find.text('下载记录'), findsOneWidget);
       Navigator.of(tester.element(find.text('下载记录'))).pop();
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleBounded(tester);
 
       // 3. More menu opens sheet and stays open.
       await tester.tap(find.byKey(const Key('chrome-more-menu-button')));
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleBounded(tester);
       expect(find.text('在系统浏览器中打开'), findsOneWidget);
       Navigator.of(tester.element(find.text('在系统浏览器中打开'))).pop();
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleBounded(tester);
 
       // 4. Copy link copies URL and shows toast.
       await tester.tap(find.byTooltip('复制链接'));
@@ -952,7 +952,7 @@ void main() {
 
       // 5. Tab switcher opens, adds tab 2, back closes tab 2 back to tab 1.
       await tester.tap(find.byTooltip('标签页'));
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleBounded(tester);
       expect(find.text('标签页（1）'), findsOneWidget);
       await tester.tap(find.text('+ 新建'));
       await settleBounded(tester);
