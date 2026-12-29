@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -69,6 +70,27 @@ class AssistantAttachment {
   });
 
   bool get isLocalOnly => id.startsWith('local_');
+
+  AssistantAttachment copyWith({
+    String? id,
+    String? name,
+    String? mimeType,
+    int? size,
+    bool? isImage,
+    String? url,
+    String? downloadUrl,
+    String? localTextContext,
+  }) =>
+      AssistantAttachment(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        mimeType: mimeType ?? this.mimeType,
+        size: size ?? this.size,
+        isImage: isImage ?? this.isImage,
+        url: url ?? this.url,
+        downloadUrl: downloadUrl ?? this.downloadUrl,
+        localTextContext: localTextContext ?? this.localTextContext,
+      );
 
   factory AssistantAttachment.localOnly({
     required String id,
@@ -157,4 +179,60 @@ class AssistantUploadHandle {
   final Future<AssistantAttachment> future;
   final void Function() cancel;
   const AssistantUploadHandle({required this.future, required this.cancel});
+}
+
+/// Bounded in-memory LRU byte cache for recently uploaded or previewed Aure attachments.
+/// Enables instant preview without extra round-trips and direct BYOK multimodal forwarding.
+class AssistantAttachmentCache {
+  AssistantAttachmentCache({
+    this.maxEntries = 16,
+    this.maxTotalBytes = 24 * 1024 * 1024,
+  });
+
+  static final AssistantAttachmentCache instance = AssistantAttachmentCache();
+
+  final int maxEntries;
+  final int maxTotalBytes;
+  final LinkedHashMap<String, Uint8List> _entries = LinkedHashMap<String, Uint8List>();
+  int _totalBytes = 0;
+
+  int get length => _entries.length;
+  int get totalBytes => _totalBytes;
+
+  Uint8List? get(String id) {
+    final key = id.trim();
+    if (key.isEmpty) return null;
+    final val = _entries.remove(key);
+    if (val == null) return null;
+    _entries[key] = val; // refresh MRU order
+    return val;
+  }
+
+  void put(String id, Uint8List bytes) {
+    final key = id.trim();
+    if (key.isEmpty || bytes.isEmpty || bytes.length > maxTotalBytes) return;
+    final prev = _entries.remove(key);
+    if (prev != null) {
+      _totalBytes -= prev.length;
+    }
+    _entries[key] = bytes;
+    _totalBytes += bytes.length;
+    while (_entries.length > maxEntries || _totalBytes > maxTotalBytes) {
+      final oldestKey = _entries.keys.first;
+      final removed = _entries.remove(oldestKey);
+      if (removed != null) _totalBytes -= removed.length;
+    }
+  }
+
+  void remove(String id) {
+    final key = id.trim();
+    if (key.isEmpty) return;
+    final removed = _entries.remove(key);
+    if (removed != null) _totalBytes -= removed.length;
+  }
+
+  void clear() {
+    _entries.clear();
+    _totalBytes = 0;
+  }
 }

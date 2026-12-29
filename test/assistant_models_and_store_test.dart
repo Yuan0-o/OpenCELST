@@ -244,4 +244,27 @@ void main() {
       expect(reloaded.conversations, isEmpty);
     });
   });
+
+  group('AssistantAttachmentCache', () {
+    test('stores, refreshes LRU order, removes and evicts by count/bytes', () {
+      final cache = AssistantAttachmentCache(maxEntries: 2, maxTotalBytes: 10);
+      cache.put('a', Uint8List.fromList([1, 2, 3, 4]));
+      cache.put('b', Uint8List.fromList([5, 6, 7, 8]));
+      expect(cache.length, 2);
+      expect(cache.totalBytes, 8);
+
+      // Access 'a' so 'b' becomes LRU
+      expect(cache.get('a'), isNotNull);
+      cache.put('c', Uint8List.fromList([9, 10, 11]));
+      expect(cache.get('b'), isNull);
+      expect(cache.get('a'), isNotNull);
+      expect(cache.get('c'), isNotNull);
+
+      cache.remove('a');
+      expect(cache.length, 1);
+      cache.clear();
+      expect(cache.length, 0);
+      expect(cache.totalBytes, 0);
+    });
+  });
 }

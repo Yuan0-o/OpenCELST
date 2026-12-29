@@ -19,6 +19,7 @@ class BrowserDownloadRequest {
   final String? mimeType;
   final String? referer;
   final String? userAgent;
+  final Map<String, String>? headers;
 
   const BrowserDownloadRequest({
     required this.url,
@@ -26,6 +27,7 @@ class BrowserDownloadRequest {
     this.mimeType,
     this.referer,
     this.userAgent,
+    this.headers,
   });
 }
 

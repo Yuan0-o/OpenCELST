@@ -353,6 +353,214 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
             assert found is not None
             self.assertIn("hello local attachment", store.extract_text_for_llm(*found))
 
+    @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
+    def test_assistant_multimodal_wire_builders_and_vision_pipeline(self) -> None:
+        from server import assistant as server_assistant
+        from server import assistant_assets
+
+        sample_msgs = [
+            {
+                "role": "user",
+                "content": "这是什么",
+                "images": [{"id": "ast_1", "name": "q.png", "mime": "image/png", "b64": "QUJD", "size": 3}],
+            },
+            {"role": "assistant", "content": "收到"},
+        ]
+        oai = server_assistant._to_openai_messages("SYS", sample_msgs)
+        self.assertEqual(oai[0], {"role": "system", "content": "SYS"})
+        self.assertIsInstance(oai[1]["content"], list)
+        self.assertEqual(oai[1]["content"][1]["type"], "image_url")
+        self.assertEqual(oai[1]["content"][1]["image_url"]["url"], "data:image/png;base64,QUJD")
+        self.assertEqual(oai[2]["content"], "收到")
+
+        ant = server_assistant._to_anthropic_messages(sample_msgs)
+        self.assertEqual(ant[0]["content"][0]["type"], "image")
+        self.assertEqual(ant[0]["content"][0]["source"]["data"], "QUJD")
+        self.assertEqual(ant[0]["content"][1]["text"], "这是什么")
+
+        gem = server_assistant._to_gemini_contents(sample_msgs)
+        self.assertEqual(gem[0]["parts"][1]["inlineData"]["mimeType"], "image/png")
+        self.assertEqual(gem[0]["parts"][1]["inlineData"]["data"], "QUJD")
+
+        self.assertTrue(server_assistant._is_known_text_only_model("spark-x2.6-4b"))
+        self.assertFalse(server_assistant._is_known_text_only_model("gpt-4o-mini"))
+        self.assertFalse(server_assistant._is_known_text_only_model("qwen2.5-vl-7b"))
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_store = assistant_assets.AssistantAssetStore(Path(td))
+            img_meta = tmp_store.save_asset("u-mm", "q.png", "image/png", b"\x89PNG\r\n\x1a\n1234")
+            txt_meta = tmp_store.save_asset("u-mm", "notes.txt", "text/plain", b"Read aloud steadily")
+
+            captured: dict = {}
+
+            async def _fake_stream_openai(**kwargs):
+                captured.update(kwargs)
+                yield "ok"
+
+            async def _fake_stream_anthropic(**kwargs):
+                captured.update(kwargs)
+                yield "ok-ant"
+
+            async def _fake_stream_gemini(**kwargs):
+                captured.update(kwargs)
+                yield "ok-gem"
+
+            async def _fake_stream_default(system_text, msgs, model_id=None):
+                captured["default_sys"] = system_text
+                captured["default_msgs"] = msgs
+                yield "ok-default"
+
+            async def _collect(body):
+                return [c async for c in server_assistant._produce_reply_chunks(body, "u-mm")]
+
+            with (
+                mock.patch.object(assistant_assets, "ASSET_STORE", tmp_store),
+                mock.patch.object(server_assistant, "validate_custom_endpoint", return_value="https://byok.example/v1/chat/completions"),
+                mock.patch.object(server_assistant, "_validate_custom_base", return_value="https://byok.example"),
+                mock.patch.object(server_assistant, "_stream_openai_compat", side_effect=_fake_stream_openai),
+                mock.patch.object(server_assistant, "_stream_anthropic_compat", side_effect=_fake_stream_anthropic),
+                mock.patch.object(server_assistant, "_stream_gemini_compat", side_effect=_fake_stream_gemini),
+                mock.patch.object(server_assistant, "_stream_default", side_effect=_fake_stream_default),
+            ):
+                # 1) Custom OpenAI gets real image payload + historical text attachment
+                body_oai = server_assistant.ChatBody(
+                    messages=[
+                        server_assistant.ChatMessage(role="user", content="看笔记", attachments=[txt_meta["id"]]),
+                        server_assistant.ChatMessage(role="assistant", content="好的"),
+                        server_assistant.ChatMessage(role="user", content="再看图", attachments=[img_meta["id"]]),
+                    ],
+                    custom=server_assistant.CustomLlm(enabled=True, protocol="openai", base_url="https://byok.example/v1", api_key="k", model="gpt-4o"),
+                )
+                self.assertEqual("".join(asyncio.run(_collect(body_oai))), "ok")
+                self.assertIn("Read aloud steadily", captured["messages"][0]["content"])
+                self.assertEqual(len(captured["messages"][2]["images"]), 1)
+
+                # 2) Custom Anthropic & Gemini receive real image payloads
+                captured.clear()
+                body_ant = server_assistant.ChatBody(
+                    messages=[server_assistant.ChatMessage(role="user", content="看图")],
+                    attachments=[img_meta["id"]],
+                    custom=server_assistant.CustomLlm(enabled=True, protocol="anthropic", base_url="https://byok.example", api_key="k", model="claude-3-5-sonnet"),
+                )
+                self.assertEqual("".join(asyncio.run(_collect(body_ant))), "ok-ant")
+                self.assertEqual(len(captured["messages"][0]["images"]), 1)
+
+                captured.clear()
+                body_gem = server_assistant.ChatBody(
+                    messages=[server_assistant.ChatMessage(role="user", content="看图")],
+                    attachments=[img_meta["id"]],
+                    custom=server_assistant.CustomLlm(enabled=True, protocol="gemini", base_url="https://byok.example", api_key="k", model="gemini-2.0-flash"),
+                )
+                self.assertEqual("".join(asyncio.run(_collect(body_gem))), "ok-gem")
+                self.assertEqual(len(captured["messages"][0]["images"]), 1)
+
+                # 3) Built-in text-only Spark with Spark Image WS success injects visual description
+                fake_spark_spec = llm_failover.ProviderSpec(
+                    name="spark:spark-x2.6-4b",
+                    display="spark (spark-x2.6-4b)",
+                    kind="openai_compat",
+                    api_key="ak-spark",
+                    model="spark-x2.6-4b",
+                    base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+                    provider_id="spark",
+                )
+                captured.clear()
+                with (
+                    mock.patch.object(llm_failover, "resolve_assistant_chain", return_value=[[fake_spark_spec]]),
+                    mock.patch.object(server_assistant, "_resolve_server_vision_spec", return_value=None),
+                    mock.patch.object(server_assistant, "_describe_image_with_spark_ws", return_value="图中是一道 Part B 角色扮演题"),
+                ):
+                    body_builtin_ok = server_assistant.ChatBody(
+                        messages=[server_assistant.ChatMessage(role="user", content="这是什么")],
+                        attachments=[img_meta["id"]],
+                    )
+                    self.assertEqual("".join(asyncio.run(_collect(body_builtin_ok))), "ok-default")
+                    self.assertEqual(captured["default_msgs"][0]["images"], [])
+                    self.assertIn("已由视觉模型真实解析", captured["default_msgs"][0]["content"])
+                    self.assertIn("Part B 角色扮演题", captured["default_msgs"][0]["content"])
+
+                # 4) Built-in text-only Spark when vision unavailable injects anti-hallucination note
+                captured.clear()
+                with (
+                    mock.patch.object(llm_failover, "resolve_assistant_chain", return_value=[[fake_spark_spec]]),
+                    mock.patch.object(server_assistant, "_resolve_server_vision_spec", return_value=None),
+                    mock.patch.object(server_assistant, "_describe_image_with_spark_ws", return_value=None),
+                ):
+                    body_builtin_fail = server_assistant.ChatBody(
+                        messages=[server_assistant.ChatMessage(role="user", content="这是什么")],
+                        attachments=[img_meta["id"]],
+                    )
+                    self.assertEqual("".join(asyncio.run(_collect(body_builtin_fail))), "ok-default")
+                    self.assertEqual(captured["default_msgs"][0]["images"], [])
+                    self.assertIn("纯文本模型且视觉识别通道暂不可用", captured["default_msgs"][0]["content"])
+                    self.assertIn("严禁猜测或编造", captured["default_msgs"][0]["content"])
+
+    def test_llm_failover_preserves_multimodal_content_list(self) -> None:
+        # Ensure call_spark_ws extracts text from multimodal content lists cleanly
+        spec = llm_failover.ProviderSpec(
+            name="spark_ws:lite",
+            display="spark_ws (lite)",
+            kind="spark_ws",
+            api_key="k",
+            api_secret="s",
+            app_id="a",
+            model="lite",
+            base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+        )
+        captured: dict = {}
+
+        class _FakeWS:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def send(self, data: str):
+                captured["payload"] = json.loads(data)
+
+            def __aiter__(self):
+                self._sent = False
+                return self
+
+            async def __anext__(self):
+                if self._sent:
+                    raise StopAsyncIteration
+                self._sent = True
+                return json.dumps({
+                    "header": {"code": 0, "status": 2},
+                    "payload": {"choices": {"status": 2, "text": [{"content": "ok"}]}},
+                })
+
+        fake_websockets = type("WS", (), {"connect": staticmethod(lambda *a, **k: _FakeWS())})
+        with mock.patch.dict(sys.modules, {"websockets": fake_websockets}):
+            asyncio.run(
+                llm_failover.call_spark_ws(
+                    spec,
+                    prompt_text="fallback",
+                    system_text="SYS",
+                    messages=[{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "看这张图"},
+                            {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
+                        ],
+                    }],
+                )
+            )
+        sent_text = captured["payload"]["payload"]["message"]["text"][0]["content"]
+        self.assertIn("看这张图", sent_text)
+        self.assertNotIn("base64", sent_text)
+
+    def test_assistant_source_preserves_multimodal_and_anti_hallucination_rules(self) -> None:
+        src = (_ROOT / "server" / "assistant.py").read_text(encoding="utf-8")
+        self.assertIn("def _to_openai_messages", src)
+        self.assertIn("def _to_anthropic_messages", src)
+        self.assertIn("def _to_gemini_contents", src)
+        self.assertIn("def _describe_image_with_spark_ws", src)
+        self.assertIn("v2.1/image", src)
+        self.assertIn("严禁猜测或编造内容", src)
+
 
 if __name__ == "__main__":
     unittest.main()

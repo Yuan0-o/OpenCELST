@@ -17,6 +17,7 @@ import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/ui/screens/assistant_tab_view.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/widgets/assistant_attachment_preview.dart';
 
 http.StreamedResponse _json(Map<String, dynamic> body, [int code = 200]) =>
     http.StreamedResponse(
@@ -701,5 +702,193 @@ void main() {
     expect(ctx, contains('[网页实时检索结果（关键词：广东高考英语听说考试时间）]'));
     expect(ctx, contains('https://eea.gd.gov.cn/notice'));
     expect(ctx, isNot(contains('example.com')));
+  });
+
+  test('Server-uploaded attachments send IDs without duplicate inline text and BYOK forwards real multimodal images', () async {
+    AssistantAttachmentCache.instance.clear();
+    final pngBytes = Uint8List.fromList([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const srvImg = AssistantAttachment(
+      id: 'ast_11111111111111111111111111111111',
+      name: 'q.png',
+      mimeType: 'image/png',
+      size: 16,
+      isImage: true,
+      url: '/api/assistant/attachments/ast_11111111111111111111111111111111',
+      downloadUrl: '/api/assistant/attachments/ast_11111111111111111111111111111111?download=1',
+    );
+    const srvTxt = AssistantAttachment(
+      id: 'ast_22222222222222222222222222222222',
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      size: 5,
+      isImage: false,
+      url: '/api/assistant/attachments/ast_22222222222222222222222222222222',
+      downloadUrl: '/api/assistant/attachments/ast_22222222222222222222222222222222?download=1',
+    );
+
+    // 1) VPS built-in path preserves per-message attachment IDs and does not duplicate inline_attachments
+    Map<String, dynamic>? vpsBody;
+    final vpsClient = MockClient.streaming((req, body) async {
+      vpsBody = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+      return _sse(['收到']);
+    });
+    final vpsAuth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: vpsClient,
+    );
+    addTearDown(vpsAuth.dispose);
+    final vpsSvc = AssistantService(vpsAuth, clientFactory: () => vpsClient);
+    await vpsSvc.streamChat(
+      history: [
+        AssistantMessage(
+          id: 'u1',
+          role: 'user',
+          content: '帮我分析',
+          createdAt: DateTime.now(),
+          attachments: const [srvImg, srvTxt],
+        ),
+      ],
+      context: '',
+      attachmentIds: const [
+        'ast_11111111111111111111111111111111',
+        'ast_22222222222222222222222222222222',
+      ],
+    ).toList();
+    expect(vpsBody!['attachments'], [srvImg.id, srvTxt.id]);
+    expect((vpsBody!['messages'] as List).single['attachments'], [srvImg.id, srvTxt.id]);
+    expect(vpsBody!.containsKey('inline_attachments'), isFalse);
+
+    // 2) Direct BYOK OpenAI / Anthropic / Gemini forward real image base64 (cached + fetched)
+    AssistantAttachmentCache.instance.put(srvImg.id, pngBytes);
+    final capturedByProto = <String, Map<String, dynamic>>{};
+    final byokClient = MockClient.streaming((req, body) async {
+      final raw = await body.bytesToString();
+      if (req.url.path.endsWith('/chat/completions')) {
+        capturedByProto['openai'] = jsonDecode(raw) as Map<String, dynamic>;
+      } else if (req.url.path.endsWith('/messages')) {
+        capturedByProto['anthropic'] = jsonDecode(raw) as Map<String, dynamic>;
+      } else if (req.url.path.contains(':streamGenerateContent')) {
+        capturedByProto['gemini'] = jsonDecode(raw) as Map<String, dynamic>;
+      }
+      return http.StreamedResponse(
+        Stream.value(utf8.encode('data: [DONE]\n\n')),
+        200,
+        headers: const {'content-type': 'text/event-stream'},
+      );
+    });
+    final byokAuth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: byokClient,
+    );
+    addTearDown(byokAuth.dispose);
+    final byokSvc = AssistantService(byokAuth, clientFactory: () => byokClient);
+    final imgHistory = [
+      AssistantMessage(
+        id: 'u-img',
+        role: 'user',
+        content: '这是什么图',
+        createdAt: DateTime.now(),
+        attachments: const [srvImg],
+      ),
+    ];
+    for (final proto in const ['openai', 'anthropic', 'gemini']) {
+      await byokSvc.streamChat(
+        history: imgHistory,
+        context: '',
+        custom: AssistantCustomLlm(
+          enabled: true,
+          protocol: proto,
+          baseUrl: 'https://byok.example.com/v1',
+          apiKey: 'sk-test',
+          model: 'test-vision',
+        ),
+      ).toList();
+    }
+    final expectedB64 = base64Encode(pngBytes);
+    final oaiContent = ((capturedByProto['openai']!['messages'] as List)[1] as Map)['content'] as List;
+    expect((oaiContent[1] as Map)['type'], 'image_url');
+    expect(((oaiContent[1] as Map)['image_url'] as Map)['url'], 'data:image/png;base64,$expectedB64');
+
+    final antContent = ((capturedByProto['anthropic']!['messages'] as List)[0] as Map)['content'] as List;
+    expect((antContent[0] as Map)['type'], 'image');
+    expect(((antContent[0] as Map)['source'] as Map)['data'], expectedB64);
+
+    final gemParts = ((capturedByProto['gemini']!['contents'] as List)[0] as Map)['parts'] as List;
+    expect(((gemParts[1] as Map)['inlineData'] as Map)['data'], expectedB64);
+    AssistantAttachmentCache.instance.clear();
+  });
+
+  testWidgets('Attachment preview handles cached image and legacy empty-URL attachment without 404', (tester) async {
+    AssistantAttachmentCache.instance.clear();
+    const legacyImg = AssistantAttachment(
+      id: 'local_att_old',
+      name: 'old.png',
+      mimeType: 'image/png',
+      size: 120,
+      isImage: true,
+      url: '',
+      downloadUrl: '',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showAssistantAttachmentPreview(
+                ctx,
+                attachment: legacyImg,
+                apiBaseUrl: 'https://api.opencelst.cv',
+                authToken: 'tok',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('该历史附件未上传到云端，暂无法在线预览'), findsOneWidget);
+    expect(find.textContaining('HTTP 404'), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
+    // Legacy local text attachment falls back to localTextContext rendered as UTF-8
+    const legacyTxt = AssistantAttachment(
+      id: 'local_txt_old',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      size: 20,
+      isImage: false,
+      url: '',
+      downloadUrl: '',
+      localTextContext: '中文预览内容测试',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showAssistantAttachmentPreview(
+                ctx,
+                attachment: legacyTxt,
+                apiBaseUrl: 'https://api.opencelst.cv',
+                authToken: 'tok',
+              ),
+              child: const Text('OpenTxt'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OpenTxt'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('中文预览内容测试'), findsOneWidget);
   });
 }

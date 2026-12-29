@@ -454,7 +454,9 @@ class AssistantChatController extends ChangeNotifier {
       attachmentIds: [for (final a in attachments) if (!a.isLocalOnly) a.id],
       inlineAttachments: [
         for (final a in attachments)
-          if (a.localTextContext != null && a.localTextContext!.isNotEmpty)
+          if (a.isLocalOnly &&
+              a.localTextContext != null &&
+              a.localTextContext!.isNotEmpty)
             a.localTextContext!,
       ],
       requestId: reqId,
@@ -494,6 +496,13 @@ class AssistantChatController extends ChangeNotifier {
     final historySnapshot = List<AssistantMessage>.from(
       conversation.messages.sublist(0, conversation.messages.length - 1),
     );
+    List<AssistantAttachment> lastUserAttachments = const [];
+    for (var i = historySnapshot.length - 1; i >= 0; i--) {
+      if (historySnapshot[i].isUser) {
+        lastUserAttachments = historySnapshot[i].attachments;
+        break;
+      }
+    }
     final ctx = buildAssistantContext(
       user: _authController?.user,
       history: _historyStore,
@@ -509,6 +518,17 @@ class AssistantChatController extends ChangeNotifier {
       createdAt: now,
       custom: custom,
       modelId: modelId,
+      attachmentIds: [
+        for (final a in lastUserAttachments)
+          if (!a.isLocalOnly) a.id,
+      ],
+      inlineAttachments: [
+        for (final a in lastUserAttachments)
+          if (a.isLocalOnly &&
+              a.localTextContext != null &&
+              a.localTextContext!.isNotEmpty)
+            a.localTextContext!,
+      ],
       requestId: 'req_${now.microsecondsSinceEpoch}_$seq',
     );
     _tasks[conversation.id] = task;

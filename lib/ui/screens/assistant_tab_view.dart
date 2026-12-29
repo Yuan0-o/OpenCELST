@@ -12,6 +12,7 @@ import '../../core/ai/assistant_attachment.dart';
 import '../../core/ai/assistant_chat_controller.dart';
 import '../../core/ai/assistant_service.dart';
 import '../../core/ai/assistant_store.dart';
+import '../../core/ai/assistant_uploader.dart';
 import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
@@ -450,37 +451,88 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   void _startUploadDraft(AssistantAttachmentDraft draft) {
-    // Extract attachment text/metadata locally on device (zero binary upload to VPS).
-    try {
-      final localAtt = AssistantAttachment.localOnly(
-        id: draft.localId,
-        name: draft.name,
-        mimeType: draft.mimeType,
-        bytes: draft.bytes,
-      );
-      setState(() {
-        draft.uploaded = localAtt;
-        draft.progress = 1.0;
-        draft.status = AssistantAttachmentStatus.uploaded;
-        draft.error = null;
-        draft.cancelFn = null;
-      });
-    } catch (e) {
+    final auth = _auth;
+    if (auth == null || auth.user == null) {
       setState(() {
         draft.status = AssistantAttachmentStatus.failed;
-        draft.error = e.toString().replaceFirst('Bad state: ', '');
+        draft.error = '请先登录';
         draft.cancelFn = null;
       });
+      return;
     }
+    setState(() {
+      draft.status = AssistantAttachmentStatus.uploading;
+      draft.progress = 0.02;
+      draft.error = null;
+    });
+    final handle = uploadAssistantAttachment(
+      uploadUrl: '${auth.apiBaseUrl}/api/assistant/attachments/upload',
+      filename: draft.name,
+      mimeType: draft.mimeType,
+      bytes: draft.bytes,
+      authToken: auth.activeToken,
+      onProgress: (prog) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        setState(() => draft.progress = prog);
+      },
+      onUnauthorized: ({message, code}) => unawaited(
+        auth.handleUnauthorizedResponse(message: message, code: code),
+      ),
+    );
+    draft.cancelFn = handle.cancel;
+    unawaited(
+      handle.future.then((att) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        AssistantAttachmentCache.instance.put(att.id, draft.bytes);
+        final enriched = att.isImage
+            ? att
+            : att.copyWith(
+                localTextContext: _maybeExtractLocalTextOnly(
+                  name: draft.name,
+                  mimeType: att.mimeType,
+                  bytes: draft.bytes,
+                ),
+              );
+        setState(() {
+          draft.uploaded = enriched;
+          draft.progress = 1.0;
+          draft.status = AssistantAttachmentStatus.uploaded;
+          draft.cancelFn = null;
+        });
+      }).catchError((Object e) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        setState(() {
+          draft.status = AssistantAttachmentStatus.failed;
+          draft.error = e.toString().replaceFirst('Bad state: ', '');
+          draft.cancelFn = null;
+        });
+      }),
+    );
+  }
+
+  String? _maybeExtractLocalTextOnly({
+    required String name,
+    required String mimeType,
+    required Uint8List bytes,
+  }) {
+    final lowerMime = mimeType.split(';').first.trim().toLowerCase();
+    final ctx = extractLocalAttachmentContext(
+      name: name,
+      mimeType: lowerMime,
+      bytes: bytes,
+    );
+    if (ctx.startsWith('[附件文件：')) return ctx;
+    return null;
   }
 
   void _removeDraftAttachment(AssistantAttachmentDraft draft) {
     draft.cancelFn?.call();
     final serverId = draft.uploaded?.id;
-    if (serverId != null &&
-        serverId.isNotEmpty &&
-        !serverId.startsWith('local_')) {
-      unawaited(_svc?.deleteAttachment(serverId));
+    if (serverId != null && serverId.isNotEmpty) {
+      AssistantAttachmentCache.instance.remove(serverId);
+      if (!serverId.startsWith('local_')) {
+        unawaited(_svc?.deleteAttachment(serverId));
+      }
     }
     setState(() => _draftAttachments.remove(draft));
   }
@@ -888,6 +940,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                               attachment: att,
                               apiBaseUrl: auth.apiBaseUrl,
                               authToken: auth.activeToken,
+                              localBytes: AssistantAttachmentCache.instance.get(att.id),
                             ),
                           );
                         },
@@ -952,43 +1005,74 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (d.status == AssistantAttachmentStatus.uploading)
-                                SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    value: d.progress.clamp(0.05, 1.0),
-                                    strokeWidth: 2,
-                                    color: p.accent,
-                                    backgroundColor: p.fill,
-                                  ),
-                                )
-                              else if (d.status == AssistantAttachmentStatus.failed)
-                                Icon(Icons.error_outline_rounded, size: 15, color: p.red)
-                              else
-                                Icon(
-                                  d.isImage
-                                      ? Icons.image_rounded
-                                      : Icons.insert_drive_file_rounded,
-                                  size: 15,
-                                  color: p.accent,
-                                ),
-                              const SizedBox(width: 6),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 130),
-                                child: Text(
-                                  d.status == AssistantAttachmentStatus.uploading
-                                      ? '${d.name} ${(d.progress * 100).round()}%'
-                                      : (d.status == AssistantAttachmentStatus.failed
-                                          ? '${d.name} 失败'
-                                          : d.name),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: IosText.caption2(
-                                    color: d.status == AssistantAttachmentStatus.failed
-                                        ? p.redText
-                                        : p.label,
-                                  ).copyWith(fontFeatures: IosText.tabular),
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  final auth = _auth;
+                                  if (auth == null) return;
+                                  final previewAtt = d.uploaded ??
+                                      AssistantAttachment(
+                                        id: d.localId,
+                                        name: d.name,
+                                        mimeType: d.mimeType,
+                                        size: d.size,
+                                        isImage: d.isImage,
+                                        url: '',
+                                        downloadUrl: '',
+                                      );
+                                  unawaited(
+                                    showAssistantAttachmentPreview(
+                                      context,
+                                      attachment: previewAtt,
+                                      apiBaseUrl: auth.apiBaseUrl,
+                                      authToken: auth.activeToken,
+                                      localBytes: d.bytes,
+                                    ),
+                                  );
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (d.status == AssistantAttachmentStatus.uploading)
+                                      SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          value: d.progress.clamp(0.05, 1.0),
+                                          strokeWidth: 2,
+                                          color: p.accent,
+                                          backgroundColor: p.fill,
+                                        ),
+                                      )
+                                    else if (d.status == AssistantAttachmentStatus.failed)
+                                      Icon(Icons.error_outline_rounded, size: 15, color: p.red)
+                                    else
+                                      Icon(
+                                        d.isImage
+                                            ? Icons.image_rounded
+                                            : Icons.insert_drive_file_rounded,
+                                        size: 15,
+                                        color: p.accent,
+                                      ),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 130),
+                                      child: Text(
+                                        d.status == AssistantAttachmentStatus.uploading
+                                            ? '${d.name} ${(d.progress * 100).round()}%'
+                                            : (d.status == AssistantAttachmentStatus.failed
+                                                ? '${d.name} 失败'
+                                                : d.name),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: IosText.caption2(
+                                          color: d.status == AssistantAttachmentStatus.failed
+                                              ? p.redText
+                                              : p.label,
+                                        ).copyWith(fontFeatures: IosText.tabular),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                               if (d.status == AssistantAttachmentStatus.failed) ...[

@@ -1562,7 +1562,7 @@ async def call_spark_ws(
     *,
     prompt_text: str,
     system_text: str = "",
-    messages: Optional[Sequence[Mapping[str, str]]] = None,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
     temperature: float = 0.5,
     timeout: float = 90.0,
     on_progress: Optional[Callable[[float, str], None]] = None,
@@ -1595,7 +1595,15 @@ async def call_spark_ws(
     if messages:
         for idx, m in enumerate(messages):
             role = str(m.get("role") or "user").strip().lower()
-            content = str(m.get("content") or "").strip()
+            raw_content = m.get("content")
+            if isinstance(raw_content, list):
+                content = "\n".join(
+                    str(part.get("text") or "").strip()
+                    for part in raw_content
+                    if isinstance(part, Mapping) and str(part.get("type") or "") == "text" and str(part.get("text") or "").strip()
+                ).strip()
+            else:
+                content = str(raw_content or "").strip()
             if role not in ("user", "assistant") or not content:
                 continue
             if idx == 0 and role == "user" and sys_s:
@@ -1768,7 +1776,7 @@ async def call_openai_compat(
     *,
     prompt_text: str,
     system_text: str,
-    messages: Optional[Sequence[Mapping[str, str]]] = None,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
     temperature: float = 0.7,
     timeout: float = 90.0,
     json_mode: bool = True,
@@ -1790,15 +1798,23 @@ async def call_openai_compat(
     url = spec.base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
-    api_messages: list[dict[str, str]] = []
+    api_messages: list[dict[str, Any]] = []
     if system_text:
         api_messages.append({"role": "system", "content": system_text})
     if messages:
         for m in messages:
             role = str(m.get("role") or "user").strip().lower()
-            content = str(m.get("content") or "").strip()
-            if role in ("user", "assistant") and content:
-                api_messages.append({"role": role, "content": content})
+            raw_content = m.get("content")
+            if role not in ("user", "assistant"):
+                continue
+            if isinstance(raw_content, list):
+                parts = [p for p in raw_content if p]
+                if parts:
+                    api_messages.append({"role": role, "content": parts})
+            else:
+                content = str(raw_content or "").strip()
+                if content:
+                    api_messages.append({"role": role, "content": content})
     if len(api_messages) == (1 if system_text else 0):
         api_messages.append({"role": "user", "content": prompt_text})
     payload: dict[str, Any] = {
@@ -2006,7 +2022,7 @@ async def _try_openai_compat_group(
     specs: Sequence[ProviderSpec],
     prompt_text: str,
     system_text: str,
-    messages: Optional[Sequence[Mapping[str, str]]] = None,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
     parse_fn: Optional[Callable[[str], Any]],
     temperature: float,
     all_secrets: Sequence[str],
@@ -2296,7 +2312,7 @@ async def chat_assistant(
     *,
     prompt_text: str,
     system_text: str = "你是 OpenCELST 广东高考英语听说学习助手，回答简洁、准确、友好。",
-    messages: Optional[Sequence[Mapping[str, str]]] = None,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
     temperature: float = 0.7,
     env: Optional[Mapping[str, str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,

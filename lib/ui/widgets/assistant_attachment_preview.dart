@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/ai/assistant_attachment.dart';
@@ -61,10 +64,12 @@ class _AssistantAttachmentPreviewDialogState
 
   String _resolveUrl(String rel) {
     final trimmed = rel.trim();
+    if (trimmed.isEmpty) return '';
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
     final base = widget.apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return '';
     if (trimmed.startsWith('/')) return '$base$trimmed';
     return '$base/$trimmed';
   }
@@ -89,20 +94,37 @@ class _AssistantAttachmentPreviewDialogState
   @override
   void initState() {
     super.initState();
-    _bytes = widget.localBytes;
+    _bytes = widget.localBytes ?? AssistantAttachmentCache.instance.get(widget.attachment.id);
     if (_bytes == null && (widget.attachment.isImage || _isTextPreviewable)) {
-      _loadRemote();
+      final resolved = _resolveUrl(widget.attachment.url);
+      if (resolved.isEmpty) {
+        final fallbackText = widget.attachment.localTextContext?.trim() ?? '';
+        if (_isTextPreviewable && fallbackText.isNotEmpty) {
+          _bytes = Uint8List.fromList(utf8.encode(fallbackText));
+        } else {
+          _error = '该历史附件未上传到云端，暂无法在线预览';
+        }
+      } else {
+        _loadRemote();
+      }
     }
   }
 
   Future<void> _loadRemote() async {
+    final url = _resolveUrl(widget.attachment.url);
+    if (url.isEmpty) {
+      setState(() {
+        _error = '该历史附件未上传到云端，暂无法在线预览';
+        _loading = false;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     final client = createAuthHttpClient();
     try {
-      final url = _resolveUrl(widget.attachment.url);
       final headers = <String, String>{
         if (widget.authToken != null && widget.authToken!.isNotEmpty)
           'Authorization': 'Bearer ${widget.authToken}',
@@ -112,6 +134,7 @@ class _AssistantAttachmentPreviewDialogState
           .timeout(const Duration(seconds: 25));
       if (!mounted) return;
       if (resp.statusCode == 200) {
+        AssistantAttachmentCache.instance.put(widget.attachment.id, resp.bodyBytes);
         setState(() {
           _bytes = resp.bodyBytes;
           _loading = false;
@@ -134,19 +157,77 @@ class _AssistantAttachmentPreviewDialogState
   }
 
   void _download() {
+    final cached = _bytes;
+    if (cached != null && cached.isNotEmpty) {
+      final dataUrl =
+          'data:${widget.attachment.mimeType};base64,${base64Encode(cached)}';
+      InAppBrowserStore.instance.enqueueDownload(
+        BrowserDownloadRequest(
+          url: dataUrl,
+          suggestedFilename: widget.attachment.name,
+          mimeType: widget.attachment.mimeType,
+        ),
+      );
+      CelstToast.show(context, '已开始下载 ${widget.attachment.name}');
+      return;
+    }
     final dlUrl = _resolveUrl(
       widget.attachment.downloadUrl.isNotEmpty
           ? widget.attachment.downloadUrl
           : widget.attachment.url,
     );
+    if (dlUrl.isEmpty) {
+      CelstToast.show(context, '该历史附件暂无可下载文件');
+      return;
+    }
+    if (kIsWeb) {
+      unawaited(_downloadViaAuthenticatedFetch(dlUrl));
+      return;
+    }
+    final tok = widget.authToken?.trim() ?? '';
     InAppBrowserStore.instance.enqueueDownload(
       BrowserDownloadRequest(
         url: dlUrl,
         suggestedFilename: widget.attachment.name,
         mimeType: widget.attachment.mimeType,
+        headers: tok.isNotEmpty ? {'Authorization': 'Bearer $tok'} : null,
       ),
     );
     CelstToast.show(context, '已开始下载 ${widget.attachment.name}');
+  }
+
+  Future<void> _downloadViaAuthenticatedFetch(String dlUrl) async {
+    final client = createAuthHttpClient();
+    try {
+      final headers = <String, String>{
+        if (widget.authToken != null && widget.authToken!.isNotEmpty)
+          'Authorization': 'Bearer ${widget.authToken}',
+      };
+      final resp = await client
+          .get(Uri.parse(dlUrl), headers: headers)
+          .timeout(const Duration(seconds: 30));
+      if (!mounted) return;
+      if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+        AssistantAttachmentCache.instance.put(widget.attachment.id, resp.bodyBytes);
+        final dataUrl =
+            'data:${widget.attachment.mimeType};base64,${base64Encode(resp.bodyBytes)}';
+        InAppBrowserStore.instance.enqueueDownload(
+          BrowserDownloadRequest(
+            url: dataUrl,
+            suggestedFilename: widget.attachment.name,
+            mimeType: widget.attachment.mimeType,
+          ),
+        );
+        CelstToast.show(context, '已开始下载 ${widget.attachment.name}');
+      } else {
+        CelstToast.show(context, '下载失败（HTTP ${resp.statusCode}）');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      CelstToast.show(context, '下载失败');
+    } finally {
+      client.close();
+    }
   }
 
   @override
@@ -224,7 +305,12 @@ class _AssistantAttachmentPreviewDialogState
                                   ? SingleChildScrollView(
                                       padding: const EdgeInsets.all(IosSpacing.s12),
                                       child: SelectableText(
-                                        String.fromCharCodes(_bytes!.take(24000)),
+                                        utf8.decode(
+                                          _bytes!.length > 48000
+                                              ? Uint8List.sublistView(_bytes!, 0, 48000)
+                                              : _bytes!,
+                                          allowMalformed: true,
+                                        ),
                                         style: IosText.caption1(color: p.label)
                                             .copyWith(height: 1.5),
                                       ),

@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import mimetypes
 import os
 import re
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -39,6 +43,312 @@ _TEXT_EXTS = frozenset(
     }
 )
 _UNSAFE_CHARS_RE = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]+')
+
+_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+_MAX_ZIP_ENTRY_BYTES = 4 * 1024 * 1024
+_MAX_PDF_STREAM_OUT_BYTES = 4 * 1024 * 1024
+_MAX_PDF_STREAMS = 64
+_PDF_STREAM_RE = re.compile(rb"stream(?:\r\n|\n|\r)(.*?)(?:\r\n|\n|\r)?endstream", re.DOTALL)
+_PDF_TJ_STR_RE = re.compile(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj")
+_PDF_TJ_ARR_RE = re.compile(r"\[(.*?)\]\s*TJ", re.DOTALL)
+_PDF_TOKEN_RE = re.compile(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)|<([0-9A-Fa-f\s]+)>")
+
+
+def _xml_local(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[-1]
+    return tag
+
+
+def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int = _MAX_ZIP_ENTRY_BYTES) -> Optional[bytes]:
+    try:
+        info = zf.getinfo(name)
+        if info.file_size > max_bytes * 4:
+            return None
+        with zf.open(info, "r") as fh:
+            data = fh.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def _extract_docx_text(path: Path, max_chars: int) -> str:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            xml_bytes = _read_zip_member_capped(zf, "word/document.xml")
+            if not xml_bytes:
+                return ""
+        root = ET.fromstring(xml_bytes)
+        paragraphs: list[str] = []
+        total = 0
+        for elem in root.iter():
+            if _xml_local(elem.tag) == "p":
+                parts = [
+                    node.text
+                    for node in elem.iter()
+                    if _xml_local(node.tag) == "t" and node.text
+                ]
+                line = "".join(parts).strip()
+                if line:
+                    paragraphs.append(line)
+                    total += len(line) + 1
+                    if total >= max_chars * 2:
+                        break
+        return "\n".join(paragraphs).strip()
+    except Exception:
+        return ""
+
+
+def _extract_pptx_text(path: Path, max_chars: int) -> str:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            slides = sorted(
+                n for n in zf.namelist()
+                if re.match(r"^ppt/slides/slide\d+\.xml$", n)
+            )
+            chunks: list[str] = []
+            total = 0
+            for idx, sname in enumerate(slides[:100], 1):
+                xml_bytes = _read_zip_member_capped(zf, sname)
+                if not xml_bytes:
+                    continue
+                try:
+                    root = ET.fromstring(xml_bytes)
+                except ET.ParseError:
+                    continue
+                texts = [
+                    node.text.strip()
+                    for node in root.iter()
+                    if _xml_local(node.tag) == "t" and node.text and node.text.strip()
+                ]
+                if texts:
+                    block = f"[第 {idx} 页] " + " ".join(texts)
+                    chunks.append(block)
+                    total += len(block) + 1
+                    if total >= max_chars * 2:
+                        break
+        return "\n".join(chunks).strip()
+    except Exception:
+        return ""
+
+
+def _col_letters_to_index(ref: str) -> int:
+    m = re.match(r"^([A-Za-z]+)", ref or "")
+    if not m:
+        return -1
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _extract_xlsx_text(path: Path, max_chars: int) -> str:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            shared: list[str] = []
+            ss_bytes = _read_zip_member_capped(zf, "xl/sharedStrings.xml")
+            if ss_bytes:
+                try:
+                    ss_root = ET.fromstring(ss_bytes)
+                    for si in ss_root.iter():
+                        if _xml_local(si.tag) == "si":
+                            parts = [
+                                t.text for t in si.iter()
+                                if _xml_local(t.tag) == "t" and t.text
+                            ]
+                            shared.append("".join(parts))
+                except ET.ParseError:
+                    pass
+            sheets = sorted(
+                n for n in zf.namelist()
+                if re.match(r"^xl/worksheets/sheet\d+\.xml$", n)
+            )
+            lines: list[str] = []
+            total = 0
+            for idx, sname in enumerate(sheets[:20], 1):
+                xml_bytes = _read_zip_member_capped(zf, sname)
+                if not xml_bytes:
+                    continue
+                try:
+                    root = ET.fromstring(xml_bytes)
+                except ET.ParseError:
+                    continue
+                sheet_rows: list[str] = []
+                for row in root.iter():
+                    if _xml_local(row.tag) != "row":
+                        continue
+                    cells: list[str] = []
+                    for c in row:
+                        if _xml_local(c.tag) != "c":
+                            continue
+                        ctype = c.attrib.get("t", "")
+                        val = ""
+                        if ctype == "s":
+                            for child in c:
+                                if _xml_local(child.tag) == "v" and child.text is not None:
+                                    try:
+                                        val = shared[int(child.text.strip())]
+                                    except (ValueError, IndexError):
+                                        val = ""
+                                    break
+                        elif ctype == "inlineStr":
+                            parts = [
+                                t.text for t in c.iter()
+                                if _xml_local(t.tag) == "t" and t.text
+                            ]
+                            val = "".join(parts)
+                        else:
+                            for child in c:
+                                if _xml_local(child.tag) == "v" and child.text is not None:
+                                    val = child.text.strip()
+                                    break
+                        if val:
+                            cells.append(val.strip())
+                    if cells:
+                        line = " | ".join(cells)
+                        sheet_rows.append(line)
+                        total += len(line) + 1
+                        if total >= max_chars * 2:
+                            break
+                if sheet_rows:
+                    lines.append(f"[工作表 {idx}]\n" + "\n".join(sheet_rows))
+                if total >= max_chars * 2:
+                    break
+        return "\n\n".join(lines).strip()
+    except Exception:
+        return ""
+
+
+def _unescape_pdf_literal(raw: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    escapes = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "(": "(", ")": ")", "\\": "\\"}
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = raw[i + 1]
+            if nxt in escapes:
+                out.append(escapes[nxt])
+                i += 2
+                continue
+            if nxt in "01234567":
+                oct_digits = nxt
+                j = i + 2
+                while j < n and len(oct_digits) < 3 and raw[j] in "01234567":
+                    oct_digits += raw[j]
+                    j += 1
+                try:
+                    out.append(chr(int(oct_digits, 8)))
+                except ValueError:
+                    pass
+                i = j
+                continue
+            if nxt in "\r\n":
+                i += 2
+                continue
+            out.append(nxt)
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _decode_pdf_hex(raw_hex: str) -> str:
+    clean = re.sub(r"\s+", "", raw_hex or "")
+    if len(clean) % 2 == 1:
+        clean += "0"
+    try:
+        b = bytes.fromhex(clean)
+    except ValueError:
+        return ""
+    if b.startswith(b"\xfe\xff"):
+        return b[2:].decode("utf-16-be", errors="ignore")
+    if len(b) >= 2 and b[0] == 0:
+        return b.decode("utf-16-be", errors="ignore")
+    return b.decode("latin-1", errors="ignore")
+
+
+def _extract_pdf_text(path: Path, max_chars: int) -> str:
+    # 1) Prefer pypdf if installed in runtime venv.
+    try:
+        from pypdf import PdfReader  # type: ignore
+
+        reader = PdfReader(str(path))
+        parts: list[str] = []
+        total = 0
+        for page in reader.pages[:50]:
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                parts.append(txt)
+                total += len(txt) + 1
+                if total >= max_chars * 2:
+                    break
+        joined = "\n\n".join(parts).strip()
+        if joined:
+            return joined
+    except Exception:
+        pass
+
+    # 2) Pure-stdlib fallback: scan compressed/plain streams for Tj / TJ runs.
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return ""
+    if not raw or len(raw) > MAX_FILE_BYTES:
+        return ""
+    pieces: list[str] = []
+    total = 0
+    for idx, match in enumerate(_PDF_STREAM_RE.finditer(raw)):
+        if idx >= _MAX_PDF_STREAMS or total >= max_chars * 2:
+            break
+        blob = match.group(1)
+        if not blob:
+            continue
+        decoded_bytes: Optional[bytes] = None
+        try:
+            decomp = zlib.decompressobj()
+            out_b = decomp.decompress(blob, _MAX_PDF_STREAM_OUT_BYTES + 1)
+            if len(out_b) <= _MAX_PDF_STREAM_OUT_BYTES:
+                decoded_bytes = out_b
+        except zlib.error:
+            if len(blob) <= _MAX_PDF_STREAM_OUT_BYTES:
+                decoded_bytes = blob
+        if not decoded_bytes:
+            continue
+        text_src = decoded_bytes.decode("latin-1", errors="ignore")
+        if "Tj" not in text_src and "TJ" not in text_src:
+            continue
+        line_buf: list[str] = []
+        for m in _PDF_TJ_STR_RE.finditer(text_src):
+            s = _unescape_pdf_literal(m.group(1))
+            if s:
+                line_buf.append(s)
+        for m in _PDF_TJ_ARR_RE.finditer(text_src):
+            arr_parts: list[str] = []
+            for tm in _PDF_TOKEN_RE.finditer(m.group(1)):
+                if tm.group(1) is not None:
+                    arr_parts.append(_unescape_pdf_literal(tm.group(1)))
+                elif tm.group(2) is not None:
+                    arr_parts.append(_decode_pdf_hex(tm.group(2)))
+            joined_arr = "".join(arr_parts).strip()
+            if joined_arr:
+                line_buf.append(joined_arr)
+        chunk = " ".join(p.strip() for p in line_buf if p.strip())
+        # Filter out pure binary noise
+        if chunk and any(ch.isalnum() or "\u4e00" <= ch <= "\u9fff" for ch in chunk):
+            pieces.append(chunk)
+            total += len(chunk) + 1
+    result = "\n".join(pieces).strip()
+    if len(result) < 3:
+        return ""
+    return result
 
 
 def sanitize_filename(raw: str, fallback: str = "attachment") -> str:
@@ -310,6 +620,34 @@ class AssistantAssetStore:
                 return f"[附件文件：{name} ({mime}, {size} B)]\n{text}"
             except OSError:
                 return f"[附件文件：{name} ({mime}, {size} B)]（读取失败）"
+        if ext == "docx" or mime == _DOCX_MIME:
+            text = _extract_docx_text(path, max_chars)
+            if text:
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n…（内容已截断）"
+                return f"[附件文件：{name} ({mime}, {size} B)]\n{text}"
+            return f"[附件文件：{name} ({mime}, {size} B)]（Word 文档未能提取到可读文字）"
+        if ext == "pptx" or mime == _PPTX_MIME:
+            text = _extract_pptx_text(path, max_chars)
+            if text:
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n…（内容已截断）"
+                return f"[附件文件：{name} ({mime}, {size} B)]\n{text}"
+            return f"[附件文件：{name} ({mime}, {size} B)]（演示文稿未能提取到可读文字）"
+        if ext == "xlsx" or mime == _XLSX_MIME:
+            text = _extract_xlsx_text(path, max_chars)
+            if text:
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n…（内容已截断）"
+                return f"[附件文件：{name} ({mime}, {size} B)]\n{text}"
+            return f"[附件文件：{name} ({mime}, {size} B)]（表格未能提取到可读内容）"
+        if ext == "pdf" or mime == "application/pdf":
+            text = _extract_pdf_text(path, max_chars)
+            if text:
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n…（内容已截断）"
+                return f"[附件文件：{name} ({mime}, {size} B)]\n{text}"
+            return f"[附件文件：{name} ({mime}, {size} B)]（PDF 未提取到可读文字，可能为扫描件或加密文档）"
         if bool(meta.get("isImage")):
             return f"[图片附件：{name} ({mime}, {size} B)]（用户已上传图片）"
         return f"[附件：{name} ({mime}, {size} B)]"
@@ -327,6 +665,54 @@ class AssistantAssetStore:
             return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
         except OSError:
             return None
+
+    def prepare_image_for_llm(
+        self,
+        meta: dict[str, Any],
+        path: Path,
+        *,
+        max_bytes: int = 4 * 1024 * 1024,
+        max_dim: int = 2048,
+    ) -> Optional[tuple[str, str]]:
+        """Return ``(mime, base64_str)`` for safe multimodal images.
+
+        Fast-path returns safe inline image bytes directly when within ``max_bytes``.
+        If oversized or another raster image type (e.g. BMP/TIFF), lazily uses Pillow
+        to downscale within ``max_dim`` and re-encode as JPEG. Rejects SVG.
+        """
+        if not bool(meta.get("isImage")):
+            return None
+        mime = str(meta.get("mimeType") or "").split(";")[0].strip().lower()
+        if mime == "image/svg+xml" or not mime.startswith("image/"):
+            return None
+        try:
+            if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+                return None
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        if not raw or len(raw) > MAX_FILE_BYTES:
+            return None
+        if mime in _SAFE_INLINE_IMAGE_MIMES and len(raw) <= max_bytes:
+            return mime, base64.b64encode(raw).decode("ascii")
+        # Try downscaling / converting via Pillow when available.
+        try:
+            from PIL import Image, ImageOps  # type: ignore
+
+            with Image.open(io.BytesIO(raw)) as img:
+                img = ImageOps.exif_transpose(img)
+                if img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+                img.thumbnail((max_dim, max_dim))
+                for quality in (85, 70):
+                    buf = io.BytesIO()
+                    img.save(buf, format="JPEG", quality=quality, optimize=True)
+                    encoded = buf.getvalue()
+                    if 0 < len(encoded) <= max_bytes:
+                        return "image/jpeg", base64.b64encode(encoded).decode("ascii")
+        except Exception:
+            return None
+        return None
 
 
 ASSET_STORE = AssistantAssetStore()

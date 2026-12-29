@@ -237,6 +237,111 @@ class AssistantAssetStoreTests(unittest.TestCase):
             )
             self.assertIsNone(store.image_data_uri(raw_bin, path_bin))
 
+    def test_extract_office_and_pdf_documents_and_prepare_image(self) -> None:
+        import io
+        import zipfile
+        import zlib
+
+        with tempfile.TemporaryDirectory() as td:
+            store = aa.AssistantAssetStore(Path(td))
+
+            # DOCX
+            docx_buf = io.BytesIO()
+            with zipfile.ZipFile(docx_buf, "w") as zf:
+                zf.writestr(
+                    "word/document.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:body><w:p><w:r><w:t>Hello Word</w:t></w:r></w:p>'
+                    '<w:p><w:r><w:t>高考英语听说</w:t></w:r></w:p></w:body></w:document>',
+                )
+            m_docx = store.save_asset(
+                "u1",
+                "essay.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                docx_buf.getvalue(),
+            )
+            out_docx = store.extract_text_for_llm(*store.get_asset("u1", m_docx["id"]))  # type: ignore[misc]
+            self.assertIn("Hello Word", out_docx)
+            self.assertIn("高考英语听说", out_docx)
+
+            # PPTX
+            pptx_buf = io.BytesIO()
+            with zipfile.ZipFile(pptx_buf, "w") as zf:
+                zf.writestr(
+                    "ppt/slides/slide1.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide One Tips</a:t></a:r></a:p>'
+                    '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+                )
+            m_pptx = store.save_asset(
+                "u1",
+                "deck.pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                pptx_buf.getvalue(),
+            )
+            out_pptx = store.extract_text_for_llm(*store.get_asset("u1", m_pptx["id"]))  # type: ignore[misc]
+            self.assertIn("[第 1 页]", out_pptx)
+            self.assertIn("Slide One Tips", out_pptx)
+
+            # XLSX
+            xlsx_buf = io.BytesIO()
+            with zipfile.ZipFile(xlsx_buf, "w") as zf:
+                zf.writestr(
+                    "xl/sharedStrings.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                    '<si><t>Part A</t></si><si><t>Score</t></si></sst>',
+                )
+                zf.writestr(
+                    "xl/worksheets/sheet1.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                    '<sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+                    '<row><c r="A2" t="inlineStr"><is><t>Mock 1</t></is></c><c r="B2"><v>18.5</v></c></row>'
+                    '</sheetData></worksheet>',
+                )
+            m_xlsx = store.save_asset(
+                "u1",
+                "scores.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                xlsx_buf.getvalue(),
+            )
+            out_xlsx = store.extract_text_for_llm(*store.get_asset("u1", m_xlsx["id"]))  # type: ignore[misc]
+            self.assertIn("[工作表 1]", out_xlsx)
+            self.assertIn("Part A | Score", out_xlsx)
+            self.assertIn("Mock 1 | 18.5", out_xlsx)
+
+            # PDF (FlateDecode stream with Tj / TJ)
+            pdf_stream = zlib.compress(b"BT /F1 12 Tf (Hello PDF World) Tj [(Exam) -20 (Tips)] TJ ET")
+            pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>stream\n" + pdf_stream + b"\nendstream\n%%EOF"
+            m_pdf = store.save_asset("u1", "guide.pdf", "application/pdf", pdf_bytes)
+            out_pdf = store.extract_text_for_llm(*store.get_asset("u1", m_pdf["id"]))  # type: ignore[misc]
+            self.assertIn("Hello PDF World", out_pdf)
+            self.assertIn("ExamTips", out_pdf)
+
+            # Scanned / empty PDF fallback message
+            m_pdf_empty = store.save_asset("u1", "scan.pdf", "application/pdf", b"%PDF-1.4\n%%EOF")
+            out_pdf_empty = store.extract_text_for_llm(*store.get_asset("u1", m_pdf_empty["id"]))  # type: ignore[misc]
+            self.assertIn("未提取到可读文字", out_pdf_empty)
+
+            # prepare_image_for_llm: valid PNG, SVG rejected, oversized returns None without PIL
+            png_bytes = b"\x89PNG\r\n\x1a\nfakeimg"
+            m_png = store.save_asset("u1", "shot.png", "image/png", png_bytes)
+            raw_png, path_png = store.get_asset("u1", m_png["id"])  # type: ignore[misc]
+            prepared = store.prepare_image_for_llm(raw_png, path_png)
+            self.assertIsNotNone(prepared)
+            assert prepared is not None
+            self.assertEqual(prepared[0], "image/png")
+            self.assertEqual(base64.b64decode(prepared[1]), png_bytes)
+
+            m_svg = store.save_asset("u1", "icon.svg", "image/svg+xml", b"<svg/>")
+            self.assertIsNone(store.prepare_image_for_llm(*store.get_asset("u1", m_svg["id"])))  # type: ignore[misc]
+
+            self.assertIsNone(store.prepare_image_for_llm(raw_png, path_png, max_bytes=4))
+
     def test_concurrent_operations_smoke(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = aa.AssistantAssetStore(Path(td))

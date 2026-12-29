@@ -451,6 +451,9 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     if ((request.referer ?? '').trim().isNotEmpty) {
       req.headers['Referer'] = request.referer!.trim();
     }
+    if (request.headers != null && request.headers!.isNotEmpty) {
+      req.headers.addAll(request.headers!);
+    }
     if (resuming && receivedBytes > 0) {
       req.headers['Range'] = 'bytes=$receivedBytes-';
     }

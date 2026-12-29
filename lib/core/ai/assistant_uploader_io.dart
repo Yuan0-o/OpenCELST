@@ -56,7 +56,12 @@ AssistantUploadHandle uploadAssistantAttachment({
       if (cancelled) throw StateError('上传已取消');
       final resp = await r.close().timeout(const Duration(seconds: 60));
       final bodyStr = await resp.transform(utf8.decoder).join();
-      final obj = jsonDecode(bodyStr);
+      Object? obj;
+      try {
+        obj = jsonDecode(bodyStr);
+      } catch (_) {
+        obj = null;
+      }
       if (resp.statusCode >= 200 && resp.statusCode < 300 && obj is Map && obj['ok'] == true) {
         final rawAtt = obj['attachment'];
         final att = AssistantAttachment.fromJson(rawAtt);
@@ -72,6 +77,9 @@ AssistantUploadHandle uploadAssistantAttachment({
           message: err,
           code: (code != null && code.isNotEmpty) ? code : null,
         );
+      }
+      if (resp.statusCode == 413) {
+        throw StateError(err ?? '单个附件超出服务器上传限制（HTTP 413）');
       }
       throw StateError(err ?? '上传失败（HTTP ${resp.statusCode}）');
     } finally {
