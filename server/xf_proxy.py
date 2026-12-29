@@ -104,6 +104,63 @@ def normalize_xf_key_pair(api_key: str, api_secret: str) -> tuple[str, str, bool
     return k, s, False
 
 
+def _looks_like_malformed_32_xf_pair(cred: XfCredential) -> bool:
+    """Detect 32-char iFlytek key/secret pairs that cannot be a valid (hex32 APIKey, b64 APISecret) pair.
+
+    Short mock strings (len != 32) return False so unit-test ordering is preserved.
+    """
+    k = (cred.api_key or "").strip()
+    s = (cred.api_secret or "").strip()
+    if len(k) != 32 or len(s) != 32:
+        return False
+    if k == s:
+        return True
+    return not bool(_HEX32_LOWER_RE.fullmatch(k))
+
+
+def _cred_slot_key(cred: XfCredential) -> str:
+    digest = hashlib.sha256(f"{cred.api_key}\x00{cred.api_secret}".encode("utf-8")).hexdigest()[:16]
+    return f"{cred.app_id}:{digest}"
+
+
+_FAILOVER_ERROR_CODES = frozenset(
+    {401, 403, 429, 500, 502, 503, 504, 10105, 10114, 10313, 11200, 11201, 11202, 11203}
+)
+_WS_HTTP_STATUS_RE = re.compile(r"\b(?:HTTP|status(?:\s+code)?)\s+([45]\d{2})\b", re.IGNORECASE)
+
+
+def _extract_ws_http_status(exc: BaseException) -> Optional[int]:
+    resp = getattr(exc, "response", None)
+    sc = getattr(resp, "status_code", None)
+    if isinstance(sc, int):
+        return sc
+    sc2 = getattr(exc, "status_code", None)
+    if isinstance(sc2, int):
+        return sc2
+    m = _WS_HTTP_STATUS_RE.search(str(exc))
+    if m:
+        try:
+            return int(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_ws_error_detail(exc: BaseException, creds: Sequence[XfCredential]) -> str:
+    base = str(exc).strip() or type(exc).__name__
+    resp = getattr(exc, "response", None)
+    body = getattr(resp, "body", None)
+    if body:
+        if isinstance(body, (bytes, bytearray)):
+            body_text = body.decode("utf-8", "replace")
+        else:
+            body_text = str(body)
+        body_text = re.sub(r"\s+", " ", body_text).strip()
+        if body_text:
+            base = f"{base} ({body_text[:200]})"
+    return sanitize_xf_error(base, creds)
+
+
 def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCredential]:
     """Resolve iFlytek credentials from XF_APP_ID/XF_APPID, XF_API_KEY/XF_APIKEY, XF_API_SECRET/XF_APISECRET and XF_KEY_POOL_B64.
 
@@ -173,6 +230,7 @@ def resolve_xf_credentials(env: Optional[Mapping[str, str]] = None) -> list[XfCr
         if ident not in seen:
             seen.add(ident)
             out.append(cred)
+    out.sort(key=lambda c: 1 if _looks_like_malformed_32_xf_pair(c) else 0)
     return out
 
 
@@ -230,7 +288,7 @@ class XfKeyPoolRotator:
                 "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID(XF_APPID)/XF_API_KEY/XF_API_SECRET）"
             )
         if self._rust is not None:
-            idx = self._rust.next_available_index([c.app_id for c in creds], now)
+            idx = self._rust.next_available_index([_cred_slot_key(c) for c in creds], now)
             if idx is not None:
                 return creds[int(idx)]
         current = time.monotonic() if now is None else now
@@ -238,12 +296,12 @@ class XfKeyPoolRotator:
         for offset in range(n):
             idx = (self._cursor + offset) % n
             cred = creds[idx]
-            until = self._cooldown_until.get(cred.app_id)
+            until = self._cooldown_until.get(_cred_slot_key(cred))
             if until is None or current >= until:
                 self._cursor = (idx + 1) % n
                 return cred
         # All cooling down: pick the one expiring earliest.
-        return min(creds, key=lambda c: self._cooldown_until.get(c.app_id, current))
+        return min(creds, key=lambda c: self._cooldown_until.get(_cred_slot_key(c), current))
 
     def mark_error(
         self,
@@ -254,15 +312,16 @@ class XfKeyPoolRotator:
         now_utc: Optional[datetime.datetime] = None,
     ) -> bool:
         """Record error cooldown; returns True when caller should fail over to next key."""
+        slot = _cred_slot_key(cred)
         if self._rust is not None:
             dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=datetime.timezone.utc)
-            return bool(self._rust.mark_error(cred.app_id, code, now, int(dt.timestamp())))
+            return bool(self._rust.mark_error(slot, code, now, int(dt.timestamp())))
         current = time.monotonic() if now is None else now
         marked = False
         if code == 11200:
-            self._cooldown_until[cred.app_id] = current + 365 * 86400
+            self._cooldown_until[slot] = current + 365 * 86400
             marked = True
         elif code == 11201:
             dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
@@ -270,10 +329,13 @@ class XfKeyPoolRotator:
                 hour=0, minute=5, second=0, microsecond=0
             )
             delta = max(60.0, (next_midnight - dt).total_seconds())
-            self._cooldown_until[cred.app_id] = current + delta
+            self._cooldown_until[slot] = current + delta
             marked = True
-        elif code in (10114, 11202, 11203):
-            self._cooldown_until[cred.app_id] = current + 20.0
+        elif code in (401, 403, 10105, 10313):
+            self._cooldown_until[slot] = current + 3600.0
+            marked = True
+        elif code in (429, 10114, 11202, 11203):
+            self._cooldown_until[slot] = current + 20.0
             marked = True
         return marked
 
@@ -286,15 +348,23 @@ class XfKeyPoolRotator:
             raise NoXfCredentialsError(
                 "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID(XF_APPID)/XF_API_KEY/XF_API_SECRET）"
             )
-        max_attempts = max(1, len(creds))
+        tried_slots: set[str] = set()
         last_err: Optional[Exception] = None
-        for _ in range(max_attempts):
-            cred = self.next_available(creds)
+        while True:
+            remaining = [c for c in creds if _cred_slot_key(c) not in tried_slots]
+            if not remaining:
+                break
+            cred = self.next_available(remaining)
+            tried_slots.add(_cred_slot_key(cred))
             try:
                 return await task_fn(cred)
             except XfUpstreamError as exc:
                 last_err = exc
-                should_failover = self.mark_error(cred, exc.code) and len(creds) > 1
+                marked = self.mark_error(cred, exc.code)
+                has_more = any(_cred_slot_key(c) not in tried_slots for c in creds)
+                should_failover = has_more and (
+                    marked or exc.code is None or exc.code in _FAILOVER_ERROR_CODES
+                )
                 if not should_failover:
                     raise
         if last_err is not None:
@@ -484,8 +554,8 @@ async def _ise_single_call(
 ) -> str:
     import websockets  # lazy import
 
-    url = build_xf_signed_url("ise-api.xfyun.cn", "/v2/open-ise", cred.api_key, cred.api_secret)
-    try:
+    async def _attempt(api_key: str, api_secret: str) -> str:
+        url = build_xf_signed_url("ise-api.xfyun.cn", "/v2/open-ise", api_key, api_secret)
         async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=8 * 1024 * 1024) as ws:
             async def _send_all() -> None:
                 await ws.send(build_ise_start_frame(cred.app_id, category, text))
@@ -540,11 +610,27 @@ async def _ise_single_call(
                         await send_task
                     except (asyncio.CancelledError, Exception):
                         pass
+
+    try:
+        return await _attempt(cred.api_key, cred.api_secret)
     except XfUpstreamError:
         raise
     except Exception as exc:
+        http_status = _extract_ws_http_status(exc)
+        if http_status == 401 and cred.api_key != cred.api_secret:
+            try:
+                return await _attempt(cred.api_secret, cred.api_key)
+            except XfUpstreamError:
+                raise
+            except Exception as exc2:
+                raise XfUpstreamError(
+                    f"[{cred.name}] 讯飞 ISE 连接失败: {_extract_ws_error_detail(exc, all_creds)}",
+                    code=http_status,
+                    key_name=cred.name,
+                ) from exc2
         raise XfUpstreamError(
-            f"[{cred.name}] 讯飞 ISE 连接失败: {sanitize_xf_error(str(exc), all_creds)}",
+            f"[{cred.name}] 讯飞 ISE 连接失败: {_extract_ws_error_detail(exc, all_creds)}",
+            code=http_status,
             key_name=cred.name,
         ) from exc
 
@@ -575,8 +661,8 @@ async def _iat_single_segment(
 ) -> str:
     import websockets  # lazy import
 
-    url = build_xf_signed_url("iat-api.xfyun.cn", "/v2/iat", cred.api_key, cred.api_secret)
-    try:
+    async def _attempt(api_key: str, api_secret: str) -> str:
+        url = build_xf_signed_url("iat-api.xfyun.cn", "/v2/iat", api_key, api_secret)
         async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=4 * 1024 * 1024) as ws:
             async def _send_all() -> None:
                 rs = _get_rust()
@@ -656,11 +742,27 @@ async def _iat_single_segment(
                         await send_task
                     except (asyncio.CancelledError, Exception):
                         pass
+
+    try:
+        return await _attempt(cred.api_key, cred.api_secret)
     except XfUpstreamError:
         raise
     except Exception as exc:
+        http_status = _extract_ws_http_status(exc)
+        if http_status == 401 and cred.api_key != cred.api_secret:
+            try:
+                return await _attempt(cred.api_secret, cred.api_key)
+            except XfUpstreamError:
+                raise
+            except Exception as exc2:
+                raise XfUpstreamError(
+                    f"[{cred.name}] 讯飞 IAT 连接失败: {_extract_ws_error_detail(exc, all_creds)}",
+                    code=http_status,
+                    key_name=cred.name,
+                ) from exc2
         raise XfUpstreamError(
-            f"[{cred.name}] 讯飞 IAT 连接失败: {sanitize_xf_error(str(exc), all_creds)}",
+            f"[{cred.name}] 讯飞 IAT 连接失败: {_extract_ws_error_detail(exc, all_creds)}",
+            code=http_status,
             key_name=cred.name,
         ) from exc
 

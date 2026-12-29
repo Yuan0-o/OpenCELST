@@ -152,7 +152,11 @@ impl XfKeyRotator {
                 s.cooldown_until.insert(app_id.to_owned(), now + delta);
                 true
             }
-            10114 | 11202 | 11203 => {
+            401 | 403 | 10105 | 10313 => {
+                s.cooldown_until.insert(app_id.to_owned(), now + 3600.0);
+                true
+            }
+            429 | 10114 | 11202 | 11203 => {
                 s.cooldown_until.insert(app_id.to_owned(), now + 20.0);
                 true
             }
@@ -246,6 +250,9 @@ mod tests {
         assert_eq!(xf.next_available_index(&aids, 0.0), Some(0));
         assert!(xf.mark_error("b", Some(10114), 0.0, 1_000));
         assert_eq!(xf.next_available_index(&aids, 5.0), Some(0));
+        assert!(xf.mark_error("a", Some(401), 0.0, 1_000));
+        assert_eq!(xf.next_available_index(&aids, 100.0), Some(1));
+        assert!(xf.mark_error("b", Some(429), 0.0, 1_000));
 
         let steps = vec![
             ("video_clips".to_string(), "done".to_string(), 1.0),

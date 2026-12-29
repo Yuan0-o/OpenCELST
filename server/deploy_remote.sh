@@ -923,11 +923,14 @@ diag = {
     "raw_xf_pair_auto_swapped": raw_xf_pair_auto_swapped,
     "xf_cred_shapes": [
         {
+            "name": c.name,
             "app_id_len": len(c.app_id),
             "key_len": len(c.api_key),
             "key_is_hex32": _is_hex32(c.api_key),
             "secret_len": len(c.api_secret),
             "secret_is_hex32": _is_hex32(c.api_secret),
+            "standard_shape": not xf_proxy._looks_like_malformed_32_xf_pair(c),
+            "key_equals_secret": c.api_key == c.api_secret,
         }
         for c in xf_creds
     ],
@@ -1020,6 +1023,125 @@ def _cleanup_generated(paper_ids):
 try:
     store.set_user_pro(identifier=uid, add_days=1)
     token = store.create_session(uid, ttl_sec=600)
+
+    # Live end-to-end scoring verification: /api/xf/ise -> /api/xf/iat -> /api/grade-open
+    import asyncio as _asyncio
+    import base64 as _base64
+    import subprocess as _subprocess
+    import xml.etree.ElementTree as _ET
+    import edge_tts as _edge_tts
+
+    ref_text = "Good morning everyone. Today is a sunny day and I enjoy reading English stories."
+    with tempfile.TemporaryDirectory(prefix="ci-xf-verify-") as xf_td:
+        mp3_path = Path(xf_td) / "sample.mp3"
+        pcm_path = Path(xf_td) / "sample.pcm"
+
+        async def _synth_sample() -> None:
+            last_exc = None
+            for _ in range(3):
+                try:
+                    comm = _edge_tts.Communicate(ref_text, "en-US-AndrewNeural")
+                    await _asyncio.wait_for(comm.save(str(mp3_path)), timeout=20.0)
+                    if mp3_path.is_file() and mp3_path.stat().st_size > 1000:
+                        return
+                except Exception as exc:
+                    last_exc = exc
+            raise RuntimeError(f"edge_tts sample synthesis failed: {last_exc}")
+
+        _asyncio.run(_synth_sample())
+        _subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(mp3_path),
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "s16le",
+                str(pcm_path),
+            ],
+            check=True,
+        )
+        pcm_bytes = pcm_path.read_bytes()
+        assert len(pcm_bytes) >= 32000, f"sample PCM too short: {len(pcm_bytes)} bytes"
+        pcm_b64 = _base64.b64encode(pcm_bytes).decode("ascii")
+
+    st_ise, ise_res = _req_json(
+        "POST",
+        f"{base_url}/api/xf/ise",
+        token,
+        payload={"text": ref_text, "category": "read_chapter", "pcm_b64": pcm_b64},
+        timeout=45.0,
+    )
+    assert st_ise == 200, f"xf-ise expected 200, got {st_ise}: {ise_res}"
+    xml_str = str(ise_res.get("xml") or "").strip()
+    assert xml_str, f"xf-ise returned empty xml: {ise_res}"
+    xml_root = _ET.fromstring(xml_str)
+    eval_node = None
+    for root_cand in list(xml_root.iter("rec_paper")) + [xml_root]:
+        for el in root_cand.iter("read_chapter"):
+            if (
+                el.get("total_score") is not None
+                or el.get("accuracy_score") is not None
+                or el.get("is_rejected") is not None
+            ):
+                eval_node = el
+                break
+        if eval_node is not None:
+            break
+    assert eval_node is not None, f"xf-ise XML missing scored read_chapter node: {xml_str[:300]}"
+    is_rejected = str(eval_node.get("is_rejected") or "").strip().lower()
+    except_info = str(eval_node.get("except_info") or "").strip()
+    total_score = float(eval_node.get("total_score") or 0.0)
+    accuracy_score = float(eval_node.get("accuracy_score") or 0.0)
+    fluency_score = float(eval_node.get("fluency_score") or 0.0)
+    integrity_score = float(eval_node.get("integrity_score") or 0.0)
+    assert is_rejected != "true", f"xf-ise rejected sample: except_info={except_info}"
+    assert except_info in ("", "0"), f"xf-ise except_info={except_info}"
+    assert total_score > 0.0, f"xf-ise total_score={total_score} (expected > 0)"
+    print(
+        f"[xf-ise verify OK] total_score={total_score} accuracy={accuracy_score} "
+        f"fluency={fluency_score} integrity={integrity_score} xml_len={len(xml_str)}",
+        flush=True,
+    )
+
+    st_iat, iat_res = _req_json(
+        "POST",
+        f"{base_url}/api/xf/iat",
+        token,
+        payload={"pcm_b64": pcm_b64},
+        timeout=45.0,
+    )
+    assert st_iat == 200, f"xf-iat expected 200, got {st_iat}: {iat_res}"
+    transcript = str(iat_res.get("transcript") or "").strip()
+    assert len(_re.findall(r"[A-Za-z]+", transcript)) >= 3, f"xf-iat transcript too short: {transcript!r}"
+    print(f"[xf-iat verify OK] transcript={transcript!r}", flush=True)
+
+    st_grade, grade_res = _req_json(
+        "POST",
+        f"{base_url}/api/grade-open",
+        token,
+        payload={
+            "task_type": "Part B 回答",
+            "prompt": "How is the weather today and what do you enjoy doing?",
+            "student_transcript": transcript,
+            "key_points": ["sunny day", "enjoy reading English stories"],
+            "full_score": 2.0,
+            "reference_answer": "Today is a sunny day and I enjoy reading English stories.",
+        },
+        timeout=45.0,
+    )
+    assert st_grade == 200, f"grade-open expected 200, got {st_grade}: {grade_res}"
+    grade_score = float(grade_res.get("score") or 0.0)
+    grade_provider = str(grade_res.get("provider") or "").strip()
+    assert grade_score > 0.0, f"grade-open score={grade_score} (expected > 0): {grade_res}"
+    assert grade_provider, f"grade-open missing provider: {grade_res}"
+    print(f"[grade-open verify OK] score={grade_score}/2.0 provider={grade_provider}", flush=True)
 
     for section in ("part_a", "part_b", "part_c", "full"):
         t0 = time.monotonic()

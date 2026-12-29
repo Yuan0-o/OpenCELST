@@ -67,6 +67,26 @@ class XfProxyEdgeTests(unittest.TestCase):
         self.assertLessEqual(len(clean), 300)
         self.assertTrue(clean.endswith("..."))
 
+        class _WsErr(Exception):
+            def __init__(self) -> None:
+                super().__init__("server rejected WebSocket connection: HTTP 401")
+                self.response = type(
+                    "Resp",
+                    (),
+                    {
+                        "status_code": 401,
+                        "body": b'{"message":"HMAC failed for APPID123 KEYSECRET TOKSECRET"}',
+                    },
+                )()
+
+        ws_err = _WsErr()
+        self.assertEqual(xf_proxy._extract_ws_http_status(ws_err), 401)
+        detail = xf_proxy._extract_ws_error_detail(ws_err, [cred])
+        self.assertIn("HMAC failed", detail)
+        self.assertNotIn("APPID123", detail)
+        self.assertNotIn("KEYSECRET", detail)
+        self.assertNotIn("TOKSECRET", detail)
+
     def test_rotator_empty_cooldown_and_recovery(self) -> None:
         rot = xf_proxy.XfKeyPoolRotator()
         with self.assertRaises(xf_proxy.NoXfCredentialsError):

@@ -334,6 +334,212 @@ class XfProxyUnitTests(unittest.TestCase):
         self.assertNotIn("superAppId", msg)
         self.assertIn("***", msg)
 
+    def test_resolve_xf_credentials_demotes_malformed_32_char_pairs(self) -> None:
+        valid_hex_key = "0123456789abcdef0123456789abcdef"
+        valid_b64_sec = "YjM4Y2FhN2QxOWZkNDg2OWI4ZTFlMmI="
+        bad_non_hex_a = "ZZZ456789abcdef0123456789abcdefZ"
+        bad_non_hex_b = "YYY456789abcdef0123456789abcdefY"
+        pool_b64 = base64.b64encode(
+            json.dumps([
+                {"name": "PoolKey", "appId": "poolApp1", "apiKey": valid_hex_key, "apiSecret": valid_b64_sec},
+            ]).encode("utf-8")
+        ).decode("ascii")
+
+        # Malformed 32-char default credential is demoted behind valid pool entry.
+        demoted = xp.resolve_xf_credentials({
+            "XF_APP_ID": "badApp01",
+            "XF_API_KEY": bad_non_hex_a,
+            "XF_API_SECRET": bad_non_hex_b,
+            "XF_KEY_POOL_B64": pool_b64,
+        })
+        self.assertEqual([c.name for c in demoted], ["PoolKey", "default"])
+        self.assertEqual([c.app_id for c in demoted], ["poolApp1", "badApp01"])
+
+        # Valid 32-char default credential remains ahead of valid pool entry.
+        valid_hex_key_2 = "fedcba9876543210fedcba9876543210"
+        valid_b64_sec_2 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM="
+        kept = xp.resolve_xf_credentials({
+            "XF_APP_ID": "goodApp1",
+            "XF_API_KEY": valid_hex_key_2,
+            "XF_API_SECRET": valid_b64_sec_2,
+            "XF_KEY_POOL_B64": pool_b64,
+        })
+        self.assertEqual([c.name for c in kept], ["default", "PoolKey"])
+
+        # Equal 32-char key == secret is treated as malformed and demoted.
+        equal_demoted = xp.resolve_xf_credentials({
+            "XF_APP_ID": "eqApp001",
+            "XF_API_KEY": valid_hex_key_2,
+            "XF_API_SECRET": valid_hex_key_2,
+            "XF_KEY_POOL_B64": pool_b64,
+        })
+        self.assertEqual([c.name for c in equal_demoted], ["PoolKey", "default"])
+
+    def test_ws_http_401_failover_and_cooldown_ise_and_iat(self) -> None:
+        class _FakeInvalidStatus(Exception):
+            def __init__(self, status_code: int, body: bytes) -> None:
+                super().__init__(f"server rejected WebSocket connection: HTTP {status_code}")
+                self.response = types.SimpleNamespace(status_code=status_code, body=body)
+
+        pool_b64 = base64.b64encode(
+            json.dumps([
+                {"name": "BadA", "appId": "appA", "apiKey": "0123456789abcdef0123456789abcdef", "apiSecret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+                {"name": "GoodB", "appId": "appB", "apiKey": "fedcba9876543210fedcba9876543210", "apiSecret": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+            ]).encode("utf-8")
+        ).decode("ascii")
+        expected_xml = '<xml_result><read_chapter total_score="88"/></xml_result>'
+        xml_b64 = base64.b64encode(expected_xml.encode("utf-8")).decode("ascii")
+
+        def make_ws(success_incoming: list[str]):
+            recorded_urls: list[str] = []
+            sent_messages: list[str] = []
+
+            def connect(url, **kwargs):
+                recorded_urls.append(url)
+                if "appA" in url or "0123456789abcdef" in base64.b64decode(parse_qs(urlparse(url).query)["authorization"][0]).decode("utf-8") or "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" in base64.b64decode(parse_qs(urlparse(url).query)["authorization"][0]).decode("utf-8"):
+                    class _FailConnect:
+                        async def __aenter__(self):
+                            raise _FakeInvalidStatus(401, b'{"message":"HMAC signature cannot be verified"}')
+                        async def __aexit__(self, *_):
+                            return False
+                    return _FailConnect()
+                return _FakeWebSocket(success_incoming, sent_messages)
+
+            return types.SimpleNamespace(connect=connect), recorded_urls
+
+        rot_ise = xp.XfKeyPoolRotator()
+        fake_ise_ws, ise_urls = make_ws([json.dumps({"code": 0, "data": {"status": 2, "data": xml_b64}})])
+        with mock.patch.dict(sys.modules, {"websockets": fake_ise_ws}):
+            out_xml = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 1000,
+                    text="Hello.",
+                    category="read_chapter",
+                    env={"XF_KEY_POOL_B64": pool_b64},
+                    rotator=rot_ise,
+                )
+            )
+            self.assertEqual(out_xml, expected_xml)
+            # 2 attempts for BadA (normal + swapped retry) + 1 attempt for GoodB
+            self.assertEqual(len(ise_urls), 3)
+
+            # Subsequent call must skip cooled-down BadA and go straight to GoodB.
+            out_xml_2 = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 1000,
+                    text="Hello.",
+                    category="read_chapter",
+                    env={"XF_KEY_POOL_B64": pool_b64},
+                    rotator=rot_ise,
+                )
+            )
+            self.assertEqual(out_xml_2, expected_xml)
+            self.assertEqual(len(ise_urls), 4)
+
+        rot_iat = xp.XfKeyPoolRotator()
+        fake_iat_ws, iat_urls = make_ws([
+            json.dumps({"code": 0, "data": {"status": 2, "result": {"ws": [{"cw": [{"w": "Good morning"}]}]}}})
+        ])
+        with mock.patch.dict(sys.modules, {"websockets": fake_iat_ws}):
+            text = asyncio.run(
+                xp.transcribe_iat_pcm(
+                    b"\x01\x00" * 1000,
+                    env={"XF_KEY_POOL_B64": pool_b64},
+                    rotator=rot_iat,
+                )
+            )
+        self.assertEqual(text, "Good morning")
+        self.assertEqual(len(iat_urls), 3)
+
+    def test_same_app_id_credentials_failover_without_poisoning_slot(self) -> None:
+        class _FakeInvalidStatus(Exception):
+            def __init__(self, status_code: int) -> None:
+                super().__init__(f"server rejected WebSocket connection: HTTP {status_code}")
+                self.response = types.SimpleNamespace(status_code=status_code, body=b"unauthorized")
+
+        shared_app = "sameapp1"
+        cred1_key = "11111111111111111111111111111111"
+        cred1_sec = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        cred2_key = "22222222222222222222222222222222"
+        cred2_sec = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+        pool_b64 = base64.b64encode(
+            json.dumps([
+                {"name": "Same1", "appId": shared_app, "apiKey": cred1_key, "apiSecret": cred1_sec},
+                {"name": "Same2", "appId": shared_app, "apiKey": cred2_key, "apiSecret": cred2_sec},
+            ]).encode("utf-8")
+        ).decode("ascii")
+        expected_xml = '<xml_result><read_chapter total_score="91"/></xml_result>'
+        xml_b64 = base64.b64encode(expected_xml.encode("utf-8")).decode("ascii")
+
+        def connect(url, **kwargs):
+            auth = base64.b64decode(parse_qs(urlparse(url).query)["authorization"][0]).decode("utf-8")
+            if cred1_key in auth or cred1_sec in auth:
+                class _FailConnect:
+                    async def __aenter__(self):
+                        raise _FakeInvalidStatus(401)
+                    async def __aexit__(self, *_):
+                        return False
+                return _FailConnect()
+            return _FakeWebSocket([json.dumps({"code": 0, "data": {"status": 2, "data": xml_b64}})], [])
+
+        rot = xp.XfKeyPoolRotator()
+        fake_ws = types.SimpleNamespace(connect=connect)
+        with mock.patch.dict(sys.modules, {"websockets": fake_ws}):
+            res = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 500,
+                    text="Test.",
+                    category="read_chapter",
+                    env={"XF_KEY_POOL_B64": pool_b64},
+                    rotator=rot,
+                )
+            )
+            self.assertEqual(res, expected_xml)
+            creds = xp.resolve_xf_credentials({"XF_KEY_POOL_B64": pool_b64})
+            self.assertEqual(rot.next_available(creds).name, "Same2")
+
+    def test_single_credential_swapped_key_secret_retry_on_http_401(self) -> None:
+        class _FakeInvalidStatus(Exception):
+            def __init__(self, status_code: int) -> None:
+                super().__init__(f"server rejected WebSocket connection: HTTP {status_code}")
+                self.response = types.SimpleNamespace(status_code=status_code, body=b"bad signature")
+
+        env = {
+            "XF_APP_ID": "swap1234",
+            "XF_API_KEY": "keyA",
+            "XF_API_SECRET": "secB",
+        }
+        expected_xml = '<xml_result><read_chapter total_score="95"/></xml_result>'
+        xml_b64 = base64.b64encode(expected_xml.encode("utf-8")).decode("ascii")
+        seen_api_keys: list[str] = []
+
+        def connect(url, **kwargs):
+            auth = base64.b64decode(parse_qs(urlparse(url).query)["authorization"][0]).decode("utf-8")
+            if 'api_key="keyA"' in auth:
+                seen_api_keys.append("keyA")
+                class _FailConnect:
+                    async def __aenter__(self):
+                        raise _FakeInvalidStatus(401)
+                    async def __aexit__(self, *_):
+                        return False
+                return _FailConnect()
+            seen_api_keys.append("secB")
+            return _FakeWebSocket([json.dumps({"code": 0, "data": {"status": 2, "data": xml_b64}})], [])
+
+        fake_ws = types.SimpleNamespace(connect=connect)
+        with mock.patch.dict(sys.modules, {"websockets": fake_ws}):
+            res = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 500,
+                    text="Test.",
+                    category="read_chapter",
+                    env=env,
+                    rotator=xp.XfKeyPoolRotator(),
+                )
+            )
+        self.assertEqual(res, expected_xml)
+        self.assertEqual(seen_api_keys, ["keyA", "secB"])
+
 
 if __name__ == "__main__":
     unittest.main()
