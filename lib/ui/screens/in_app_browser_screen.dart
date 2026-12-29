@@ -1616,10 +1616,11 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                                   borderRadius: const BorderRadius.vertical(
                                     top: Radius.circular(IosRadius.sm),
                                   ),
-                                  border: Border(
-                                    top: BorderSide(color: ti == _activeTabIndex ? p.accent : p.borderSubtle, width: ti == _activeTabIndex ? 1.2 : 0.6),
-                                    left: BorderSide(color: p.borderSubtle, width: 0.6),
-                                    right: BorderSide(color: p.borderSubtle, width: 0.6),
+                                  border: Border.all(
+                                    color: ti == _activeTabIndex
+                                        ? p.accent.withValues(alpha: 0.65)
+                                        : p.borderSubtle,
+                                    width: ti == _activeTabIndex ? 1.0 : 0.6,
                                   ),
                                 ),
                                 child: Row(
