@@ -30,9 +30,26 @@ class BrowserDownloadExecutionResult {
   });
 }
 
+@visibleForTesting
+bool? debugForceAndroidDownloadsForTest;
+
+bool get _isAndroidDownloads =>
+    debugForceAndroidDownloadsForTest ?? Platform.isAndroid;
+
 Future<bool> deleteDownloadedFile(String? path) async {
   final clean = (path ?? '').trim();
   if (clean.isEmpty) return false;
+  if (_isAndroidDownloads && clean.startsWith('content://')) {
+    try {
+      final ok = await _browserChannel.invokeMethod<bool>(
+        'deleteDownloadedFile',
+        <String, Object?>{'uri': clean},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
   try {
     final f = File(clean);
     if (f.existsSync()) {
@@ -123,7 +140,80 @@ String _basename(String path) {
   return path;
 }
 
-Future<Directory> _resolveDownloadsDirectory(String? overridePath) async {
+bool _isCompressedEncoding(Map<String, String> headers) {
+  final encoding =
+      (_lookupHeader(headers, 'content-encoding') ?? '').toLowerCase();
+  return encoding.contains('gzip') ||
+      encoding.contains('deflate') ||
+      encoding.contains('br');
+}
+
+class _AndroidExportResult {
+  final String savedPath;
+  final String displayName;
+  final int size;
+
+  const _AndroidExportResult({
+    required this.savedPath,
+    required this.displayName,
+    required this.size,
+  });
+}
+
+Future<_AndroidExportResult?> _exportStagedFileToAndroidDownloads({
+  required File stagedFile,
+  required String filename,
+  required int expectedBytes,
+  String? mimeType,
+}) async {
+  try {
+    final raw = await _browserChannel.invokeMapMethod<String, dynamic>(
+      'saveFileToDownloads',
+      <String, Object?>{
+        'sourcePath': stagedFile.path,
+        'filename': filename,
+        'mimeType': mimeType,
+      },
+    );
+    if (raw == null) return null;
+    final uri = (raw['uri'] ?? '').toString().trim();
+    if (uri.isEmpty) return null;
+    final rawSize = raw['size'];
+    final size = rawSize is num ? rawSize.toInt() : -1;
+    if (size != expectedBytes) return null;
+    final rawName = (raw['displayName'] ?? '').toString().trim();
+    return _AndroidExportResult(
+      savedPath: uri,
+      displayName: rawName.isNotEmpty ? rawName : filename,
+      size: size,
+    );
+  } on MissingPluginException {
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<Directory?> _resolveAndroidStagingDirectory() async {
+  try {
+    final dir = Directory(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}opencelst_downloads_staging',
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    final probe = File(
+      '${dir.path}${Platform.pathSeparator}.oc_dl_probe_${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await probe.writeAsBytes(const [], flush: false);
+    await probe.delete();
+    return dir;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<Directory?> _resolveDownloadsDirectory(String? overridePath) async {
   final candidates = <String>[];
   if (overridePath != null && overridePath.trim().isNotEmpty) {
     candidates.add(overridePath.trim());
@@ -149,8 +239,6 @@ Future<Directory> _resolveDownloadsDirectory(String? overridePath) async {
     if (home != null && home.isNotEmpty) {
       candidates.add('$home/Documents/Downloads');
     }
-  } else if (Platform.isAndroid) {
-    candidates.add('/storage/emulated/0/Download');
   }
 
   for (final path in candidates) {
@@ -169,7 +257,7 @@ Future<Directory> _resolveDownloadsDirectory(String? overridePath) async {
       // Try next candidate.
     }
   }
-  return Directory.systemTemp;
+  return null;
 }
 
 String _joinPath(String dirPath, String filename) {
@@ -239,7 +327,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       suggestedFilename: request.suggestedFilename,
       contentType: request.mimeType ?? decoded.mimeType,
     );
-    if (Platform.isAndroid && downloadDirectoryOverride == null) {
+    if (_isAndroidDownloads && downloadDirectoryOverride == null) {
       try {
         final saved = await _browserChannel.invokeMethod<String>(
           'saveBytesToDownloads',
@@ -260,17 +348,34 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
             message: '已保存到下载目录',
           );
         }
-      } on MissingPluginException {
-        // Fallback to direct file write below.
       } catch (_) {
-        // Fallback to direct file write below.
+        // Never silently fall back to app-private cache on Android.
       }
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: filename,
+        message: '保存到系统下载目录失败，请检查存储权限或剩余空间',
+      );
     }
 
     try {
       final dir = await _resolveDownloadsDirectory(downloadDirectoryOverride);
+      if (dir == null) {
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.failed,
+          filename: filename,
+          message: '无法写入下载目录，请检查存储权限',
+        );
+      }
       final target = _allocateUniqueFile(dir, filename);
       await target.writeAsBytes(decoded.bytes, flush: true);
+      if (!target.existsSync() || target.lengthSync() != decoded.bytes.length) {
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.failed,
+          filename: filename,
+          message: '保存文件校验失败，请检查存储空间',
+        );
+      }
       final actualName = _basename(target.path);
       onProgress(decoded.bytes.length, decoded.bytes.length, actualName);
       return BrowserDownloadExecutionResult(
@@ -303,6 +408,8 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
 
   // Always use in-app streaming download so Pause / Resume / Cancel / Delete Source File
   // work uniformly across Android, iOS, macOS, Windows, and Linux.
+  final useAndroidMediaStore =
+      _isAndroidDownloads && downloadDirectoryOverride == null;
   final ownsClient = httpClient == null;
   final client = httpClient ?? http.Client();
   if (ownsClient) {
@@ -312,6 +419,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   File? partFile;
   IOSink? sink;
   var filename = initialFilename;
+  var logicalFilename = initialFilename;
   var receivedBytes = 0;
   int? totalBytes;
   var resuming = false;
@@ -325,6 +433,10 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
         partFile = existingPart;
         resumeTarget = File(resumePath.trim());
         filename = _basename(resumeTarget.path);
+        if (request.suggestedFilename == null ||
+            request.suggestedFilename!.trim().isEmpty) {
+          logicalFilename = filename;
+        }
       }
     }
   }
@@ -388,6 +500,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
         contentDisposition: contentDisposition,
         contentType: contentType,
       );
+      logicalFilename = filename;
     }
     final contentLen = response.contentLength;
     if (contentLen != null && contentLen > 0) {
@@ -396,18 +509,32 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       totalBytes = null;
     }
 
-    final target = gotPartial && resumeTarget != null
-        ? resumeTarget
-        : _allocateUniqueFile(
-            await _resolveDownloadsDirectory(downloadDirectoryOverride),
-            filename,
-          );
+    File target;
+    if (gotPartial && resumeTarget != null) {
+      target = resumeTarget;
+    } else {
+      final dir = useAndroidMediaStore
+          ? await _resolveAndroidStagingDirectory()
+          : await _resolveDownloadsDirectory(downloadDirectoryOverride);
+      if (dir == null) {
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.failed,
+          filename: logicalFilename,
+          message: '无法写入下载目录，请检查存储权限',
+        );
+      }
+      target = _allocateUniqueFile(dir, filename);
+    }
     filename = _basename(target.path);
     partFile = File('${target.path}.part');
     final activeSink =
         partFile.openWrite(mode: gotPartial ? FileMode.append : FileMode.write);
     sink = activeSink;
-    onProgress(receivedBytes, totalBytes, filename);
+    onProgress(
+      receivedBytes,
+      totalBytes,
+      useAndroidMediaStore ? logicalFilename : filename,
+    );
 
     var lastReportAt = DateTime.now();
     await for (final chunk in response.stream) {
@@ -417,7 +544,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
         sink = null;
         return BrowserDownloadExecutionResult(
           status: BrowserDownloadStatus.paused,
-          filename: filename,
+          filename: useAndroidMediaStore ? logicalFilename : filename,
           savedPath: target.path,
           receivedBytes: receivedBytes,
           totalBytes: totalBytes,
@@ -432,7 +559,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
         }
         return BrowserDownloadExecutionResult(
           status: BrowserDownloadStatus.cancelled,
-          filename: filename,
+          filename: useAndroidMediaStore ? logicalFilename : filename,
           receivedBytes: receivedBytes,
           totalBytes: totalBytes,
           message: '已取消下载',
@@ -444,7 +571,11 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       if (now.difference(lastReportAt).inMilliseconds >= 80 ||
           (totalBytes != null && receivedBytes >= totalBytes)) {
         lastReportAt = now;
-        onProgress(receivedBytes, totalBytes, filename);
+        onProgress(
+          receivedBytes,
+          totalBytes,
+          useAndroidMediaStore ? logicalFilename : filename,
+        );
       }
     }
 
@@ -455,7 +586,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     if (cancelToken?.isPaused == true) {
       return BrowserDownloadExecutionResult(
         status: BrowserDownloadStatus.paused,
-        filename: filename,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
         savedPath: target.path,
         receivedBytes: receivedBytes,
         totalBytes: totalBytes,
@@ -468,10 +599,84 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       }
       return BrowserDownloadExecutionResult(
         status: BrowserDownloadStatus.cancelled,
-        filename: filename,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
         receivedBytes: receivedBytes,
         totalBytes: totalBytes,
         message: '已取消下载',
+      );
+    }
+
+    if (totalBytes != null &&
+        totalBytes > 0 &&
+        !_isCompressedEncoding(response.headers) &&
+        receivedBytes < totalBytes) {
+      if (partFile.existsSync()) {
+        await partFile.delete();
+      }
+      partFile = null;
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message:
+            '下载未完成（已接收 ${formatByteSize(receivedBytes)} / ${formatByteSize(totalBytes)}），请重试',
+      );
+    }
+
+    if (!partFile.existsSync() || partFile.lengthSync() != receivedBytes) {
+      if (partFile.existsSync()) {
+        await partFile.delete();
+      }
+      partFile = null;
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '写入临时文件校验失败，请检查存储空间',
+      );
+    }
+
+    if (useAndroidMediaStore) {
+      final stagingFile = partFile;
+      partFile = null;
+      _AndroidExportResult? exported;
+      try {
+        exported = await _exportStagedFileToAndroidDownloads(
+          stagedFile: stagingFile,
+          filename: logicalFilename,
+          expectedBytes: receivedBytes,
+          mimeType: contentType,
+        );
+      } finally {
+        try {
+          if (stagingFile.existsSync()) {
+            await stagingFile.delete();
+          }
+        } catch (_) {}
+      }
+      if (exported == null) {
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.failed,
+          filename: logicalFilename,
+          receivedBytes: receivedBytes,
+          totalBytes: totalBytes ?? receivedBytes,
+          message: '保存到系统下载目录失败，请检查存储权限或剩余空间',
+        );
+      }
+      onProgress(
+        receivedBytes,
+        totalBytes ?? receivedBytes,
+        exported.displayName,
+      );
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.completed,
+        filename: exported.displayName,
+        savedPath: exported.savedPath,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes ?? receivedBytes,
+        message: '已保存到下载目录',
       );
     }
 
@@ -480,6 +685,15 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     }
     await partFile.rename(target.path);
     partFile = null;
+    if (!target.existsSync() || target.lengthSync() != receivedBytes) {
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '保存文件校验失败，请检查存储空间',
+      );
+    }
     onProgress(receivedBytes, totalBytes ?? receivedBytes, filename);
     return BrowserDownloadExecutionResult(
       status: BrowserDownloadStatus.completed,
@@ -563,6 +777,9 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
     contentDisposition: contentDisposition,
     contentType: contentType,
   );
+  final logicalFilename = filename;
+  final useAndroidMediaStore =
+      _isAndroidDownloads && downloadDirectoryOverride == null;
   var receivedBytes = 0;
   int? totalBytes = response.contentLength;
   if (totalBytes != null && totalBytes <= 0) {
@@ -571,14 +788,23 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
   File? partFile;
   IOSink? sink;
   try {
-    final dir = await _resolveDownloadsDirectory(downloadDirectoryOverride);
+    final dir = useAndroidMediaStore
+        ? await _resolveAndroidStagingDirectory()
+        : await _resolveDownloadsDirectory(downloadDirectoryOverride);
+    if (dir == null) {
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: logicalFilename,
+        message: '无法写入下载目录，请检查存储权限',
+      );
+    }
     final target = _allocateUniqueFile(dir, filename);
     final targetName = _basename(target.path);
     filename = targetName;
     partFile = File('${target.path}.part');
     final activeSink = partFile.openWrite();
     sink = activeSink;
-    onProgress(0, totalBytes, filename);
+    onProgress(0, totalBytes, useAndroidMediaStore ? logicalFilename : filename);
 
     var lastReportAt = DateTime.now();
     await for (final chunk in response.stream) {
@@ -590,7 +816,7 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
         }
         return BrowserDownloadExecutionResult(
           status: BrowserDownloadStatus.cancelled,
-          filename: filename,
+          filename: useAndroidMediaStore ? logicalFilename : filename,
           receivedBytes: receivedBytes,
           totalBytes: totalBytes,
           message: '已取消下载',
@@ -602,7 +828,11 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
       if (now.difference(lastReportAt).inMilliseconds >= 80 ||
           (totalBytes != null && receivedBytes >= totalBytes)) {
         lastReportAt = now;
-        onProgress(receivedBytes, totalBytes, filename);
+        onProgress(
+          receivedBytes,
+          totalBytes,
+          useAndroidMediaStore ? logicalFilename : filename,
+        );
       }
     }
 
@@ -616,10 +846,84 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
       }
       return BrowserDownloadExecutionResult(
         status: BrowserDownloadStatus.cancelled,
-        filename: filename,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
         receivedBytes: receivedBytes,
         totalBytes: totalBytes,
         message: '已取消下载',
+      );
+    }
+
+    if (totalBytes != null &&
+        totalBytes > 0 &&
+        !_isCompressedEncoding(response.headers) &&
+        receivedBytes < totalBytes) {
+      if (partFile.existsSync()) {
+        await partFile.delete();
+      }
+      partFile = null;
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message:
+            '下载未完成（已接收 ${formatByteSize(receivedBytes)} / ${formatByteSize(totalBytes)}），请重试',
+      );
+    }
+
+    if (!partFile.existsSync() || partFile.lengthSync() != receivedBytes) {
+      if (partFile.existsSync()) {
+        await partFile.delete();
+      }
+      partFile = null;
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: useAndroidMediaStore ? logicalFilename : filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '写入临时文件校验失败，请检查存储空间',
+      );
+    }
+
+    if (useAndroidMediaStore) {
+      final stagingFile = partFile;
+      partFile = null;
+      _AndroidExportResult? exported;
+      try {
+        exported = await _exportStagedFileToAndroidDownloads(
+          stagedFile: stagingFile,
+          filename: logicalFilename,
+          expectedBytes: receivedBytes,
+          mimeType: contentType,
+        );
+      } finally {
+        try {
+          if (stagingFile.existsSync()) {
+            await stagingFile.delete();
+          }
+        } catch (_) {}
+      }
+      if (exported == null) {
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.failed,
+          filename: logicalFilename,
+          receivedBytes: receivedBytes,
+          totalBytes: totalBytes ?? receivedBytes,
+          message: '保存到系统下载目录失败，请检查存储权限或剩余空间',
+        );
+      }
+      onProgress(
+        receivedBytes,
+        totalBytes ?? receivedBytes,
+        exported.displayName,
+      );
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.completed,
+        filename: exported.displayName,
+        savedPath: exported.savedPath,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes ?? receivedBytes,
+        message: '已保存到下载目录',
       );
     }
 
@@ -628,6 +932,15 @@ Future<BrowserDownloadExecutionResult> saveStreamedBrowserDownload({
     }
     await partFile.rename(target.path);
     partFile = null;
+    if (!target.existsSync() || target.lengthSync() != receivedBytes) {
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.failed,
+        filename: filename,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '保存文件校验失败，请检查存储空间',
+      );
+    }
     onProgress(receivedBytes, totalBytes ?? receivedBytes, filename);
     return BrowserDownloadExecutionResult(
       status: BrowserDownloadStatus.completed,
@@ -705,7 +1018,7 @@ Future<bool> revealDownloadedFile(String savedPath) async {
       );
       return true;
     }
-    if (Platform.isAndroid) {
+    if (_isAndroidDownloads) {
       final ok = await _browserChannel.invokeMethod<bool>(
         'openDownloadsFolder',
       );

@@ -3307,6 +3307,42 @@ Welcome to CELST.
       expect(lastUnbindBody?['code'], '654321');
     });
 
+    test('UserAccount parses email_bound_at_signup and cooldown status accurately', () {
+      final futureAvail = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 15 * 86400;
+      final signupUser = UserAccount.fromJson({
+        'user_id': '10003001',
+        'username': 'SignupBound',
+        'email': 'signup@example.com',
+        'email_bound_at': 1760000000,
+        'email_bound_at_signup': true,
+        'email_rebind_available_at': null,
+        'email_change_count': 0,
+        'email_free_changes_remaining': 1,
+        'created_at': 1760000000,
+      });
+      expect(signupUser.emailBoundAtSignup, isTrue);
+      expect(signupUser.emailFreeChangesRemaining, 1);
+      expect(signupUser.canRebindEmail, isTrue);
+      expect(signupUser.isEmailInCooldown, isFalse);
+      expect(signupUser.toJson()['email_bound_at_signup'], isTrue);
+
+      final postBindUser = UserAccount.fromJson({
+        'user_id': '10003002',
+        'username': 'PostBind',
+        'email': 'late@example.com',
+        'email_bound_at': futureAvail - 15 * 86400,
+        'email_bound_at_signup': false,
+        'email_rebind_available_at': futureAvail,
+        'email_change_count': 0,
+        'created_at': futureAvail - 20 * 86400,
+      });
+      expect(postBindUser.emailBoundAtSignup, isFalse);
+      expect(postBindUser.emailFreeChangesRemaining, 0);
+      expect(postBindUser.canRebindEmail, isFalse);
+      expect(postBindUser.isEmailInCooldown, isTrue);
+      expect(postBindUser.toJson()['email_bound_at_signup'], isFalse);
+    });
+
     test('AuthController register surfaces exact 409 conflict reason and hides raw 502', () async {
       var mode = '409_json';
       final client = MockClient((req) async {
@@ -4344,14 +4380,29 @@ Welcome to CELST.
   });
 
   group('Featured theme, history archive, and invite models', () {
-    test('FeaturedThemeConfig round-trips JSON and handles inactive payload', () {
+    test('FeaturedThemeConfig round-trips JSON, handles label fallback, and handles inactive payload', () {
       const preset = FeaturedThemeConfig.newYear2027;
+      expect(preset.name, '元旦限定');
+      expect(preset.displayLabel, '元旦限定');
       final parsed = FeaturedThemeConfig.fromJson(preset.toJson());
       expect(parsed, isNotNull);
       expect(parsed!.id, 'new_year_2027');
+      expect(parsed.name, '元旦限定');
+      expect(parsed.displayLabel, '元旦限定');
       expect(parsed.motif, 'new_year_fireworks');
       expect(parsed.light.accent, preset.light.accent);
       expect(parsed.dark.accent, preset.dark.accent);
+
+      final labeled = FeaturedThemeConfig.fromJson({
+        ...preset.toJson(),
+        'name': '春节限定主题',
+        'label': '春节限定',
+      });
+      expect(labeled, isNotNull);
+      expect(labeled!.label, '春节限定');
+      expect(labeled.displayLabel, '春节限定');
+      expect(labeled.toJson()['label'], '春节限定');
+
       expect(
         FeaturedThemeConfig.fromJson({'id': 'off', 'active': false}),
         isNull,
@@ -4372,6 +4423,34 @@ Welcome to CELST.
       final reloaded = ThemeController();
       await reloaded.load();
       expect(reloaded.featuredThemeEnabled, isFalse);
+    });
+
+    test('ThemeController updates featuredTheme displayLabel from backend response', () async {
+      SharedPreferences.setMockInitialValues({});
+      var currentName = '元旦限定';
+      final client = MockClient((req) async {
+        expect(req.url.path, '/api/theme/featured');
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'theme': {
+              ...FeaturedThemeConfig.newYear2027.toJson(),
+              'name': currentName,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      addTearDown(client.close);
+
+      final ctrl = ThemeController(httpClient: client);
+      await ctrl.refreshFeaturedTheme('https://api.opencelst.cv');
+      expect(ctrl.featuredTheme?.displayLabel, '元旦限定');
+
+      currentName = '春节限定';
+      await ctrl.refreshFeaturedTheme('https://api.opencelst.cv');
+      expect(ctrl.featuredTheme?.displayLabel, '春节限定');
     });
 
     test('ExamHistoryStore archives and restores entries with source metadata', () async {

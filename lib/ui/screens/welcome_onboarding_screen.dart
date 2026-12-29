@@ -406,7 +406,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '把完整体验做成开源工具',
-          'OpenCELST 将 2016–2026 年历年真题结构、Part A 模仿朗读、Part B 角色扮演、Part C 故事复述以及 AI 实时出题与学习伙伴 Aure 融为一体，坚持跨平台一致的现代 iOS 视觉秩序——在考试界面保持绝对克制，让你的注意力只留在声音和文字本身。',
+          'OpenCELST 将 2016–2026 年历年真题结构、Part A 模仿朗读、Part B 角色扮演、Part C 故事复述以及 AI 实时出题与学习伙伴 Aure 融为一体，坚持跨平台一致、前卫优雅的 UI 设计——在考试界面保持绝对克制，让你的注意力只留在声音和文字本身。',
         ),
         _paragraph(
           p,

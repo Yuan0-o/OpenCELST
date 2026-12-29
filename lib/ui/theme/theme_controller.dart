@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/fonts/glyph_guard.dart';
 import '../../core/theme/theme_sync.dart';
 import 'celst_theme.dart';
 import 'featured_theme.dart';
@@ -27,14 +29,19 @@ class ThemeController extends ChangeNotifier {
   ThemeMode _mode;
   bool _featuredThemeEnabled = true;
   FeaturedThemeConfig? _featuredTheme;
+  final http.Client? _httpClient;
   Brightness? _lastChromeBrightness;
   DateTime? _lastFeaturedFetchAt;
 
   ThemeController({
     ThemeMode initialMode = ThemeMode.system,
     bool initialFeaturedThemeEnabled = true,
+    FeaturedThemeConfig? initialFeaturedTheme,
+    http.Client? httpClient,
   })  : _mode = initialMode,
-        _featuredThemeEnabled = initialFeaturedThemeEnabled;
+        _featuredThemeEnabled = initialFeaturedThemeEnabled,
+        _featuredTheme = initialFeaturedTheme,
+        _httpClient = httpClient;
 
   ThemeMode get mode => _mode;
   bool get featuredThemeEnabled => _featuredThemeEnabled;
@@ -86,7 +93,15 @@ class ThemeController extends ChangeNotifier {
           try {
             final decoded = jsonDecode(cachedThemeJson);
             if (decoded is Map<String, dynamic>) {
-              _featuredTheme = FeaturedThemeConfig.fromJson(decoded);
+              final restored = FeaturedThemeConfig.fromJson(decoded);
+              _featuredTheme = restored;
+              if (restored != null) {
+                unawaited(
+                  GlyphGuard.ensure(
+                    '${restored.displayLabel} ${restored.name} ${restored.badge}',
+                  ),
+                );
+              }
               notified = true;
             }
           } catch (_) {}
@@ -153,7 +168,8 @@ class ThemeController extends ChangeNotifier {
     _lastFeaturedFetchAt = DateTime.now();
     try {
       final uri = Uri.parse('$base/api/theme/featured');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      final future = _httpClient != null ? _httpClient.get(uri) : http.get(uri);
+      final resp = await future.timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return;
       final obj = jsonDecode(resp.body);
       if (obj is! Map<String, dynamic>) return;
@@ -165,6 +181,11 @@ class ThemeController extends ChangeNotifier {
         next = null;
       } else {
         return;
+      }
+      if (next != null) {
+        unawaited(
+          GlyphGuard.ensure('${next.displayLabel} ${next.name} ${next.badge}'),
+        );
       }
       final prevJson = _featuredTheme == null ? 'none' : jsonEncode(_featuredTheme!.toJson());
       final nextJson = next == null ? 'none' : jsonEncode(next.toJson());

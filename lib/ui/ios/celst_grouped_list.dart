@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import 'celst_pill_badge.dart';
 import 'glass_surface.dart';
 
 /// iOS inset-grouped list container with optional section header and footer.
@@ -100,6 +101,8 @@ class CelstGroupedRow extends StatelessWidget {
   final Widget? leading;
   final String title;
   final Color? titleColor;
+  final int? titleMaxLines;
+  final TextOverflow? titleOverflow;
   final String? subtitle;
   final int? subtitleMaxLines;
   final Widget? trailing;
@@ -114,6 +117,8 @@ class CelstGroupedRow extends StatelessWidget {
     this.leading,
     required this.title,
     this.titleColor,
+    this.titleMaxLines,
+    this.titleOverflow,
     this.subtitle,
     this.subtitleMaxLines,
     this.trailing,
@@ -166,24 +171,18 @@ class CelstGroupedRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   (subtitle == null || subtitle!.isEmpty)
-                      ? Transform.translate(
-                          offset: const Offset(0, -0.6),
-                          child: Text(
-                            title,
-                            textHeightBehavior: const TextHeightBehavior(
-                              applyHeightToFirstAscent: false,
-                              applyHeightToLastDescent: false,
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                            style: IosText.subheadline(color: titleColor ?? p.label).copyWith(
-                              fontWeight: FontWeight.w600,
-                              height: 1.1,
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                          ),
+                      ? CelstOpticalText(
+                          title,
+                          maxLines: titleMaxLines,
+                          overflow: titleOverflow,
+                          style: IosText.subheadline(
+                            color: titleColor ?? p.label,
+                          ).copyWith(fontWeight: FontWeight.w600),
                         )
                       : Text(
                           title,
+                          maxLines: titleMaxLines,
+                          overflow: titleOverflow,
                           style: IosText.subheadline(color: titleColor ?? p.label)
                               .copyWith(fontWeight: FontWeight.w600),
                         ),

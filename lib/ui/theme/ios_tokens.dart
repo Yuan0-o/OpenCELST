@@ -84,6 +84,39 @@ class IosColors {
 
   // Control thumb (segmented control / slider)
   static const Color segmentThumbDark = Color(0xFF636366);
+
+  // OpenCELST Premium — Warm Charcoal & Champagne Gold palette
+  static const Color premiumCanvasDark = Color(0xFF0B0B0D);
+  static const Color premiumCardSurfaceDarkTop = Color(0xFF1B1A1F);
+  static const Color premiumCardSurfaceDark = Color(0xFF141417);
+  static const Color premiumCardSurfaceDarkBottom = Color(0xFF101013);
+  static const Color premiumBrandBadgeDarkStart = Color(0xFF282218);
+  static const Color premiumBrandBadgeDarkEnd = Color(0xFF16130E);
+  static const Color premiumSecondaryTextDark = Color(0xFF9A9AA0);
+  static const Color premiumTertiaryTextDark = Color(0xFF6E6E76);
+  static const Color premiumIconBgDark = Color(0x0FFFFFFF); // rgba(255,255,255,0.06)
+  static const Color premiumHairlineDark = Color(0x0DFFFFFF); // rgba(255,255,255,0.05)
+
+  static const Color premiumGold = Color(0xFFE5C07B);
+  static const Color premiumGoldLight = Color(0xFFF3D9A4);
+  static const Color premiumGoldDark = Color(0xFFB88A44);
+  static const Color premiumGoldBorderTop = Color(0x59E5C07B); // rgba(229,192,123,0.35)
+  static const Color premiumGoldOnText = Color(0xFF1A140A);
+  static const Color premiumGoldOnLight = Color(0xFF9A7228);
+
+  static const Color premiumStatusDotDark = Color(0xFF34D399);
+  static const Color premiumStatusDotLight = Color(0xFF10B981);
+
+  static const Color premiumCanvasLight = Color(0xFFF9F7F3);
+  static const Color premiumCardSurfaceLightTop = Color(0xFFFFFFFF);
+  static const Color premiumCardSurfaceLight = Color(0xFFFAF6EE);
+  static const Color premiumCardSurfaceLightBottom = Color(0xFFF3ECE0);
+  static const Color premiumBrandBadgeLightStart = Color(0xFFF8EED7);
+  static const Color premiumBrandBadgeLightEnd = Color(0xFFEDE0BE);
+  static const Color premiumSecondaryTextLight = Color(0xFF68655E);
+  static const Color premiumTertiaryTextLight = Color(0xFF8E8A82);
+  static const Color premiumIconBgLight = Color(0x0F9A7228);
+  static const Color premiumHairlineLight = Color(0x14000000);
 }
 
 /// 4pt-grid spacing tokens.

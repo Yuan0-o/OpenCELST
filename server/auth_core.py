@@ -3015,6 +3015,7 @@ class AccountStore:
                     email TEXT,
                     email_lower TEXT UNIQUE,
                     email_bound_at INTEGER,
+                    email_bound_at_signup INTEGER NOT NULL DEFAULT 0,
                     password_changed_at INTEGER,
                     avatar_file TEXT,
                     avatar_version INTEGER NOT NULL DEFAULT 0,
@@ -3151,6 +3152,18 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN last_unbound_email_lower TEXT")
             if "email_change_count" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN email_change_count INTEGER NOT NULL DEFAULT 0")
+            if "email_bound_at_signup" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN email_bound_at_signup INTEGER NOT NULL DEFAULT 0")
+                self._conn.execute(
+                    "UPDATE users SET email_bound_at_signup = 1 "
+                    "WHERE email_bound_at IS NOT NULL AND email_bound_at <= created_at"
+                )
+                self._conn.execute(
+                    "UPDATE users SET email_rebound_at = email_bound_at "
+                    "WHERE email_bound_at_signup = 0 "
+                    "  AND email_bound_at IS NOT NULL "
+                    "  AND email_rebound_at IS NULL"
+                )
             if "password_change_streak" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak INTEGER NOT NULL DEFAULT 0")
             if "password_change_streak_at" not in user_cols_post:
@@ -3337,6 +3350,40 @@ class AccountStore:
             "allowed_ai_paper_ids": allowed_ai_paper_ids,
         }
 
+    def _email_cooldown_status(
+        self,
+        row: sqlite3.Row | Mapping[str, Any],
+        current_ts: int,
+    ) -> tuple[bool, int, int, Optional[int]]:
+        """返回 (bound_at_signup, email_change_count, email_free_remaining, email_rebind_avail)。"""
+        email_bound_at = _row_optional_int(row, "email_bound_at")
+        email_rebound_at = _row_optional_int(row, "email_rebound_at")
+        created_at = int(row["created_at"])
+        try:
+            keys = set(row.keys())
+        except Exception:
+            keys = set()
+        if "email_bound_at_signup" in keys:
+            bound_at_signup = bool(int(row["email_bound_at_signup"] or 0))
+        else:
+            bound_at_signup = bool(email_bound_at is not None and email_bound_at <= created_at)
+        email_change_count = 0
+        try:
+            email_change_count = int(row["email_change_count"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            email_change_count = 0
+        email_free_remaining = max(0, FREE_EMAIL_CHANGES - email_change_count) if bound_at_signup else 0
+        if email_bound_at is None and email_rebound_at is None:
+            email_rebind_avail: Optional[int] = None
+        elif email_free_remaining > 0:
+            email_rebind_avail = None
+        else:
+            anchor = email_bound_at if email_bound_at is not None else created_at
+            email_rebind_avail = compute_cycle_next_available(
+                anchor, email_rebound_at, EMAIL_REBIND_COOLDOWN_SEC, current_ts
+            )
+        return bound_at_signup, email_change_count, email_free_remaining, email_rebind_avail
+
     def public_user_dict(
         self,
         row: sqlite3.Row | dict[str, Any],
@@ -3349,12 +3396,6 @@ class AccountStore:
         username = str(row["username"])
         email = row["email"]
         email_bound_at = int(row["email_bound_at"]) if row["email_bound_at"] else None
-        email_rebound_at = _row_optional_int(row, "email_rebound_at")
-        email_change_count = 0
-        try:
-            email_change_count = int(row["email_change_count"] or 0)
-        except (KeyError, IndexError, TypeError, ValueError):
-            email_change_count = 0
         last_unbound_email = ""
         try:
             last_unbound_email = str(row["last_unbound_email_lower"] or "")
@@ -3366,13 +3407,12 @@ class AccountStore:
         except (KeyError, IndexError, TypeError, ValueError):
             password_change_streak = 0
         password_changed_at = int(row["password_changed_at"]) if row["password_changed_at"] else None
-        created_at = int(row["created_at"])
-        email_free_remaining = max(0, FREE_EMAIL_CHANGES - email_change_count)
-        email_rebind_avail = (
-            None
-            if email_free_remaining > 0
-            else compute_cycle_next_available(created_at, email_rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts)
-        )
+        (
+            bound_at_signup,
+            email_change_count,
+            email_free_remaining,
+            email_rebind_avail,
+        ) = self._email_cooldown_status(row, ts)
         password_change_avail = None
         avatar_file = row["avatar_file"]
         avatar_ver = int(row["avatar_version"] or 0)
@@ -3399,6 +3439,7 @@ class AccountStore:
             "username": username,
             "email": email or None,
             "email_bound_at": email_bound_at,
+            "email_bound_at_signup": bound_at_signup,
             "email_rebind_available_at": email_rebind_avail,
             "email_change_count": email_change_count,
             "email_free_changes_remaining": email_free_remaining,
@@ -3917,11 +3958,11 @@ class AccountStore:
                     """
                     INSERT INTO users (
                         user_id, username, username_lower, password_hash,
-                        email, email_lower, email_bound_at, password_changed_at,
+                        email, email_lower, email_bound_at, email_bound_at_signup, password_changed_at,
                         avatar_file, avatar_version, pro_permanent, pro_expires_at,
                         invited_by, invite_code_used,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
                     """,
                     (
                         user_id,
@@ -3931,6 +3972,7 @@ class AccountStore:
                         clean_email,
                         clean_email,
                         ts if clean_email else None,
+                        1 if clean_email else 0,
                         pro_perm,
                         inviter_uid,
                         clean_invite or None,
@@ -4109,7 +4151,7 @@ class AccountStore:
             self._conn.commit()
             return row
 
-    # ---- 邮箱绑定 / 换绑（原邮箱随时绑回 + 注册自带 1 次换绑 + 后端可重置 + 15 天周期）----
+    # ---- 邮箱绑定 / 换绑（注册自带 1 次换绑/重绑机会；注册后绑定直接进入 15 天冷却期；后端可重置）----
 
     def check_email_bind_allowed(self, user_id: str, new_email: str, *, current_ts: Optional[int] = None) -> str:
         clean_email = validate_email(new_email)
@@ -4132,34 +4174,15 @@ class AccountStore:
             if not current_lower and not user["email_bound_at"]:
                 return clean_email
 
-            # 解绑后绑回原邮箱：随时允许
-            last_unbound = ""
-            try:
-                last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
-            except (KeyError, IndexError):
-                last_unbound = ""
-            if not current_lower and last_unbound and clean_email == last_unbound:
-                return clean_email
-
-            # 注册时自带的免费换绑次数（可由后端随时重置）
-            change_count = 0
-            try:
-                change_count = int(user["email_change_count"] or 0)
-            except (KeyError, IndexError, TypeError, ValueError):
-                change_count = 0
-            if change_count < FREE_EMAIL_CHANGES:
-                return clean_email
-
-            rebound_at = _row_optional_int(user, "email_rebound_at")
-            avail = compute_cycle_next_available(
-                int(user["created_at"]), rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts
-            )
+            # 注册时绑定邮箱享 1 次免费换绑/重绑机会；注册后再绑定直接进入 15 天冷却期；冷却期内禁止重新绑定任何邮箱
+            _, _, _, avail = self._email_cooldown_status(user, ts)
             if avail is not None and ts < avail:
                 rem = remaining_days_label(avail, ts)
-                raise CooldownError(
-                    f"邮箱每 15 天可换绑一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
-                    available_at=avail,
-                )
+                if current_lower:
+                    msg = f"邮箱每 15 天可换绑一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）"
+                else:
+                    msg = f"当前处于邮箱冷却期，暂不可重新绑定邮箱，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）"
+                raise CooldownError(msg, available_at=avail)
         return clean_email
 
     def bind_email(
@@ -4180,15 +4203,9 @@ class AccountStore:
                 raise UnauthorizedError()
             current_lower = str(prev_row["email_lower"] or "").strip().lower()
             had_email = bool(current_lower)
-            last_unbound = ""
-            try:
-                last_unbound = str(prev_row["last_unbound_email_lower"] or "").strip().lower()
-            except (KeyError, IndexError):
-                last_unbound = ""
             expected_purpose = "change_email" if had_email else "bind_account"
             clean_email = self.check_email_bind_allowed(user_id, email, current_ts=ts)
             is_initial_bind = (not current_lower) and (not prev_row["email_bound_at"])
-            is_rebind_original = (not current_lower) and bool(last_unbound) and (clean_email == last_unbound)
             try:
                 self._consume_email_code_locked(
                     email_lower=clean_email,
@@ -4209,17 +4226,19 @@ class AccountStore:
                 else:
                     raise
             try:
-                if is_initial_bind or is_rebind_original:
+                if is_initial_bind:
+                    # 注册后再首次绑定邮箱：立即进入 15 天冷却期
                     self._conn.execute(
                         """
                         UPDATE users
-                        SET email = ?, email_lower = ?, email_bound_at = COALESCE(email_bound_at, ?),
-                            last_unbound_email_lower = ?, updated_at = ?
+                        SET email = ?, email_lower = ?, email_bound_at = ?,
+                            email_rebound_at = ?, last_unbound_email_lower = ?, updated_at = ?
                         WHERE user_id = ?
                         """,
-                        (clean_email, clean_email, ts, clean_email, ts, str(user_id)),
+                        (clean_email, clean_email, ts, ts, clean_email, ts, str(user_id)),
                     )
                 else:
+                    # 换绑或解绑后重新绑定（含绑回原邮箱）：消耗一次机会并进入/刷新 15 天冷却期
                     self._conn.execute(
                         """
                         UPDATE users
@@ -4270,7 +4289,7 @@ class AccountStore:
                 user_id=uid,
                 current_ts=ts,
             )
-            # 保留 last_unbound_email_lower，使用户可随时绑回原邮箱；不消耗换绑周期冷却
+            # 保留冷却状态与 last_unbound_email_lower；若账号已处于冷却期，解绑后须等冷却结束方可重新绑定
             self._conn.execute(
                 """
                 UPDATE users

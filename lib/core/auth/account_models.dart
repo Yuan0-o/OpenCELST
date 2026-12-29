@@ -64,6 +64,7 @@ class UserAccount {
   final String username;
   final String? email;
   final int? emailBoundAt;
+  final bool emailBoundAtSignup;
   final int? emailRebindAvailableAt;
   final int emailChangeCount;
   final int emailFreeChangesRemaining;
@@ -85,9 +86,10 @@ class UserAccount {
     required this.username,
     this.email,
     this.emailBoundAt,
+    this.emailBoundAtSignup = false,
     this.emailRebindAvailableAt,
     this.emailChangeCount = 0,
-    this.emailFreeChangesRemaining = 1,
+    this.emailFreeChangesRemaining = 0,
     this.lastUnboundEmail,
     this.passwordChangedAt,
     this.passwordChangeAvailableAt,
@@ -126,6 +128,8 @@ class UserAccount {
     return DateTime.now().millisecondsSinceEpoch ~/ 1000 >= avail;
   }
 
+  bool get isEmailInCooldown => !canRebindEmail;
+
   bool get canChangePassword => true;
 
   factory UserAccount.fromJson(Map<String, dynamic> json) {
@@ -144,16 +148,19 @@ class UserAccount {
     final resolvedStatus = rawStatus.isNotEmpty
         ? rawStatus
         : (proPerm ? 'permanent' : (proFlag ? 'active' : 'free'));
+    final boundAtSignup = json['email_bound_at_signup'] == true;
     return UserAccount(
       userId: (json['user_id'] ?? '').toString(),
       username: username,
       email: json['email']?.toString(),
       emailBoundAt: (json['email_bound_at'] as num?)?.toInt(),
+      emailBoundAtSignup: boundAtSignup,
       emailRebindAvailableAt:
           (json['email_rebind_available_at'] as num?)?.toInt(),
       emailChangeCount: (json['email_change_count'] as num?)?.toInt() ?? 0,
       emailFreeChangesRemaining:
-          (json['email_free_changes_remaining'] as num?)?.toInt() ?? 1,
+          (json['email_free_changes_remaining'] as num?)?.toInt() ??
+              (boundAtSignup ? 1 : 0),
       lastUnboundEmail: json['last_unbound_email']?.toString(),
       passwordChangedAt: (json['password_changed_at'] as num?)?.toInt(),
       passwordChangeAvailableAt:
@@ -176,6 +183,7 @@ class UserAccount {
         'username': username,
         'email': email,
         'email_bound_at': emailBoundAt,
+        'email_bound_at_signup': emailBoundAtSignup,
         'email_rebind_available_at': emailRebindAvailableAt,
         'email_change_count': emailChangeCount,
         'email_free_changes_remaining': emailFreeChangesRemaining,

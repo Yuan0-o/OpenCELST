@@ -1,0 +1,261 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
+import 'package:opencelst/ui/ios/ios_ui.dart';
+import 'package:opencelst/ui/screens/pro_membership_page.dart';
+import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/theme/ios_tokens.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<AuthController> _buildAuth({
+  required Map<String, dynamic> userJson,
+  VoidCallback? onRefreshMe,
+}) async {
+  final mockClient = MockClient((req) async {
+    if (req.url.path == '/api/auth/me') {
+      onRefreshMe?.call();
+      return http.Response(
+        jsonEncode({'ok': true, 'user': userJson}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+    return http.Response(
+      jsonEncode({'ok': true}),
+      200,
+      headers: const {'content-type': 'application/json; charset=utf-8'},
+    );
+  });
+  final auth = AuthController(
+    apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+    client: mockClient,
+  );
+  addTearDown(auth.dispose);
+  await auth.refreshMe();
+  return auth;
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  tearDown(() {
+    CelstToast.hideCurrent();
+  });
+
+  for (final spec in const [
+    (label: 'dark mobile', isDark: true, size: Size(390, 844)),
+    (label: 'light mobile', isDark: false, size: Size(390, 844)),
+    (label: 'dark desktop', isDark: true, size: Size(1280, 800)),
+    (label: 'light desktop', isDark: false, size: Size(1280, 800)),
+  ]) {
+    testWidgets(
+        'ProMembershipPage permanent Pro renders four-section layout (${spec.label})',
+        (tester) async {
+      tester.view.physicalSize = spec.size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var refreshCount = 0;
+      var startedPractice = false;
+      final auth = await _buildAuth(
+        userJson: {
+          'user_id': '10000128',
+          'username': 'Guardian',
+          'avatar_initial': 'G',
+          'is_pro': true,
+          'pro_permanent': true,
+          'pro_status': 'permanent',
+          'created_at': 1797336000, // 2026-12-15 12:00:00 UTC -> 2026.12
+        },
+        onRefreshMe: () => refreshCount++,
+      );
+      final theme = spec.isDark ? CelstColors.darkTheme() : CelstColors.theme();
+      final palette = theme.extension<CelstPalette>()!;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: ProMembershipPage(
+            authController: auth,
+            onStartPractice: () => startedPractice = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 1. Transparent navigation bar with neutral back arrow (not red/accent)
+      final headerFinder = find.byType(AccountSubpageHeader);
+      expect(headerFinder, findsOneWidget);
+      expect(
+        find.descendant(
+          of: headerFinder,
+          matching: find.byType(GlassSurface),
+        ),
+        findsNothing,
+      );
+      final backIcon = tester.widget<Icon>(
+        find.descendant(
+          of: headerFinder,
+          matching: find.byIcon(Icons.arrow_back_ios_new_rounded),
+        ),
+      );
+      expect(backIcon.color, isNot(palette.red));
+      expect(backIcon.color, isNot(IosColors.systemRedDark));
+      expect(backIcon.color, isNot(IosColors.systemRedLight));
+      expect(
+        backIcon.color,
+        spec.isDark
+            ? Colors.white.withValues(alpha: 0.78)
+            : palette.secondaryLabel,
+      );
+
+      // 2. Borderless thank-you hero with copy intact
+      expect(find.text('感谢支持 OpenCELST Premium'), findsOneWidget);
+      expect(find.textContaining('长久亮灯'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('感谢支持 OpenCELST Premium'),
+          matching: find.byType(GlassSurface),
+        ),
+        findsNothing,
+      );
+
+      // 3. Physical membership card (clean details, old redundant copy removed)
+      expect(find.text('OpenCELST Premium'), findsWidgets);
+      expect(find.text('已激活'), findsOneWidget);
+      expect(find.text('长期有效'), findsOneWidget);
+      expect(find.text('守护者 #0128'), findsOneWidget);
+      expect(find.text('点灯于 2026.12'), findsOneWidget);
+      expect(find.text('Premium'), findsNothing);
+      expect(find.text('Premium 权益生效中'), findsNothing);
+      expect(find.text('全部 48 套真题、AI 模拟卷与每日模考均已解锁。'), findsNothing);
+
+      // 4. Minimalist benefit list with subtitles & unlocked states
+      expect(find.text('全部 48 套历年真题与 .zip 导入'), findsOneWidget);
+      expect(find.text('完整覆盖近年广东高考听说真题与自定义题包'), findsOneWidget);
+      expect(find.text('无限次 AI 模拟卷与专项特训'), findsOneWidget);
+      expect(find.text('随时按需生成贴合考纲的模拟卷与分题型练习'), findsOneWidget);
+      expect(find.text('每日无限次全真模考与练习'), findsOneWidget);
+      expect(find.text('不限次数完整模拟人机对话全流程并保存记录'), findsOneWidget);
+      expect(find.text('已解锁'), findsNWidgets(3));
+
+      // 5. Bottom closing CTA & footer links
+      expect(find.text('开始今日模考'), findsOneWidget);
+      expect(find.text('永久买断权益'), findsOneWidget);
+      expect(find.text('恢复购买'), findsOneWidget);
+      expect(find.text('联系开发者'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('开始今日模考'));
+      await tester.tap(find.text('开始今日模考'));
+      await tester.pumpAndSettle();
+      expect(startedPractice, isTrue);
+
+      // Restore purchase triggers /api/auth/me and shows synced toast
+      final beforeRefresh = refreshCount;
+      await tester.ensureVisible(find.text('恢复购买'));
+      await tester.tap(find.text('恢复购买'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(refreshCount, beforeRefresh + 1);
+      expect(find.text('已同步最新 Premium 权益状态'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+
+      // Contact developer opens bottom sheet with support email
+      await tester.ensureVisible(find.text('联系开发者'));
+      await tester.tap(find.text('联系开发者'));
+      await tester.pumpAndSettle();
+      expect(find.text('support@opencelst.cv'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('ProMembershipPage timed Pro shows remaining duration and renew actions',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final expiresAt =
+        DateTime.now().add(const Duration(days: 45)).millisecondsSinceEpoch ~/
+            1000;
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000042',
+        'username': 'TimedPro',
+        'avatar_initial': 'T',
+        'is_pro': true,
+        'pro_permanent': false,
+        'pro_expires_at': expiresAt,
+        'pro_status': 'active',
+        'created_at': 1760000000,
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    expect(find.text('已激活'), findsOneWidget);
+    expect(find.textContaining('剩余'), findsOneWidget);
+    expect(find.textContaining('有效期至'), findsOneWidget);
+    expect(find.text('守护者 #0042'), findsOneWidget);
+    expect(find.text('使用兑换码续费 Premium'), findsOneWidget);
+    expect(find.text('续费兑换码'), findsOneWidget);
+    expect(find.text('永久买断权益'), findsNothing);
+    expect(find.text('已解锁'), findsNWidgets(3));
+  });
+
+  testWidgets('ProMembershipPage non-Pro shows pitch, contacts, and redeem button',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000999',
+        'username': 'FreeUser',
+        'avatar_initial': 'F',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    expect(find.text('12'), findsOneWidget);
+    expect(find.textContaining('2027'), findsWidgets);
+    expect(find.text('Evander Y. Zhao & Kevin Lin'), findsOneWidget);
+    expect(find.text('OpenCELST 创始人'), findsOneWidget);
+    expect(find.text('support@opencelst.cv'), findsOneWidget);
+    expect(find.textContaining('13417147621'), findsOneWidget);
+    expect(find.textContaining('13417093336'), findsOneWidget);
+    expect(find.text('已解锁'), findsNothing);
+    expect(find.text('完整覆盖近年广东高考听说真题与自定义题包'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
+    expect(find.text('输入兑换码开通 Premium'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

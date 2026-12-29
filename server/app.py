@@ -53,6 +53,7 @@ from server import announcement  # noqa: E402
 from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
 from server import community  # noqa: E402
+from server import featured_theme_core  # noqa: E402
 from server import llm_failover  # noqa: E402
 from server import online_bank  # noqa: E402
 from server import online_feed  # noqa: E402
@@ -71,68 +72,37 @@ FEED_MANAGER = online_feed.OnlineFeedManager(ONLINE_FEED_DIR)
 BANK_MANAGER = online_bank.OnlineBankManager(ONLINE_BANK_DIR)
 EXERCISE_CATALOG = exercise_catalog.ExerciseCatalog(EXERCISE_DATA_DIR)
 
-_DEFAULT_FEATURED_THEME: dict[str, Any] = {
-    "id": "new_year_2027",
-    "name": "元旦限定主题",
-    "badge": "2027 元旦",
-    "version": 3,
-    "active": True,
-    "motif": "new_year_fireworks",
-    "effects": ["lanterns", "fireworks", "embers"],
-    "fireworks": {
-        "enabled": True,
-        "opacityLight": 0.56,
-        "opacityDark": 0.72,
-        "burstPeriodSec": 4.4,
-        "maxConcurrent": 6,
-        "colors": ["#FF453A", "#FFD60A", "#FF9F0A", "#FF375F", "#64D2FF", "#BF5AF2"],
-    },
-    "light": {
-        "accent": "#D92D20",
-        "accentDark": "#B42318",
-        "accentSoft": "#1FD92D20",
-        "accentBorder": "#42D92D20",
-        "canvasBg": "#FBF6F3",
-        "blob1": "#D92D20",
-        "blob2": "#D98A16",
-        "blob3": "#E85D75",
-        "blob4": "#F0A23A",
-    },
-    "dark": {
-        "accent": "#FF453A",
-        "accentDark": "#FF6961",
-        "accentSoft": "#2EFF453A",
-        "accentBorder": "#59FF453A",
-        "canvasBg": "#0A0607",
-        "blob1": "#FF453A",
-        "blob2": "#E5A00D",
-        "blob3": "#B52B49",
-        "blob4": "#D97706",
-    },
-}
+_DEFAULT_FEATURED_THEME = featured_theme_core.DEFAULT_FEATURED_THEME
+_featured_theme_file_path = featured_theme_core.featured_theme_file_path
+_save_featured_theme_file = featured_theme_core.save_featured_theme_file
+_load_featured_theme = featured_theme_core.load_featured_theme
 
 
-def _load_featured_theme() -> Optional[dict[str, Any]]:
-    raw_env = os.environ.get("FEATURED_THEME_JSON", "").strip()
-    if raw_env:
-        try:
-            obj = json.loads(raw_env)
-            return obj if isinstance(obj, dict) and obj.get("active", True) else None
-        except ValueError:
-            pass
-    theme_file = Path(
-        os.environ.get(
-            "FEATURED_THEME_FILE",
-            str(Path(__file__).resolve().parent / "data" / "featured_theme.json"),
+def _extract_theme_admin_token(request: Request) -> str:
+    header_tok = (request.headers.get("x-admin-token") or "").strip()
+    if header_tok:
+        return header_tok
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return ""
+
+
+def _require_theme_admin(request: Request) -> None:
+    expected = (
+        os.environ.get("THEME_ADMIN_TOKEN")
+        or os.environ.get("ANNOUNCEMENT_ADMIN_TOKEN")
+        or os.environ.get("ADMIN_TOKEN")
+        or ""
+    ).strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="未配置主题管理密钥（THEME_ADMIN_TOKEN / ANNOUNCEMENT_ADMIN_TOKEN / ADMIN_TOKEN），请通过服务端 CLI 管理主题或配置密钥",
         )
-    )
-    if theme_file.is_file():
-        try:
-            obj = json.loads(theme_file.read_text(encoding="utf-8"))
-            return obj if isinstance(obj, dict) and obj.get("active", True) else None
-        except (OSError, ValueError):
-            pass
-    return _DEFAULT_FEATURED_THEME
+    provided = _extract_theme_admin_token(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="管理员口令无效或缺失")
 
 
 async def _build_one_online_feed_paper(
@@ -1148,6 +1118,57 @@ def get_video_file(filename: str):
 def get_featured_theme():
     return JSONResponse(
         {"ok": True, "theme": _load_featured_theme()},
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.get("/api/admin/theme/featured")
+def get_admin_featured_theme(request: Request):
+    _require_theme_admin(request)
+    path = _featured_theme_file_path()
+    return JSONResponse(
+        {
+            "ok": True,
+            "theme": _load_featured_theme(),
+            "override_file": str(path),
+            "has_override_file": path.is_file(),
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+async def _upsert_admin_featured_theme(request: Request) -> JSONResponse:
+    _require_theme_admin(request)
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 JSON 对象") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    updated = featured_theme_core.upsert_featured_theme(body)
+    return JSONResponse(
+        {"ok": True, "theme": updated},
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.put("/api/admin/theme/featured")
+async def put_admin_featured_theme(request: Request):
+    return await _upsert_admin_featured_theme(request)
+
+
+@app.post("/api/admin/theme/featured")
+async def post_admin_featured_theme(request: Request):
+    return await _upsert_admin_featured_theme(request)
+
+
+@app.delete("/api/admin/theme/featured")
+def delete_admin_featured_theme(request: Request):
+    _require_theme_admin(request)
+    cleared, _ = featured_theme_core.clear_featured_theme_file()
+    return JSONResponse(
+        {"ok": True, "cleared": cleared, "theme": _load_featured_theme()},
         headers=_NO_CACHE_HEADERS,
     )
 

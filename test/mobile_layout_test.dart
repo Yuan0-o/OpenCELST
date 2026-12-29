@@ -3298,6 +3298,116 @@ void main() {
   });
 
   testWidgets(
+      'AccountSecurityPage shows cooldown warning popup before unbind and blocks rebind during cooldown',
+      (tester) async {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final futureAvail = nowSec + 15 * 86400;
+    var bound = true;
+    final mockClient = MockClient((req) async {
+      Map<String, dynamic> buildUser() => {
+            'user_id': '10002029',
+            'username': 'CooldownUser',
+            'email': bound ? 'cooldown@example.com' : null,
+            'email_bound_at': nowSec - 60,
+            'email_bound_at_signup': false,
+            'email_rebind_available_at': futureAvail,
+            'email_change_count': 0,
+            'email_free_changes_remaining': 0,
+            'avatar_initial': 'C',
+            'is_pro': false,
+            'pro_permanent': false,
+            'created_at': nowSec - 86400,
+          };
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({'ok': true, 'user': buildUser()}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/auth/email/send-code') {
+        return http.Response(
+          jsonEncode({'ok': true, 'resend_cooldown': 60}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/email/unbind') {
+        bound = false;
+        return http.Response(
+          jsonEncode({'ok': true, 'user': buildUser()}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: AccountSecurityPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('换绑邮箱'), findsOneWidget);
+    expect(find.text('冷却中'), findsOneWidget);
+    expect(find.text('解绑邮箱'), findsOneWidget);
+
+    // Tapping change email during cooldown shows blocked notice
+    await tester.tap(find.text('换绑邮箱'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂不可换绑邮箱'), findsOneWidget);
+    await tester.tap(find.text('我知道了'));
+    await tester.pumpAndSettle();
+
+    // Tapping unbind shows cooldown warning confirmation BEFORE OTP dialog
+    await tester.tap(find.text('解绑邮箱'));
+    await tester.pumpAndSettle();
+    expect(find.text('冷却期内解绑提醒'), findsOneWidget);
+    expect(find.text('6 位解绑验证码'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // Proceeding past the warning opens the OTP dialog with cooldown notice
+    await tester.tap(find.text('解绑邮箱'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仍要解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('6 位解绑验证码'), findsOneWidget);
+    expect(find.textContaining('无法重新绑定任何邮箱'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '123456');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认解绑'));
+    await tester.pumpAndSettle();
+
+    expect(auth.user?.hasEmail, isFalse);
+    expect(find.text('绑定邮箱'), findsOneWidget);
+    expect(find.text('冷却中'), findsOneWidget);
+
+    // Tapping bind after unbind during cooldown shows blocked notice
+    await tester.tap(find.text('绑定邮箱'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂不可重新绑定邮箱'), findsOneWidget);
+    await tester.tap(find.text('我知道了'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'SectionTrainingTabView and HistoryTabView render cleanly with data in light & dark modes',
       (tester) async {
     final store = ExamHistoryStore();

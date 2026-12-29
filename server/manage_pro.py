@@ -167,29 +167,91 @@ def _cmd_reset_email_bind(store: core.AccountStore, args: argparse.Namespace) ->
 
 
 def _cmd_set_theme(args: argparse.Namespace) -> int:
+    import copy
     import json
 
-    src = Path(args.file)
-    if not src.is_file():
-        print(f"未找到主题配置文件：{src}", file=sys.stderr)
+    from server import featured_theme_core
+
+    has_patch_flags = any(
+        [
+            args.name is not None,
+            args.label is not None,
+            args.badge is not None,
+            args.id is not None,
+            bool(args.disable),
+        ]
+    )
+    target = featured_theme_core.featured_theme_file_path()
+
+    if args.file:
+        src = Path(args.file)
+        if not src.is_file():
+            print(f"未找到主题配置文件：{src}", file=sys.stderr)
+            return 1
+        raw = json.loads(src.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            print("主题配置 JSON 必须为对象", file=sys.stderr)
+            return 1
+    elif has_patch_flags:
+        raw = None
+        if target.is_file():
+            try:
+                loaded = json.loads(target.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    raw = loaded
+            except (OSError, ValueError):
+                raw = None
+        if raw is None:
+            raw = copy.deepcopy(featured_theme_core.DEFAULT_FEATURED_THEME)
+    else:
+        print("请提供 --file，或至少指定 --name / --label / --badge / --id / --disable 之一", file=sys.stderr)
         return 1
-    raw = json.loads(src.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        print("主题配置 JSON 必须为对象", file=sys.stderr)
-        return 1
-    target = Path(os.environ.get("FEATURED_THEME_FILE", str(SERVER_DIR / "data" / "featured_theme.json")))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, target)
-    print(f"已更新限定主题配置：{target}")
+
+    if args.disable:
+        raw["active"] = False
+    else:
+        if args.name is not None:
+            raw["name"] = args.name.strip()
+            raw["active"] = True
+            if args.label is None:
+                raw.pop("label", None)
+        if args.label is not None:
+            cleaned_label = args.label.strip()
+            if cleaned_label:
+                raw["label"] = cleaned_label
+            else:
+                raw.pop("label", None)
+        if args.badge is not None:
+            raw["badge"] = args.badge.strip()
+        if args.id is not None:
+            raw["id"] = args.id.strip()
+
+    if not args.file and has_patch_flags:
+        try:
+            raw["version"] = int(raw.get("version") or 1) + 1
+        except (TypeError, ValueError):
+            raw["version"] = 2
+
+    saved_path = featured_theme_core.save_featured_theme_file(raw)
+    print(f"已更新限定主题配置：{saved_path}")
+    return 0
+
+
+def _cmd_show_theme() -> int:
+    import json
+
+    from server import featured_theme_core
+
+    theme = featured_theme_core.load_featured_theme()
+    print(json.dumps(theme, ensure_ascii=False, indent=2))
     return 0
 
 
 def _cmd_clear_theme() -> int:
-    target = Path(os.environ.get("FEATURED_THEME_FILE", str(SERVER_DIR / "data" / "featured_theme.json")))
-    if target.is_file():
-        target.unlink()
+    from server import featured_theme_core
+
+    cleared, target = featured_theme_core.clear_featured_theme_file()
+    if cleared:
         print(f"已清除限定主题覆盖文件：{target}")
     else:
         print("当前无限定主题覆盖文件")
@@ -227,8 +289,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_reset_email.add_argument("--count", type=int, default=0, help="重置后的已换绑次数（默认 0）")
 
     p_set_theme = sub.add_parser("set-theme", help="更新服务端下发的限定主题 JSON")
-    p_set_theme.add_argument("--file", required=True, help="主题 JSON 文件路径")
+    p_set_theme.add_argument("--file", default=None, help="主题 JSON 文件路径（可选，可单独传 --name 等字段做增量修改）")
+    p_set_theme.add_argument("--name", default=None, help="更新主题展示后缀（如：春节限定），前端显示为「特色主题•<name>」")
+    p_set_theme.add_argument("--label", default=None, help="显式指定前端设置页展示短标签（优先于 name）")
+    p_set_theme.add_argument("--badge", default=None, help="更新主题角标文案")
+    p_set_theme.add_argument("--id", default=None, help="更新主题 ID")
+    p_set_theme.add_argument("--disable", action="store_true", help="下线当前特色主题（active=false）")
 
+    sub.add_parser("show-theme", help="查看当前生效的限定主题配置")
     sub.add_parser("clear-theme", help="移除服务端限定主题覆盖文件")
 
     return parser
@@ -239,6 +307,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "set-theme":
         return _cmd_set_theme(args)
+    if args.command == "show-theme":
+        return _cmd_show_theme()
     if args.command == "clear-theme":
         return _cmd_clear_theme()
     db_path = _resolve_db_path(args.db)

@@ -914,6 +914,8 @@ class AuthCoreTests(unittest.TestCase):
                 INSERT INTO users VALUES ('10000001', 'ZZY', 'zzy', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
                 INSERT INTO users VALUES ('10000002', 'LZD', 'lzd', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
                 INSERT INTO users VALUES ('10000003', 'Alice', 'alice', 'scrypt$dummy', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000);
+                INSERT INTO users VALUES ('10000004', 'SignupMail', 'signupmail', 'scrypt$dummy', 's@example.com', 's@example.com', 1000, NULL, NULL, 0, 1000, 1000);
+                INSERT INTO users VALUES ('10000005', 'LaterMail', 'latermail', 'scrypt$dummy', 'l@example.com', 'l@example.com', 5000, NULL, NULL, 0, 1000, 5000);
                 CREATE TABLE sessions (
                     token_hash TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
@@ -972,6 +974,14 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertTrue(p_l["pro_permanent"])
                 self.assertFalse(p_a["is_pro"])
                 self.assertFalse(p_a["pro_permanent"])
+
+                # Legacy email_bound_at_signup and email_rebound_at backfill
+                row_s = migrated.get_user_row("10000004")
+                row_later = migrated.get_user_row("10000005")
+                self.assertEqual(int(row_s["email_bound_at_signup"]), 1)
+                self.assertIsNone(row_s["email_rebound_at"])
+                self.assertEqual(int(row_later["email_bound_at_signup"]), 0)
+                self.assertEqual(int(row_later["email_rebound_at"]), 5000)
 
                 # Child rows survive migration intact (no ON DELETE CASCADE wipe)
                 with migrated._lock:
@@ -1733,11 +1743,13 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(u_rebound["email"], "newmail@example.com")
         self.assertEqual(int(u_rebound["email_change_count"]), 1)
 
-        # Second unbind + binding a third new email within 15 days hits CooldownError
+        # Second unbind + binding a third new email OR rebinding the previous email within 15 days hits CooldownError
         unbind_code2 = self.store.create_email_code(
             email="newmail@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 60
         )
         self.store.unbind_email(user_id=uid, code=unbind_code2, current_ts=t0 + 65)
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "newmail@example.com", current_ts=t0 + 70)
         with self.assertRaises(ac.CooldownError):
             self.store.check_email_bind_allowed(uid, "thirdmail@example.com", current_ts=t0 + 70)
 
@@ -1754,6 +1766,120 @@ class AuthCoreTests(unittest.TestCase):
             user_id=uid, email="thirdmail@example.com", code=rebind_code3, current_ts=t0 + 80
         )
         self.assertEqual(u_rebound3["email"], "thirdmail@example.com")
+
+    def test_post_signup_email_bind_enters_cooldown_and_blocks_rebind_after_unbind(self) -> None:
+        t0 = 1_760_000_000
+        u = self.store.register_user(
+            username="LateBindUser",
+            password="password1",
+            current_ts=t0,
+        )
+        uid = u["user_id"]
+        pub0 = self.store.public_user_dict(u, current_ts=t0)
+        self.assertFalse(pub0["email_bound_at_signup"])
+        self.assertEqual(pub0["email_free_changes_remaining"], 0)
+        self.assertIsNone(pub0["email_rebind_available_at"])
+
+        # Bind email 14 days after signup -> immediately enters a full 15-day cooldown from bind time
+        t_bind = t0 + 14 * 86400
+        bind_code = self.store.create_email_code(
+            email="late@example.com", purpose="bind_account", user_id=uid, current_ts=t_bind
+        )
+        u_bound = self.store.bind_email(
+            user_id=uid, email="late@example.com", code=bind_code, current_ts=t_bind
+        )
+        expected_avail = t_bind + 15 * 86400
+        pub_bound = self.store.public_user_dict(u_bound, current_ts=t_bind)
+        self.assertFalse(pub_bound["email_bound_at_signup"])
+        self.assertEqual(pub_bound["email_free_changes_remaining"], 0)
+        self.assertEqual(pub_bound["email_rebind_available_at"], expected_avail)
+
+        # Cannot immediately change email
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "other@example.com", current_ts=t_bind + 10)
+        with self.assertRaises(ac.CooldownError):
+            self.store.create_email_code(
+                email="other@example.com", purpose="change_email", user_id=uid, current_ts=t_bind + 10
+            )
+
+        # Can immediately unbind with valid OTP, keeping the cooldown active
+        unbind_code = self.store.create_email_code(
+            email="late@example.com", purpose="unbind_email", user_id=uid, current_ts=t_bind + 20
+        )
+        u_unbound, old_email = self.store.unbind_email(user_id=uid, code=unbind_code, current_ts=t_bind + 25)
+        self.assertEqual(old_email, "late@example.com")
+        self.assertIsNone(u_unbound["email"])
+        pub_unbound = self.store.public_user_dict(u_unbound, current_ts=t_bind + 25)
+        self.assertEqual(pub_unbound["email_rebind_available_at"], expected_avail)
+
+        # Cannot re-bind EITHER original email OR new email during cooldown
+        for target in ("late@example.com", "other@example.com"):
+            with self.assertRaises(ac.CooldownError) as ctx_err:
+                self.store.check_email_bind_allowed(uid, target, current_ts=t_bind + 30)
+            self.assertIn("暂不可重新绑定邮箱", str(ctx_err.exception))
+            with self.assertRaises(ac.CooldownError):
+                self.store.create_email_code(
+                    email=target, purpose="bind_account", user_id=uid, current_ts=t_bind + 30
+                )
+
+        # Still blocked 1 second before expiry, allowed at expiry
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "late@example.com", current_ts=expected_avail - 1)
+        self.assertEqual(
+            self.store.check_email_bind_allowed(uid, "late@example.com", current_ts=expected_avail),
+            "late@example.com",
+        )
+
+        # Admin reset lifts cooldown immediately
+        self.store.reset_email_bind_quota(uid, count=0, current_ts=t_bind + 60)
+        self.assertEqual(
+            self.store.check_email_bind_allowed(uid, "other@example.com", current_ts=t_bind + 61),
+            "other@example.com",
+        )
+
+    def test_signup_with_email_unbind_then_rebind_same_email_consumes_quota(self) -> None:
+        t0 = 1_760_000_000
+        signup_code = self.store.create_email_code(
+            email="same@example.com", purpose="bind_signup", current_ts=t0
+        )
+        u = self.store.register_user(
+            username="SameRebindUser",
+            password="password1",
+            email="same@example.com",
+            email_code=signup_code,
+            current_ts=t0,
+        )
+        uid = u["user_id"]
+        pub0 = self.store.public_user_dict(u, current_ts=t0)
+        self.assertTrue(pub0["email_bound_at_signup"])
+        self.assertEqual(pub0["email_free_changes_remaining"], 1)
+        self.assertIsNone(pub0["email_rebind_available_at"])
+
+        # Unbind and immediately re-bind the same email consumes the 1 signup-day opportunity
+        unbind_code = self.store.create_email_code(
+            email="same@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 10
+        )
+        self.store.unbind_email(user_id=uid, code=unbind_code, current_ts=t0 + 15)
+        rebind_code = self.store.create_email_code(
+            email="same@example.com", purpose="bind_account", user_id=uid, current_ts=t0 + 20
+        )
+        u_rebound = self.store.bind_email(
+            user_id=uid, email="same@example.com", code=rebind_code, current_ts=t0 + 25
+        )
+        pub_rebound = self.store.public_user_dict(u_rebound, current_ts=t0 + 25)
+        self.assertEqual(pub_rebound["email_change_count"], 1)
+        self.assertEqual(pub_rebound["email_free_changes_remaining"], 0)
+        self.assertEqual(pub_rebound["email_rebind_available_at"], t0 + 15 * 86400)
+
+        # Subsequent change or unbind-then-rebind is blocked until cooldown ends
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "another@example.com", current_ts=t0 + 30)
+        unbind_code2 = self.store.create_email_code(
+            email="same@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 35
+        )
+        self.store.unbind_email(user_id=uid, code=unbind_code2, current_ts=t0 + 40)
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "same@example.com", current_ts=t0 + 45)
 
     def test_unbind_email_route_and_receipt_email(self) -> None:
         auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")

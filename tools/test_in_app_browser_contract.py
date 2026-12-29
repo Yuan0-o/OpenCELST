@@ -228,6 +228,23 @@ class InAppBrowserContractTest(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 0, msg=f"JS syntax check failed for isDark={val}: {proc.stderr}")
 
+    def test_downloader_io_exports_via_android_mediastore_and_verifies_size(self) -> None:
+        dl_io = (ROOT / "lib/core/browser/in_app_browser_downloader_io.dart").read_text(encoding="utf-8")
+        self.assertIn("'saveFileToDownloads'", dl_io)
+        self.assertIn("'deleteDownloadedFile'", dl_io)
+        self.assertIn("receivedBytes < totalBytes", dl_io)
+
+        fn_match = re.search(
+            r"Future<Directory\?>\s+_resolveDownloadsDirectory\s*\([\s\S]*?\n\}",
+            dl_io,
+        )
+        self.assertIsNotNone(fn_match, "Could not locate _resolveDownloadsDirectory")
+        self.assertNotIn(
+            "Directory.systemTemp",
+            fn_match.group(0),
+            "_resolveDownloadsDirectory must never silently fall back to Directory.systemTemp",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

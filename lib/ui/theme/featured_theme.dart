@@ -135,6 +135,7 @@ class FeaturedFireworksConfig {
 class FeaturedThemeConfig {
   final String id;
   final String name;
+  final String? label;
   final String badge;
   final int version;
   final bool active;
@@ -147,6 +148,7 @@ class FeaturedThemeConfig {
   const FeaturedThemeConfig({
     required this.id,
     required this.name,
+    this.label,
     required this.badge,
     this.version = 1,
     this.active = true,
@@ -157,11 +159,19 @@ class FeaturedThemeConfig {
     required this.dark,
   });
 
+  /// Short display label appended after "特色主题•" in Settings.
+  /// Prefers explicit backend `label` when non-empty, otherwise falls back to `name`.
+  String get displayLabel {
+    final custom = label?.trim() ?? '';
+    if (custom.isNotEmpty) return custom;
+    return name.trim();
+  }
+
   static const FeaturedThemeConfig newYear2027 = FeaturedThemeConfig(
     id: 'new_year_2027',
-    name: '元旦限定主题',
+    name: '元旦限定',
     badge: '2027 元旦',
-    version: 3,
+    version: 4,
     active: true,
     motif: 'new_year_fireworks',
     effects: ['lanterns', 'fireworks', 'embers'],
@@ -208,9 +218,15 @@ class FeaturedThemeConfig {
     final parsedFireworks = rawFireworks is Map<String, dynamic>
         ? FeaturedFireworksConfig.fromJson(rawFireworks)
         : (parsedEffects.contains('fireworks') ? const FeaturedFireworksConfig() : null);
+    final rawLabel = (json['label'] ?? json['short_name'] ?? json['shortName'])
+        ?.toString()
+        .trim();
     return FeaturedThemeConfig(
       id: id,
-      name: (json['name']?.toString() ?? '限定主题').trim(),
+      name: json.containsKey('name')
+          ? (json['name']?.toString() ?? '').trim()
+          : '限定',
+      label: (rawLabel != null && rawLabel.isNotEmpty) ? rawLabel : null,
       badge: (json['badge']?.toString() ?? '限定').trim(),
       version: (json['version'] as num?)?.toInt() ?? 1,
       active: active,
@@ -229,6 +245,7 @@ class FeaturedThemeConfig {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        if (label != null && label!.isNotEmpty) 'label': label,
         'badge': badge,
         'version': version,
         'active': active,

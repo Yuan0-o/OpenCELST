@@ -933,7 +933,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     final ok = await revealDownloadedFile(path);
     if (!mounted) return;
     if (!ok) {
-      CelstToast.show(context, '文件已保存至：$path');
+      final display = path.startsWith('content://')
+          ? '系统下载目录（${item.filename}）'
+          : path;
+      CelstToast.show(context, '文件已保存至：$display');
     }
   }
 

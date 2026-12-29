@@ -1782,7 +1782,7 @@ SIGNUP_BODY = r"""<main>
               <strong>绑定邮箱（非强制，建议填写）</strong>
               <span>支持找回密码</span>
             </div>
-            <p class="auth-opt-note">每个邮箱仅可对应一个账号与 ID；若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。邮箱每 15 天可换绑一次。</p>
+            <p class="auth-opt-note">每个邮箱仅可对应一个账号与 ID；若未绑定邮箱，一旦忘记密码将<strong>永远失去该账号访问权限</strong>。注册时绑定邮箱当日即有 1 次改绑或解绑后重绑机会，注册后再绑定将直接进入 15 天冷却期。</p>
             <div class="auth-field">
               <input class="auth-input" type="email" id="email" placeholder="name@example.com（可选）" autocomplete="email" maxlength="120">
             </div>

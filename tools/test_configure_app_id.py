@@ -280,6 +280,13 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 sample_styles.replace("Theme.Light", "Theme.Black"),
                 encoding="utf-8",
             )
+            manifest = root / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <application android:label="opencelst"/>\n'
+                "</manifest>\n",
+                encoding="utf-8",
+            )
             mod._configure_android(root, "cv.opencelst.app")
             new_ma = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "MainActivity.kt"
             self.assertTrue(new_ma.exists())
@@ -288,6 +295,7 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             night_bg_snap = (res / "drawable-night" / "launch_background.xml").read_bytes()
             day_st_snap = (res / "values" / "styles.xml").read_bytes()
             night_st_snap = (res / "values-night" / "styles.xml").read_bytes()
+            manifest_snap = manifest.read_bytes()
 
             mod._configure_android(root, "cv.opencelst.app")
             self.assertEqual(new_ma.read_bytes(), ma_snap)
@@ -295,6 +303,7 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertEqual((res / "drawable-night" / "launch_background.xml").read_bytes(), night_bg_snap)
             self.assertEqual((res / "values" / "styles.xml").read_bytes(), day_st_snap)
             self.assertEqual((res / "values-night" / "styles.xml").read_bytes(), night_st_snap)
+            self.assertEqual(manifest.read_bytes(), manifest_snap)
 
             ma_txt = new_ma.read_text(encoding="utf-8")
             self.assertIn("WindowCompat.setDecorFitsSystemWindows(window, false)", ma_txt)
@@ -303,10 +312,24 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("cv.opencelst.app/browser", ma_txt)
             self.assertIn("DownloadManager", ma_txt)
             self.assertIn("MediaStore.Downloads", ma_txt)
+            self.assertIn("MediaStore.Downloads.IS_PENDING", ma_txt)
+            self.assertIn("MediaScannerConnection", ma_txt)
+            self.assertIn("resolveMimeType", ma_txt)
+            self.assertIn("application/vnd.android.package-archive", ma_txt)
+            self.assertIn("ioExecutor", ma_txt)
+            self.assertIn("contentResolver.delete", ma_txt)
+            self.assertIn("content://com.android.externalstorage.documents/document/primary:Download", ma_txt)
             self.assertIn("openExternalUrl", ma_txt)
             self.assertIn("downloadUrl", ma_txt)
             self.assertIn("saveBytesToDownloads", ma_txt)
+            self.assertIn("saveFileToDownloads", ma_txt)
+            self.assertIn("deleteDownloadedFile", ma_txt)
             self.assertIn("openDownloadsFolder", ma_txt)
+            manifest_txt = manifest_snap.decode("utf-8")
+            self.assertIn(
+                '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>',
+                manifest_txt,
+            )
             self.assertIn("#F2F2F7", day_bg_snap.decode("utf-8"))
             self.assertIn("#000000", night_bg_snap.decode("utf-8"))
             day_st = day_st_snap.decode("utf-8")
@@ -369,6 +392,35 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn('set(APPLICATION_ID "cv.opencelst.app")', first)
             mod._configure_linux(root, "cv.opencelst.app")
             self.assertEqual(cmake.read_text(encoding="utf-8"), first)
+
+    def test_android_upgrades_legacy_main_activity_without_save_file_to_downloads(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-android-upgrade-") as td:
+            root = Path(td)
+            gradle = root / "android" / "app" / "build.gradle.kts"
+            gradle.parent.mkdir(parents=True)
+            gradle.write_text(
+                'android {\n    namespace = "cv.opencelst.app"\n'
+                '    defaultConfig {\n        applicationId = "cv.opencelst.app"\n    }\n}\n',
+                encoding="utf-8",
+            )
+            ma = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "MainActivity.kt"
+            ma.parent.mkdir(parents=True)
+            ma.write_text(
+                "package cv.opencelst.app\n\n"
+                "import io.flutter.embedding.android.FlutterActivity\n\n"
+                "class MainActivity : FlutterActivity() {\n"
+                '    // setDecorFitsSystemWindows\n'
+                '    // cv.opencelst.app/browser\n'
+                '    // cv.opencelst.app/notifications\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            mod._configure_android(root, "cv.opencelst.app")
+            upgraded = ma.read_text(encoding="utf-8")
+            self.assertIn("saveFileToDownloads", upgraded)
+            self.assertIn("deleteDownloadedFile", upgraded)
+            self.assertIn("MediaStore.Downloads.IS_PENDING", upgraded)
+            self.assertIn("ioExecutor", upgraded)
 
     def test_apply_macos_brand_icons_and_verify(self) -> None:
         logo_path = REPO_ROOT / "assets" / "brand" / "logo.png"
