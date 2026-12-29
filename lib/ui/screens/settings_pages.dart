@@ -146,7 +146,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                   titleOverflow: TextOverflow.ellipsis,
                                   showChevron: false,
                                   trailing: Switch.adaptive(
-                                    key: featuredThemeSwitchKey,
+                                    key: SettingsPage.featuredThemeSwitchKey,
                                     value: tc.featuredThemeEnabled,
                                     onChanged: (val) =>
                                         tc.setFeaturedThemeEnabled(val),
@@ -212,7 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                 title: '启动时自动检查更新',
                                 showChevron: false,
                                 trailing: Switch.adaptive(
-                                  key: autoUpdateSwitchKey,
+                                  key: SettingsPage.autoUpdateSwitchKey,
                                   value: um.autoUpdateEnabled,
                                   onChanged: (val) =>
                                       um.setAutoUpdateEnabled(val),
@@ -229,7 +229,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                   subtitle: um.shizukuStatusSubtitle(),
                                   showChevron: false,
                                   trailing: Switch.adaptive(
-                                    key: shizukuSwitchKey,
+                                    key: SettingsPage.shizukuSwitchKey,
                                     value: um.shizukuEnabled,
                                     onChanged: (val) =>
                                         _toggleShizuku(context, um, val),
