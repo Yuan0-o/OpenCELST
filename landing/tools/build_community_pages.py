@@ -3332,9 +3332,11 @@ EXERCISE_CSS = r"""
 .ex-pg-btn{min-width:38px;height:38px;padding:0 12px;border-radius:999px;border:1px solid var(--glass-border,var(--line));background:var(--glass-thin,rgba(255,255,255,.55));color:var(--fg);font-size:13.5px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent;outline:none}
 .ex-pg-btn.is-active{background:var(--blue,#007AFF);border-color:transparent;color:#fff}
 .ex-pg-btn:disabled{opacity:.42;cursor:not-allowed}
-.ex-modal-bg{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+html.ex-scroll-lock{overflow:hidden;overscroll-behavior:none}
+body.ex-scroll-lock{position:fixed;left:0;right:0;width:100%;overflow:hidden;overscroll-behavior:none;touch-action:none}
+.ex-modal-bg{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);overscroll-behavior:contain;touch-action:none}
 .ex-modal-bg[hidden]{display:none}
-.ex-modal{width:100%;max-width:460px;border-radius:26px;border:1px solid var(--glass-border,var(--line));background:var(--bg2,#fff);padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.28)}
+.ex-modal{width:100%;max-width:460px;max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;border-radius:26px;border:1px solid var(--glass-border,var(--line));background:var(--bg2,#fff);padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.28)}
 .ex-modal h3{margin:0 0 12px;font-size:20px;font-weight:800;line-height:1.35}
 .ex-meta-list{display:grid;grid-template-columns:86px 1fr;gap:8px 12px;font-size:13.5px;margin:14px 0 20px;line-height:1.5}
 .ex-meta-k{color:var(--dim)}
@@ -3395,6 +3397,44 @@ EXERCISE_BODY = r"""<main>
 EXERCISE_JS = r"""
 var exState = { page: 1, pageSize: 24, section: 'all', q: '' };
 var exTimer = null;
+var exScrollLocked = false;
+var exLockedScrollY = 0;
+var exTouchStartY = 0;
+var exModalBg = $('exModalBg');
+var exModalEl = exModalBg ? exModalBg.querySelector('.ex-modal') : null;
+
+function lockExScroll(){
+  if (exScrollLocked) return;
+  exLockedScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+  var sbw = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+  exScrollLocked = true;
+  document.documentElement.classList.add('ex-scroll-lock');
+  document.body.classList.add('ex-scroll-lock');
+  document.body.style.top = (-exLockedScrollY) + 'px';
+  if (sbw > 0) document.body.style.paddingRight = sbw + 'px';
+}
+
+function unlockExScroll(){
+  if (!exScrollLocked) return;
+  var restoreY = exLockedScrollY;
+  exScrollLocked = false;
+  document.documentElement.classList.remove('ex-scroll-lock');
+  document.body.classList.remove('ex-scroll-lock');
+  document.body.style.top = '';
+  document.body.style.paddingRight = '';
+  try { window.scrollTo({ top: restoreY, left: 0, behavior: 'instant' }); }
+  catch (e) { window.scrollTo(0, restoreY); }
+  if (typeof onScroll === 'function') onScroll();
+}
+
+function canModalScroll(deltaY){
+  if (!exModalEl) return false;
+  var maxScroll = exModalEl.scrollHeight - exModalEl.clientHeight;
+  if (maxScroll <= 1) return false;
+  if (deltaY < 0 && exModalEl.scrollTop <= 0) return false;
+  if (deltaY > 0 && exModalEl.scrollTop >= maxScroll - 1) return false;
+  return true;
+}
 
 function fmtSize(bytes){
   var b = Number(bytes || 0);
@@ -3417,11 +3457,36 @@ function openExModal(item){
   $('exModalStorage').textContent = item.storage === 'r2' ? 'Cloudflare R2' : '高速节点';
   $('exModalFilename').textContent = item.filename || (item.id + '.zip');
   $('exModalDownload').href = API + (item.downloadUrl || ('/api/exercises/' + encodeURIComponent(item.id) + '/download'));
+  if (exModalEl) exModalEl.scrollTop = 0;
   $('exModalBg').hidden = false;
+  lockExScroll();
 }
-function closeExModal(){ $('exModalBg').hidden = true; }
+function closeExModal(){
+  $('exModalBg').hidden = true;
+  unlockExScroll();
+}
 $('exModalClose').addEventListener('click', closeExModal);
 $('exModalBg').addEventListener('click', function(e){ if (e.target === $('exModalBg')) closeExModal(); });
+if (exModalBg) {
+  exModalBg.addEventListener('touchstart', function(e){
+    if (e.touches && e.touches.length === 1) exTouchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  exModalBg.addEventListener('touchmove', function(e){
+    if (!exScrollLocked) return;
+    var inModal = exModalEl && exModalEl.contains(e.target);
+    if (!inModal) { e.preventDefault(); return; }
+    if (!e.touches || e.touches.length !== 1) return;
+    var curY = e.touches[0].clientY;
+    var dy = exTouchStartY - curY;
+    exTouchStartY = curY;
+    if (!canModalScroll(dy)) e.preventDefault();
+  }, { passive: false });
+  exModalBg.addEventListener('wheel', function(e){
+    if (!exScrollLocked) return;
+    var inModal = exModalEl && exModalEl.contains(e.target);
+    if (!inModal || !canModalScroll(e.deltaY)) e.preventDefault();
+  }, { passive: false });
+}
 document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !$('exModalBg').hidden) closeExModal(); });
 
 function renderPagination(page, totalPages){

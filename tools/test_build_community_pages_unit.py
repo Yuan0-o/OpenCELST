@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -75,6 +79,38 @@ class BuildCommunityPagesUnitTests(unittest.TestCase):
         self.assertTrue(overrides_path.is_file())
         data = json.loads(overrides_path.read_text(encoding="utf-8"))
         self.assertIsInstance(data, dict)
+
+    def test_exercise_modal_locks_vertical_scroll_while_open(self) -> None:
+        html = (LANDING_DIR / "exercise" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("html.ex-scroll-lock{overflow:hidden;overscroll-behavior:none}", html)
+        self.assertIn(
+            "body.ex-scroll-lock{position:fixed;left:0;right:0;width:100%;overflow:hidden;overscroll-behavior:none;touch-action:none}",
+            html,
+        )
+        self.assertIn("overscroll-behavior:contain;touch-action:none", html)
+        self.assertIn("max-height:calc(100dvh - 40px)", html)
+
+        open_match = re.search(r"function openExModal\(item\)\{(.*?)\n\}", html, re.S)
+        close_match = re.search(r"function closeExModal\(\)\{(.*?)\n\}", html, re.S)
+        self.assertIsNotNone(open_match)
+        self.assertIsNotNone(close_match)
+        self.assertIn("lockExScroll();", open_match.group(1))
+        self.assertIn("unlockExScroll();", close_match.group(1))
+        self.assertRegex(html, r"exModalBg\.addEventListener\('touchmove',[\s\S]*?\{\s*passive:\s*false\s*\}\)")
+        self.assertRegex(html, r"exModalBg\.addEventListener\('wheel',[\s\S]*?\{\s*passive:\s*false\s*\}\)")
+
+        node = shutil.which("node")
+        if node:
+            scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+            self.assertTrue(scripts)
+            with tempfile.TemporaryDirectory() as td:
+                for i, script in enumerate(scripts):
+                    if not script.strip():
+                        continue
+                    js_path = Path(td) / f"inline_{i}.js"
+                    js_path.write_text(script, encoding="utf-8")
+                    res = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True)
+                    self.assertEqual(res.returncode, 0, msg=f"JS syntax error in script {i}: {res.stderr}")
 
 
 if __name__ == "__main__":
