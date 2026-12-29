@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../core/ai/assistant_attachment.dart';
 import '../../core/ai/assistant_service.dart';
 import '../../core/ai/assistant_store.dart';
+import '../../core/ai/assistant_uploader.dart';
 import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
@@ -16,9 +20,9 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../widgets/assistant_attachment_preview.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/tab_hero_card.dart';
-import 'in_app_browser_screen.dart';
 
 /// "AI 助手" tab: a chat-app style conversation with streaming output,
 /// auto-follow (interrupted by user scroll), multiple conversations and an
@@ -34,8 +38,11 @@ class AssistantTabView extends StatefulWidget {
 
   final AuthController? authController;
   final ExamHistoryStore? historyStore;
+  final AssistantStore? store;
+  final AssistantConversation? initialConversation;
+  final ValueChanged<AssistantConversation>? onConversationChanged;
 
-  /// Called for `[[goto:home|training|history|account]]` replies.
+  /// Called for `[[goto:home|training|history|account|settings]]` replies after user confirmation.
   final ValueChanged<String>? onNavigate;
   final AssistantService? service;
 
@@ -43,6 +50,9 @@ class AssistantTabView extends StatefulWidget {
     super.key,
     this.authController,
     this.historyStore,
+    this.store,
+    this.initialConversation,
+    this.onConversationChanged,
     this.onNavigate,
     this.service,
   });
@@ -59,7 +69,20 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     '推荐一些听说备考资料',
   ];
 
-  final AssistantStore _store = AssistantStore();
+  late final AssistantStore _localStore = AssistantStore();
+  AssistantStore get _store => widget.store ?? _localStore;
+  final ImagePicker _imagePicker = ImagePicker();
+  final List<AssistantAttachmentDraft> _draftAttachments = [];
+  String? _streamStatusText;
+  int _attSeq = 0;
+
+  bool get _hasBlockingAttachment => _draftAttachments.any(
+        (d) =>
+            d.status == AssistantAttachmentStatus.queued ||
+            d.status == AssistantAttachmentStatus.uploading ||
+            d.status == AssistantAttachmentStatus.failed,
+      );
+
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
@@ -201,14 +224,11 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   Future<void> _initForUser(String uid) async {
     await _store.bindUser(uid);
     if (!mounted || _boundUserId != uid) return;
-    AssistantConversation? resume;
-    if (_store.conversations.isNotEmpty) {
-      final c = _store.conversations.first;
-      if (DateTime.now().difference(c.updatedAt) < const Duration(hours: 6)) {
-        resume = c;
-      }
-    }
-    setState(() => _current = resume ?? _newConversation());
+    // Always start in a fresh new conversation on app reopen (unless returning mid-session from exam).
+    final initial = widget.initialConversation;
+    final conv = initial ?? _newConversation();
+    setState(() => _current = conv);
+    widget.onConversationChanged?.call(conv);
     _scheduleScroll(force: true);
   }
 
@@ -255,18 +275,211 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   // ---------------------------------------------------------------- sending
 
+  Future<void> _pickAttachmentsSheet() async {
+    if (_draftAttachments.length >= kMaxAssistantAttachments) {
+      CelstToast.show(context, '每次最多只能添加 $kMaxAssistantAttachments 个附件');
+      return;
+    }
+    final p = CelstColors.of(context);
+    final choice = await showCelstSheet<String>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '添加附件',
+              textAlign: TextAlign.center,
+              style: IosText.headline(color: p.label),
+            ),
+            const SizedBox(height: 12),
+            CelstGroupedList(
+              children: [
+                CelstGroupedRow(
+                  icon: Icons.photo_library_rounded,
+                  iconBg: p.green,
+                  title: '选择照片',
+                  onTap: () => Navigator.of(ctx).pop('gallery'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.photo_camera_rounded,
+                  iconBg: p.accent,
+                  title: '拍照',
+                  onTap: () => Navigator.of(ctx).pop('camera'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.attach_file_rounded,
+                  iconBg: p.indigo,
+                  title: '选择文件',
+                  onTap: () => Navigator.of(ctx).pop('file'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    try {
+      if (choice == 'gallery' || choice == 'camera') {
+        if (!kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.windows ||
+                defaultTargetPlatform == TargetPlatform.linux ||
+                defaultTargetPlatform == TargetPlatform.macOS)) {
+          await _pickFilesViaFilePicker(type: FileType.image);
+          return;
+        }
+        final src = choice == 'camera' ? ImageSource.camera : ImageSource.gallery;
+        final xfile = await _imagePicker.pickImage(source: src, imageQuality: 85);
+        if (xfile == null || !mounted) return;
+        final bytes = await xfile.readAsBytes();
+        final mime = xfile.mimeType?.isNotEmpty == true
+            ? xfile.mimeType!
+            : _guessMime(xfile.name);
+        _enqueueDraftAttachment(xfile.name, mime, bytes);
+      } else {
+        await _pickFilesViaFilePicker(type: FileType.any);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      CelstToast.show(context, '无法读取所选文件或权限未开启');
+    }
+  }
+
+  Future<void> _pickFilesViaFilePicker({required FileType type}) async {
+    final res = await FilePicker.pickFiles(
+      type: type,
+      allowMultiple: true,
+      withData: true,
+    );
+    if (res == null || res.files.isEmpty || !mounted) return;
+    final room = kMaxAssistantAttachments - _draftAttachments.length;
+    for (final f in res.files.take(room)) {
+      final bytes = f.bytes;
+      if (bytes == null || bytes.isEmpty) continue;
+      _enqueueDraftAttachment(f.name, _guessMime(f.name), bytes);
+    }
+    if (res.files.length > room) {
+      CelstToast.show(context, '每次最多只能添加 $kMaxAssistantAttachments 个附件');
+    }
+  }
+
+  String _guessMime(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.md')) return 'text/markdown';
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.csv')) return 'text/csv';
+    if (lower.endsWith('.txt') || lower.endsWith('.log')) return 'text/plain';
+    return 'application/octet-stream';
+  }
+
+  void _enqueueDraftAttachment(String name, String mimeType, Uint8List bytes) {
+    if (_draftAttachments.length >= kMaxAssistantAttachments) {
+      CelstToast.show(context, '每次最多只能添加 $kMaxAssistantAttachments 个附件');
+      return;
+    }
+    if (bytes.length > kMaxAssistantAttachmentBytes) {
+      CelstToast.show(context, '单个附件不能超过 20 MB');
+      return;
+    }
+    final draft = AssistantAttachmentDraft(
+      localId: 'att_${DateTime.now().millisecondsSinceEpoch}_${++_attSeq}',
+      name: name,
+      mimeType: mimeType,
+      bytes: bytes,
+      status: AssistantAttachmentStatus.uploading,
+      progress: 0.02,
+    );
+    setState(() => _draftAttachments.add(draft));
+    _startUploadDraft(draft);
+  }
+
+  void _startUploadDraft(AssistantAttachmentDraft draft) {
+    final auth = _auth;
+    if (auth == null) {
+      setState(() {
+        draft.status = AssistantAttachmentStatus.failed;
+        draft.error = '请先登录';
+      });
+      return;
+    }
+    setState(() {
+      draft.status = AssistantAttachmentStatus.uploading;
+      draft.progress = 0.02;
+      draft.error = null;
+    });
+    final handle = uploadAssistantAttachment(
+      uploadUrl: '${auth.apiBaseUrl}/api/assistant/attachments/upload',
+      filename: draft.name,
+      mimeType: draft.mimeType,
+      bytes: draft.bytes,
+      authToken: auth.activeToken,
+      onProgress: (prog) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        setState(() => draft.progress = prog);
+      },
+    );
+    draft.cancelFn = handle.cancel;
+    unawaited(
+      handle.future.then((att) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        setState(() {
+          draft.uploaded = att;
+          draft.progress = 1.0;
+          draft.status = AssistantAttachmentStatus.uploaded;
+          draft.cancelFn = null;
+        });
+      }).catchError((Object e) {
+        if (!mounted || !_draftAttachments.contains(draft)) return;
+        setState(() {
+          draft.status = AssistantAttachmentStatus.failed;
+          draft.error = e.toString().replaceFirst('Bad state: ', '');
+          draft.cancelFn = null;
+        });
+      }),
+    );
+  }
+
+  void _removeDraftAttachment(AssistantAttachmentDraft draft) {
+    draft.cancelFn?.call();
+    final serverId = draft.uploaded?.id;
+    if (serverId != null && serverId.isNotEmpty) {
+      unawaited(_svc?.deleteAttachment(serverId));
+    }
+    setState(() => _draftAttachments.remove(draft));
+  }
+
   Future<void> _send(String raw) async {
     final text = raw.trim();
     final conv = _current;
-    if (text.isEmpty || _streaming || conv == null || _svc == null) return;
+    if (_streaming || conv == null || _svc == null) return;
+    if (_hasBlockingAttachment) {
+      CelstToast.show(context, '请等待所有附件上传完成后再发送');
+      return;
+    }
+    final readyAttachments = _draftAttachments
+        .where((d) => d.isReady)
+        .map((d) => d.uploaded!)
+        .toList(growable: false);
+    if (text.isEmpty && readyAttachments.isEmpty) return;
     _input.clear();
     final now = DateTime.now();
     setState(() {
+      _draftAttachments.clear();
+      _streamStatusText = null;
       conv.messages.add(AssistantMessage(
         id: 'u${now.microsecondsSinceEpoch}',
         role: 'user',
-        content: text,
+        content: text.isNotEmpty ? text : '请帮我分析这些附件',
         createdAt: now,
+        attachments: readyAttachments,
       ));
       conv.messages.add(AssistantMessage(
         id: 'a${now.microsecondsSinceEpoch}',
@@ -277,13 +490,17 @@ class _AssistantTabViewState extends State<AssistantTabView> {
       _streaming = true;
       _follow = true;
     });
+    widget.onConversationChanged?.call(conv);
     unawaited(GlyphGuard.ensure(text));
     unawaited(_store.save(conv));
     _scheduleScroll(force: true);
-    _runStream(conv);
+    _runStream(conv, attachmentIds: [for (final a in readyAttachments) a.id]);
   }
 
-  void _runStream(AssistantConversation conv) {
+  void _runStream(
+    AssistantConversation conv, {
+    List<String> attachmentIds = const [],
+  }) {
     final svc = _svc;
     if (svc == null) return;
     _pending = '';
@@ -301,9 +518,17 @@ class _AssistantTabViewState extends State<AssistantTabView> {
           context: ctx,
           custom: _custom,
           modelId: _baseModels.assistantModelId,
+          attachmentIds: attachmentIds,
+          onStatus: (st) {
+            if (!mounted) return;
+            setState(() => _streamStatusText = st);
+          },
         )
         .listen(
       (d) {
+        if (_streamStatusText != null && mounted) {
+          setState(() => _streamStatusText = null);
+        }
         _pending += d;
         unawaited(GlyphGuard.ensure(d));
         _startReveal();
@@ -402,16 +627,48 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     final actions = parseAssistantActions(full);
     if (actions.isEmpty || !mounted) return;
     final a = actions.first;
-    if (a.kind == 'open') {
-      final uri = Uri.tryParse(a.value);
-      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => InAppBrowserScreen(initialUrl: a.value),
-        ),
+    // Never jump to the in-app browser automatically; silent web lookup runs on the backend.
+    if (a.kind == 'goto' && widget.onNavigate != null) {
+      final label = switch (a.value) {
+        'home' => '首页',
+        'training' => '板块特训',
+        'history' => '历史成绩',
+        'account' => '账号',
+        'settings' => '设置',
+        _ => '',
+      };
+      if (label.isEmpty) return;
+      unawaited(
+        showDialog<bool>(
+          context: context,
+          builder: (ctx) {
+            final p = CelstColors.of(ctx);
+            return CelstAlertDialog(
+              title: Text('前往页面', style: IosText.headline(color: p.label)),
+              content: Text(
+                'Aure 想要带你前往「$label」，是否前往？',
+                textAlign: TextAlign.center,
+                style: IosText.subheadline(color: p.secondaryLabel),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('留在这里'),
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                ),
+                CelstAlertAction(
+                  label: const Text('前往'),
+                  isDefault: true,
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ],
+            );
+          },
+        ).then((confirmed) {
+          if (confirmed == true && mounted) {
+            widget.onNavigate?.call(a.value);
+          }
+        }),
       );
-    } else if (a.kind == 'goto') {
-      widget.onNavigate?.call(a.value);
     }
   }
 
@@ -565,10 +822,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     if (_auth?.user == null || conv == null) {
       return _buildLocked(context, p);
     }
-    final topPad = MediaQuery.paddingOf(context).top;
     return Column(
       children: [
-        _buildHeader(context, p, topPad),
+        _buildHeader(context, p),
         Expanded(
           child: Stack(
             children: [
@@ -599,87 +855,111 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     );
   }
 
-  Widget _buildLocked(BuildContext context, CelstPalette p) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(IosSpacing.s32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _AssistantAvatar(size: 64, palette: p),
-            const SizedBox(height: IosSpacing.s16),
-            Text('登录后即可使用 Aure',
-                style: IosText.title3(color: p.label)),
-            const SizedBox(height: IosSpacing.s8),
-            Text(
-              'Aure 会结合你的历史成绩，给出个性化的学习建议',
-              textAlign: TextAlign.center,
-              style: IosText.subheadline(color: p.secondaryLabel),
+  Widget _buildHeroHeader(
+    BuildContext context,
+    CelstPalette p, {
+    required String subtitle,
+    Widget? trailing,
+  }) {
+    final tabPad = celstTabScrollPadding(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        tabPad.left,
+        tabPad.top,
+        tabPad.right,
+        IosSpacing.s8,
+      ),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: celstTabMaxWidth(context)),
+          child: CelstTabHeroCard(
+            leading: CelstTabHeroBadge.icon(
+              icon: Icons.auto_awesome_rounded,
+              gradientColors: [p.indigo, p.accent],
             ),
-          ],
+            title: 'Aure',
+            subtitle: subtitle,
+            trailing: trailing,
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildHeader(BuildContext context, CelstPalette p, double topPad) {
+  Widget _buildLocked(BuildContext context, CelstPalette p) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeroHeader(context, p, subtitle: 'AI 学习助手'),
+        Expanded(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(IosSpacing.s32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('登录后即可使用 Aure',
+                      style: IosText.title3(color: p.label)),
+                  const SizedBox(height: IosSpacing.s8),
+                  Text(
+                    'Aure 会结合你的历史成绩，给出个性化的学习建议',
+                    textAlign: TextAlign.center,
+                    style: IosText.subheadline(color: p.secondaryLabel),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeader(BuildContext context, CelstPalette p) {
     final custom = _custom.isActive && _custom.model.trim().isNotEmpty;
     final activeModelLabel = custom ? _custom.model.trim() : 'Spark-X2.6-4B';
-    return GlassSurface(
-      material: GlassMaterial.chrome,
-      sheen: true,
-      elevated: false,
-      shape: const RoundedRectangleBorder(),
-      padding: EdgeInsets.fromLTRB(16, topPad + 8, 8, 8),
-      child: Center(
-        child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxWidth: celstTabMaxWidth(context) + 32),
-          child: Row(
-            children: [
-              _AssistantAvatar(size: 40, palette: p),
-              const SizedBox(width: IosSpacing.s12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Aure',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: IosText.headline(color: p.label)),
-                    Text(
-                      activeModelLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: IosText.caption1(color: p.secondaryLabel),
-                    ),
-                  ],
-                ),
-              ),
-              _HeaderAction(
-                key: AssistantTabView.historyButtonKey,
-                icon: Icons.forum_outlined,
-                tooltip: '历史对话',
-                color: p.accent,
-                onTap: _showConversations,
-              ),
-              _HeaderAction(
-                key: AssistantTabView.newChatKey,
-                icon: Icons.add_comment_outlined,
-                tooltip: '新对话',
-                color: p.accent,
-                onTap: _newChat,
-              ),
-              _HeaderAction(
-                key: AssistantTabView.settingsButtonKey,
-                icon: Icons.swap_horiz_rounded,
-                tooltip: '切换模型',
-                color: p.accent,
-                onTap: _showModelSwitcher,
-              ),
-            ],
+    return _buildHeroHeader(
+      context,
+      p,
+      subtitle: activeModelLabel,
+      trailing: GlassSurface(
+        material: GlassMaterial.thin,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: p.isDark
+                ? Colors.white.withValues(alpha: 0.16)
+                : Colors.white.withValues(alpha: 0.80),
+            width: 0.75,
           ),
+        ),
+        elevated: true,
+        sheen: false,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _HeaderAction(
+              key: AssistantTabView.historyButtonKey,
+              icon: Icons.forum_outlined,
+              tooltip: '历史对话',
+              color: p.accent,
+              onTap: _showConversations,
+            ),
+            _HeaderAction(
+              key: AssistantTabView.newChatKey,
+              icon: Icons.add_comment_outlined,
+              tooltip: '新对话',
+              color: p.accent,
+              onTap: _newChat,
+            ),
+            _HeaderAction(
+              key: AssistantTabView.settingsButtonKey,
+              icon: Icons.swap_horiz_rounded,
+              tooltip: '切换模型',
+              color: p.accent,
+              onTap: _showModelSwitcher,
+            ),
+          ],
         ),
       ),
     );
@@ -720,6 +1000,18 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         streaming: streamingThis,
                         reduceMotion: _reduceMotion,
                         maxBubbleWidth: maxW * 0.86,
+                        onOpenAttachment: (att) {
+                          final auth = _auth;
+                          if (auth == null) return;
+                          unawaited(
+                            showAssistantAttachmentPreview(
+                              context,
+                              attachment: att,
+                              apiBaseUrl: auth.apiBaseUrl,
+                              authToken: auth.activeToken,
+                            ),
+                          );
+                        },
                         onRetry: (m.isError && isLast && !_streaming)
                             ? _retry
                             : null,
@@ -762,67 +1054,167 @@ class _AssistantTabViewState extends State<AssistantTabView> {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: celstTabMaxWidth(context)),
-          child: Container(
-            key: AssistantTabView.composerKey,
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(IosRadius.lg),
-              border: Border.all(color: p.border, width: 0.8),
-            ),
-            padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    focusNode: _inputFocus,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    keyboardType: TextInputType.multiline,
-                    cursorColor: p.accent,
-                    style: IosText.body(color: p.label),
-                    decoration: InputDecoration(
-                      isCollapsed: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      hintText: '问问 Aure…',
-                      hintStyle: IosText.body(color: p.tertiaryLabel),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                    ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_draftAttachments.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final d in _draftAttachments)
+                        GlassSurface(
+                          material: GlassMaterial.thin,
+                          shape: CelstShape.squircle(IosRadius.sm),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (d.status == AssistantAttachmentStatus.uploading)
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    value: d.progress.clamp(0.05, 1.0),
+                                    strokeWidth: 2,
+                                    color: p.accent,
+                                    backgroundColor: p.fill,
+                                  ),
+                                )
+                              else if (d.status == AssistantAttachmentStatus.failed)
+                                Icon(Icons.error_outline_rounded, size: 15, color: p.red)
+                              else
+                                Icon(
+                                  d.isImage
+                                      ? Icons.image_rounded
+                                      : Icons.insert_drive_file_rounded,
+                                  size: 15,
+                                  color: p.accent,
+                                ),
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 130),
+                                child: Text(
+                                  d.status == AssistantAttachmentStatus.uploading
+                                      ? '${d.name} ${(d.progress * 100).round()}%'
+                                      : (d.status == AssistantAttachmentStatus.failed
+                                          ? '${d.name} 失败'
+                                          : d.name),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: IosText.caption2(
+                                    color: d.status == AssistantAttachmentStatus.failed
+                                        ? p.redText
+                                        : p.label,
+                                  ).copyWith(fontFeatures: IosText.tabular),
+                                ),
+                              ),
+                              if (d.status == AssistantAttachmentStatus.failed) ...[
+                                const SizedBox(width: 4),
+                                GestureDetector(
+                                  onTap: () => _startUploadDraft(d),
+                                  child: Icon(Icons.refresh_rounded, size: 15, color: p.accent),
+                                ),
+                              ],
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () => _removeDraftAttachment(d),
+                                child: Icon(Icons.close_rounded, size: 15, color: p.secondaryLabel),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 4),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: _input,
-                  builder: (_, v, __) {
-                    final can = v.text.trim().isNotEmpty;
-                    if (_streaming) {
-                      return _SendButton(
-                        key: AssistantTabView.stopButtonKey,
-                        icon: Icons.stop_rounded,
-                        tooltip: '停止生成',
-                        fill: p.label,
-                        onTap: _stop,
-                      );
-                    }
-                    return _SendButton(
-                      key: AssistantTabView.sendButtonKey,
-                      icon: Icons.arrow_upward_rounded,
-                      tooltip: '发送',
-                      fill: can ? p.accent : p.tertiaryFill,
-                      onTap: can ? () => _send(_input.text) : null,
-                    );
-                  },
+              if (_streamStatusText != null && _streaming)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6, bottom: 4),
+                  child: Text(
+                    _streamStatusText!,
+                    style: IosText.caption2(color: p.secondaryLabel),
+                  ),
                 ),
-              ],
-            ),
+              Container(
+                key: AssistantTabView.composerKey,
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(IosRadius.lg),
+                  border: Border.all(color: p.border, width: 0.8),
+                ),
+                padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: '添加附件',
+                      onPressed: _streaming ? null : _pickAttachmentsSheet,
+                      icon: Icon(
+                        Icons.add_circle_outline_rounded,
+                        size: 22,
+                        color: _draftAttachments.length >= kMaxAssistantAttachments
+                            ? p.tertiaryLabel
+                            : p.secondaryLabel,
+                      ),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        focusNode: _inputFocus,
+                        minLines: 1,
+                        maxLines: 5,
+                        textInputAction: TextInputAction.newline,
+                        keyboardType: TextInputType.multiline,
+                        cursorColor: p.accent,
+                        style: IosText.body(color: p.label),
+                        decoration: InputDecoration(
+                          isCollapsed: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          hintText: '问问 Aure…',
+                          hintStyle: IosText.body(color: p.tertiaryLabel),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _input,
+                      builder: (_, v, __) {
+                        final hasReadyAtt =
+                            _draftAttachments.any((d) => d.isReady);
+                        final can = !_hasBlockingAttachment &&
+                            (v.text.trim().isNotEmpty || hasReadyAtt);
+                        if (_streaming) {
+                          return _SendButton(
+                            key: AssistantTabView.stopButtonKey,
+                            icon: Icons.stop_rounded,
+                            tooltip: '停止生成',
+                            fill: p.label,
+                            onTap: _stop,
+                          );
+                        }
+                        return _SendButton(
+                          key: AssistantTabView.sendButtonKey,
+                          icon: Icons.arrow_upward_rounded,
+                          tooltip: '发送',
+                          fill: can ? p.accent : p.tertiaryFill,
+                          onTap: can ? () => _send(_input.text) : null,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1260,6 +1652,7 @@ class _MessageBubble extends StatelessWidget {
   final bool reduceMotion;
   final double maxBubbleWidth;
   final VoidCallback? onRetry;
+  final ValueChanged<AssistantAttachment>? onOpenAttachment;
 
   const _MessageBubble({
     super.key,
@@ -1269,6 +1662,7 @@ class _MessageBubble extends StatelessWidget {
     required this.reduceMotion,
     required this.maxBubbleWidth,
     this.onRetry,
+    this.onOpenAttachment,
   });
 
   @override
@@ -1323,6 +1717,52 @@ class _MessageBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (message.attachments.isNotEmpty) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final att in message.attachments)
+                  GestureDetector(
+                    onTap: () => onOpenAttachment?.call(att),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isUser
+                            ? Colors.white.withValues(alpha: 0.2)
+                            : p.secondaryFill,
+                        borderRadius: BorderRadius.circular(IosRadius.sm),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            att.isImage
+                                ? Icons.image_rounded
+                                : Icons.insert_drive_file_rounded,
+                            size: 14,
+                            color: isUser ? Colors.white : p.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Text(
+                              att.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: IosText.caption2(
+                                color: isUser ? Colors.white : p.label,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
           body,
           if (onRetry != null) ...[
             const SizedBox(height: 6),

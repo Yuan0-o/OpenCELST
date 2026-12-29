@@ -10,6 +10,7 @@ import '../../core/ai/base_model_settings.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/auth_http_client.dart';
+import '../../core/browser/in_app_browser_store.dart';
 import '../../core/history/exam_history_store.dart';
 import '../../core/models/exam_result.dart';
 import '../ios/ios_ui.dart';
@@ -17,6 +18,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
+import 'in_app_browser_screen.dart';
 import 'pro_membership_page.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -110,6 +112,24 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                       ],
+                      CelstGroupedList(
+                        header: '工具',
+                        children: [
+                          CelstGroupedRow(
+                            icon: Icons.public_rounded,
+                            iconBg: p.accent,
+                            title: '内置浏览器',
+                            subtitle: '打开网页、数据保留与清理',
+                            showChevron: true,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const InAppBrowserSettingsPage(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
                       CelstGroupedList(
                         header: '高级',
                         children: [
@@ -477,9 +497,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   void _toggleGradingModel(String id) {
     final isSelected = _baseModels.isGradingModelSelected(id);
     if (isSelected && _baseModels.gradingWeights.length <= 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('至少需要保留一个评分模型')),
-      );
+      CelstToast.show(context, '至少需要保留一个评分模型');
       return;
     }
     triggerIosHaptic(selection: true);
@@ -830,15 +848,11 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     if (_useCustom) {
       final url = _baseUrlCtrl.text.trim();
       if (!url.startsWith('https://')) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('自定义接口地址必须以 https:// 开头')),
-        );
+        CelstToast.show(context, '自定义接口地址必须以 https:// 开头');
         return;
       }
       if (_apiKeyCtrl.text.trim().isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('启用自定义模型前，请填写 API Key')),
-        );
+        CelstToast.show(context, '启用自定义模型前，请填写 API Key');
         return;
       }
     }
@@ -858,15 +872,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _baseModels.assistantModelId,
       _catalog,
     );
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          cfg.isActive
+    CelstToast.show(context, cfg.isActive
               ? '已保存模型配置（助手自定义：${cfg.model.isEmpty ? "默认模型" : cfg.model}）'
-              : '已保存底层模型配置（助手：$assistantName）',
-        ),
-      ),
-    );
+              : '已保存底层模型配置（助手：$assistantName）',);
   }
 
   Future<void> _resetDefault() async {
@@ -883,9 +891,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _apiKeyCtrl.clear();
       _modelCtrl.clear();
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已恢复默认 Spark-X2.6-4B 模型配置')),
-    );
+    CelstToast.show(context, '已恢复默认 Spark-X2.6-4B 模型配置');
   }
 
   @override
@@ -1279,9 +1285,17 @@ class InviteCodesPage extends StatefulWidget {
 }
 
 class _InviteCodesPageState extends State<InviteCodesPage> {
+  final TextEditingController _applyCtrl = TextEditingController();
   InviteSummary? _summary;
   bool _loading = true;
+  bool _applying = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _applyCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -1313,9 +1327,30 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
   Future<void> _copy(String code) async {
     await Clipboard.setData(ClipboardData(text: code));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制邀请码：$code')),
-    );
+    CelstToast.show(context, '已复制邀请码：$code');
+  }
+
+  Future<void> _applyInvite() async {
+    final code = _applyCtrl.text.trim();
+    if (code.isEmpty) {
+      CelstToast.show(context, '请输入邀请码');
+      return;
+    }
+    setState(() => _applying = true);
+    try {
+      final updated = await widget.authController.applyInviteCode(code);
+      if (!mounted) return;
+      _applyCtrl.clear();
+      setState(() {
+        _summary = updated;
+        _applying = false;
+      });
+      CelstToast.show(context, '邀请码生效，双方各获赠 7 天 Premium');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _applying = false);
+      CelstToast.show(context, e.toString().replaceFirst('Exception: ', ''));
+    }
   }
 
   @override
@@ -1415,7 +1450,7 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                                                   ),
                                                   const SizedBox(height: 2),
                                                   Text(
-                                                    '已邀请 ${summary.invitedCount} 位好友',
+                                                    '已使用 ${summary.invitedCount} / ${summary.maxUses} 次',
                                                     style: IosText.caption1(color: p.secondaryLabel)
                                                         .copyWith(fontFeatures: IosText.tabular),
                                                   ),
@@ -1460,12 +1495,34 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                                             child: const CelstOpticalText('复制邀请码'),
                                           ),
                                         ),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          '每位用户仅拥有一个专属唯一邀请码，更多权益规则敬请期待。',
-                                          textAlign: TextAlign.center,
-                                          style: IosText.caption1(color: p.secondaryLabel),
-                                        ),
+                                        if (summary.canApplyInvite) ...[
+                                          const SizedBox(height: 18),
+                                          Divider(height: 1, thickness: 0.5, color: p.separator),
+                                          const SizedBox(height: 14),
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: TextField(
+                                                  controller: _applyCtrl,
+                                                  textCapitalization: TextCapitalization.characters,
+                                                  decoration: celstGlassInputDecoration(
+                                                    p,
+                                                    hintText: '输入好友邀请码',
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              SizedBox(
+                                                height: IosSpacing.s44,
+                                                child: GlassButton(
+                                                  variant: GlassButtonVariant.glass,
+                                                  onPressed: _applying ? null : _applyInvite,
+                                                  child: Text(_applying ? '提交中' : '使用'),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
@@ -1474,6 +1531,223 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
                           ),
                         ),
                       ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class InAppBrowserSettingsPage extends StatefulWidget {
+  const InAppBrowserSettingsPage({super.key});
+
+  @override
+  State<InAppBrowserSettingsPage> createState() =>
+      _InAppBrowserSettingsPageState();
+}
+
+class _InAppBrowserSettingsPageState extends State<InAppBrowserSettingsPage> {
+  final InAppBrowserStore _store = InAppBrowserStore.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_store.ensureLoaded());
+  }
+
+  String _retentionLabel(String code) => switch (code) {
+        '15m' => '保留 15 分钟',
+        '1h' => '保留 1 小时',
+        '1d' => '保留 1 天',
+        '7d' => '保留 1 周',
+        _ => '保存全部',
+      };
+
+  Future<void> _showClearSheet(BuildContext context) async {
+    final p = CelstColors.of(context);
+    final chosen = await showCelstSheet<String>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '清除浏览数据',
+              textAlign: TextAlign.center,
+              style: IosText.headline(color: p.label),
+            ),
+            const SizedBox(height: 12),
+            CelstGroupedList(
+              children: [
+                CelstGroupedRow(
+                  icon: Icons.schedule_rounded,
+                  iconBg: p.accent,
+                  title: '过去 15 分钟',
+                  onTap: () => Navigator.of(ctx).pop('15m'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.timelapse_rounded,
+                  iconBg: p.accent,
+                  title: '过去 1 小时',
+                  onTap: () => Navigator.of(ctx).pop('1h'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.today_rounded,
+                  iconBg: p.orange,
+                  title: '过去 1 天',
+                  onTap: () => Navigator.of(ctx).pop('1d'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.date_range_rounded,
+                  iconBg: p.orange,
+                  title: '过去 1 周',
+                  onTap: () => Navigator.of(ctx).pop('7d'),
+                ),
+                CelstGroupedRow(
+                  icon: Icons.delete_forever_rounded,
+                  iconBg: p.red,
+                  title: '全部数据',
+                  titleColor: p.redText,
+                  onTap: () => Navigator.of(ctx).pop('all'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    final dur = switch (chosen) {
+      '15m' => const Duration(minutes: 15),
+      '1h' => const Duration(hours: 1),
+      '1d' => const Duration(days: 1),
+      '7d' => const Duration(days: 7),
+      _ => null,
+    };
+    await _store.clearDataSince(dur);
+    if (!mounted) return;
+    CelstToast.show(context, '已清除浏览数据');
+  }
+
+  Future<void> _showRetentionSheet(BuildContext context) async {
+    final p = CelstColors.of(context);
+    final options = const <(String, String)>[
+      ('all', '保存全部'),
+      ('7d', '保留 1 周'),
+      ('1d', '保留 1 天'),
+      ('1h', '保留 1 小时'),
+      ('15m', '保留 15 分钟'),
+    ];
+    final chosen = await showCelstSheet<String>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '数据保存策略',
+              textAlign: TextAlign.center,
+              style: IosText.headline(color: p.label),
+            ),
+            const SizedBox(height: 12),
+            CelstGroupedList(
+              children: [
+                for (final opt in options)
+                  CelstGroupedRow(
+                    icon: _store.retentionPolicy == opt.$1
+                        ? Icons.check_circle_rounded
+                        : Icons.circle_outlined,
+                    iconBg: _store.retentionPolicy == opt.$1 ? p.accent : p.fill,
+                    title: opt.$2,
+                    onTap: () => Navigator.of(ctx).pop(opt.$1),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    await _store.setRetentionPolicy(chosen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Column(
+        children: [
+          const AccountSubpageHeader(title: '内置浏览器'),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _store,
+              builder: (context, _) => SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CelstGroupedList(
+                          header: '浏览',
+                          children: [
+                            CelstGroupedRow(
+                              icon: Icons.open_in_browser_rounded,
+                              iconBg: p.accent,
+                              title: '打开内置浏览器',
+                              showChevron: true,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const InAppBrowserScreen(
+                                    initialUrl: 'https://cn.bing.com',
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        CelstGroupedList(
+                          header: '隐私与存储',
+                          children: [
+                            CelstGroupedRow(
+                              icon: Icons.history_rounded,
+                              iconBg: p.teal,
+                              title: '数据保存策略',
+                              trailing: Text(
+                                _retentionLabel(_store.retentionPolicy),
+                                style: IosText.subheadline(color: p.secondaryLabel),
+                              ),
+                              showChevron: true,
+                              onTap: () => _showRetentionSheet(context),
+                            ),
+                            CelstGroupedRow(
+                              icon: Icons.cleaning_services_rounded,
+                              iconBg: p.red,
+                              title: '清除浏览数据',
+                              trailing: Text(
+                                '${_store.history.length} 条记录',
+                                style: IosText.subheadline(color: p.secondaryLabel)
+                                    .copyWith(fontFeatures: IosText.tabular),
+                              ),
+                              showChevron: true,
+                              onTap: () => _showClearSheet(context),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),

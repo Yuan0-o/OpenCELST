@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
+import 'core/ai/assistant_store.dart';
 import 'core/ai/background_paper_job_manager.dart';
 import 'core/ai/openai_compat_client.dart';
 import 'core/announcement/announcement_service.dart';
@@ -18,6 +19,7 @@ import 'core/fonts/glyph_guard.dart';
 import 'core/history/exam_history_store.dart';
 import 'core/models/celst_paper.dart';
 import 'core/models/exam_result.dart';
+import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
@@ -80,6 +82,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   final ThemeController _themeController = ThemeController();
   late final AnnouncementService _announcementService =
       widget.announcementService ?? AnnouncementService();
+  final AssistantStore _assistantStore = AssistantStore();
+  AssistantConversation? _activeAssistantConversation;
+  final ValueNotifier<String?> _notificationPayloadNotifier =
+      ValueNotifier<String?>(null);
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
   late final BackgroundPaperJobManager _backgroundJobManager =
       BackgroundPaperJobManager(service: _aiPaperService);
@@ -137,6 +143,14 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     GlyphGuard.scheduleIdlePreload();
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _authController.addListener(_onAuthChanged);
+    setLocalNotificationTapHandler(_handleNotificationPayload);
+    unawaited(
+      consumeInitialNotificationPayload().then((p) {
+        if (p != null && p.isNotEmpty) {
+          _handleNotificationPayload(p);
+        }
+      }),
+    );
     Future.wait([
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),
@@ -152,10 +166,30 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     });
   }
 
+  void _handleNotificationPayload(String payload) {
+    if (payload.trim().isEmpty) return;
+    _notificationPayloadNotifier.value = payload.trim();
+    if (mounted && _route != _AppRoute.home) {
+      setState(() {
+        _route = _AppRoute.home;
+        _returnTab = HomeTab.home;
+      });
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _route == _AppRoute.home) {
-      unawaited(_checkServerAnnouncement(_authController.apiBaseUrl));
+    if (state == AppLifecycleState.resumed) {
+      if (_authController.user != null) {
+        unawaited(_backgroundJobManager.syncNow());
+      }
+      final apiBase = _authController.apiBaseUrl;
+      if (apiBase.isNotEmpty) {
+        unawaited(_themeController.refreshFeaturedThemeIfStale(apiBase));
+      }
+      if (_route == _AppRoute.home) {
+        unawaited(_checkServerAnnouncement(apiBase));
+      }
     }
   }
 
@@ -249,7 +283,6 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
     });
   }
-
   void _onAuthChanged() {
     if (_authController.sessionGeneration != _lastSeenSessionGen) {
       _lastSeenSessionGen = _authController.sessionGeneration;
@@ -288,6 +321,8 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           );
         }
       } else {
+        _activeAssistantConversation = null;
+        _backgroundJobManager.stopAndClear();
         _historyStore.clearInMemory();
       }
     }
@@ -298,6 +333,8 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    setLocalNotificationTapHandler(null);
+    _notificationPayloadNotifier.dispose();
     _authController.removeListener(_onAuthChanged);
     _backgroundJobManager.dispose();
     _historyStore.dispose();
@@ -337,9 +374,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
       final ctx = _navigatorKey.currentContext;
       if (ctx != null && ctx.mounted) {
-        ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-          SnackBar(content: Text(e.message)),
-        );
+        CelstToast.show(ctx, e.message);
       }
       return false;
     } finally {
@@ -452,6 +487,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 backgroundJobManager: _backgroundJobManager,
                 authController: _authController,
                 historyStore: _historyStore,
+                assistantStore: _assistantStore,
+                initialAssistantConversation: _activeAssistantConversation,
+                onAssistantConversationChanged: (c) =>
+                    _activeAssistantConversation = c,
+                notificationPayloadNotifier: _notificationPayloadNotifier,
                 initialTab: shouldOpenIssue ? HomeTab.account : _returnTab,
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,

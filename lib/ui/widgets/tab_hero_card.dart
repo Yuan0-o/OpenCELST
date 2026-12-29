@@ -238,18 +238,35 @@ class CelstTabHeroBadge extends StatelessWidget {
           alignment: Alignment.center,
           decoration: CelstShape.squircleDecoration(
             radius: CelstTabHeroCard.leadingRadius,
-            color: p.secondaryGroupedBg,
+            color: p.isDark ? null : p.secondaryGroupedBg,
+            gradient: p.isDark
+                ? const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      IosColors.logoBadgeDarkStart,
+                      IosColors.logoBadgeDarkEnd,
+                    ],
+                  )
+                : null,
             shadows: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: p.isDark ? 0.36 : 0.08),
-                blurRadius: 12,
+                color: p.isDark
+                    ? p.accent.withValues(alpha: 0.34)
+                    : Colors.black.withValues(alpha: 0.08),
+                blurRadius: p.isDark ? 14 : 12,
                 offset: const Offset(0, 4),
               ),
             ],
           ),
           foregroundDecoration: CelstShape.squircleDecoration(
             radius: CelstTabHeroCard.leadingRadius,
-            side: BorderSide(color: p.borderSubtle, width: 0.6),
+            side: BorderSide(
+              color: p.isDark
+                  ? p.accent.withValues(alpha: 0.48)
+                  : p.borderSubtle,
+              width: p.isDark ? 1.0 : 0.6,
+            ),
           ),
           child: _child,
         );

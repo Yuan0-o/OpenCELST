@@ -138,6 +138,7 @@ def footer(current: str) -> str:
         ("https://opencelst.cv/changelog", "更新日志", ""),
     ]
     resource_links = [
+        ("https://exercise.opencelst.cv", "试题资源", ""),
         ("https://opencelst.cv/license", "许可证", ""),
         ("https://github.com/Yuan0-o/OpenCELST", "GitHub", ' target="_blank" rel="noopener"'),
     ]
@@ -1169,13 +1170,32 @@ LOGIN_BODY = r"""<main>
         <form class="auth-form" id="loginForm" novalidate hidden>
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
-          <div class="auth-field">
-            <label for="ident">用户名 / 8 位用户 ID / 邮箱</label>
-            <input class="auth-input" type="text" id="ident" autocomplete="username" maxlength="120" required>
+          <div class="auth-seg" role="tablist" aria-label="登录方式" style="display:flex;gap:6px;padding:4px;border-radius:999px;background:var(--fill,rgba(120,120,128,.16));margin-bottom:14px;">
+            <button type="button" class="auth-seg-btn is-active" id="modePwBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:var(--bg2,#fff);color:var(--fg,#000);transition:all .18s;">密码登录</button>
+            <button type="button" class="auth-seg-btn" id="modeEmailBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:transparent;color:var(--dim,#666);transition:all .18s;">邮箱验证码</button>
           </div>
-          <div class="auth-field">
-            <label for="pw">密码</label>
-            <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
+          <div id="pwLoginFields">
+            <div class="auth-field">
+              <label for="ident">用户名 / 8 位用户 ID / 邮箱</label>
+              <input class="auth-input" type="text" id="ident" autocomplete="username" maxlength="120" required>
+            </div>
+            <div class="auth-field">
+              <label for="pw">密码</label>
+              <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
+            </div>
+          </div>
+          <div id="emailLoginFields" hidden>
+            <div class="auth-field">
+              <label for="loginEmail">已绑定邮箱</label>
+              <input class="auth-input" type="email" id="loginEmail" autocomplete="email" maxlength="120">
+            </div>
+            <div class="auth-field">
+              <label for="loginEmailCode">6 位验证码</label>
+              <div class="auth-row">
+                <input class="auth-input" type="text" id="loginEmailCode" inputmode="numeric" maxlength="6" placeholder="000000">
+                <button class="auth-code-btn" type="button" id="loginEmailSend">发送验证码</button>
+              </div>
+            </div>
           </div>
           <div class="auth-field">
             <label for="loginCaptchaCode">图形验证码</label>
@@ -1417,6 +1437,49 @@ $('logoutBtn').addEventListener('click', async function(){
   }
 });
 
+var loginMode = 'password';
+function setLoginMode(mode){
+  loginMode = mode === 'email' ? 'email' : 'password';
+  var isEmail = loginMode === 'email';
+  $('pwLoginFields').hidden = isEmail;
+  $('emailLoginFields').hidden = !isEmail;
+  $('modePwBtn').style.background = isEmail ? 'transparent' : 'var(--bg2,#fff)';
+  $('modePwBtn').style.color = isEmail ? 'var(--dim,#666)' : 'var(--fg,#000)';
+  $('modeEmailBtn').style.background = isEmail ? 'var(--bg2,#fff)' : 'transparent';
+  $('modeEmailBtn').style.color = isEmail ? 'var(--fg,#000)' : 'var(--dim,#666)';
+  $('err').textContent = '';
+}
+$('modePwBtn').addEventListener('click', function(){ setLoginMode('password'); });
+$('modeEmailBtn').addEventListener('click', function(){ setLoginMode('email'); });
+
+var loginEmailCooldown = 0, loginEmailTimer = null;
+$('loginEmailSend').addEventListener('click', async function(){
+  $('err').textContent = '';
+  var email = $('loginEmail').value.trim();
+  if (!email) { $('err').textContent = '请输入已绑定邮箱'; $('loginEmail').focus(); return; }
+  var btn = $('loginEmailSend'); btn.disabled = true; btn.textContent = '发送中…';
+  try {
+    await api('/api/auth/email/send-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, purpose: 'email_login' }),
+      credentials: 'include'
+    });
+    toast('<span class="ck">✓</span><span>登录验证码已发送</span>');
+    loginEmailCooldown = 60;
+    clearInterval(loginEmailTimer);
+    btn.textContent = loginEmailCooldown + 's';
+    loginEmailTimer = setInterval(function(){
+      loginEmailCooldown--;
+      if (loginEmailCooldown <= 0) { clearInterval(loginEmailTimer); btn.disabled = false; btn.textContent = '发送验证码'; }
+      else { btn.textContent = loginEmailCooldown + 's'; }
+    }, 1000);
+  } catch (ex) {
+    btn.disabled = false; btn.textContent = '发送验证码';
+    $('err').textContent = ex.message || '验证码发送失败';
+  }
+});
+
 async function submitLoginRequest(ident, pw, captchaToken, captchaCode, proof){
   var body = {
     identifier: ident,
@@ -1435,19 +1498,47 @@ async function submitLoginRequest(ident, pw, captchaToken, captchaCode, proof){
   });
 }
 
+async function submitEmailLoginRequest(email, code, captchaToken, captchaCode, proof){
+  var body = {
+    email: email,
+    code: code,
+    captcha_token: captchaToken,
+    captcha_code: captchaCode
+  };
+  if (proof && proof.humanToken) body.human_token = proof.humanToken;
+  if (proof && proof.turnstileToken) body.turnstile = proof.turnstileToken;
+  return api('/api/auth/login-email-code', {
+    method:'POST',
+    headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify(body),
+    credentials:'include',
+    cache:'no-store'
+  });
+}
+
 $('loginForm').addEventListener('submit', async function(e){
   e.preventDefault();
   $('err').textContent = '';
-  var ident = $('ident').value.trim();
-  var pw = $('pw').value;
+  var isEmail = loginMode === 'email';
+  var ident = isEmail ? $('loginEmail').value.trim() : $('ident').value.trim();
+  var pw = isEmail ? $('loginEmailCode').value.trim() : $('pw').value;
   var capCode = $('loginCaptchaCode').value.trim().toUpperCase();
-  if (!ident || !pw) { $('err').textContent = '请输入用户名/ID/邮箱和密码'; return; }
+  if (isEmail) {
+    if (!ident || !/^\d{6}$/.test(pw)) { $('err').textContent = '请输入已绑定邮箱与 6 位验证码'; return; }
+  } else {
+    if (!ident || !pw) { $('err').textContent = '请输入用户名/ID/邮箱和密码'; return; }
+  }
   if (!/^[A-Za-z0-9]{4}$/.test(capCode)) { $('err').textContent = '请输入 4 位图形数字字母验证码'; $('loginCaptchaCode').focus(); return; }
   var btn = $('submitBtn'); btn.disabled = true; btn.textContent = '登录中…';
   var usedProof = pendingHumanProof;
   pendingHumanProof = null;
+  var doSubmit = function(proof){
+    return isEmail
+      ? submitEmailLoginRequest(ident, pw, loginCaptchaToken, capCode, proof)
+      : submitLoginRequest(ident, pw, loginCaptchaToken, capCode, proof);
+  };
   try {
-    var j = await submitLoginRequest(ident, pw, loginCaptchaToken, capCode, usedProof);
+    var j = await doSubmit(usedProof);
     broadcastAuth('login', j.user && j.user.user_id);
     location.replace(NEXT_URL);
   } catch (ex) {
@@ -1461,7 +1552,7 @@ $('loginForm').addEventListener('submit', async function(e){
       if (nextProof && nextProof.humanToken) {
         btn.textContent = '登录中…';
         try {
-          var j2 = await submitLoginRequest(ident, pw, loginCaptchaToken, capCode, nextProof);
+          var j2 = await doSubmit(nextProof);
           broadcastAuth('login', j2.user && j2.user.user_id);
           location.replace(NEXT_URL);
           return;
@@ -3090,6 +3181,241 @@ if (dlBtn && licEl) {
 """
 
 
+EXERCISE_CSS = r"""
+.ex-hero{padding:92px 0 28px;text-align:center}
+.ex-hero h1{font-size:clamp(28px,5vw,44px);font-weight:800;letter-spacing:-.03em;margin:10px 0 10px}
+.ex-hero .lead{max-width:600px;margin:0 auto;color:var(--dim);font-size:15.5px;line-height:1.65}
+.ex-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:18px 0 26px}
+.ex-pills{display:flex;flex-wrap:wrap;gap:8px}
+.ex-pill{border:1px solid var(--glass-border,var(--line));background:var(--glass-thin,rgba(255,255,255,.55));backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);color:var(--fg);border-radius:999px;padding:8px 16px;font-size:13.5px;font-weight:600;cursor:pointer;transition:transform .16s ease,background .18s ease,color .18s ease;-webkit-tap-highlight-color:transparent;outline:none}
+.ex-pill:active{transform:scale(.96)}
+.ex-pill.is-active{background:var(--blue,#007AFF);border-color:transparent;color:#fff;box-shadow:0 6px 18px rgba(0,122,255,.28)}
+.ex-search{flex:1;min-width:220px;max-width:340px;position:relative}
+.ex-search input{width:100%;height:40px;border-radius:999px;border:1px solid var(--glass-border,var(--line));background:var(--glass-thin,rgba(255,255,255,.55));backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);color:var(--fg);padding:0 16px;font-size:14px;outline:none;-webkit-tap-highlight-color:transparent}
+.ex-search input::placeholder{color:var(--dim)}
+.ex-group{margin-bottom:18px;border-radius:22px;border:1px solid var(--glass-border,var(--line));background:var(--glass-regular,rgba(255,255,255,.65));backdrop-filter:saturate(180%) blur(26px);-webkit-backdrop-filter:saturate(180%) blur(26px);overflow:hidden}
+.ex-group-head{width:100%;display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border:0;background:transparent;color:var(--fg);font-size:16px;font-weight:700;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent;outline:none}
+.ex-group-head-left{display:flex;align-items:center;gap:10px}
+.ex-count{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:rgba(0,122,255,.12);color:var(--blue,#007AFF);font-variant-numeric:tabular-nums}
+.ex-chev{display:inline-flex;transition:transform .22s ease;opacity:.7}
+.ex-group.is-open .ex-chev{transform:rotate(180deg)}
+.ex-group-body{display:none;padding:0 18px 18px}
+.ex-group.is-open .ex-group-body{display:block}
+.ex-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.ex-card{display:flex;flex-direction:column;justify-content:space-between;min-height:142px;padding:16px;border-radius:18px;border:1px solid var(--glass-border,var(--line));background:var(--bg2,#fff);cursor:pointer;text-align:left;color:var(--fg);transition:transform .16s ease,box-shadow .18s ease;-webkit-tap-highlight-color:transparent;outline:none}
+.ex-card:hover{transform:translateY(-2px);box-shadow:0 10px 26px rgba(0,0,0,.09)}
+.ex-card:active{transform:scale(.97)}
+.ex-badges{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.ex-tag{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(0,122,255,.11);color:var(--blue,#007AFF);white-space:nowrap}
+.ex-sec-tag{font-size:11.5px;font-weight:600;color:var(--dim);white-space:nowrap}
+.ex-card-title{font-size:15.5px;font-weight:700;line-height:1.38;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:10px}
+.ex-card-foot{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;gap:8px}
+.ex-dl-mini{font-weight:700;color:var(--blue,#007AFF);text-decoration:none}
+.ex-empty{text-align:center;padding:56px 20px;color:var(--dim);font-size:15px}
+.ex-pager{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:30px 0 18px}
+.ex-pg-btn{min-width:38px;height:38px;padding:0 12px;border-radius:999px;border:1px solid var(--glass-border,var(--line));background:var(--glass-thin,rgba(255,255,255,.55));color:var(--fg);font-size:13.5px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent;outline:none}
+.ex-pg-btn.is-active{background:var(--blue,#007AFF);border-color:transparent;color:#fff}
+.ex-pg-btn:disabled{opacity:.42;cursor:not-allowed}
+.ex-modal-bg{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.ex-modal-bg[hidden]{display:none}
+.ex-modal{width:100%;max-width:460px;border-radius:26px;border:1px solid var(--glass-border,var(--line));background:var(--bg2,#fff);padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.28)}
+.ex-modal h3{margin:0 0 12px;font-size:20px;font-weight:800;line-height:1.35}
+.ex-meta-list{display:grid;grid-template-columns:86px 1fr;gap:8px 12px;font-size:13.5px;margin:14px 0 20px;line-height:1.5}
+.ex-meta-k{color:var(--dim)}
+.ex-meta-v{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums;word-break:break-word}
+.ex-modal-acts{display:flex;gap:10px;justify-content:flex-end}
+"""
+
+EXERCISE_BODY = r"""<main>
+  <div class="wrap">
+    <section class="ex-hero">
+      <span class="eyebrow">Exercises</span>
+      <h1><span class="grad">试题资源库</span></h1>
+      <p class="lead">按日期归档每日新抓取与封装的听说试卷包，点击卡片查看详情并下载 .zip 文件导入 OpenCELST 练习。</p>
+    </section>
+
+    <div class="ex-controls">
+      <div class="ex-pills" id="exFilterPills" role="tablist" aria-label="题型筛选">
+        <button type="button" class="ex-pill is-active" data-sec="all">全部</button>
+        <button type="button" class="ex-pill" data-sec="full">全真整卷</button>
+        <button type="button" class="ex-pill" data-sec="part_a">Part A</button>
+        <button type="button" class="ex-pill" data-sec="part_b">Part B</button>
+        <button type="button" class="ex-pill" data-sec="part_c">Part C</button>
+      </div>
+      <div class="ex-search">
+        <input id="exSearchInput" type="search" placeholder="搜索试卷标题、主题或来源…" autocomplete="off">
+      </div>
+    </div>
+
+    <div id="exGroupsContainer" aria-live="polite">
+      <div class="ex-empty">正在加载试题资源…</div>
+    </div>
+
+    <nav class="ex-pager" id="exPagination" aria-label="分页导航"></nav>
+  </div>
+
+  <div class="ex-modal-bg" id="exModalBg" role="dialog" aria-modal="true" aria-labelledby="exModalTitle" hidden>
+    <div class="ex-modal">
+      <div class="ex-badges">
+        <span class="ex-tag" id="exModalSource"></span>
+        <span class="ex-sec-tag" id="exModalSection"></span>
+      </div>
+      <h3 id="exModalTitle"></h3>
+      <p id="exModalSummary" style="color:var(--dim);font-size:14px;line-height:1.6;margin:0 0 12px"></p>
+      <div class="ex-meta-list">
+        <span class="ex-meta-k">制作日期</span><span class="ex-meta-v" id="exModalDate"></span>
+        <span class="ex-meta-k">文件大小</span><span class="ex-meta-v" id="exModalSize"></span>
+        <span class="ex-meta-k">存储方式</span><span class="ex-meta-v" id="exModalStorage"></span>
+        <span class="ex-meta-k">文件名</span><span class="ex-meta-v allow-copy" id="exModalFilename"></span>
+      </div>
+      <div class="ex-modal-acts">
+        <button type="button" class="btn btn-ghost" id="exModalClose">关闭</button>
+        <a class="btn btn-primary" id="exModalDownload" href="#" download>下载试卷 (.zip)</a>
+      </div>
+    </div>
+  </div>
+</main>"""
+
+EXERCISE_JS = r"""
+var exState = { page: 1, pageSize: 24, section: 'all', q: '' };
+var exTimer = null;
+
+function fmtSize(bytes){
+  var b = Number(bytes || 0);
+  if (!b || b <= 0) return '—';
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  return (b / (1024 * 1024)).toFixed(2) + ' MB';
+}
+function fmtDotDate(raw){
+  var m = String(raw || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? (m[1] + '.' + m[2] + '.' + m[3]) : String(raw || '未知日期');
+}
+function openExModal(item){
+  $('exModalSource').textContent = item.sourceLabel || '在线题库';
+  $('exModalSection').textContent = item.sectionLabel || '全真整卷';
+  $('exModalTitle').textContent = item.title || item.id;
+  $('exModalSummary').textContent = item.summary || item.topic || '可直接导入 OpenCELST 客户端进行全真模考或专项练习。';
+  $('exModalDate').textContent = '制作于 ' + fmtDotDate(item.date || item.createdAt);
+  $('exModalSize').textContent = fmtSize(item.sizeBytes);
+  $('exModalStorage').textContent = item.storage === 'r2' ? 'Cloudflare R2' : '高速节点';
+  $('exModalFilename').textContent = item.filename || (item.id + '.zip');
+  $('exModalDownload').href = API + (item.downloadUrl || ('/api/exercises/' + encodeURIComponent(item.id) + '/download'));
+  $('exModalBg').hidden = false;
+}
+function closeExModal(){ $('exModalBg').hidden = true; }
+$('exModalClose').addEventListener('click', closeExModal);
+$('exModalBg').addEventListener('click', function(e){ if (e.target === $('exModalBg')) closeExModal(); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !$('exModalBg').hidden) closeExModal(); });
+
+function renderPagination(page, totalPages){
+  var nav = $('exPagination');
+  nav.innerHTML = '';
+  if (!totalPages || totalPages <= 1) return;
+  function mkBtn(label, target, active, disabled){
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ex-pg-btn' + (active ? ' is-active' : '');
+    b.textContent = label;
+    b.disabled = !!disabled;
+    if (!disabled && !active) b.addEventListener('click', function(){ exState.page = target; loadExercises(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    return b;
+  }
+  nav.appendChild(mkBtn('‹', Math.max(1, page - 1), false, page <= 1));
+  var pages = [];
+  for (var i = 1; i <= totalPages; i++) {
+    if (i === 1 || i === totalPages || Math.abs(i - page) <= 2) pages.push(i);
+    else if (pages[pages.length - 1] !== '...') pages.push('...');
+  }
+  pages.forEach(function(p){
+    if (p === '...') {
+      var sp = document.createElement('span'); sp.textContent = '…'; sp.style.color = 'var(--dim)'; sp.style.padding = '0 4px'; nav.appendChild(sp);
+    } else {
+      nav.appendChild(mkBtn(String(p), p, p === page, false));
+    }
+  });
+  nav.appendChild(mkBtn('›', Math.min(totalPages, page + 1), false, page >= totalPages));
+}
+
+function renderGroups(groups){
+  var box = $('exGroupsContainer');
+  box.innerHTML = '';
+  if (!groups || !groups.length) {
+    box.innerHTML = '<div class="ex-empty">暂时没有符合条件的试卷资源。</div>';
+    return;
+  }
+  groups.forEach(function(grp, idx){
+    var sec = document.createElement('section');
+    sec.className = 'ex-group' + (idx < 3 ? ' is-open' : '');
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'ex-group-head';
+    head.setAttribute('aria-expanded', idx < 3 ? 'true' : 'false');
+    head.innerHTML = '<span class="ex-group-head-left"><span>' + esc(fmtDotDate(grp.date)) + '</span><span class="ex-count">' + esc(String(grp.count || grp.items.length)) + ' 套</span></span><span class="ex-chev">▾</span>';
+    head.addEventListener('click', function(){
+      var open = sec.classList.toggle('is-open');
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    var body = document.createElement('div');
+    body.className = 'ex-group-body';
+    var grid = document.createElement('div');
+    grid.className = 'ex-grid';
+    (grp.items || []).forEach(function(item){
+      var card = document.createElement('div');
+      card.className = 'ex-card';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      var dlHref = API + (item.downloadUrl || ('/api/exercises/' + encodeURIComponent(item.id) + '/download'));
+      card.innerHTML =
+        '<div>' +
+          '<div class="ex-badges"><span class="ex-tag">' + esc(item.sourceLabel || '在线题库') + '</span><span class="ex-sec-tag">' + esc(item.sectionLabel || '全真整卷') + '</span></div>' +
+          '<div class="ex-card-title">' + esc(item.title || item.id) + '</div>' +
+        '</div>' +
+        '<div class="ex-card-foot"><span>制作于 ' + esc(fmtDotDate(item.date || item.createdAt)) + '</span><span>' + esc(fmtSize(item.sizeBytes)) + '</span></div>';
+      card.addEventListener('click', function(){ openExModal(item); });
+      card.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExModal(item); } });
+      grid.appendChild(card);
+    });
+    body.appendChild(grid);
+    sec.appendChild(head);
+    sec.appendChild(body);
+    box.appendChild(sec);
+  });
+}
+
+async function loadExercises(){
+  var box = $('exGroupsContainer');
+  try {
+    var qs = '?page=' + encodeURIComponent(exState.page) + '&page_size=' + encodeURIComponent(exState.pageSize) + '&section=' + encodeURIComponent(exState.section);
+    if (exState.q) qs += '&q=' + encodeURIComponent(exState.q);
+    var res = await api('/api/exercises' + qs, { cache: 'no-store' });
+    renderGroups(res.groups || []);
+    renderPagination(res.page || 1, res.totalPages || 1);
+  } catch (ex) {
+    box.innerHTML = '<div class="ex-empty">' + esc(ex.message || '加载失败，请稍后重试') + '</div>';
+  }
+}
+
+document.querySelectorAll('#exFilterPills .ex-pill').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    document.querySelectorAll('#exFilterPills .ex-pill').forEach(function(x){ x.classList.remove('is-active'); });
+    btn.classList.add('is-active');
+    exState.section = btn.getAttribute('data-sec') || 'all';
+    exState.page = 1;
+    loadExercises();
+  });
+});
+
+$('exSearchInput').addEventListener('input', function(){
+  clearTimeout(exTimer);
+  var val = this.value.trim();
+  exTimer = setTimeout(function(){ exState.q = val; exState.page = 1; loadExercises(); }, 280);
+});
+
+loadExercises();
+"""
+
+
 def main() -> int:
     src = SRC.read_text(encoding="utf-8")
     parts = extract(src)
@@ -3164,6 +3490,18 @@ def main() -> int:
             body=build_license_body(license_text),
             js=LICENSE_JS,
             current="许可证",
+        ),
+        LANDING / "exercise" / "index.html": page(
+            parts,
+            title="试题资源 · OpenCELST",
+            desc="按日期分类浏览并下载 OpenCELST 每日更新的听说试卷包（.zip）。",
+            url="https://exercise.opencelst.cv",
+            pg="试题资源",
+            csp=cl_csp,
+            css=EXERCISE_CSS,
+            body=EXERCISE_BODY,
+            js=EXERCISE_JS,
+            current="试题资源",
         ),
     }
     for path, html in outputs.items():

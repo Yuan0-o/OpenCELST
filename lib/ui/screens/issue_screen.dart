@@ -134,9 +134,7 @@ class _IssueScreenState extends State<IssueScreen> {
       });
       await _loadList();
       if (mounted && ticket.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已提交，工单号：$ticket')),
-        );
+        CelstToast.show(context, '已提交，工单号：$ticket');
         _openThread(ticket);
       }
     } on AuthApiException catch (e) {
@@ -181,7 +179,7 @@ class _IssueScreenState extends State<IssueScreen> {
     try {
       final threads = await widget.authController.exportIssues();
       if (threads.isEmpty) {
-        messenger?.showSnackBar(const SnackBar(content: Text('暂无可输出的工单')));
+        CelstToast.show(context, '暂无可输出的工单');
         return;
       }
       final buf = StringBuffer();
@@ -195,13 +193,11 @@ class _IssueScreenState extends State<IssueScreen> {
         buf.writeln('---');
       }
       await Clipboard.setData(ClipboardData(text: buf.toString().trim()));
-      messenger?.showSnackBar(
-        SnackBar(content: Text('已输出 ${threads.length} 条工单并复制到剪贴板')),
-      );
+      CelstToast.show(context, '已输出 ${threads.length} 条工单并复制到剪贴板');
     } on AuthApiException catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+      CelstToast.show(context, e.message);
     } catch (_) {
-      messenger?.showSnackBar(const SnackBar(content: Text('输出工单失败，请稍后重试')));
+      CelstToast.show(context, '输出工单失败，请稍后重试');
     }
   }
 
@@ -237,13 +233,11 @@ class _IssueScreenState extends State<IssueScreen> {
     try {
       await widget.authController.deleteIssue(item.ticket);
       await _loadList();
-      messenger?.showSnackBar(
-        SnackBar(content: Text('已删除工单：${item.ticket}')),
-      );
+      CelstToast.show(context, '已删除工单：${item.ticket}');
     } on AuthApiException catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+      CelstToast.show(context, e.message);
     } catch (_) {
-      messenger?.showSnackBar(const SnackBar(content: Text('删除工单失败，请稍后重试')));
+      CelstToast.show(context, '删除工单失败，请稍后重试');
     }
   }
 
@@ -288,13 +282,11 @@ class _IssueScreenState extends State<IssueScreen> {
     try {
       final deleted = await widget.authController.clearIssues();
       await _loadList();
-      messenger?.showSnackBar(
-        SnackBar(content: Text('已清空 $deleted 条工单')),
-      );
+      CelstToast.show(context, '已清空 $deleted 条工单');
     } on AuthApiException catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+      CelstToast.show(context, e.message);
     } catch (_) {
-      messenger?.showSnackBar(const SnackBar(content: Text('清空工单失败，请稍后重试')));
+      CelstToast.show(context, '清空工单失败，请稍后重试');
     }
   }
 
@@ -750,15 +742,11 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                   await widget.authController.deleteIssue(widget.ticket);
                   if (!context.mounted) return;
                   Navigator.of(context).pop();
-                  messenger?.showSnackBar(
-                    SnackBar(content: Text('已删除工单：${widget.ticket}')),
-                  );
+                  CelstToast.show(context, '已删除工单：${widget.ticket}');
                 } on AuthApiException catch (e) {
-                  messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+                  CelstToast.show(context, e.message);
                 } catch (_) {
-                  messenger?.showSnackBar(
-                    const SnackBar(content: Text('删除工单失败，请稍后重试')),
-                  );
+                  CelstToast.show(context, '删除工单失败，请稍后重试');
                 }
               },
             ),
@@ -777,9 +765,7 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                   ClipboardData(text: buf.toString().trim()),
                 );
                 if (!context.mounted) return;
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(content: Text('已输出当前工单并复制到剪贴板')),
-                );
+                CelstToast.show(context, '已输出当前工单并复制到剪贴板');
               },
             ),
           ],

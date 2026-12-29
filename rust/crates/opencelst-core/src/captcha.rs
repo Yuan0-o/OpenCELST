@@ -64,6 +64,7 @@ pub fn normalize_purpose(purpose: &str) -> &'static str {
         "login" => "login",
         "send_code" => "send_code",
         "reset_password" => "reset_password",
+        "change_password" => "change_password",
         _ => "login",
     }
 }
@@ -71,7 +72,7 @@ pub fn normalize_purpose(purpose: &str) -> &'static str {
 fn is_valid_purpose(purpose: &str) -> bool {
     matches!(
         purpose,
-        "register" | "login" | "send_code" | "reset_password"
+        "register" | "login" | "send_code" | "reset_password" | "change_password"
     )
 }
 

@@ -769,6 +769,48 @@ class AuthController extends ChangeNotifier {
     return user;
   }
 
+  Future<UserAccount> loginWithEmailCode({
+    required String email,
+    required String code,
+    String? captchaToken,
+    String? captchaCode,
+    String? humanToken,
+    String? turnstileToken,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/login-email-code',
+      body: {
+        'email': email.trim(),
+        'code': code.trim(),
+        if (captchaToken != null && captchaToken.trim().isNotEmpty)
+          'captcha_token': captchaToken.trim(),
+        if (captchaCode != null && captchaCode.trim().isNotEmpty)
+          'captcha_code': captchaCode.trim().toUpperCase(),
+        if (humanToken != null && humanToken.trim().isNotEmpty)
+          'human_token': humanToken.trim(),
+        if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+          'turnstile': turnstileToken.trim(),
+      },
+      authFailureLogsOut: false,
+    );
+    final token = data['token']?.toString();
+    await _persistNativeToken(token);
+    final user = UserAccount.fromJson(
+      Map<String, dynamic>.from(data['user'] as Map),
+    );
+    await GlyphGuard.ensureUserAccount(user);
+    _clearAvatarCache();
+    _user = user;
+    _status = AuthStatus.authenticated;
+    _sessionGeneration++;
+    unawaited(_persistCachedUser(user));
+    broadcastAuthEvent('login', userId: user.userId);
+    _safeNotify();
+    unawaited(_prefetchAvatarBytes(user.avatarUrl));
+    return user;
+  }
+
   int emailCodeCooldownRemaining(String purpose, {DateTime? now}) {
     final until = _emailCodeCooldownUntil[purpose];
     if (until == null) return 0;
@@ -1023,6 +1065,8 @@ class AuthController extends ChangeNotifier {
   Future<UserAccount> changePassword({
     required String currentPassword,
     required String newPassword,
+    String? humanToken,
+    String? turnstileToken,
   }) async {
     final data = await _request(
       'POST',
@@ -1030,6 +1074,10 @@ class AuthController extends ChangeNotifier {
       body: {
         'current_password': currentPassword,
         'new_password': newPassword,
+        if (humanToken != null && humanToken.trim().isNotEmpty)
+          'human_token': humanToken.trim(),
+        if (turnstileToken != null && turnstileToken.trim().isNotEmpty)
+          'turnstile': turnstileToken.trim(),
       },
     );
     final token = data['token']?.toString();
@@ -1043,6 +1091,26 @@ class AuthController extends ChangeNotifier {
     unawaited(_persistCachedUser(user));
     _safeNotify();
     return user;
+  }
+
+  Future<InviteSummary> applyInviteCode(String code) async {
+    final data = await _request(
+      'POST',
+      '/api/account/invites/apply',
+      body: {'code': code.trim()},
+    );
+    final rawUser = data['user'];
+    if (rawUser is Map) {
+      final user = UserAccount.fromJson(Map<String, dynamic>.from(rawUser));
+      _user = user;
+      unawaited(_persistCachedUser(user));
+      _safeNotify();
+    }
+    final rawInvites = data['invites'];
+    if (rawInvites is Map) {
+      return InviteSummary.fromJson(Map<String, dynamic>.from(rawInvites));
+    }
+    return const InviteSummary();
   }
 
   Future<UserAccount> uploadAvatar(Uint8List bytes) async {

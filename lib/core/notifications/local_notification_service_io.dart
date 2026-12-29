@@ -5,6 +5,35 @@ import 'package:flutter/services.dart';
 const MethodChannel _kNotifyChannel =
     MethodChannel('cv.opencelst.app/notifications');
 
+void Function(String payload)? _tapHandler;
+bool _handlerWired = false;
+
+void setLocalNotificationTapHandler(void Function(String payload)? handler) {
+  _tapHandler = handler;
+  if (!_handlerWired && (Platform.isAndroid || Platform.isIOS)) {
+    _handlerWired = true;
+    _kNotifyChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onNotificationTap') {
+        final payload = (call.arguments?.toString() ?? '').trim();
+        if (payload.isNotEmpty) {
+          _tapHandler?.call(payload);
+        }
+      }
+    });
+  }
+}
+
+Future<String?> consumeInitialNotificationPayload() async {
+  try {
+    if (Platform.isAndroid || Platform.isIOS) {
+      final p = await _kNotifyChannel.invokeMethod<String>('getInitialPayload');
+      final trimmed = p?.trim() ?? '';
+      return trimmed.isEmpty ? null : trimmed;
+    }
+  } catch (_) {}
+  return null;
+}
+
 Future<void> requestLocalNotificationPermission() async {
   try {
     if (Platform.isAndroid || Platform.isIOS) {
@@ -20,12 +49,14 @@ String _escapePowerShell(String s) => s.replaceAll("'", "''");
 Future<void> showLocalSystemNotification({
   required String title,
   required String body,
+  String? payload,
 }) async {
   try {
     if (Platform.isAndroid || Platform.isIOS) {
       await _kNotifyChannel.invokeMethod<void>('show', {
         'title': title,
         'body': body,
+        if (payload != null && payload.isNotEmpty) 'payload': payload,
       });
       return;
     }

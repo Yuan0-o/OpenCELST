@@ -30,16 +30,46 @@ class BrowserDownloadExecutionResult {
   });
 }
 
+Future<bool> deleteDownloadedFile(String? path) async {
+  final clean = (path ?? '').trim();
+  if (clean.isEmpty) return false;
+  try {
+    final f = File(clean);
+    if (f.existsSync()) {
+      await f.delete();
+      return true;
+    }
+    final part = File('$clean.part');
+    if (part.existsSync()) {
+      await part.delete();
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 class BrowserDownloadCancellationToken {
   bool _cancelled = false;
+  bool _paused = false;
   VoidCallback? _onCancel;
 
   bool get isCancelled => _cancelled;
+  bool get isPaused => _paused;
 
   void bind(VoidCallback onCancel) {
     _onCancel = onCancel;
-    if (_cancelled) {
+    if (_cancelled || _paused) {
       onCancel();
+    }
+  }
+
+  void pause() {
+    if (_paused || _cancelled) return;
+    _paused = true;
+    final cb = _onCancel;
+    _onCancel = null;
+    if (cb != null) {
+      cb();
     }
   }
 
@@ -178,6 +208,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   BrowserDownloadCancellationToken? cancelToken,
   http.Client? httpClient,
   String? downloadDirectoryOverride,
+  String? resumePath,
 }) async {
   final cleanUrl = request.url.trim();
   final initialFilename = resolveDownloadFilename(
@@ -270,34 +301,8 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     );
   }
 
-  if (Platform.isAndroid &&
-      httpClient == null &&
-      downloadDirectoryOverride == null) {
-    try {
-      final accepted = await _browserChannel.invokeMethod<bool>(
-        'downloadUrl',
-        <String, Object?>{
-          'url': uri.toString(),
-          'filename': initialFilename,
-          'mimeType': request.mimeType,
-          'userAgent': request.userAgent ?? _defaultChromeUserAgent,
-          'referer': request.referer,
-        },
-      );
-      if (accepted == true) {
-        return BrowserDownloadExecutionResult(
-          status: BrowserDownloadStatus.handedOff,
-          filename: initialFilename,
-          message: '已加入系统下载队列，请在通知栏查看',
-        );
-      }
-    } on MissingPluginException {
-      // Fallback to Dart HTTP streaming download.
-    } catch (_) {
-      // Fallback to Dart HTTP streaming download.
-    }
-  }
-
+  // Always use in-app streaming download so Pause / Resume / Cancel / Delete Source File
+  // work uniformly across Android, iOS, macOS, Windows, and Linux.
   final ownsClient = httpClient == null;
   final client = httpClient ?? http.Client();
   if (ownsClient) {
@@ -309,6 +314,20 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   var filename = initialFilename;
   var receivedBytes = 0;
   int? totalBytes;
+  var resuming = false;
+  File? resumeTarget;
+  if (resumePath != null && resumePath.trim().isNotEmpty) {
+    final existingPart = File('${resumePath.trim()}.part');
+    if (existingPart.existsSync()) {
+      receivedBytes = existingPart.lengthSync();
+      if (receivedBytes > 0) {
+        resuming = true;
+        partFile = existingPart;
+        resumeTarget = File(resumePath.trim());
+        filename = _basename(resumeTarget.path);
+      }
+    }
+  }
 
   try {
     final req = http.Request('GET', uri);
@@ -320,9 +339,22 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     if ((request.referer ?? '').trim().isNotEmpty) {
       req.headers['Referer'] = request.referer!.trim();
     }
+    if (resuming && receivedBytes > 0) {
+      req.headers['Range'] = 'bytes=$receivedBytes-';
+    }
 
     final response =
         await client.send(req).timeout(const Duration(seconds: 30));
+    if (cancelToken?.isPaused == true) {
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.paused,
+        filename: filename,
+        savedPath: resumeTarget?.path,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '已暂停下载',
+      );
+    }
     if (cancelToken?.isCancelled == true) {
       return BrowserDownloadExecutionResult(
         status: BrowserDownloadStatus.cancelled,
@@ -338,33 +370,60 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
       );
     }
 
+    final gotPartial = response.statusCode == 206 && resuming;
+    if (!gotPartial) {
+      receivedBytes = 0;
+      resuming = false;
+    }
+
     final contentDisposition =
         _lookupHeader(response.headers, 'content-disposition');
     final contentType =
         _lookupHeader(response.headers, 'content-type') ?? request.mimeType;
     final effectiveUrl = response.request?.url.toString() ?? uri.toString();
-    filename = resolveDownloadFilename(
-      url: effectiveUrl,
-      suggestedFilename: request.suggestedFilename,
-      contentDisposition: contentDisposition,
-      contentType: contentType,
-    );
-    totalBytes = response.contentLength;
-    if (totalBytes != null && totalBytes <= 0) {
+    if (!gotPartial) {
+      filename = resolveDownloadFilename(
+        url: effectiveUrl,
+        suggestedFilename: request.suggestedFilename,
+        contentDisposition: contentDisposition,
+        contentType: contentType,
+      );
+    }
+    final contentLen = response.contentLength;
+    if (contentLen != null && contentLen > 0) {
+      totalBytes = gotPartial ? receivedBytes + contentLen : contentLen;
+    } else {
       totalBytes = null;
     }
 
-    final dir = await _resolveDownloadsDirectory(downloadDirectoryOverride);
-    final target = _allocateUniqueFile(dir, filename);
-    final targetName = _basename(target.path);
-    filename = targetName;
+    final target = gotPartial && resumeTarget != null
+        ? resumeTarget
+        : _allocateUniqueFile(
+            await _resolveDownloadsDirectory(downloadDirectoryOverride),
+            filename,
+          );
+    filename = _basename(target.path);
     partFile = File('${target.path}.part');
-    final activeSink = partFile.openWrite();
+    final activeSink =
+        partFile.openWrite(mode: gotPartial ? FileMode.append : FileMode.write);
     sink = activeSink;
-    onProgress(0, totalBytes, filename);
+    onProgress(receivedBytes, totalBytes, filename);
 
     var lastReportAt = DateTime.now();
     await for (final chunk in response.stream) {
+      if (cancelToken?.isPaused == true) {
+        await activeSink.flush();
+        await activeSink.close();
+        sink = null;
+        return BrowserDownloadExecutionResult(
+          status: BrowserDownloadStatus.paused,
+          filename: filename,
+          savedPath: target.path,
+          receivedBytes: receivedBytes,
+          totalBytes: totalBytes,
+          message: '已暂停下载',
+        );
+      }
       if (cancelToken?.isCancelled == true) {
         await activeSink.close();
         sink = null;
@@ -393,6 +452,16 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
     await activeSink.close();
     sink = null;
 
+    if (cancelToken?.isPaused == true) {
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.paused,
+        filename: filename,
+        savedPath: target.path,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '已暂停下载',
+      );
+    }
     if (cancelToken?.isCancelled == true) {
       if (partFile.existsSync()) {
         await partFile.delete();
@@ -423,9 +492,23 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   } catch (_) {
     if (sink != null) {
       try {
+        await sink.flush();
         await sink.close();
       } catch (_) {}
       sink = null;
+    }
+    if (cancelToken?.isPaused == true) {
+      final savedTarget = partFile?.path.endsWith('.part') == true
+          ? partFile!.path.substring(0, partFile.path.length - 5)
+          : partFile?.path;
+      return BrowserDownloadExecutionResult(
+        status: BrowserDownloadStatus.paused,
+        filename: filename,
+        savedPath: savedTarget,
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        message: '已暂停下载',
+      );
     }
     if (partFile != null) {
       try {

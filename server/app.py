@@ -58,23 +58,35 @@ from server import online_bank  # noqa: E402
 from server import online_feed  # noqa: E402
 from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
+from server import exercise_catalog  # noqa: E402
+from server import r2_storage  # noqa: E402
 from server import rust_accel  # noqa: E402
 from server import video_resolver  # noqa: E402
 from server import xf_proxy  # noqa: E402
 
 ONLINE_FEED_DIR = Path(os.environ.get("ONLINE_FEED_DIR", str(Path(__file__).resolve().parent / "data" / "online_feed")))
 ONLINE_BANK_DIR = Path(os.environ.get("ONLINE_BANK_DIR", str(Path(__file__).resolve().parent / "data" / "online_bank")))
+EXERCISE_DATA_DIR = Path(os.environ.get("EXERCISE_DATA_DIR", str(Path(__file__).resolve().parent / "data")))
 FEED_MANAGER = online_feed.OnlineFeedManager(ONLINE_FEED_DIR)
 BANK_MANAGER = online_bank.OnlineBankManager(ONLINE_BANK_DIR)
+EXERCISE_CATALOG = exercise_catalog.ExerciseCatalog(EXERCISE_DATA_DIR)
 
 _DEFAULT_FEATURED_THEME: dict[str, Any] = {
     "id": "new_year_2027",
     "name": "元旦限定主题",
     "badge": "2027 元旦",
-    "version": 2,
+    "version": 3,
     "active": True,
     "motif": "new_year_fireworks",
     "effects": ["lanterns", "fireworks", "embers"],
+    "fireworks": {
+        "enabled": True,
+        "opacityLight": 0.56,
+        "opacityDark": 0.72,
+        "burstPeriodSec": 4.4,
+        "maxConcurrent": 6,
+        "colors": ["#FF453A", "#FFD60A", "#FF9F0A", "#FF375F", "#64D2FF", "#BF5AF2"],
+    },
     "light": {
         "accent": "#D92D20",
         "accentDark": "#B42318",
@@ -1096,8 +1108,82 @@ def get_video_file(filename: str):
 def get_featured_theme():
     return JSONResponse(
         {"ok": True, "theme": _load_featured_theme()},
-        headers={"Cache-Control": "no-cache, must-revalidate"},
+        headers=_NO_CACHE_HEADERS,
     )
+
+
+@app.get("/api/exercises")
+def list_exercises(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=60),
+    section: str = Query(default="all"),
+    q: str = Query(default=""),
+):
+    if page == 1 and not q and section == "all":
+        try:
+            EXERCISE_CATALOG.sync_from_online_bank_and_feed(BANK_MANAGER, FEED_MANAGER)
+        except Exception:
+            pass
+    payload = EXERCISE_CATALOG.list_grouped_by_date(
+        page=page,
+        page_size=page_size,
+        section=section,
+        q=q,
+    )
+    return JSONResponse(payload, headers={"Cache-Control": "public, max-age=30"})
+
+
+@app.get("/api/exercises/{paper_id}")
+def get_exercise_detail(paper_id: str):
+    item = EXERCISE_CATALOG.get_item(paper_id)
+    if item is None:
+        try:
+            EXERCISE_CATALOG.sync_from_online_bank_and_feed(BANK_MANAGER, FEED_MANAGER)
+        except Exception:
+            pass
+        item = EXERCISE_CATALOG.get_item(paper_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="试卷资源不存在")
+    return JSONResponse({"ok": True, "item": item}, headers={"Cache-Control": "public, max-age=60"})
+
+
+@app.get("/api/exercises/{paper_id}/download")
+def download_exercise_zip(paper_id: str):
+    from fastapi.responses import RedirectResponse
+
+    raw = EXERCISE_CATALOG.get_item_raw(paper_id)
+    if raw is None:
+        try:
+            EXERCISE_CATALOG.sync_from_online_bank_and_feed(BANK_MANAGER, FEED_MANAGER)
+        except Exception:
+            pass
+        raw = EXERCISE_CATALOG.get_item_raw(paper_id)
+    if raw is None:
+        raise HTTPException(status_code=404, detail="试卷资源不存在")
+    r2_url = str(raw.get("r2Url") or "").strip()
+    if r2_url:
+        return RedirectResponse(url=r2_url, status_code=302)
+    r2_key = str(raw.get("r2Key") or "").strip()
+    filename = str(raw.get("filename") or f"{paper_id}.zip")
+    if r2_key:
+        r2 = r2_storage.get_r2_client()
+        data = r2.download_bytes(r2_key)
+        if data:
+            return Response(
+                content=data,
+                media_type="application/zip",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+    local_path = str(raw.get("localPath") or "").strip()
+    candidates = [
+        Path(local_path) if local_path else None,
+        EXERCISE_CATALOG.zips_dir / filename,
+        GENERATED_DIR / filename,
+    ]
+    for cand in candidates:
+        if cand is not None and cand.is_file():
+            return FileResponse(cand, media_type="application/zip", filename=filename)
+    raise HTTPException(status_code=404, detail="试卷压缩包暂不可用")
 
 
 @app.get("/api/papers/online-feed")
@@ -1582,6 +1668,23 @@ def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Pa
                 except OSError:
                     pass
             raise
+    try:
+        sec_raw = str(manifest.get("section") or "full").strip().lower()
+        bank_kind = sec_raw if sec_raw in ("part_a", "part_b", "part_c") else "full"
+        EXERCISE_CATALOG.register_paper(
+            paper_id=paper_id,
+            title=str(manifest.get("title") or paper_id),
+            section="all" if bank_kind == "full" else bank_kind,
+            source_label="AI 模拟卷",
+            topic=str(topic or ""),
+            summary=str(manifest.get("subtitle") or topic or ""),
+            created_at=datetime.datetime.now(
+                datetime.timezone(datetime.timedelta(hours=8))
+            ).isoformat(timespec="seconds"),
+            zip_path=final_zip,
+        )
+    except Exception:
+        pass
     return final_zip
 
 
@@ -1589,6 +1692,10 @@ def _unpublish_generated_paper(paper_id: str) -> None:
     target_id = str(paper_id or "").strip()
     if not target_id:
         return
+    try:
+        EXERCISE_CATALOG.unregister_paper(target_id)
+    except Exception:
+        pass
     with _GENERATED_INDEX_LOCK:
         final_zip = GENERATED_DIR / f"{target_id}.zip"
         if final_zip.exists():
@@ -2602,18 +2709,23 @@ async def create_generate_paper_job(
 
     _reap_stale_jobs()
 
-    # If the same client already has an in-flight job (e.g. reopened page), abort it first
-    # so old subprocesses stop immediately and cannot overload the VPS.
+    # Cross-platform lock: enforce at most 1 active job per account across all devices.
+    uid = str(user["user_id"])
+    existing_user_jobs = PAPER_JOBS.active_jobs_for_user(uid)
+    if existing_user_jobs:
+        return JSONResponse(
+            {
+                "ok": False,
+                "code": "active_job_exists",
+                "error": "当前账号已有正在生成的试卷，请等待完成后再试",
+                "detail": "当前账号已有正在生成的试卷，请等待完成后再试",
+                "job": existing_user_jobs[0],
+            },
+            status_code=409,
+            headers=_NO_CACHE_HEADERS,
+        )
+
     client_id = (req.client_id or "").strip()[:80]
-    if client_id:
-        old_tasks: list[asyncio.Task] = []
-        for old_jid in PAPER_JOBS.active_job_ids_for_client(client_id):
-            _cancel_job_id(old_jid, reason="检测到新任务或页面重启，旧任务已自动中止")
-            t = _BACKGROUND_JOB_TASKS_BY_ID.get(old_jid)
-            if t is not None and not t.done():
-                old_tasks.append(t)
-        if old_tasks:
-            await asyncio.wait(old_tasks, timeout=2.0)
 
     if PAPER_JOBS.count_active_jobs() >= MAX_QUEUED_PAPER_JOBS:
         raise HTTPException(
@@ -2721,6 +2833,10 @@ async def get_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    cur_user = auth.get_optional_user(request)
+    owner = str(snapshot.get("user_id") or "")
+    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
+        raise HTTPException(status_code=403, detail="无权访问其他账号的出卷任务")
     return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
@@ -2733,6 +2849,13 @@ async def cancel_generate_paper_job(
 ):
     req = await _parse_cancel_request_body(request)
     _check_token((x_access_token or req.access_token or token), request=request)
+    existing = PAPER_JOBS.get_job(job_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    cur_user = auth.get_optional_user(request)
+    owner = str(existing.get("user_id") or "")
+    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
+        raise HTTPException(status_code=403, detail="无权取消其他账号的出卷任务")
     snapshot = _cancel_job_id(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -2763,6 +2886,10 @@ def download_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    cur_user = auth.get_optional_user(request)
+    owner = str(snapshot.get("user_id") or "")
+    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
+        raise HTTPException(status_code=403, detail="无权下载其他账号的出卷任务")
     if snapshot["status"] == "cancelled":
         raise HTTPException(status_code=409, detail=snapshot["error"] or "出卷任务已取消")
     if snapshot["status"] == "failed":
@@ -2777,15 +2904,12 @@ def download_generate_paper_job(
         {k: v for k, v in headers.items() if str(k).lower() != "content-disposition"}
     )
     origin = (request.headers.get("origin") or "").strip()
+    cors_headers: dict[str, str] = {}
     if origin and _ALLOWED_ORIGIN_REGEX.match(origin):
         cors_headers = {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
             "Vary": "Origin",
-        }
-    else:
-        cors_headers = {
-            "Access-Control-Allow-Origin": "*",
         }
     return FileResponse(
         zip_path,

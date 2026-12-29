@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/browser/in_app_browser_download.dart';
 import '../../core/browser/in_app_browser_downloader.dart';
+import '../../core/browser/in_app_browser_store.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/navigation/online_assessment_router.dart';
 import '../../core/update/external_url_opener.dart';
@@ -15,7 +16,34 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../widgets/back_navigation_guard.dart';
 import '../widgets/in_app_web_view.dart';
+
+const String kBrowserHomeUrl = 'https://cn.bing.com';
+
+bool _isBingHomeUrl(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final h = uri.host.toLowerCase();
+  return h == 'bing.com' || h.endsWith('.bing.com');
+}
+
+class _BrowserTab {
+  final String id;
+  String url;
+  String title;
+  double progress = 0.0;
+  bool loadError = false;
+  bool canGoBack = false;
+  bool canGoForward = false;
+  InAppWebControllerHandle? webCtrl;
+
+  _BrowserTab({
+    required this.id,
+    required this.url,
+    required this.title,
+  });
+}
 
 /// Returns from the in-app browser back to the root OpenCELST app when
 /// navigating to the online evaluation site (`app.opencelst.cv` or its legacy
@@ -27,22 +55,16 @@ void returnToAppFromOnlineAssessment(
 }) {
   final evt = OnlineAssessmentRouter.instance.requestReturn(url);
   onReturnToApp?.call(url);
-  final messenger = ScaffoldMessenger.maybeOf(context);
   final nav = Navigator.maybeOf(context);
   if (nav != null && nav.canPop()) {
     nav.popUntil((route) => route.isFirst);
   }
-  messenger
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(
-          evt.target == OnlineAssessmentTarget.issue
-              ? '已返回应用内问题反馈'
-              : '已返回应用内测评',
-        ),
-      ),
-    );
+  CelstToast.show(
+    context,
+    evt.target == OnlineAssessmentTarget.issue
+        ? '已返回应用内问题反馈'
+        : '已返回应用内测评',
+  );
 }
 
 /// Opens [url] inside OpenCELST's Chrome-style single-process in-app browser.
@@ -118,12 +140,179 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   bool _readerLoading = false;
   List<_ReaderBlock> _readerBlocks = const [];
 
+  // Multi-tab state (keeps tabs alive inside IndexedStack)
+  final List<_BrowserTab> _tabs = [];
+  int _activeTabIndex = 0;
+  int _tabSeq = 0;
+
   // Download manager state
   final List<BrowserDownloadItem> _downloads = [];
   final Map<String, BrowserDownloadCancellationToken> _cancelTokens = {};
   final ValueNotifier<int> _downloadsVersion = ValueNotifier<int>(0);
   int _downloadSeq = 0;
   String? _bannerDownloadId;
+
+  _BrowserTab? get _activeTab =>
+      (_tabs.isNotEmpty && _activeTabIndex >= 0 && _activeTabIndex < _tabs.length)
+          ? _tabs[_activeTabIndex]
+          : null;
+
+  void _openNewTab([String url = kBrowserHomeUrl]) {
+    final clean = url.trim().isEmpty ? kBrowserHomeUrl : url.trim();
+    final tab = _BrowserTab(
+      id: 'tab_${DateTime.now().millisecondsSinceEpoch}_${++_tabSeq}',
+      url: clean,
+      title: Uri.tryParse(clean)?.host ?? '新标签页',
+    );
+    setState(() {
+      _tabs.add(tab);
+      _activeTabIndex = _tabs.length - 1;
+      _syncActiveTabToScalars();
+    });
+    _syncOmniboxText(force: true);
+  }
+
+  void _switchToTab(int idx) {
+    if (idx < 0 || idx >= _tabs.length) return;
+    setState(() {
+      _activeTabIndex = idx;
+      _syncActiveTabToScalars();
+    });
+    _syncOmniboxText(force: true);
+  }
+
+  void _closeTab(int idx) {
+    if (_tabs.length <= 1) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    setState(() {
+      _tabs.removeAt(idx);
+      if (_activeTabIndex >= _tabs.length) {
+        _activeTabIndex = _tabs.length - 1;
+      }
+      _syncActiveTabToScalars();
+    });
+    _syncOmniboxText(force: true);
+  }
+
+  void _syncActiveTabToScalars() {
+    final t = _activeTab;
+    if (t == null) return;
+    _currentUrl = t.url;
+    _title = t.title;
+    _progress = t.progress;
+    _loadError = t.loadError;
+    _webCanGoBack = t.canGoBack;
+    _webCanGoForward = t.canGoForward;
+    _webCtrl = t.webCtrl;
+  }
+
+  void _showTabSwitcherSheet() {
+    final p = CelstColors.of(context);
+    showCelstSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text('标签页（${_tabs.length}）', style: IosText.headline(color: p.label)),
+                  const Spacer(),
+                  GlassButton(
+                    variant: GlassButtonVariant.glass,
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _openNewTab();
+                    },
+                    child: const Text('+ 新建'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.55),
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 1.45,
+                  ),
+                  itemCount: _tabs.length,
+                  itemBuilder: (_, idx) {
+                    final tab = _tabs[idx];
+                    final selected = idx == _activeTabIndex;
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _switchToTab(idx);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: CelstShape.squircleDecoration(
+                          radius: IosRadius.md,
+                          color: p.secondaryGroupedBg,
+                          side: BorderSide(
+                            color: selected ? p.accent : p.borderSubtle,
+                            width: selected ? 1.8 : 0.7,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.public_rounded, size: 14, color: p.accent),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    tab.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: IosText.caption1(color: p.label)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () {
+                                    if (_tabs.length <= 1) {
+                                      Navigator.of(ctx).pop();
+                                    }
+                                    _closeTab(idx);
+                                    if (ctx.mounted && _tabs.isNotEmpty) {
+                                      setSheet(() {});
+                                    }
+                                  },
+                                  child: Icon(Icons.close_rounded, size: 16, color: p.secondaryLabel),
+                                ),
+                              ],
+                            ),
+                            const Spacer(),
+                            Text(
+                              _displayUrl(tab.url),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: IosText.caption2(color: p.secondaryLabel),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   bool get _useWebView => widget.useWebViewOverride ?? isNativeWebViewSupported;
 
@@ -171,12 +360,23 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   @override
   void initState() {
     super.initState();
-    _currentUrl = widget.initialUrl.trim();
+    _currentUrl = widget.initialUrl.trim().isNotEmpty
+        ? widget.initialUrl.trim()
+        : kBrowserHomeUrl;
     _title = (widget.initialTitle ?? '').trim().isNotEmpty
         ? widget.initialTitle!.trim()
         : (Uri.tryParse(_currentUrl)?.host ?? '新标签页');
+    _tabs.add(
+      _BrowserTab(
+        id: 'tab_${DateTime.now().millisecondsSinceEpoch}_${++_tabSeq}',
+        url: _currentUrl,
+        title: _title,
+      ),
+    );
+    _activeTabIndex = 0;
     _omniboxController = TextEditingController(text: _displayUrl(_currentUrl));
     _omniboxFocus.addListener(_handleOmniboxFocusChanged);
+    unawaited(InAppBrowserStore.instance.ensureLoaded());
 
     if (isOnlineAssessmentUrl(_currentUrl)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -194,10 +394,6 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _omniboxFocus.removeListener(_handleOmniboxFocusChanged);
     _omniboxFocus.dispose();
     _omniboxController.dispose();
-    for (final token in _cancelTokens.values) {
-      token.cancel();
-    }
-    _cancelTokens.clear();
     _downloadsVersion.dispose();
     super.dispose();
   }
@@ -452,8 +648,70 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     });
   }
 
+  void _pauseDownload(String id) {
+    _cancelTokens[id]?.pause();
+    final cur = _findDownload(id);
+    if (cur != null && cur.isActive) {
+      setState(() {
+        _upsertDownload(
+          cur.copyWith(status: BrowserDownloadStatus.paused, message: '已暂停下载'),
+        );
+      });
+    }
+  }
+
+  void _resumeDownload(BrowserDownloadItem item) {
+    unawaited(
+      _startDownload(
+        BrowserDownloadRequest(
+          url: item.url,
+          suggestedFilename: item.filename,
+          referer: _currentUrl,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteDownloadFile(BrowserDownloadItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('删除源文件', style: IosText.headline(color: p.label)),
+          content: Text('确定要删除「${item.filename}」的本地源文件吗？'),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('删除'),
+              isDestructive: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    _cancelTokens.remove(item.id)?.cancel();
+    await deleteDownloadedFile(item.savedPath);
+    if (!mounted) return;
+    setState(() {
+      _downloads.removeWhere((d) => d.id == item.id);
+      if (_bannerDownloadId == item.id) _bannerDownloadId = null;
+      _downloadsVersion.value += 1;
+    });
+    CelstToast.show(context, '已删除文件');
+  }
+
   void _cancelDownload(String id) {
     _cancelTokens[id]?.cancel();
+    final cur = _findDownload(id);
+    if (cur?.savedPath != null) {
+      unawaited(deleteDownloadedFile('${cur!.savedPath}.part'));
+    }
   }
 
   void _retryDownload(BrowserDownloadItem item) {
@@ -474,9 +732,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     final ok = await revealDownloadedFile(path);
     if (!mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('文件已保存至：$path')),
-      );
+      CelstToast.show(context, '文件已保存至：$path');
     }
   }
 
@@ -602,6 +858,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   Future<void> _goBack() async {
+    if (_omniboxFocus.hasFocus) {
+      _omniboxFocus.unfocus();
+      return;
+    }
     if (_useWebView && _webCtrl != null) {
       if (await _webCtrl!.canGoBack()) {
         await _webCtrl!.goBack();
@@ -613,6 +873,26 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         _readerHistory[_readerHistoryIndex],
         pushHistory: false,
       );
+      return;
+    }
+    // Step back to Bing homepage before closing tab or returning to the app.
+    if (!_isBingHomeUrl(_currentUrl)) {
+      if (_useWebView && _webCtrl != null) {
+        final tab = _activeTab;
+        if (tab != null) tab.url = kBrowserHomeUrl;
+        setState(() {
+          _currentUrl = kBrowserHomeUrl;
+          _syncOmniboxText(force: true);
+        });
+        await _webCtrl!.loadUrl(kBrowserHomeUrl);
+        return;
+      } else if (!_useWebView) {
+        await _loadReaderUrl(kBrowserHomeUrl, pushHistory: true);
+        return;
+      }
+    }
+    if (_tabs.length > 1) {
+      _closeTab(_activeTabIndex);
       return;
     }
     if (mounted) Navigator.of(context).maybePop();
@@ -659,9 +939,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     if (target.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: target));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制链接')),
-    );
+    CelstToast.show(context, '已复制链接');
   }
 
   Future<void> _openInSystemBrowser() async {
@@ -896,6 +1174,9 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       case BrowserDownloadStatus.downloading:
         statusIcon = Icons.downloading_rounded;
         statusColor = p.accent;
+      case BrowserDownloadStatus.paused:
+        statusIcon = Icons.pause_circle_rounded;
+        statusColor = p.orange;
       case BrowserDownloadStatus.handedOff:
         statusIcon = Icons.open_in_new_rounded;
         statusColor = p.accent;
@@ -947,20 +1228,36 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                   ],
                 ),
               ),
-              if (item.isActive)
+              if (item.isActive) ...[
+                IconButton(
+                  tooltip: '暂停下载',
+                  icon: Icon(Icons.pause_rounded, size: 18, color: p.accent),
+                  onPressed: () => _pauseDownload(item.id),
+                ),
                 IconButton(
                   tooltip: '取消下载',
-                  icon: Icon(Icons.close_rounded, size: 18, color: p.label),
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.red),
                   onPressed: () => _cancelDownload(item.id),
-                )
-              else if (item.status == BrowserDownloadStatus.failed ||
+                ),
+              ] else if (item.isPaused) ...[
+                IconButton(
+                  tooltip: '继续下载',
+                  icon: Icon(Icons.play_arrow_rounded, size: 18, color: p.accent),
+                  onPressed: () => _resumeDownload(item),
+                ),
+                IconButton(
+                  tooltip: '取消下载',
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.red),
+                  onPressed: () => _cancelDownload(item.id),
+                ),
+              ] else if (item.status == BrowserDownloadStatus.failed ||
                   item.status == BrowserDownloadStatus.cancelled)
                 IconButton(
                   tooltip: '重试',
                   icon: Icon(Icons.refresh_rounded, size: 18, color: p.accent),
                   onPressed: () => _retryDownload(item),
                 )
-              else if (item.savedPath != null && item.savedPath!.isNotEmpty)
+              else if (item.savedPath != null && item.savedPath!.isNotEmpty) ...[
                 IconButton(
                   tooltip: '打开文件夹',
                   icon: Icon(
@@ -973,6 +1270,16 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                     unawaited(_openSavedFileLocation(item));
                   },
                 ),
+                IconButton(
+                  tooltip: '删除源文件',
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: p.redText,
+                  ),
+                  onPressed: () => unawaited(_confirmDeleteDownloadFile(item)),
+                ),
+              ],
               IconButton(
                 tooltip: '复制下载链接',
                 icon: Icon(
@@ -1005,6 +1312,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     switch (item.status) {
       case BrowserDownloadStatus.pending:
         return '准备下载...';
+      case BrowserDownloadStatus.paused:
+        return '已暂停';
       case BrowserDownloadStatus.downloading:
         final rec = formatByteSize(item.receivedBytes);
         final total = item.totalBytes;
@@ -1273,74 +1582,95 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Chrome tab strip
+          // Chrome multi-tab strip
           Container(
             height: 44,
             padding: const EdgeInsets.fromLTRB(IosSpacing.s8, 4, IosSpacing.s8, 0),
             child: Row(
               children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 300),
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.only(left: 12, right: 0),
-                    decoration: BoxDecoration(
-                      color: p.secondaryGroupedBg.withValues(alpha: p.isDark ? 0.72 : 0.85),
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(IosRadius.sm),
-                      ),
-                      border: Border(
-                        top: BorderSide(color: p.borderSubtle, width: 0.7),
-                        left: BorderSide(color: p.borderSubtle, width: 0.7),
-                        right: BorderSide(color: p.borderSubtle, width: 0.7),
-                      ),
-                    ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (_isLoading)
-                          SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: p.accent,
+                        for (var ti = 0; ti < _tabs.length; ti++) ...[
+                          GestureDetector(
+                            onTap: () => _switchToTab(ti),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 220),
+                              child: Container(
+                                height: 40,
+                                margin: const EdgeInsets.only(right: 4),
+                                padding: const EdgeInsets.only(left: 12, right: 0),
+                                decoration: BoxDecoration(
+                                  color: ti == _activeTabIndex
+                                      ? p.secondaryGroupedBg.withValues(alpha: p.isDark ? 0.78 : 0.92)
+                                      : p.fill.withValues(alpha: 0.45),
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(IosRadius.sm),
+                                  ),
+                                  border: Border(
+                                    top: BorderSide(color: ti == _activeTabIndex ? p.accent : p.borderSubtle, width: ti == _activeTabIndex ? 1.2 : 0.6),
+                                    left: BorderSide(color: p.borderSubtle, width: 0.6),
+                                    right: BorderSide(color: p.borderSubtle, width: 0.6),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (ti == _activeTabIndex && _isLoading)
+                                      SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: p.accent,
+                                        ),
+                                      )
+                                    else
+                                      Icon(
+                                        Icons.public_rounded,
+                                        size: 14,
+                                        color: ti == _activeTabIndex ? p.accent : p.secondaryLabel,
+                                      ),
+                                    const SizedBox(width: IosSpacing.s8),
+                                    Flexible(
+                                      child: Text(
+                                        _tabs[ti].title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: IosText.caption1(color: p.label).copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '关闭标签页',
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      icon: Icon(
+                                        Icons.close_rounded,
+                                        size: 14,
+                                        color: p.secondaryLabel,
+                                      ),
+                                      onPressed: () => _closeTab(ti),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          )
-                        else
-                          Icon(
-                            Icons.public_rounded,
-                            size: 14,
-                            color: p.accent,
                           ),
-                        const SizedBox(width: IosSpacing.s8),
-                        Flexible(
-                          child: Text(
-                            _title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: IosText.caption1(color: p.label).copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: '关闭',
-                          padding: EdgeInsets.zero,
-                          constraints:
-                              const BoxConstraints(minWidth: 44, minHeight: 40),
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 15,
-                            color: p.secondaryLabel,
-                          ),
-                          onPressed: () => Navigator.of(context).maybePop(),
-                        ),
+                        ],
                       ],
                     ),
                   ),
                 ),
-                const Spacer(),
+                IconButton(
+                  tooltip: '新建标签页',
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                  icon: Icon(Icons.add_rounded, size: 20, color: p.label),
+                  onPressed: () => _openNewTab(),
+                ),
               ],
             ),
           ),
@@ -1483,6 +1813,27 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                   onPressed: _reload,
                 ),
                 _buildDownloadsButton(p),
+                IconButton(
+                  tooltip: '标签页',
+                  onPressed: _showTabSwitcherSheet,
+                  icon: Container(
+                    width: 22,
+                    height: 22,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: p.label, width: 1.6),
+                    ),
+                    child: Text(
+                      '${_tabs.length}',
+                      style: IosText.caption2(color: p.label).copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: IosText.tabular,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
                 IconButton(
                   tooltip: '复制链接',
                   icon: Icon(Icons.link_rounded, size: 21, color: p.label),
@@ -1721,79 +2072,113 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     } else if (_loadError) {
       mainContent = _buildErrorView(p);
     } else if (_useWebView) {
-      mainContent = buildInAppWebView(
-        url: _currentUrl,
-        backgroundColor: p.secondaryGroupedBg,
-        onTitleChanged: (t) {
-          if (mounted && t.isNotEmpty) setState(() => _title = t);
-        },
-        onUrlChanged: (u) {
-          if (u.isEmpty) return;
-          if (isOnlineAssessmentUrl(u)) {
-            _handleOnlineAssessmentUrl(u);
-            return;
-          }
-          if (mounted) {
-            setState(() {
-              _currentUrl = u;
-              _syncOmniboxText();
-            });
-          }
-        },
-        onProgressChanged: (v) {
-          if (mounted) setState(() => _progress = v);
-        },
-        onHistoryChanged: (canBack, canFwd) {
-          if (mounted) {
-            setState(() {
-              _webCanGoBack = canBack;
-              _webCanGoForward = canFwd;
-            });
-          }
-        },
-        onControllerReady: (ctrl) {
-          _webCtrl = ctrl;
-        },
-        onDownloadRequested: (req) {
-          if (mounted) {
-            unawaited(_startDownload(req));
-          }
-        },
-        onError: () {
-          if (mounted && !_returnedToApp) {
-            setState(() => _loadError = true);
-          }
-        },
-        onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+      mainContent = IndexedStack(
+        index: _activeTabIndex.clamp(0, _tabs.isEmpty ? 0 : _tabs.length - 1),
+        children: [
+          for (var ti = 0; ti < _tabs.length; ti++)
+            KeyedSubtree(
+              key: ValueKey('browser-tab-${_tabs[ti].id}'),
+              child: buildInAppWebView(
+                url: _tabs[ti].url,
+              backgroundColor: p.secondaryGroupedBg,
+              onTitleChanged: (t) {
+                if (!mounted || t.isEmpty) return;
+                _tabs[ti].title = t;
+                InAppBrowserStore.instance.recordVisit(_tabs[ti].url, t);
+                if (ti == _activeTabIndex) {
+                  setState(() => _title = t);
+                } else {
+                  setState(() {});
+                }
+              },
+              onUrlChanged: (u) {
+                if (u.isEmpty) return;
+                if (isOnlineAssessmentUrl(u)) {
+                  _handleOnlineAssessmentUrl(u);
+                  return;
+                }
+                _tabs[ti].url = u;
+                InAppBrowserStore.instance.recordVisit(u, _tabs[ti].title);
+                if (mounted && ti == _activeTabIndex) {
+                  setState(() {
+                    _currentUrl = u;
+                    _syncOmniboxText();
+                  });
+                }
+              },
+              onProgressChanged: (v) {
+                _tabs[ti].progress = v;
+                if (mounted && ti == _activeTabIndex) {
+                  setState(() => _progress = v);
+                }
+              },
+              onHistoryChanged: (canBack, canFwd) {
+                _tabs[ti].canGoBack = canBack;
+                _tabs[ti].canGoForward = canFwd;
+                if (mounted && ti == _activeTabIndex) {
+                  setState(() {
+                    _webCanGoBack = canBack;
+                    _webCanGoForward = canFwd;
+                  });
+                }
+              },
+              onOpenNewTab: (newUrl) {
+                if (mounted && newUrl.trim().isNotEmpty) {
+                  _openNewTab(newUrl);
+                }
+              },
+              onControllerReady: (ctrl) {
+                _tabs[ti].webCtrl = ctrl;
+                if (ti == _activeTabIndex) _webCtrl = ctrl;
+              },
+              onDownloadRequested: (req) {
+                if (mounted) {
+                  unawaited(_startDownload(req));
+                }
+              },
+              onError: () {
+                _tabs[ti].loadError = true;
+                if (mounted && !_returnedToApp && ti == _activeTabIndex) {
+                  setState(() => _loadError = true);
+                }
+              },
+                onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+              ),
+            ),
+        ],
       );
     } else {
       mainContent = _buildReaderBody(p);
     }
 
-    return Scaffold(
-      backgroundColor: p.canvasBg,
-      body: Column(
-        children: [
-          if (isWide)
-            SafeArea(bottom: false, child: _buildDesktopChromeHeader(p))
-          else
-            _buildMobileChromeHeader(p),
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(child: mainContent),
-                if (bannerItem != null)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: _buildDownloadBanner(p, bannerItem),
-                  ),
-              ],
+    return BackNavigationGuard(
+      enableWebBeforeUnload: false,
+      onBackRequested: () => unawaited(_goBack()),
+      child: Scaffold(
+        backgroundColor: p.canvasBg,
+        body: Column(
+          children: [
+            if (isWide)
+              SafeArea(bottom: false, child: _buildDesktopChromeHeader(p))
+            else
+              _buildMobileChromeHeader(p),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(child: mainContent),
+                  if (bannerItem != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: _buildDownloadBanner(p, bannerItem),
+                    ),
+                ],
+              ),
             ),
-          ),
-          if (!isWide) _buildMobileChromeBottomBar(p),
-        ],
+            if (!isWide) _buildMobileChromeBottomBar(p),
+          ],
+        ),
       ),
     );
   }

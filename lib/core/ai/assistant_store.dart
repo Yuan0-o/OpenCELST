@@ -60,7 +60,9 @@ class AssistantStore extends ChangeNotifier {
   List<AssistantConversation> _items = [];
   bool _loaded = false;
 
-  List<AssistantConversation> get conversations => List.unmodifiable(_items);
+  List<AssistantConversation> get conversations => List.unmodifiable(
+        _items.where((e) => e.hasUserMessage),
+      );
   bool get loaded => _loaded;
   String get userId => _userId;
 
@@ -79,7 +81,7 @@ class AssistantStore extends ChangeNotifier {
         if (data is List) {
           for (final e in data) {
             final c = AssistantConversation.fromJson(e);
-            if (c != null) _items.add(c);
+            if (c != null && c.hasUserMessage) _items.add(c);
           }
         }
       }
@@ -90,12 +92,11 @@ class AssistantStore extends ChangeNotifier {
   }
 
   AssistantConversation create() {
-    final c = AssistantConversation(id: _newId(), updatedAt: DateTime.now());
-    _items.insert(0, c);
-    return c;
+    return AssistantConversation(id: _newId(), updatedAt: DateTime.now());
   }
 
   Future<void> save(AssistantConversation c) async {
+    if (!c.hasUserMessage) return;
     c.updatedAt = DateTime.now();
     if (c.title == '新对话') {
       for (final m in c.messages) {
@@ -116,8 +117,8 @@ class AssistantStore extends ChangeNotifier {
             ];
     }
     if (!_items.any((e) => e.id == c.id)) _items.insert(0, c);
-    // Conversations without any user message are not worth keeping.
-    _items.removeWhere((e) => !e.hasUserMessage && e.id != c.id);
+    // Conversations without any user message are never stored in history.
+    _items.removeWhere((e) => !e.hasUserMessage);
     _items.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     if (_items.length > maxConversations) {
       _items = _items.sublist(0, maxConversations);

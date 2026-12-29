@@ -30,6 +30,10 @@ class InAppWebControllerHandle {
 
 bool get isNativeWebViewSupported => true;
 
+Future<void> clearWebViewBrowsingData() async {
+  // Cross-origin iframe cookies/cache cannot be cleared from JS due to SOP.
+}
+
 int _iframeCounter = 0;
 
 Widget buildInAppWebView({
@@ -42,6 +46,7 @@ Widget buildInAppWebView({
   ValueChanged<String>? onInterceptOnlineAssessment,
   ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
 }) {
   return _WebIframeHost(

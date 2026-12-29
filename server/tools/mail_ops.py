@@ -1,0 +1,998 @@
+#!/usr/bin/env python3
+"""OpenCELST 三邮箱运维与实测 CLI（纯标准库）。
+
+职责分工：
+  * noreply@opencelst.cv  — 系统自动邮件（验证码 / 欢迎 / 注销 / 换绑 / 解绑 / Premium 感谢 / 邀请奖励）
+  * hello@opencelst.cv    — 官方公告邮件
+  * support@opencelst.cv  — 仅用于用户反馈与回复（同时作为系统/公告邮件的 Reply-To）
+
+子命令：
+  * setup-cloudflare   — 复制 support@opencelst.cv 的 Cloudflare Email Routing 转发动作到 noreply@ 与 hello@
+  * setup-providers    — 校验 Resend 域名验证状态，在 Brevo 幂等注册发件人，并检查/添加/验证 SMTP2GO 域名
+  * setup-smtp2go-dns  — 通过 Cloudflare DNS API 配置 SMTP2GO DKIM/Return-Path/Tracking CNAME 并合并重复 SPF 记录
+  * save-smtp2go-key   — 无回显保存 SMTP2GO_API_KEY 到 VPS secrets.env/.env（同时设置默认优先级顺序 Brevo→Resend→SMTP2GO）
+  * failover-test      — 实测 SMTP2GO 直发及 Brevo/Resend 冷却时无缝切换到 SMTP2GO
+  * smoke-test         — 实测发送三封邮件（noreply 验证码 / hello 公告 / support 回复测试）
+  * send-announcement  — 使用 hello@opencelst.cv 发送单封官方公告邮件
+  * all                — 依次执行 setup-cloudflare、setup-providers 与 smoke-test
+
+安全铁律：
+  * 自动从进程环境变量或 /etc/opencelst/secrets.env / server/.env 读取配置（显式环境变量优先）
+  * 绝不打印任何 API Key、Token 或密钥明文
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Mapping, Optional
+
+TOOLS_DIR = Path(__file__).resolve().parent
+SERVER_DIR = TOOLS_DIR.parent
+ROOT_DIR = SERVER_DIR.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from server import auth_core as core  # noqa: E402
+from server import mail_router  # noqa: E402
+from server import secret_vault  # noqa: E402
+
+SOURCE_EMAIL = "support@opencelst.cv"
+TARGET_EMAILS: tuple[str, ...] = ("noreply@opencelst.cv", "hello@opencelst.cv")
+TARGET_DOMAIN = "opencelst.cv"
+DEFAULT_SENDER_NAME = "OpenCELST"
+DEFAULT_ENV_PATHS: tuple[Path, ...] = (
+    Path("/etc/opencelst/secrets.env"),
+    SERVER_DIR / ".env",
+)
+
+
+def load_env(env_file: Optional[Path] = None) -> dict[str, str]:
+    """Load env from explicit file or default vault/.env, overlaid by os.environ."""
+    merged: dict[str, str] = {}
+    candidates = [env_file] if env_file is not None else list(DEFAULT_ENV_PATHS)
+    for path in candidates:
+        if path is not None and path.is_file():
+            try:
+                parsed = secret_vault.parse_env_file(path)
+                merged.update(parsed)
+                if env_file is not None:
+                    break
+            except OSError:
+                continue
+    for k, v in os.environ.items():
+        if v:
+            merged[k] = v
+    return merged
+
+
+def _http_json(
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    body: Optional[dict[str, Any]] = None,
+    timeout: float = 20.0,
+) -> tuple[int, Any]:
+    data = None
+    req_headers = dict(headers)
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        req_headers.setdefault("Content-Type", "application/json")
+    req_headers.setdefault("Accept", "application/json")
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200))
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        parsed = {"raw": raw[:300]}
+    return status, parsed
+
+
+def _find_literal_to_rule(rules: list[dict[str, Any]], address: str) -> Optional[dict[str, Any]]:
+    addr_low = address.strip().lower()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        matchers = rule.get("matchers")
+        if not isinstance(matchers, list):
+            continue
+        for m in matchers:
+            if not isinstance(m, dict):
+                continue
+            if (
+                str(m.get("type") or "").lower() == "literal"
+                and str(m.get("field") or "").lower() == "to"
+                and str(m.get("value") or "").strip().lower() == addr_low
+            ):
+                return rule
+    return None
+
+
+def _normalize_actions(actions: Any) -> list[dict[str, Any]]:
+    if not isinstance(actions, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in actions:
+        if not isinstance(item, dict):
+            continue
+        atype = str(item.get("type") or "").strip()
+        vals = item.get("value")
+        norm_item: dict[str, Any] = {"type": atype}
+        if isinstance(vals, list):
+            norm_item["value"] = sorted(str(v).strip() for v in vals)
+        elif vals is not None:
+            norm_item["value"] = vals
+        normalized.append(norm_item)
+    normalized.sort(key=lambda d: (d.get("type", ""), json.dumps(d.get("value", ""), sort_keys=True)))
+    return normalized
+
+
+def setup_cloudflare_routing(
+    env: Mapping[str, str],
+    *,
+    dry_run: bool = False,
+    http_fn: Callable[..., tuple[int, Any]] = _http_json,
+) -> dict[str, Any]:
+    token = (env.get("CF_API_TOKEN") or env.get("CI_CF_API_TOKEN") or "").strip()
+    zone_id = (env.get("CF_ZONE_ID") or env.get("CI_CF_ZONE_ID") or "").strip()
+    if not token or not zone_id:
+        return {
+            "ok": False,
+            "error": "missing CF_API_TOKEN/CI_CF_API_TOKEN or CF_ZONE_ID/CI_CF_ZONE_ID",
+            "results": {},
+        }
+
+    base_url = f"https://api.cloudflare.com/client/v4/zones/{zone_id}/email/routing/rules"
+    headers = {"Authorization": f"Bearer {token}"}
+    status, data = http_fn("GET", base_url, headers=headers)
+    if not (200 <= status < 300) or not isinstance(data, dict) or not data.get("success", True):
+        return {
+            "ok": False,
+            "error": f"failed to list Cloudflare Email Routing rules (http={status})",
+            "results": {},
+        }
+    rules = data.get("result")
+    if not isinstance(rules, list):
+        return {"ok": False, "error": "unexpected Cloudflare rules payload", "results": {}}
+
+    src_rule = _find_literal_to_rule(rules, SOURCE_EMAIL)
+    if src_rule is None:
+        return {
+            "ok": False,
+            "error": f"source rule for {SOURCE_EMAIL} not found in Cloudflare Email Routing",
+            "results": {},
+        }
+    src_actions = src_rule.get("actions")
+    if not isinstance(src_actions, list) or not src_actions:
+        return {
+            "ok": False,
+            "error": f"source rule for {SOURCE_EMAIL} has no actions to clone",
+            "results": {},
+        }
+    src_actions_norm = _normalize_actions(src_actions)
+
+    results: dict[str, str] = {}
+    all_ok = True
+    for target in TARGET_EMAILS:
+        existing = _find_literal_to_rule(rules, target)
+        desired_body = {
+            "name": f"Forward {target} (same as {SOURCE_EMAIL})",
+            "enabled": True,
+            "matchers": [{"type": "literal", "field": "to", "value": target}],
+            "actions": src_actions,
+        }
+        if existing is None:
+            if dry_run:
+                results[target] = "would_create"
+                continue
+            post_status, post_data = http_fn("POST", base_url, headers=headers, body=desired_body)
+            if 200 <= post_status < 300 and isinstance(post_data, dict) and post_data.get("success", True):
+                results[target] = "created"
+            else:
+                results[target] = f"error_create_http_{post_status}"
+                all_ok = False
+        else:
+            existing_norm = _normalize_actions(existing.get("actions"))
+            is_enabled = bool(existing.get("enabled", True))
+            if existing_norm == src_actions_norm and is_enabled:
+                results[target] = "unchanged"
+                continue
+            rule_id = str(existing.get("id") or existing.get("tag") or "").strip()
+            if not rule_id:
+                results[target] = "error_missing_rule_id"
+                all_ok = False
+                continue
+            if dry_run:
+                results[target] = "would_update"
+                continue
+            put_status, put_data = http_fn(
+                "PUT", f"{base_url}/{rule_id}", headers=headers, body=desired_body
+            )
+            if 200 <= put_status < 300 and isinstance(put_data, dict) and put_data.get("success", True):
+                results[target] = "updated"
+            else:
+                results[target] = f"error_update_http_{put_status}"
+                all_ok = False
+
+    return {"ok": all_ok, "source": SOURCE_EMAIL, "results": results}
+
+
+def _strip_bearer(value: str) -> str:
+    s = value.strip()
+    if s.lower().startswith("bearer "):
+        return s[7:].strip()
+    return s
+
+
+def _smtp2go_domain_cnames(domain_obj: Mapping[str, Any], domain: str = TARGET_DOMAIN) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
+    rp_sub = str(domain_obj.get("returnpath_subdomain") or "").strip().strip(".")
+    dkim_sel = str(domain_obj.get("dkim_selector") or "").strip().strip(".")
+    trk_sub = str(domain_obj.get("tracking_subdomain") or "").strip().strip(".")
+    if rp_sub:
+        rp_name = rp_sub if rp_sub.lower().endswith(f".{domain.lower()}") else f"{rp_sub}.{domain}"
+        records.append({"purpose": "return_path_spf", "type": "CNAME", "name": rp_name, "content": "return.smtp2go.net"})
+    if dkim_sel:
+        dkim_name = (
+            dkim_sel
+            if "._domainkey." in dkim_sel.lower()
+            else f"{dkim_sel}._domainkey.{domain}"
+        )
+        records.append({"purpose": "dkim", "type": "CNAME", "name": dkim_name, "content": "dkim.smtp2go.net"})
+    if trk_sub:
+        trk_name = trk_sub if trk_sub.lower().endswith(f".{domain.lower()}") else f"{trk_sub}.{domain}"
+        records.append({"purpose": "tracking", "type": "CNAME", "name": trk_name, "content": "track.smtp2go.net"})
+    return records
+
+
+def _extract_smtp2go_domain_list(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [d for d in data if isinstance(d, dict)]
+    if isinstance(data, dict):
+        domains = data.get("domains")
+        if isinstance(domains, list):
+            return [d for d in domains if isinstance(d, dict)]
+        if data.get("domain"):
+            return [data]
+    return []
+
+
+def _find_smtp2go_domain(payload: Any, target: str = TARGET_DOMAIN) -> Optional[dict[str, Any]]:
+    target_low = target.strip().lower()
+    for item in _extract_smtp2go_domain_list(payload):
+        dom = str(item.get("domain") or "").strip().lower()
+        if dom == target_low:
+            return item
+    return None
+
+
+def _is_smtp2go_domain_verified(domain_obj: Mapping[str, Any]) -> bool:
+    raw = domain_obj.get("verified")
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or "").strip().lower() in ("true", "1", "yes", "verified")
+
+
+def _merge_spf_records(spf_values: list[str]) -> str:
+    tokens: list[str] = []
+    qualifier = "~all"
+    for raw in spf_values:
+        cleaned = raw.strip().strip('"').strip()
+        for part in cleaned.split():
+            low = part.lower()
+            if low == "v=spf1":
+                continue
+            if low in ("-all", "~all", "?all", "+all"):
+                if low == "-all" or (qualifier != "-all" and low == "~all"):
+                    qualifier = low
+                continue
+            if part not in tokens:
+                tokens.append(part)
+    parts = ["v=spf1", *tokens, qualifier]
+    return " ".join(parts)
+
+
+def setup_providers(
+    env: Mapping[str, str],
+    *,
+    dry_run: bool = False,
+    http_fn: Callable[..., tuple[int, Any]] = _http_json,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"ok": True, "resend": {}, "brevo": {}, "smtp2go": {}}
+
+    # 1. Resend: domain-level authorization covers all *@opencelst.cv addresses.
+    resend_key = _strip_bearer(env.get("RESEND_API_KEY") or "")
+    if not resend_key:
+        out["resend"] = {"ok": False, "status": "missing_api_key"}
+        out["ok"] = False
+    else:
+        st, data = http_fn(
+            "GET",
+            "https://api.resend.com/domains",
+            headers={"Authorization": f"Bearer {resend_key}"},
+        )
+        if not (200 <= st < 300) or not isinstance(data, dict):
+            out["resend"] = {"ok": False, "status": f"list_domains_http_{st}"}
+            out["ok"] = False
+        else:
+            domains = data.get("data") if isinstance(data.get("data"), list) else []
+            matched = next(
+                (
+                    d
+                    for d in domains
+                    if isinstance(d, dict) and str(d.get("name") or "").strip().lower() == TARGET_DOMAIN
+                ),
+                None,
+            )
+            if matched is None:
+                out["resend"] = {"ok": False, "status": "domain_not_found", "domain": TARGET_DOMAIN}
+                out["ok"] = False
+            else:
+                dom_status = str(matched.get("status") or "").strip().lower()
+                is_verified = dom_status == "verified"
+                out["resend"] = {
+                    "ok": is_verified,
+                    "domain": TARGET_DOMAIN,
+                    "status": dom_status or "unknown",
+                    "authorized_senders": list(TARGET_EMAILS),
+                }
+                if not is_verified:
+                    out["ok"] = False
+
+    # 2. Brevo: register explicit senders if missing.
+    brevo_key = (env.get("BREVO_API_KEY") or "").strip()
+    if not brevo_key:
+        out["brevo"] = {"ok": False, "status": "missing_api_key", "results": {}}
+        out["ok"] = False
+    else:
+        bv_headers = {"api-key": brevo_key}
+        st, data = http_fn("GET", "https://api.brevo.com/v3/senders", headers=bv_headers)
+        if not (200 <= st < 300) or not isinstance(data, dict):
+            out["brevo"] = {"ok": False, "status": f"list_senders_http_{st}", "results": {}}
+            out["ok"] = False
+        else:
+            existing_senders = data.get("senders") if isinstance(data.get("senders"), list) else []
+            existing_by_email: dict[str, dict[str, Any]] = {}
+            for item in existing_senders:
+                if isinstance(item, dict) and item.get("email"):
+                    existing_by_email[str(item["email"]).strip().lower()] = item
+
+            bv_results: dict[str, str] = {}
+            bv_ok = True
+            for target in TARGET_EMAILS:
+                found = existing_by_email.get(target.lower())
+                if found is not None:
+                    active = bool(found.get("active", True))
+                    bv_results[target] = "exists_active" if active else "exists_inactive"
+                    continue
+                if dry_run:
+                    bv_results[target] = "would_create"
+                    continue
+                cst, _ = http_fn(
+                    "POST",
+                    "https://api.brevo.com/v3/senders",
+                    headers=bv_headers,
+                    body={"name": DEFAULT_SENDER_NAME, "email": target},
+                )
+                if 200 <= cst < 300:
+                    bv_results[target] = "created"
+                else:
+                    bv_results[target] = f"error_create_http_{cst}"
+                    bv_ok = False
+            out["brevo"] = {"ok": bv_ok, "results": bv_results}
+            if not bv_ok:
+                out["ok"] = False
+
+    # 3. SMTP2GO: optional until SMTP2GO_API_KEY is configured; verifies/adds sender domain.
+    s2g_key = _strip_bearer(env.get("SMTP2GO_API_KEY") or "")
+    if not s2g_key:
+        out["smtp2go"] = {"ok": True, "configured": False, "status": "not_configured"}
+    else:
+        s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
+        st, data = http_fn(
+            "POST",
+            "https://api.smtp2go.com/v3/domain/view",
+            headers=s2g_headers,
+            body={"domain": TARGET_DOMAIN},
+        )
+        if not (200 <= st < 300):
+            out["smtp2go"] = {
+                "ok": False,
+                "configured": True,
+                "domain": TARGET_DOMAIN,
+                "verified": False,
+                "status": f"view_domain_http_{st}",
+            }
+            out["ok"] = False
+        else:
+            dom_obj = _find_smtp2go_domain(data, TARGET_DOMAIN)
+            if dom_obj is None:
+                if dry_run:
+                    out["smtp2go"] = {
+                        "ok": False,
+                        "configured": True,
+                        "domain": TARGET_DOMAIN,
+                        "verified": False,
+                        "status": "would_add_domain",
+                        "cname_records": [],
+                    }
+                    out["ok"] = False
+                    return out
+                ast, adata = http_fn(
+                    "POST",
+                    "https://api.smtp2go.com/v3/domain/add",
+                    headers=s2g_headers,
+                    body={"domain": TARGET_DOMAIN, "auto_verify": True},
+                )
+                if not (200 <= ast < 300):
+                    out["smtp2go"] = {
+                        "ok": False,
+                        "configured": True,
+                        "domain": TARGET_DOMAIN,
+                        "verified": False,
+                        "status": f"add_domain_http_{ast}",
+                    }
+                    out["ok"] = False
+                    return out
+                dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
+                if dom_obj is None:
+                    _, rdata = http_fn(
+                        "POST",
+                        "https://api.smtp2go.com/v3/domain/view",
+                        headers=s2g_headers,
+                        body={"domain": TARGET_DOMAIN},
+                    )
+                    dom_obj = _find_smtp2go_domain(rdata, TARGET_DOMAIN) or {}
+
+            is_verified = _is_smtp2go_domain_verified(dom_obj)
+            if not is_verified and not dry_run:
+                vst, vdata = http_fn(
+                    "POST",
+                    "https://api.smtp2go.com/v3/domain/verify",
+                    headers=s2g_headers,
+                    body={"domain": TARGET_DOMAIN},
+                )
+                if 200 <= vst < 300:
+                    vdom = _find_smtp2go_domain(vdata, TARGET_DOMAIN)
+                    if vdom is not None:
+                        is_verified = _is_smtp2go_domain_verified(vdom)
+                        if not _smtp2go_domain_cnames(dom_obj) and _smtp2go_domain_cnames(vdom):
+                            dom_obj = vdom
+
+            cnames = _smtp2go_domain_cnames(dom_obj, TARGET_DOMAIN)
+            out["smtp2go"] = {
+                "ok": is_verified,
+                "configured": True,
+                "domain": TARGET_DOMAIN,
+                "verified": is_verified,
+                "cname_records": cnames,
+            }
+            if not is_verified:
+                out["ok"] = False
+
+    return out
+
+
+def setup_smtp2go_dns(
+    env: Mapping[str, str],
+    *,
+    dry_run: bool = False,
+    fix_duplicate_spf: bool = True,
+    http_fn: Callable[..., tuple[int, Any]] = _http_json,
+) -> dict[str, Any]:
+    s2g_key = _strip_bearer(env.get("SMTP2GO_API_KEY") or "")
+    cf_token = (env.get("CF_API_TOKEN") or env.get("CI_CF_API_TOKEN") or "").strip()
+    cf_zone = (env.get("CF_ZONE_ID") or env.get("CI_CF_ZONE_ID") or "").strip()
+    if not s2g_key:
+        return {"ok": False, "error": "missing SMTP2GO_API_KEY", "dns": {}, "spf": {}}
+    if not cf_token or not cf_zone:
+        return {
+            "ok": False,
+            "error": "missing CF_API_TOKEN/CI_CF_API_TOKEN or CF_ZONE_ID/CI_CF_ZONE_ID",
+            "dns": {},
+            "spf": {},
+        }
+
+    s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
+    st, data = http_fn(
+        "POST",
+        "https://api.smtp2go.com/v3/domain/view",
+        headers=s2g_headers,
+        body={"domain": TARGET_DOMAIN},
+    )
+    if not (200 <= st < 300):
+        return {"ok": False, "error": f"smtp2go view domain failed (http={st})", "dns": {}, "spf": {}}
+    dom_obj = _find_smtp2go_domain(data, TARGET_DOMAIN)
+    if dom_obj is None:
+        if dry_run:
+            return {
+                "ok": False,
+                "error": "smtp2go domain not added yet (re-run without --dry-run to add)",
+                "dns": {},
+                "spf": {},
+            }
+        ast, adata = http_fn(
+            "POST",
+            "https://api.smtp2go.com/v3/domain/add",
+            headers=s2g_headers,
+            body={"domain": TARGET_DOMAIN, "auto_verify": True},
+        )
+        if not (200 <= ast < 300):
+            return {"ok": False, "error": f"smtp2go add domain failed (http={ast})", "dns": {}, "spf": {}}
+        dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
+        if dom_obj is None:
+            _, rdata = http_fn(
+                "POST",
+                "https://api.smtp2go.com/v3/domain/view",
+                headers=s2g_headers,
+                body={"domain": TARGET_DOMAIN},
+            )
+            dom_obj = _find_smtp2go_domain(rdata, TARGET_DOMAIN) or {}
+
+    cnames = _smtp2go_domain_cnames(dom_obj, TARGET_DOMAIN)
+    if not cnames:
+        return {"ok": False, "error": "smtp2go did not return CNAME records for domain", "dns": {}, "spf": {}}
+
+    cf_base = f"https://api.cloudflare.com/client/v4/zones/{cf_zone}/dns_records"
+    cf_headers = {"Authorization": f"Bearer {cf_token}"}
+    cst, cdata = http_fn("GET", f"{cf_base}?per_page=100", headers=cf_headers)
+    if not (200 <= cst < 300) or not isinstance(cdata, dict) or not cdata.get("success", True):
+        return {"ok": False, "error": f"failed to list Cloudflare DNS records (http={cst})", "dns": {}, "spf": {}}
+    records = cdata.get("result")
+    if not isinstance(records, list):
+        return {"ok": False, "error": "unexpected Cloudflare DNS records payload", "dns": {}, "spf": {}}
+
+    dns_results: dict[str, str] = {}
+    all_ok = True
+    for rec in cnames:
+        name = rec["name"]
+        content = rec["content"]
+        existing = next(
+            (
+                r
+                for r in records
+                if isinstance(r, dict)
+                and str(r.get("type") or "").upper() == "CNAME"
+                and str(r.get("name") or "").strip().lower().rstrip(".") == name.lower().rstrip(".")
+            ),
+            None,
+        )
+        payload = {"type": "CNAME", "name": name, "content": content, "ttl": 1, "proxied": False}
+        if existing is None:
+            if dry_run:
+                dns_results[name] = "would_create"
+                continue
+            pst, pdata = http_fn("POST", cf_base, headers=cf_headers, body=payload)
+            if 200 <= pst < 300 and isinstance(pdata, dict) and pdata.get("success", True):
+                dns_results[name] = "created"
+            else:
+                dns_results[name] = f"error_create_http_{pst}"
+                all_ok = False
+        else:
+            ex_content = str(existing.get("content") or "").strip().lower().rstrip(".")
+            ex_proxied = bool(existing.get("proxied", False))
+            if ex_content == content.lower().rstrip(".") and not ex_proxied:
+                dns_results[name] = "unchanged"
+                continue
+            rec_id = str(existing.get("id") or "").strip()
+            if not rec_id:
+                dns_results[name] = "error_missing_record_id"
+                all_ok = False
+                continue
+            if dry_run:
+                dns_results[name] = "would_update"
+                continue
+            ust, udata = http_fn("PUT", f"{cf_base}/{rec_id}", headers=cf_headers, body=payload)
+            if 200 <= ust < 300 and isinstance(udata, dict) and udata.get("success", True):
+                dns_results[name] = "updated"
+            else:
+                dns_results[name] = f"error_update_http_{ust}"
+                all_ok = False
+
+    spf_info: dict[str, Any] = {"action": "skipped"}
+    if fix_duplicate_spf:
+        spf_recs = [
+            r
+            for r in records
+            if isinstance(r, dict)
+            and str(r.get("type") or "").upper() == "TXT"
+            and str(r.get("name") or "").strip().lower().rstrip(".") == TARGET_DOMAIN.lower()
+            and str(r.get("content") or "").strip().strip('"').lower().startswith("v=spf1")
+        ]
+        if len(spf_recs) <= 1:
+            spf_info = {
+                "action": "unchanged",
+                "count": len(spf_recs),
+                "merged": str(spf_recs[0].get("content") or "").strip().strip('"') if spf_recs else "",
+            }
+        else:
+            merged_spf = _merge_spf_records([str(r.get("content") or "") for r in spf_recs])
+            primary = spf_recs[0]
+            primary_id = str(primary.get("id") or "").strip()
+            duplicates = spf_recs[1:]
+            if dry_run:
+                spf_info = {
+                    "action": "would_merge",
+                    "count": len(spf_recs),
+                    "merged": merged_spf,
+                    "would_delete": len(duplicates),
+                }
+            elif not primary_id:
+                spf_info = {"action": "error_missing_record_id", "count": len(spf_recs)}
+                all_ok = False
+            else:
+                ust, udata = http_fn(
+                    "PUT",
+                    f"{cf_base}/{primary_id}",
+                    headers=cf_headers,
+                    body={"type": "TXT", "name": TARGET_DOMAIN, "content": merged_spf, "ttl": 1},
+                )
+                deleted = 0
+                del_ok = 200 <= ust < 300 and isinstance(udata, dict) and udata.get("success", True)
+                if del_ok:
+                    for dup in duplicates:
+                        dup_id = str(dup.get("id") or "").strip()
+                        if not dup_id:
+                            del_ok = False
+                            continue
+                        dst, ddata = http_fn("DELETE", f"{cf_base}/{dup_id}", headers=cf_headers)
+                        if 200 <= dst < 300 and isinstance(ddata, dict) and ddata.get("success", True):
+                            deleted += 1
+                        else:
+                            del_ok = False
+                if not del_ok:
+                    all_ok = False
+                spf_info = {
+                    "action": "merged" if del_ok else "error_merge",
+                    "count": len(spf_recs),
+                    "merged": merged_spf,
+                    "deleted": deleted,
+                }
+
+    verified = _is_smtp2go_domain_verified(dom_obj)
+    if not dry_run:
+        vst, vdata = http_fn(
+            "POST",
+            "https://api.smtp2go.com/v3/domain/verify",
+            headers=s2g_headers,
+            body={"domain": TARGET_DOMAIN},
+        )
+        if 200 <= vst < 300:
+            vdom = _find_smtp2go_domain(vdata, TARGET_DOMAIN)
+            if vdom is not None:
+                verified = _is_smtp2go_domain_verified(vdom)
+
+    return {
+        "ok": bool(all_ok and (dry_run or verified)),
+        "domain": TARGET_DOMAIN,
+        "verified": verified,
+        "dns": dns_results,
+        "spf": spf_info,
+        "cname_records": cnames,
+    }
+
+
+def save_smtp2go_key(api_key: str, *, target_path: Optional[Path] = None) -> dict[str, Any]:
+    cleaned = _strip_bearer(api_key or "")
+    if not cleaned:
+        return {"ok": False, "error": "empty SMTP2GO API key"}
+    resolved = Path(target_path) if target_path is not None else secret_vault.resolve_vault_path()
+    updates = {
+        "SMTP2GO_API_KEY": cleaned,
+        "MAIL_PROVIDER_ORDER": "brevo,resend,smtp2go",
+        "MAIL_ROUTING_MODE": "priority",
+    }
+    secret_vault.reorganize_vault_file(resolved, bootstrap_updates=updates)
+    return {
+        "ok": True,
+        "path": str(resolved),
+        "updated_keys": sorted(updates.keys()),
+    }
+
+
+async def run_smoke_test(
+    to_email: str,
+    *,
+    env: Mapping[str, str],
+    provider: str = "auto",
+    router: Optional[mail_router.MailRouter] = None,
+) -> dict[str, Any]:
+    target_router = router if router is not None else mail_router.MailRouter(state_path=None)
+    pinned = None if (provider or "auto").strip().lower() == "auto" else provider.strip().lower()
+
+    v_subj, v_html, v_text = core.render_verification_email(
+        "123456",
+        nickname="OpenCELST",
+        purpose="email_login",
+        email=to_email,
+        device="Mail Ops Smoke Test",
+        location="Verification",
+    )
+    a_subj, a_html, a_text = core.render_announcement_email(
+        "[实测] OpenCELST 官方公告通道 (hello@opencelst.cv)",
+        [
+            "这是一封来自 hello@opencelst.cv 的公告通道实测邮件。",
+            "如需反馈或联系我们，请直接回复本邮件（Reply-To 已指向 support@opencelst.cv）。",
+        ],
+        nickname="OpenCELST",
+        cta_label="访问 OpenCELST",
+        cta_url="https://opencelst.cv",
+    )
+    s_subj = "[实测] OpenCELST 反馈与回复通道 (support@opencelst.cv)"
+    s_text = (
+        "这是一封来自 support@opencelst.cv 的实测邮件。\n\n"
+        "support@opencelst.cv 现仅用于接收用户反馈与人工回复。\n"
+        "系统自动邮件已切换至 noreply@opencelst.cv，公告邮件使用 hello@opencelst.cv。"
+    )
+    s_html = (
+        '<!DOCTYPE html><html lang="zh-CN"><body style="font-family:-apple-system,BlinkMacSystemFont,'
+        "'PingFang SC',sans-serif;line-height:1.6;color:#1C1C1E;padding:24px;\">"
+        "<h2 style=\"margin:0 0 12px;\">OpenCELST Support 通道实测</h2>"
+        "<p style=\"margin:0 0 10px;\">这是一封来自 <strong>support@opencelst.cv</strong> 的实测邮件。</p>"
+        "<p style=\"margin:0;\">support@opencelst.cv 现仅用于接收用户反馈与人工回复。"
+        "系统自动邮件已切换至 noreply@opencelst.cv，公告邮件使用 hello@opencelst.cv。</p>"
+        "</body></html>"
+    )
+
+    specs = [
+        ("noreply", f"[实测] {v_subj}", v_html, v_text),
+        ("hello", a_subj, a_html, a_text),
+        ("support", s_subj, s_html, s_text),
+    ]
+
+    results: list[dict[str, Any]] = []
+    all_ok = True
+    for role, subj, html_body, text_body in specs:
+        info = mail_router.resolve_sender_info(role, env=env)
+        ok = await target_router.send_email(
+            to_email,
+            subj,
+            html_body,
+            text_body,
+            env=env,
+            sender=role,
+            provider=pinned,
+        )
+        results.append(
+            {
+                "role": role,
+                "sender": info["from"],
+                "reply_to": info["reply_to"],
+                "provider": pinned or "auto",
+                "ok": bool(ok),
+            }
+        )
+        if not ok:
+            all_ok = False
+    return {"ok": all_ok, "to": to_email, "results": results}
+
+
+async def send_announcement_cmd(
+    to_email: str,
+    title: str,
+    paragraphs: list[str],
+    *,
+    env: Mapping[str, str],
+    nickname: str = "",
+    cta_label: str = "",
+    cta_url: str = "",
+    provider: str = "auto",
+    router: Optional[mail_router.MailRouter] = None,
+) -> dict[str, Any]:
+    target_router = router if router is not None else mail_router.MailRouter(state_path=None)
+    pinned = None if (provider or "auto").strip().lower() == "auto" else provider.strip().lower()
+    subj, html_body, text_body = core.render_announcement_email(
+        title,
+        paragraphs,
+        nickname=nickname,
+        cta_label=cta_label,
+        cta_url=cta_url,
+    )
+    info = mail_router.resolve_sender_info("hello", env=env)
+    ok = await target_router.send_email(
+        to_email,
+        subj,
+        html_body,
+        text_body,
+        env=env,
+        sender="hello",
+        provider=pinned,
+    )
+    return {
+        "ok": bool(ok),
+        "to": to_email,
+        "sender": info["from"],
+        "reply_to": info["reply_to"],
+        "provider": pinned or "auto",
+    }
+
+
+async def run_failover_test(
+    to_email: str,
+    *,
+    env: Mapping[str, str],
+    router: Optional[mail_router.MailRouter] = None,
+) -> dict[str, Any]:
+    direct_router = router if router is not None else mail_router.MailRouter(state_path=None)
+    hs = direct_router.health_status(env=env)
+    s2g_direct_ok = await direct_router.send_email(
+        to_email,
+        "[实测] OpenCELST SMTP2GO 第三通道直发验证",
+        "<p>这是一封通过 <strong>SMTP2GO</strong> 第三通道直接发出的测试邮件。</p>",
+        "这是一封通过 SMTP2GO 第三通道直接发出的测试邮件。",
+        env=env,
+        sender="noreply",
+        provider="smtp2go",
+    )
+
+    failover_router = router if router is not None else mail_router.MailRouter(state_path=None)
+    now_ts = __import__("time").time()
+    failover_router._record_failure("brevo", "transient", now_ts + 300, status_code=503, now=now_ts)
+    failover_router._record_failure("resend", "transient", now_ts + 300, status_code=503, now=now_ts)
+    failover_to_s2g_ok = await failover_router.send_email(
+        to_email,
+        "[实测] OpenCELST 邮件通道故障切换 (Brevo→Resend→SMTP2GO)",
+        "<p>当 Brevo 与 Resend 同时冷却时，本邮件已自动切换至 <strong>SMTP2GO</strong> 成功投递。</p>",
+        "当 Brevo 与 Resend 同时冷却时，本邮件已自动切换至 SMTP2GO 成功投递。",
+        env=env,
+        sender="noreply",
+    )
+
+    return {
+        "ok": bool(s2g_direct_ok and failover_to_s2g_ok),
+        "to": to_email,
+        "provider_order": hs.get("provider_order", []),
+        "routing_mode": hs.get("routing_mode", "priority"),
+        "smtp2go_direct_ok": bool(s2g_direct_ok),
+        "failover_to_smtp2go_ok": bool(failover_to_s2g_ok),
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="OpenCELST three-mailbox ops & smoke-test CLI")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help="Optional env/vault file path (default: /etc/opencelst/secrets.env then server/.env)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_cf = sub.add_parser("setup-cloudflare", help="Clone support@ Email Routing rule to noreply@ & hello@")
+    p_cf.add_argument("--dry-run", action="store_true")
+
+    p_pv = sub.add_parser("setup-providers", help="Verify Resend/SMTP2GO domains & register Brevo senders")
+    p_pv.add_argument("--dry-run", action="store_true")
+
+    p_dns = sub.add_parser("setup-smtp2go-dns", help="Upsert SMTP2GO DKIM/SPF CNAMEs in Cloudflare & merge duplicate SPF")
+    p_dns.add_argument("--dry-run", action="store_true")
+    p_dns.add_argument("--no-fix-spf", action="store_true", help="Do not merge duplicate root SPF TXT records")
+
+    p_save = sub.add_parser("save-smtp2go-key", help="Save SMTP2GO_API_KEY without echoing it")
+    p_save.add_argument("--target", type=Path, default=None, help="Target vault/.env path")
+
+    p_ft = sub.add_parser("failover-test", help="Test SMTP2GO direct send and Brevo->Resend->SMTP2GO failover")
+    p_ft.add_argument("--to", required=True, help="Recipient email address")
+
+    p_sm = sub.add_parser("smoke-test", help="Send 3 test emails (noreply, hello, support)")
+    p_sm.add_argument("--to", required=True, help="Recipient email address")
+    p_sm.add_argument("--provider", choices=["auto", "brevo", "resend", "smtp2go", "mailjet"], default="auto")
+
+    p_an = sub.add_parser("send-announcement", help="Send an announcement email from hello@opencelst.cv")
+    p_an.add_argument("--to", required=True, help="Recipient email address")
+    p_an.add_argument("--title", required=True, help="Announcement title/subject")
+    p_an.add_argument("--body", "--paragraph", dest="paragraphs", action="append", required=True, help="Body paragraph (repeatable)")
+    p_an.add_argument("--nickname", default="")
+    p_an.add_argument("--cta-label", default="")
+    p_an.add_argument("--cta-url", default="")
+    p_an.add_argument("--provider", choices=["auto", "brevo", "resend", "smtp2go", "mailjet"], default="auto")
+
+    p_all = sub.add_parser("all", help="Run setup-cloudflare, setup-providers, and smoke-test")
+    p_all.add_argument("--to", required=True, help="Recipient email address for smoke-test")
+    p_all.add_argument("--provider", choices=["auto", "brevo", "resend", "smtp2go", "mailjet"], default="auto")
+    p_all.add_argument("--dry-run", action="store_true", help="Dry-run Cloudflare/provider mutations (skips smoke-test)")
+
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    env = load_env(args.env_file)
+
+    if args.command == "setup-cloudflare":
+        res = setup_cloudflare_routing(env, dry_run=bool(args.dry_run))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "setup-providers":
+        res = setup_providers(env, dry_run=bool(args.dry_run))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "setup-smtp2go-dns":
+        res = setup_smtp2go_dns(
+            env,
+            dry_run=bool(args.dry_run),
+            fix_duplicate_spf=not bool(args.no_fix_spf),
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "save-smtp2go-key":
+        if sys.stdin.isatty():
+            raw_key = getpass.getpass("SMTP2GO API Key: ")
+        else:
+            raw_key = sys.stdin.read()
+        res = save_smtp2go_key(raw_key, target_path=args.target)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "failover-test":
+        res = asyncio.run(run_failover_test(args.to, env=env))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "smoke-test":
+        res = asyncio.run(run_smoke_test(args.to, env=env, provider=args.provider))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "send-announcement":
+        res = asyncio.run(
+            send_announcement_cmd(
+                args.to,
+                args.title,
+                list(args.paragraphs),
+                env=env,
+                nickname=args.nickname,
+                cta_label=args.cta_label,
+                cta_url=args.cta_url,
+                provider=args.provider,
+            )
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.command == "all":
+        cf_res = setup_cloudflare_routing(env, dry_run=bool(args.dry_run))
+        pv_res = setup_providers(env, dry_run=bool(args.dry_run))
+        if args.dry_run:
+            summary: dict[str, Any] = {
+                "ok": bool(cf_res.get("ok") and pv_res.get("ok")),
+                "cloudflare": cf_res,
+                "providers": pv_res,
+                "smoke_test": {"skipped": True, "reason": "dry_run"},
+            }
+        else:
+            sm_res = asyncio.run(run_smoke_test(args.to, env=env, provider=args.provider))
+            summary = {
+                "ok": bool(cf_res.get("ok") and pv_res.get("ok") and sm_res.get("ok")),
+                "cloudflare": cf_res,
+                "providers": pv_res,
+                "smoke_test": sm_res,
+            }
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if summary["ok"] else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

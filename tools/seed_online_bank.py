@@ -616,11 +616,15 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
             for sec, ppath in part_files.items():
                 _extract_part_zip(full_zip, sec, spec, ppath)
 
+        import datetime as _dt
+
+        today_str = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y-%m-%d")
         base_meta = {
             "topic": spec["topic"],
             "difficulty": spec["difficulty"],
             "difficulty_label": spec["difficulty_label"],
             "source_label": prefetched["source_label"],
+            "created_at": today_str,
         }
         video_meta_fields = {
             "poster_url": prefetched["poster_url"],

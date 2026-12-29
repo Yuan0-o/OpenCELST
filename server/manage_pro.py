@@ -123,6 +123,7 @@ def _format_user_summary(pub: dict) -> str:
     return (
         f"用户：{pub['username']} (ID: {pub['user_id']})\n"
         f"邮箱：{pub['email'] or '未绑定'}\n"
+        f"邮箱换绑次数：{pub.get('email_change_count', 0)}（剩余免费：{pub.get('email_free_changes_remaining', 0)}，最近解绑：{pub.get('last_unbound_email') or '无'}）\n"
         f"会员状态：{pro_desc}\n"
         f"AI 生卷：{ai_desc}\n"
         f"今日模考（{q['daily_exam_day']}）：{exam_desc}\n"
@@ -154,6 +155,47 @@ def _cmd_show_user(store: core.AccountStore, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reset_email_bind(store: core.AccountStore, args: argparse.Namespace) -> int:
+    row = store.find_user_by_identifier(args.user)
+    if not row:
+        print(f"未找到用户：{args.user}", file=sys.stderr)
+        return 1
+    updated = store.reset_email_bind_quota(str(row["user_id"]), count=args.count)
+    print("已重置用户邮箱换绑次数与冷却：")
+    print(_format_user_summary(store.public_user_dict(updated)))
+    return 0
+
+
+def _cmd_set_theme(args: argparse.Namespace) -> int:
+    import json
+
+    src = Path(args.file)
+    if not src.is_file():
+        print(f"未找到主题配置文件：{src}", file=sys.stderr)
+        return 1
+    raw = json.loads(src.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        print("主题配置 JSON 必须为对象", file=sys.stderr)
+        return 1
+    target = Path(os.environ.get("FEATURED_THEME_FILE", str(SERVER_DIR / "data" / "featured_theme.json")))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, target)
+    print(f"已更新限定主题配置：{target}")
+    return 0
+
+
+def _cmd_clear_theme() -> int:
+    target = Path(os.environ.get("FEATURED_THEME_FILE", str(SERVER_DIR / "data" / "featured_theme.json")))
+    if target.is_file():
+        target.unlink()
+        print(f"已清除限定主题覆盖文件：{target}")
+    else:
+        print("当前无限定主题覆盖文件")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="OpenCELST Premium 会员与兑换码管理 CLI")
     parser.add_argument("--db", default=None, help="accounts.db 路径（默认读取 server/.env 或 server/data/accounts.db）")
@@ -180,12 +222,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_show = sub.add_parser("show-user", help="查看用户 Premium 状态与配额")
     p_show.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
 
+    p_reset_email = sub.add_parser("reset-email-bind", help="重置用户邮箱换绑次数与周期冷却")
+    p_reset_email.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    p_reset_email.add_argument("--count", type=int, default=0, help="重置后的已换绑次数（默认 0）")
+
+    p_set_theme = sub.add_parser("set-theme", help="更新服务端下发的限定主题 JSON")
+    p_set_theme.add_argument("--file", required=True, help="主题 JSON 文件路径")
+
+    sub.add_parser("clear-theme", help="移除服务端限定主题覆盖文件")
+
     return parser
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "set-theme":
+        return _cmd_set_theme(args)
+    if args.command == "clear-theme":
+        return _cmd_clear_theme()
     db_path = _resolve_db_path(args.db)
     store = _open_store(db_path)
     try:
@@ -199,6 +254,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_grant(store, args)
         if args.command == "show-user":
             return _cmd_show_user(store, args)
+        if args.command == "reset-email-bind":
+            return _cmd_reset_email_bind(store, args)
         return 2
     except core.AuthError as exc:
         print(f"错误：{exc}", file=sys.stderr)

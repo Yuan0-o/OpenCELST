@@ -28,6 +28,7 @@ class ThemeController extends ChangeNotifier {
   bool _featuredThemeEnabled = true;
   FeaturedThemeConfig? _featuredTheme;
   Brightness? _lastChromeBrightness;
+  DateTime? _lastFeaturedFetchAt;
 
   ThemeController({
     ThemeMode initialMode = ThemeMode.system,
@@ -137,9 +138,19 @@ class ThemeController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> refreshFeaturedThemeIfStale(
+    String apiBaseUrl, {
+    Duration maxAge = const Duration(minutes: 5),
+  }) async {
+    final last = _lastFeaturedFetchAt;
+    if (last != null && DateTime.now().difference(last) < maxAge) return;
+    await refreshFeaturedTheme(apiBaseUrl);
+  }
+
   Future<void> refreshFeaturedTheme(String apiBaseUrl) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return;
+    _lastFeaturedFetchAt = DateTime.now();
     try {
       final uri = Uri.parse('$base/api/theme/featured');
       final resp = await http.get(uri).timeout(const Duration(seconds: 8));

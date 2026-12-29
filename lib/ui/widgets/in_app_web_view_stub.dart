@@ -24,6 +24,8 @@ class InAppWebControllerHandle {
 
 bool get isNativeWebViewSupported => false;
 
+Future<void> clearWebViewBrowsingData() async {}
+
 Widget buildInAppWebView({
   required String url,
   required ValueChanged<String>? onTitleChanged,
@@ -34,6 +36,7 @@ Widget buildInAppWebView({
   ValueChanged<String>? onInterceptOnlineAssessment,
   ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
 }) {
   return const Center(

@@ -139,3 +139,15 @@
 
 /mail/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/exercise
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache
+
+/exercise/*
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+  Cloudflare-CDN-Cache-Control: no-store
+  CDN-Cache-Control: no-store
+  Pragma: no-cache

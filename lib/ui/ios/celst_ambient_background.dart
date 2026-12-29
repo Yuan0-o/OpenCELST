@@ -327,12 +327,14 @@ const List<_FireworkPalette> _kFireworkPalettesLight = [
 ];
 
 const List<_FireworkSpec> _kFireworks = [
-  _FireworkSpec(fx: 0.10, fy: 0.15, launchFx: 0.13, period: 6.18, offset: 0.912, radius: 96, sparks: 32, palette: 0, seed: 11.3, wideOnly: false),
-  _FireworkSpec(fx: 0.23, fy: 0.25, launchFx: 0.20, period: 7.24, offset: 0.519, radius: 78, sparks: 26, palette: 1, seed: 23.7, wideOnly: true),
-  _FireworkSpec(fx: 0.37, fy: 0.10, launchFx: 0.34, period: 5.83, offset: 0.208, radius: 84, sparks: 28, palette: 2, seed: 37.1, wideOnly: false),
-  _FireworkSpec(fx: 0.64, fy: 0.12, launchFx: 0.67, period: 8.09, offset: 0.203, radius: 104, sparks: 36, palette: 3, seed: 41.9, wideOnly: false),
-  _FireworkSpec(fx: 0.78, fy: 0.24, launchFx: 0.81, period: 6.71, offset: 0.762, radius: 74, sparks: 24, palette: 1, seed: 53.3, wideOnly: true),
-  _FireworkSpec(fx: 0.91, fy: 0.16, launchFx: 0.88, period: 7.62, offset: 0.735, radius: 90, sparks: 30, palette: 0, seed: 67.7, wideOnly: false),
+  _FireworkSpec(fx: 0.12, fy: 0.13, launchFx: 0.14, period: 4.90, offset: 0.88, radius: 108, sparks: 34, palette: 0, seed: 11.3, wideOnly: false),
+  _FireworkSpec(fx: 0.24, fy: 0.29, launchFx: 0.21, period: 5.75, offset: 0.50, radius: 92, sparks: 28, palette: 1, seed: 23.7, wideOnly: false),
+  _FireworkSpec(fx: 0.42, fy: 0.11, launchFx: 0.39, period: 4.65, offset: 0.18, radius: 98, sparks: 30, palette: 2, seed: 37.1, wideOnly: false),
+  _FireworkSpec(fx: 0.62, fy: 0.16, launchFx: 0.65, period: 5.40, offset: 0.32, radius: 114, sparks: 36, palette: 3, seed: 41.9, wideOnly: false),
+  _FireworkSpec(fx: 0.78, fy: 0.33, launchFx: 0.81, period: 5.15, offset: 0.74, radius: 90, sparks: 26, palette: 1, seed: 53.3, wideOnly: false),
+  _FireworkSpec(fx: 0.88, fy: 0.15, launchFx: 0.85, period: 4.80, offset: 0.62, radius: 104, sparks: 32, palette: 0, seed: 67.7, wideOnly: false),
+  _FireworkSpec(fx: 0.16, fy: 0.42, launchFx: 0.12, period: 6.10, offset: 0.08, radius: 84, sparks: 24, palette: 3, seed: 79.1, wideOnly: false),
+  _FireworkSpec(fx: 0.84, fy: 0.45, launchFx: 0.88, period: 6.35, offset: 0.44, radius: 86, sparks: 26, palette: 2, seed: 89.3, wideOnly: false),
 ];
 
 const List<_HangingLanternSpec> _kHangingLanterns = [
@@ -537,11 +539,8 @@ class _AmbientMeshPainter extends CustomPainter {
       ..blendMode = blend
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
-    final pointPaint = Paint()
-      ..blendMode = blend
-      ..strokeCap = StrokeCap.round;
 
-    // Batched soft spark heads: a wide faint halo pass + a crisp core pass.
+    // Soft luminous spark heads using circles (visible across CanvasKit, Impeller, and Skia).
     void drawSparkPoints(
       List<Offset> pts,
       Color halo,
@@ -550,18 +549,22 @@ class _AmbientMeshPainter extends CustomPainter {
       double diameter,
     ) {
       if (pts.isEmpty || alpha <= 0.004) return;
-      pointPaint
+      final rHalo = math.max(2.6, diameter * 2.1);
+      final rCore = math.max(1.2, diameter * 0.78);
+      final haloPaint = Paint()
+        ..blendMode = blend
         ..color = halo.withValues(
-          alpha: (alpha * (dark ? 0.24 : 0.16)).clamp(0.0, 1.0),
-        )
-        ..strokeWidth = diameter * 3.0;
-      canvas.drawPoints(ui.PointMode.points, pts, pointPaint);
-      pointPaint
+          alpha: (alpha * (dark ? 0.42 : 0.30)).clamp(0.0, 1.0),
+        );
+      final corePaint = Paint()
+        ..blendMode = blend
         ..color = core.withValues(
-          alpha: (alpha * (dark ? 0.95 : 0.80)).clamp(0.0, 1.0),
-        )
-        ..strokeWidth = diameter;
-      canvas.drawPoints(ui.PointMode.points, pts, pointPaint);
+          alpha: (alpha * (dark ? 0.92 : 0.82)).clamp(0.0, 1.0),
+        );
+      for (final pt in pts) {
+        canvas.drawCircle(pt, rHalo, haloPaint);
+        canvas.drawCircle(pt, rCore, corePaint);
+      }
     }
 
     for (final spec in _kFireworks) {
@@ -570,9 +573,6 @@ class _AmbientMeshPainter extends CustomPainter {
       final cyclePos = t / spec.period + spec.offset;
       final cycle = cyclePos.floor();
       final u = cyclePos - cycle;
-
-      // Occasional organic rest cycles (never on the very first cycle).
-      if (cycle > 0 && _hash01(cycle, spec.seed + 0.37) < 0.16) continue;
 
       final h0 = _hash01(cycle, spec.seed);
       final h1 = _hash01(cycle, spec.seed + 1.91);
@@ -751,13 +751,13 @@ class _AmbientMeshPainter extends CustomPainter {
       if (tailAlpha > 0.004) {
         strokePaint
           ..color = palette.primary.withValues(
-            alpha: tailAlpha * (dark ? 0.30 : 0.22),
+            alpha: tailAlpha * (dark ? 0.50 : 0.38),
           )
-          ..strokeWidth = 2.6 * dot;
+          ..strokeWidth = 3.4 * dot;
         canvas.drawPath(outerTail, strokePaint);
         strokePaint
-          ..color = hot.withValues(alpha: tailAlpha * (dark ? 0.72 : 0.55))
-          ..strokeWidth = 1.3 * dot;
+          ..color = hot.withValues(alpha: tailAlpha * (dark ? 0.88 : 0.72))
+          ..strokeWidth = 1.65 * dot;
         canvas.drawPath(innerTail, strokePaint);
       }
 

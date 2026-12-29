@@ -636,12 +636,6 @@ class _HistoryTabViewState extends State<HistoryTabView> {
           ),
           const SizedBox(height: 14),
           Text('暂无练习记录', style: IosText.headline(color: p.label)),
-          const SizedBox(height: 6),
-          Text(
-            '完成一次全真模考或板块特训后，成绩曲线、等级饼图与做题档案将自动保存在这里。',
-            textAlign: TextAlign.center,
-            style: IosText.footnote(color: p.secondaryLabel).copyWith(height: 1.5),
-          ),
           const SizedBox(height: 18),
           Wrap(
             spacing: 10,
@@ -712,7 +706,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                       subtitle: widget.historyStore.syncing
                           ? '正在同步云端成绩...'
                           : (allEntries.isEmpty
-                              ? '追踪历次模考与特训得分，可视化分析提分趋势'
+                              ? ''
                               : '已记录 ${allEntries.length} 次练习 · 最高得分率 ${allStats.bestPercent.round()}%'),
                     ),
                     SizedBox(height: desktop ? 14 : 10),

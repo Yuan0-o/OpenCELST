@@ -27,6 +27,7 @@ CHANGELOG_DOMAIN = "changelog.opencelst.cv"
 LICENSE_DOMAIN = "license.opencelst.cv"
 LOGIN_DOMAIN = "login.opencelst.cv"
 SIGNUP_DOMAIN = "signup.opencelst.cv"
+EXERCISE_DOMAIN = "exercise.opencelst.cv"
 
 DOMAIN_ENV_MAP: dict[str, str] = {
     APP_DOMAIN: "VPS_APP_WEB_ROOT",
@@ -37,6 +38,7 @@ DOMAIN_ENV_MAP: dict[str, str] = {
     LICENSE_DOMAIN: "VPS_LICENSE_ROOT",
     LOGIN_DOMAIN: "VPS_LOGIN_ROOT",
     SIGNUP_DOMAIN: "VPS_SIGNUP_ROOT",
+    EXERCISE_DOMAIN: "VPS_EXERCISE_ROOT",
 }
 
 DOMAIN_OUTPUT_VAR: dict[str, str] = {
@@ -48,6 +50,7 @@ DOMAIN_OUTPUT_VAR: dict[str, str] = {
     LICENSE_DOMAIN: "LICENSE_ROOT",
     LOGIN_DOMAIN: "LOGIN_ROOT",
     SIGNUP_DOMAIN: "SIGNUP_ROOT",
+    EXERCISE_DOMAIN: "EXERCISE_ROOT",
 }
 
 STATIC_DOMAINS: tuple[str, ...] = (
@@ -58,6 +61,7 @@ STATIC_DOMAINS: tuple[str, ...] = (
     LICENSE_DOMAIN,
     LOGIN_DOMAIN,
     SIGNUP_DOMAIN,
+    EXERCISE_DOMAIN,
 )
 
 CANONICAL_DOMAINS: tuple[str, ...] = (
@@ -680,6 +684,22 @@ def apply_nginx_cache_headers(
     """Write no-cache, media, and legacy-redirect snippets and inject includes into matching Nginx vhosts with rollback."""
     if snippet_dir is None:
         snippet_dir = nginx_root / "snippets"
+    # Auto-provision exercise.opencelst.cv vhost when its static root is deployed on VPS
+    ex_root = Path(os.environ.get("VPS_EXERCISE_ROOT", "/var/www/opencelst-exercise"))
+    if not dry_run and (ex_root / "index.html").is_file() and (nginx_root / "sites-enabled").is_dir():
+        try:
+            existing_vhosts = _iter_nginx_config_files([nginx_root / "sites-enabled", nginx_root / "conf.d"])
+            has_ex = any(EXERCISE_DOMAIN in p.read_text(encoding="utf-8", errors="ignore") for p in existing_vhosts)
+            if not has_ex:
+                ensure_nginx_static_vhost(
+                    EXERCISE_DOMAIN,
+                    root=ex_root,
+                    nginx_root=nginx_root,
+                    validate_cmd=validate_cmd,
+                    reload_cmd=reload_cmd,
+                )
+        except Exception:
+            pass
     app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME

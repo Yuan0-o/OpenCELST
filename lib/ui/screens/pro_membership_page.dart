@@ -95,9 +95,7 @@ class ProMembershipPage extends StatelessWidget {
   Future<void> _copyContact(BuildContext context, String label, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制$label：$value')),
-    );
+    CelstToast.show(context, '已复制$label：$value');
   }
 
   Widget _buildBenefitCard(CelstPalette p) {

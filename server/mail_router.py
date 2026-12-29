@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""OpenCELST 三通道邮件轮换路由器（Resend + Brevo + Mailjet，用户无感知）。
+"""OpenCELST 多通道邮件故障转移路由器（Brevo → Resend → SMTP2GO，可选 Mailjet，用户无感知）。
 
 设计原则：
-  * 三通道共享完全一致的发件人（MAIL_FROM）与回复地址（MAIL_REPLY_TO），用户端无感知切换
+  * 多通道共享完全一致的发件人（按角色区分：noreply/hello/support）与回复地址（MAIL_REPLY_TO=support@opencelst.cv），用户端无感知切换
+  * 系统自动邮件默认使用 noreply@opencelst.cv，公告邮件使用 hello@opencelst.cv，support@opencelst.cv 仅用于反馈与回复
   * 仅依赖 Python 标准库（httpx 惰性/可选导入），保证 CI 无 pip 依赖即可完整单测
-  * 支持：轮询均衡、失败自动切换、本地日/月额度与远端额度耗尽切换、临时冷却与恢复、可选 SMTP 兜底
+  * 默认严格优先级模式（priority）：Brevo → Resend → SMTP2GO（可选 Mailjet），失败/限流/额度耗尽立刻切换至下一通道不丢邮件；也支持 MAIL_ROUTING_MODE=round_robin 轮询均衡
+  * 支持：本地日/月额度与远端额度耗尽切换、临时冷却与恢复、可选 SMTP 兜底
   * 持久化状态文件仅记录计数与时间戳，绝不写入任何密钥、收件人邮箱或验证码正文
 """
 from __future__ import annotations
@@ -47,19 +49,27 @@ log = logging.getLogger("opencelst.mail")
 SERVER_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("COMMUNITY_DATA_DIR", "") or (SERVER_DIR / "data"))
 
-ALL_PROVIDERS: tuple[str, ...] = ("resend", "brevo", "mailjet")
+ALL_PROVIDERS: tuple[str, ...] = ("brevo", "resend", "smtp2go", "mailjet")
+DEFAULT_SMTP2GO_API_URL = "https://api.smtp2go.com/v3/email/send"
+DEFAULT_ROUTING_MODE = "priority"
 
-DEFAULT_MAIL_FROM = "OpenCELST Support <support@opencelst.cv>"
+DEFAULT_MAIL_FROM_NOREPLY = "OpenCELST <noreply@opencelst.cv>"
+DEFAULT_MAIL_FROM_HELLO = "OpenCELST <hello@opencelst.cv>"
+DEFAULT_MAIL_FROM_SUPPORT = "OpenCELST Support <support@opencelst.cv>"
+DEFAULT_MAIL_FROM = DEFAULT_MAIL_FROM_NOREPLY
 DEFAULT_MAIL_REPLY_TO = "support@opencelst.cv"
+LEGACY_DEFAULT_MAIL_FROM = "OpenCELST Support <support@opencelst.cv>"
 
 DEFAULT_DAILY_LIMITS: dict[str, int] = {
-    "resend": 100,
     "brevo": 300,
+    "resend": 100,
+    "smtp2go": 200,
     "mailjet": 200,
 }
 DEFAULT_MONTHLY_LIMITS: dict[str, int] = {
-    "resend": 3000,
     "brevo": 0,
+    "resend": 3000,
+    "smtp2go": 1000,
     "mailjet": 6000,
 }
 
@@ -69,13 +79,15 @@ DEFAULT_AUTH_COOLDOWN_SEC = 1800
 HTTP_TIMEOUT_SEC = 15.0
 
 _DAILY_LIMIT_ENV = {
-    "resend": "RESEND_DAILY_LIMIT",
     "brevo": "BREVO_DAILY_LIMIT",
+    "resend": "RESEND_DAILY_LIMIT",
+    "smtp2go": "SMTP2GO_DAILY_LIMIT",
     "mailjet": "MAILJET_DAILY_LIMIT",
 }
 _MONTHLY_LIMIT_ENV = {
-    "resend": "RESEND_MONTHLY_LIMIT",
     "brevo": "BREVO_MONTHLY_LIMIT",
+    "resend": "RESEND_MONTHLY_LIMIT",
+    "smtp2go": "SMTP2GO_MONTHLY_LIMIT",
     "mailjet": "MAILJET_MONTHLY_LIMIT",
 }
 
@@ -151,6 +163,13 @@ def _provider_order(env: Optional[Mapping[str, str]] = None) -> list[str]:
     return ordered or list(ALL_PROVIDERS)
 
 
+def _routing_mode(env: Optional[Mapping[str, str]] = None) -> str:
+    raw = _get_env("MAIL_ROUTING_MODE", env, "").lower()
+    if raw in ("round_robin", "round-robin", "rr"):
+        return "round_robin"
+    return DEFAULT_ROUTING_MODE
+
+
 def _provider_credentials(
     provider: str, env: Optional[Mapping[str, str]] = None
 ) -> Optional[dict[str, str]]:
@@ -161,6 +180,11 @@ def _provider_credentials(
         return None
     if provider == "brevo":
         key = _get_env("BREVO_API_KEY", env)
+        if key:
+            return {"api_key": key}
+        return None
+    if provider == "smtp2go":
+        key = _strip_bearer(_get_env("SMTP2GO_API_KEY", env))
         if key:
             return {"api_key": key}
         return None
@@ -185,13 +209,70 @@ def _smtp_configured(env: Optional[Mapping[str, str]] = None) -> bool:
     )
 
 
-def _parse_sender(env: Optional[Mapping[str, str]] = None) -> tuple[str, str, str, str]:
-    mail_from = _get_env("MAIL_FROM", env) or DEFAULT_MAIL_FROM
+def _parse_sender(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    sender: Optional[str] = None,
+    reply_to: Optional[str] = None,
+) -> tuple[str, str, str, str, str]:
+    role = (sender or "").strip().lower()
+    if role in ("noreply", "system"):
+        explicit_noreply = _get_env("MAIL_FROM_NOREPLY", env)
+        if explicit_noreply:
+            mail_from = explicit_noreply
+        else:
+            env_from = _get_env("MAIL_FROM", env)
+            _, env_from_email = email.utils.parseaddr(env_from)
+            if env_from and env_from_email.strip().lower() != "support@opencelst.cv":
+                mail_from = env_from
+            else:
+                mail_from = DEFAULT_MAIL_FROM_NOREPLY
+    elif role in ("hello", "announcement"):
+        mail_from = (
+            _get_env("MAIL_FROM_HELLO", env)
+            or _get_env("MAIL_FROM_ANNOUNCEMENT", env)
+            or DEFAULT_MAIL_FROM_HELLO
+        )
+    elif role == "support":
+        mail_from = _get_env("MAIL_FROM_SUPPORT", env) or DEFAULT_MAIL_FROM_SUPPORT
+    elif sender and "@" in sender:
+        mail_from = sender.strip()
+    else:
+        mail_from = _get_env("MAIL_FROM", env) or DEFAULT_MAIL_FROM_NOREPLY
+
     from_name, from_email = email.utils.parseaddr(mail_from)
-    from_email = (from_email or "").strip() or DEFAULT_MAIL_REPLY_TO
+    from_email = (from_email or "").strip() or "noreply@opencelst.cv"
     from_name = (from_name or "").strip()
-    reply_to = _get_env("MAIL_REPLY_TO", env) or DEFAULT_MAIL_REPLY_TO
-    return mail_from, from_name, from_email, reply_to
+
+    raw_reply = (reply_to or "").strip() or _get_env("MAIL_REPLY_TO", env) or DEFAULT_MAIL_REPLY_TO
+    reply_name, reply_email = email.utils.parseaddr(raw_reply)
+    reply_email = (reply_email or "").strip() or DEFAULT_MAIL_REPLY_TO
+    reply_name = (reply_name or "").strip()
+    if not reply_name:
+        if reply_email.lower() == from_email.lower() and from_name:
+            reply_name = from_name
+        elif reply_email.lower() == "support@opencelst.cv":
+            reply_name = "OpenCELST Support"
+
+    return mail_from, from_name, from_email, reply_email, reply_name
+
+
+def resolve_sender_info(
+    sender: Optional[str] = None,
+    *,
+    reply_to: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> dict[str, str]:
+    mail_from, from_name, from_email, reply_email, reply_name = _parse_sender(
+        env=env, sender=sender, reply_to=reply_to
+    )
+    return {
+        "from": mail_from,
+        "from_name": from_name,
+        "from_email": from_email,
+        "reply_to": reply_email,
+        "reply_to_name": reply_name,
+    }
 
 
 def _utc_dt(ts: float) -> _dt.datetime:
@@ -332,8 +413,13 @@ def _build_request(
     html_body: str,
     text_body: str,
     env: Optional[Mapping[str, str]] = None,
+    *,
+    sender: Optional[str] = None,
+    reply_to: Optional[str] = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
-    mail_from, from_name, from_email, reply_to = _parse_sender(env)
+    mail_from, from_name, from_email, reply_email, reply_name = _parse_sender(
+        env, sender=sender, reply_to=reply_to
+    )
 
     if provider == "resend":
         headers = {
@@ -343,7 +429,7 @@ def _build_request(
         payload: dict[str, Any] = {
             "from": mail_from,
             "to": [to_email],
-            "reply_to": reply_to,
+            "reply_to": reply_email,
             "subject": subject,
             "html": html_body,
             "text": text_body,
@@ -351,18 +437,19 @@ def _build_request(
         return "https://api.resend.com/emails", headers, payload
 
     if provider == "brevo":
-        sender: dict[str, str] = {"email": from_email}
-        reply_obj: dict[str, str] = {"email": reply_to}
+        sender_obj: dict[str, str] = {"email": from_email}
+        reply_obj: dict[str, str] = {"email": reply_email}
         if from_name:
-            sender["name"] = from_name
-            reply_obj["name"] = from_name
+            sender_obj["name"] = from_name
+        if reply_name:
+            reply_obj["name"] = reply_name
         headers = {
             "api-key": creds["api_key"],
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         payload = {
-            "sender": sender,
+            "sender": sender_obj,
             "to": [{"email": to_email}],
             "replyTo": reply_obj,
             "subject": subject,
@@ -373,14 +460,35 @@ def _build_request(
             payload["textContent"] = text_body
         return "https://api.brevo.com/v3/smtp/email", headers, payload
 
+    if provider == "smtp2go":
+        url = _get_env("SMTP2GO_API_URL", env) or DEFAULT_SMTP2GO_API_URL
+        headers = {
+            "X-Smtp2go-Api-Key": creds["api_key"],
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        reply_header_val = f"{reply_name} <{reply_email}>" if reply_name else reply_email
+        payload = {
+            "sender": mail_from,
+            "to": [to_email],
+            "subject": subject,
+            "custom_headers": [{"header": "Reply-To", "value": reply_header_val}],
+        }
+        if html_body:
+            payload["html_body"] = html_body
+        if text_body:
+            payload["text_body"] = text_body
+        return url, headers, payload
+
     if provider == "mailjet":
         raw_basic = f"{creds['api_key']}:{creds['api_secret']}".encode("utf-8")
         basic_b64 = base64.b64encode(raw_basic).decode("ascii")
         from_obj: dict[str, str] = {"Email": from_email}
-        reply_mj: dict[str, str] = {"Email": reply_to}
+        reply_mj: dict[str, str] = {"Email": reply_email}
         if from_name:
             from_obj["Name"] = from_name
-            reply_mj["Name"] = from_name
+        if reply_name:
+            reply_mj["Name"] = reply_name
         msg: dict[str, Any] = {
             "From": from_obj,
             "To": [{"Email": to_email}],
@@ -434,25 +542,99 @@ def _extract_mailjet_error(response: Any) -> Optional[tuple[int, str]]:
     return err_status, " | ".join(err_parts) or "mailjet message error"
 
 
+def _extract_smtp2go_error(response: Any) -> Optional[tuple[int, str]]:
+    """检查 SMTP2GO HTTP 200 响应体中的 error / error_code / data.failed / failures。"""
+    try:
+        payload = response.json()
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    data = payload.get("data")
+    data_dict = data if isinstance(data, dict) else {}
+
+    top_err = str(payload.get("error") or "").strip()
+    top_code = str(payload.get("error_code") or "").strip()
+    data_err = str(data_dict.get("error") or "").strip()
+    data_code = str(data_dict.get("error_code") or "").strip()
+
+    failures = data_dict.get("failures")
+    failure_msgs: list[str] = []
+    if isinstance(failures, list):
+        for item in failures:
+            s = str(item or "").strip()
+            if s:
+                failure_msgs.append(s)
+
+    failed_count = 0
+    if "failed" in data_dict:
+        try:
+            failed_count = int(data_dict.get("failed") or 0)
+        except (TypeError, ValueError):
+            failed_count = 0
+
+    succeeded_zero = False
+    if "succeeded" in data_dict:
+        try:
+            succeeded_zero = int(data_dict.get("succeeded") or 0) <= 0
+        except (TypeError, ValueError):
+            succeeded_zero = False
+
+    has_error = bool(top_err or top_code or data_err or data_code or failure_msgs or failed_count > 0 or succeeded_zero)
+    if not has_error:
+        return None
+
+    parts: list[str] = []
+    for p in (top_code, top_err, data_code, data_err, *failure_msgs):
+        if p and p not in parts:
+            parts.append(p)
+    err_msg = " | ".join(parts)[:400] or "smtp2go send failed"
+    low = err_msg.lower()
+    if any(kw in low for kw in ("monthly", "quota", "limit", "credit", "exceeded")):
+        err_status = 429
+    elif any(
+        kw in low
+        for kw in (
+            "api_key",
+            "api key",
+            "unauthorized",
+            "invalid_api",
+            "auth",
+            "unverified",
+            "not verified",
+            "sender",
+            "domain",
+        )
+    ):
+        err_status = 401
+    else:
+        err_status = 400
+    return err_status, err_msg
+
+
 def _send_smtp_sync(
     to_email: str,
     subject: str,
     html_body: str,
     text_body: str,
     env: Optional[Mapping[str, str]] = None,
+    *,
+    sender: Optional[str] = None,
+    reply_to: Optional[str] = None,
 ) -> None:
     host = _get_env("SMTP_HOST", env)
     port = _get_int_env("SMTP_PORT", 587, env)
     user = _get_env("SMTP_USER", env)
     password = _get_env("SMTP_PASS", env)
-    mail_from, _, _, reply_to = _parse_sender(env)
+    mail_from, _, _, reply_email, _ = _parse_sender(env, sender=sender, reply_to=reply_to)
     use_ssl = _get_env("SMTP_SSL", env, "0") == "1" or port == 465
 
     msg = EmailMessage()
     msg["From"] = mail_from
     msg["To"] = to_email
     msg["Subject"] = subject
-    msg["Reply-To"] = reply_to
+    msg["Reply-To"] = reply_email
     msg.set_content(text_body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
@@ -610,14 +792,18 @@ class MailRouter:
         configured = self.configured_providers(env)
         if not configured:
             return []
+        mode = _routing_mode(env)
         with self._lock:
-            start = self._next_index % len(configured)
-            rotated = configured[start:] + configured[:start]
-            self._next_index = (self._next_index + 1) % max(1, len(configured))
+            if mode == "round_robin":
+                start = self._next_index % len(configured)
+                ordered = configured[start:] + configured[:start]
+                self._next_index = (self._next_index + 1) % max(1, len(configured))
+            else:
+                ordered = configured
 
             tier1: list[str] = []
             tier2: list[tuple[float, str]] = []
-            for name in rotated:
+            for name in ordered:
                 st = self._ensure_state_locked(name, ts)
                 daily_limit, monthly_limit = self._limits(name, env)
                 if daily_limit > 0 and int(st["day_count"]) >= daily_limit:
@@ -716,6 +902,8 @@ class MailRouter:
 
         return {
             "configured": bool(active) or smtp_ok,
+            "routing_mode": _routing_mode(env),
+            "provider_order": order,
             "active_providers": active,
             "reserved_providers": reserved,
             "smtp_fallback": smtp_ok,
@@ -731,30 +919,49 @@ class MailRouter:
         *,
         env: Optional[Mapping[str, str]] = None,
         now: Optional[float] = None,
+        sender: Optional[str] = None,
+        reply_to: Optional[str] = None,
+        provider: Optional[str] = None,
     ) -> bool:
         ts = time.time() if now is None else float(now)
-        candidates = self._select_candidates(env=env, now=ts)
+        pinned = (provider or "").strip().lower()
+        if pinned:
+            candidates = (
+                [pinned]
+                if (pinned in ALL_PROVIDERS and _provider_credentials(pinned, env) is not None)
+                else []
+            )
+        else:
+            candidates = self._select_candidates(env=env, now=ts)
 
         if candidates:
             if httpx is None:
                 log.warning("httpx unavailable; cannot invoke HTTP mail providers")
             else:
                 async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SEC) as client:
-                    for provider in candidates:
-                        creds = _provider_credentials(provider, env)
+                    for prov in candidates:
+                        creds = _provider_credentials(prov, env)
                         if creds is None:
                             continue
                         url, headers, payload = _build_request(
-                            provider, creds, to_email, subject, html_body, text_body, env=env
+                            prov,
+                            creds,
+                            to_email,
+                            subject,
+                            html_body,
+                            text_body,
+                            env=env,
+                            sender=sender,
+                            reply_to=reply_to,
                         )
                         try:
                             resp = await client.post(url, headers=headers, json=payload)
                         except Exception as exc:  # noqa: BLE001
                             kind, until_ts = classify_http_failure(0, "", None, env=env, now=ts)
-                            self._record_failure(provider, kind, until_ts, status_code=0, now=ts)
+                            self._record_failure(prov, kind, until_ts, status_code=0, now=ts)
                             log.warning(
                                 "mail send error via %s (%s): %s; failing over",
-                                provider,
+                                prov,
                                 kind,
                                 type(exc).__name__,
                             )
@@ -763,7 +970,7 @@ class MailRouter:
                         status_code = int(getattr(resp, "status_code", 0))
                         resp_headers = getattr(resp, "headers", None)
                         if 200 <= status_code < 300:
-                            if provider == "mailjet":
+                            if prov == "mailjet":
                                 mj_err = _extract_mailjet_error(resp)
                                 if mj_err is not None:
                                     err_status, err_msg = mj_err
@@ -771,35 +978,62 @@ class MailRouter:
                                         err_status, err_msg, resp_headers, env=env, now=ts
                                     )
                                     self._record_failure(
-                                        provider, kind, until_ts, status_code=err_status, now=ts
+                                        prov, kind, until_ts, status_code=err_status, now=ts
                                     )
                                     log.warning(
                                         "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
-                                        provider,
+                                        prov,
                                         status_code,
                                         err_status,
                                         kind,
                                     )
                                     continue
-                            self._record_success(provider, status_code, now=ts)
-                            log.info("email sent via %s (status=%s)", provider, status_code)
+                            elif prov == "smtp2go":
+                                s2g_err = _extract_smtp2go_error(resp)
+                                if s2g_err is not None:
+                                    err_status, err_msg = s2g_err
+                                    kind, until_ts = classify_http_failure(
+                                        err_status, err_msg, resp_headers, env=env, now=ts
+                                    )
+                                    self._record_failure(
+                                        prov, kind, until_ts, status_code=err_status, now=ts
+                                    )
+                                    log.warning(
+                                        "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
+                                        prov,
+                                        status_code,
+                                        err_status,
+                                        kind,
+                                    )
+                                    continue
+                            self._record_success(prov, status_code, now=ts)
+                            log.info("email sent via %s (status=%s)", prov, status_code)
                             return True
 
                         body_snip = _response_text_snippet(resp)
                         kind, until_ts = classify_http_failure(
                             status_code, body_snip, resp_headers, env=env, now=ts
                         )
-                        self._record_failure(provider, kind, until_ts, status_code=status_code, now=ts)
+                        self._record_failure(prov, kind, until_ts, status_code=status_code, now=ts)
                         log.warning(
                             "mail send failed via %s (status=%s, kind=%s); failing over",
-                            provider,
+                            prov,
                             status_code,
                             kind,
                         )
 
-        if _smtp_configured(env):
+        if not pinned and _smtp_configured(env):
             try:
-                await asyncio.to_thread(_send_smtp_sync, to_email, subject, html_body, text_body, env)
+                await asyncio.to_thread(
+                    _send_smtp_sync,
+                    to_email,
+                    subject,
+                    html_body,
+                    text_body,
+                    env,
+                    sender=sender,
+                    reply_to=reply_to,
+                )
                 log.info("email sent via smtp fallback")
                 return True
             except Exception as exc:  # noqa: BLE001
@@ -828,5 +1062,22 @@ def mail_health_status(
     return _DEFAULT_ROUTER.health_status(env=env, now=now)
 
 
-async def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
-    return await _DEFAULT_ROUTER.send_email(to_email, subject, html_body, text_body)
+async def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    *,
+    sender: Optional[str] = None,
+    reply_to: Optional[str] = None,
+    provider: Optional[str] = None,
+) -> bool:
+    return await _DEFAULT_ROUTER.send_email(
+        to_email,
+        subject,
+        html_body,
+        text_body,
+        sender=sender,
+        reply_to=reply_to,
+        provider=provider,
+    )

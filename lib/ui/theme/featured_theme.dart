@@ -77,6 +77,61 @@ class FeaturedThemeColors {
 /// Ships with a refined New Year 2027 preset (crimson vermilion + champagne gold
 /// in light mode; obsidian lacquer + glowing crimson + gilded gold in dark mode)
 /// adhering strictly to modern iOS Liquid Glass readability & contrast standards.
+class FeaturedFireworksConfig {
+  final bool enabled;
+  final double opacityLight;
+  final double opacityDark;
+  final double burstPeriodSec;
+  final int maxConcurrent;
+  final List<Color> colors;
+
+  const FeaturedFireworksConfig({
+    this.enabled = true,
+    this.opacityLight = 0.56,
+    this.opacityDark = 0.72,
+    this.burstPeriodSec = 4.4,
+    this.maxConcurrent = 6,
+    this.colors = const [
+      Color(0xFFFF453A),
+      Color(0xFFFFD60A),
+      Color(0xFFFF9F0A),
+      Color(0xFFFF375F),
+      Color(0xFF64D2FF),
+      Color(0xFFBF5AF2),
+    ],
+  });
+
+  factory FeaturedFireworksConfig.fromJson(Map<String, dynamic> json) {
+    final rawColors = json['colors'];
+    final parsedColors = <Color>[];
+    if (rawColors is List) {
+      for (final c in rawColors) {
+        final col = FeaturedThemeColors._parseHex(c);
+        if (col != null) parsedColors.add(col);
+      }
+    }
+    return FeaturedFireworksConfig(
+      enabled: json['enabled'] != false,
+      opacityLight: ((json['opacityLight'] as num?)?.toDouble() ?? 0.56).clamp(0.1, 1.0),
+      opacityDark: ((json['opacityDark'] as num?)?.toDouble() ?? 0.72).clamp(0.1, 1.0),
+      burstPeriodSec: ((json['burstPeriodSec'] as num?)?.toDouble() ?? 4.4).clamp(2.2, 12.0),
+      maxConcurrent: ((json['maxConcurrent'] as num?)?.toInt() ?? 6).clamp(2, 10),
+      colors: parsedColors.isNotEmpty
+          ? parsedColors
+          : const FeaturedFireworksConfig().colors,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'opacityLight': opacityLight,
+        'opacityDark': opacityDark,
+        'burstPeriodSec': burstPeriodSec,
+        'maxConcurrent': maxConcurrent,
+        'colors': colors.map(FeaturedThemeColors._toHex).toList(growable: false),
+      };
+}
+
 class FeaturedThemeConfig {
   final String id;
   final String name;
@@ -85,6 +140,7 @@ class FeaturedThemeConfig {
   final bool active;
   final String motif;
   final List<String> effects;
+  final FeaturedFireworksConfig? fireworks;
   final FeaturedThemeColors light;
   final FeaturedThemeColors dark;
 
@@ -96,6 +152,7 @@ class FeaturedThemeConfig {
     this.active = true,
     this.motif = 'new_year_fireworks',
     this.effects = const [],
+    this.fireworks,
     required this.light,
     required this.dark,
   });
@@ -104,10 +161,11 @@ class FeaturedThemeConfig {
     id: 'new_year_2027',
     name: '元旦限定主题',
     badge: '2027 元旦',
-    version: 2,
+    version: 3,
     active: true,
     motif: 'new_year_fireworks',
     effects: ['lanterns', 'fireworks', 'embers'],
+    fireworks: FeaturedFireworksConfig(),
     light: FeaturedThemeColors(
       accent: Color(0xFFD92D20),
       accentDark: Color(0xFFB42318),
@@ -146,6 +204,10 @@ class FeaturedThemeConfig {
             .where((e) => e.isNotEmpty)
             .toList(growable: false)
         : const <String>[];
+    final rawFireworks = json['fireworks'];
+    final parsedFireworks = rawFireworks is Map<String, dynamic>
+        ? FeaturedFireworksConfig.fromJson(rawFireworks)
+        : (parsedEffects.contains('fireworks') ? const FeaturedFireworksConfig() : null);
     return FeaturedThemeConfig(
       id: id,
       name: (json['name']?.toString() ?? '限定主题').trim(),
@@ -154,6 +216,7 @@ class FeaturedThemeConfig {
       active: active,
       motif: (json['motif']?.toString() ?? 'none').trim(),
       effects: parsedEffects,
+      fireworks: parsedFireworks,
       light: lightMap is Map<String, dynamic>
           ? FeaturedThemeColors.fromJson(lightMap, newYear2027.light)
           : newYear2027.light,
@@ -171,6 +234,7 @@ class FeaturedThemeConfig {
         'active': active,
         'motif': motif,
         'effects': effects,
+        if (fireworks != null) 'fireworks': fireworks!.toJson(),
         'light': light.toJson(),
         'dark': dark.toJson(),
       };

@@ -202,9 +202,9 @@ if not existing.get("AUTH_SECRET"):
     updates["AUTH_SECRET"] = secrets.token_urlsafe(32)
 if not existing.get("AUTH_COOKIE_DOMAIN"):
     updates["AUTH_COOKIE_DOMAIN"] = ".opencelst.cv"
-if not existing.get("MAIL_FROM"):
-    updates["MAIL_FROM"] = "OpenCELST Support <support@opencelst.cv>"
-for opt_key in ("RESEND_API_KEY", "BREVO_API_KEY", "MAILJET_API_KEY", "MAILJET_API_SECRET", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
+if not existing.get("MAIL_FROM") or existing.get("MAIL_FROM") == "OpenCELST Support <support@opencelst.cv>":
+    updates["MAIL_FROM"] = "OpenCELST <noreply@opencelst.cv>"
+for opt_key in ("RESEND_API_KEY", "BREVO_API_KEY", "SMTP2GO_API_KEY", "MAILJET_API_KEY", "MAILJET_API_SECRET", "MAIL_PROVIDER_ORDER", "MAIL_ROUTING_MODE", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
     if incoming.get(opt_key):
         updates[opt_key] = incoming[opt_key]
 
@@ -535,6 +535,13 @@ sync_legacy_redirect "${LICENSE_ROOT:-}" "https://opencelst.cv/license" "license
 sync_legacy_redirect "${ISSUE_ROOT:-}" "https://app.opencelst.cv/issue" "issue.opencelst.cv"
 sync_legacy_redirect "${LOGIN_ROOT:-}" "https://app.opencelst.cv/login" "login.opencelst.cv"
 sync_legacy_redirect "${SIGNUP_ROOT:-}" "https://app.opencelst.cv/signup" "signup.opencelst.cv"
+
+# Sync exercise.opencelst.cv static site (served directly from VPS behind Cloudflare proxy)
+if [ -f "$BUNDLE_DIR/landing/exercise/index.html" ]; then
+  EX_ROOT="${VPS_EXERCISE_ROOT:-${EXERCISE_ROOT:-/var/www/opencelst-exercise}}"
+  sync_static_page "$BUNDLE_DIR/landing/exercise/index.html" "$EX_ROOT" "exercise.opencelst.cv"
+  run_priv chmod -R a+rX "$EX_ROOT"
+fi
 
 echo "=== [B2] Sync 48-paper 720p media pack -> /var/www/opencelst-media ==="
 MEDIA_RELEASE_TAG="media-2016-2026"

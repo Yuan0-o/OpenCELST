@@ -468,6 +468,21 @@ class PaperJobStore:
             rec = self._jobs.get(job_id)
             return rec is not None and rec["status"] == "cancelled"
 
+    def active_jobs_for_user(self, user_id: str) -> list[dict[str, Any]]:
+        uid = (user_id or "").strip()
+        if not uid:
+            return []
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            out = [
+                self._snapshot_locked(rec, now)
+                for rec in self._jobs.values()
+                if rec.get("user_id") == uid and rec["status"] not in _TERMINAL_STATUSES
+            ]
+            out.sort(key=lambda j: j["created_at"], reverse=True)
+            return out
+
     def find_job_by_paper_id(self, paper_id: str) -> Optional[dict[str, Any]]:
         target = (paper_id or "").strip()
         if not target:

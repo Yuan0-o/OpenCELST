@@ -88,6 +88,7 @@ _RUNTIME_DENY_PREFIXES = (
     "XF_",
     "RESEND_",
     "BREVO_",
+    "SMTP2GO_",
     "MAILJET_",
     "COVERR_",
     "VIMEO_",
@@ -109,6 +110,9 @@ _RUNTIME_DENY_EXACT = frozenset({
     "OPENCELST_VAULT_KEY",
     "BILIBILI_SESSDATA",
     "MAIL_FROM",
+    "MAIL_FROM_NOREPLY",
+    "MAIL_FROM_HELLO",
+    "MAIL_FROM_SUPPORT",
     "MAIL_REPLY_TO",
 })
 
@@ -150,9 +154,15 @@ _BOOTSTRAP_KEY_MAP: dict[str, str] = {
     "VPS_LICENSE_ROOT": "CI_VPS_LICENSE_ROOT",
     "VPS_LOGIN_ROOT": "CI_VPS_LOGIN_ROOT",
     "VPS_SIGNUP_ROOT": "CI_VPS_SIGNUP_ROOT",
+    "VPS_EXERCISE_ROOT": "CI_VPS_EXERCISE_ROOT",
     "CF_API_TOKEN": "CI_CF_API_TOKEN",
     "CF_ACCOUNT_ID": "CI_CF_ACCOUNT_ID",
     "CF_ZONE_ID": "CI_CF_ZONE_ID",
+    "R2_ACCOUNT_ID": "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID": "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY": "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET": "R2_BUCKET",
+    "R2_PUBLIC_BASE_URL": "R2_PUBLIC_BASE_URL",
     "FEEDBACK_GH_TOKEN": "GH_TOKEN",
 }
 
@@ -194,6 +204,7 @@ _SCOPE_SPECS: dict[str, tuple[tuple[str, str, bool, str], ...]] = {
         ("VPS_LICENSE_ROOT", "CI_VPS_LICENSE_ROOT", False, ""),
         ("VPS_LOGIN_ROOT", "CI_VPS_LOGIN_ROOT", False, ""),
         ("VPS_SIGNUP_ROOT", "CI_VPS_SIGNUP_ROOT", False, ""),
+        ("VPS_EXERCISE_ROOT", "CI_VPS_EXERCISE_ROOT", False, ""),
         ("CF_API_TOKEN", "CI_CF_API_TOKEN", False, ""),
         ("CF_ZONE_ID", "CI_CF_ZONE_ID", False, ""),
     ),
@@ -234,9 +245,15 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "CI_VPS_LICENSE_ROOT",
             "CI_VPS_LOGIN_ROOT",
             "CI_VPS_SIGNUP_ROOT",
+            "CI_VPS_EXERCISE_ROOT",
             "CI_CF_API_TOKEN",
             "CI_CF_ACCOUNT_ID",
             "CI_CF_ZONE_ID",
+            "R2_ACCOUNT_ID",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY",
+            "R2_BUCKET",
+            "R2_PUBLIC_BASE_URL",
         ),
     ),
     (
@@ -294,19 +311,27 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        "[5] Email Delivery Rotation (Resend + Brevo + Mailjet)",
+        "[5] Email Delivery Failover (Brevo -> Resend -> SMTP2GO, optional Mailjet)",
         (
-            "RESEND_API_KEY",
             "BREVO_API_KEY",
+            "RESEND_API_KEY",
+            "SMTP2GO_API_KEY",
+            "SMTP2GO_API_URL",
             "MAILJET_API_KEY",
             "MAILJET_API_SECRET",
             "MAIL_FROM",
+            "MAIL_FROM_NOREPLY",
+            "MAIL_FROM_HELLO",
+            "MAIL_FROM_SUPPORT",
             "MAIL_REPLY_TO",
             "MAIL_PROVIDER_ORDER",
-            "RESEND_DAILY_LIMIT",
-            "RESEND_MONTHLY_LIMIT",
+            "MAIL_ROUTING_MODE",
             "BREVO_DAILY_LIMIT",
             "BREVO_MONTHLY_LIMIT",
+            "RESEND_DAILY_LIMIT",
+            "RESEND_MONTHLY_LIMIT",
+            "SMTP2GO_DAILY_LIMIT",
+            "SMTP2GO_MONTHLY_LIMIT",
             "MAILJET_DAILY_LIMIT",
             "MAILJET_MONTHLY_LIMIT",
             "MAIL_ERROR_COOLDOWN_SEC",
@@ -572,6 +597,11 @@ def reorganize_vault_file(
         elif canon_val == alias_val:
             merged.pop(alias)
 
+    # Migrate legacy default MAIL_FROM (support@) to noreply@ so automated system
+    # emails are cleanly separated from support feedback/replies.
+    if merged.get("MAIL_FROM", "").strip() == "OpenCELST Support <support@opencelst.cv>":
+        merged["MAIL_FROM"] = "OpenCELST <noreply@opencelst.cv>"
+
     # Ensure defaults for non-secret config & missing cryptographic peppers.
     defaults = {
         "VAULT_REQUIRE_OIDC": "1",
@@ -581,7 +611,7 @@ def reorganize_vault_file(
         "VAULT_OIDC_AUDIENCE": DEFAULT_OIDC_AUDIENCE,
         "AUTH_COOKIE_DOMAIN": ".opencelst.cv",
         "FEEDBACK_REPO": "Yuan0-o/OpenCELST-feedback",
-        "MAIL_FROM": "OpenCELST Support <support@opencelst.cv>",
+        "MAIL_FROM": "OpenCELST <noreply@opencelst.cv>",
     }
     for k, default_val in defaults.items():
         if not merged.get(k, "").strip():

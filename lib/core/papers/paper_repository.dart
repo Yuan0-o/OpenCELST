@@ -484,6 +484,8 @@ class PaperRepository {
     return const [];
   }
 
+  static final http.Client _sharedClient = http.Client();
+
   /// Fetches persistent VPS online question bank items (`full`, `part_a`, `part_b`, `part_c`).
   Future<List<OnlinePaperEntry>> fetchOnlineBank(
     String apiBaseUrl, {
@@ -496,7 +498,7 @@ class PaperRepository {
       final uri = Uri.parse(
         '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$limit',
       );
-      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+      final resp = await _sharedClient.get(uri).timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return const [];
       final obj = jsonDecode(utf8.decode(resp.bodyBytes));
       if (obj is! Map<String, dynamic>) return const [];
@@ -510,9 +512,7 @@ class PaperRepository {
         final absUrl = rawUrl.startsWith('http')
             ? rawUrl
             : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
-        final diffLabel = (m['difficultyLabel'] ?? '').toString().trim();
         final srcLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
-        final combinedLabel = diffLabel.isNotEmpty ? diffLabel : srcLabel;
         out.add(
           OnlinePaperEntry(
             id: (m['id'] ?? '').toString(),
@@ -521,7 +521,7 @@ class PaperRepository {
             topic: m['topic']?.toString(),
             category: 'online_bank',
             sourceType: 'online_bank',
-            sourceLabel: combinedLabel,
+            sourceLabel: srcLabel.isNotEmpty ? srcLabel : '在线题库',
             posterUrl: m['posterUrl']?.toString(),
             hasPartAVideo: (m['videoUrl']?.toString().isNotEmpty ?? false) ||
                 (m['hasPartAVideo'] as bool? ?? (kind == 'full' || kind == 'part_a')),
@@ -541,7 +541,7 @@ class PaperRepository {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return const [];
     try {
-      final resp = await http
+      final resp = await _sharedClient
           .get(Uri.parse('$base/api/papers/online-feed'))
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return const [];

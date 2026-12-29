@@ -1474,7 +1474,7 @@ jobs:
           mkdir -p dist/stage/web dist/stage/landing dist/stage/server/assets
           cp -a dist/web/. dist/stage/web/
           cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
-          cp -a landing/issue landing/changelog landing/license landing/login landing/signup landing/mail dist/stage/landing/
+          cp -a landing/issue landing/changelog landing/license landing/login landing/signup landing/exercise landing/mail dist/stage/landing/
           cp -a server/deploy_remote.sh server/configure_web_cache_headers.py server/opencelst_native.abi3.so dist/stage/server/
           cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
           chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py dist/stage/server/opencelst_native.abi3.so
@@ -1535,10 +1535,16 @@ jobs:
           FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          SMTP2GO_API_KEY: ${{ secrets.SMTP2GO_API_KEY }}
           MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
           MAILJET_API_SECRET: ${{ secrets.MAILJET_API_SECRET }}
           TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
           TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1603,10 +1609,16 @@ jobs:
             [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
             [ -n "${RESEND_API_KEY:-}" ] && printf 'RESEND_API_KEY=%s\n' "$RESEND_API_KEY"
             [ -n "${BREVO_API_KEY:-}" ] && printf 'BREVO_API_KEY=%s\n' "$BREVO_API_KEY"
+            [ -n "${SMTP2GO_API_KEY:-}" ] && printf 'SMTP2GO_API_KEY=%s\n' "$SMTP2GO_API_KEY"
             [ -n "${MAILJET_API_KEY:-}" ] && printf 'MAILJET_API_KEY=%s\n' "$MAILJET_API_KEY"
             [ -n "${MAILJET_API_SECRET:-}" ] && printf 'MAILJET_API_SECRET=%s\n' "$MAILJET_API_SECRET"
             [ -n "${TURNSTILE_SITE_KEY:-}" ] && printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY"
             [ -n "${TURNSTILE_SECRET:-}" ] && printf 'TURNSTILE_SECRET=%s\n' "$TURNSTILE_SECRET"
+            [ -n "${R2_ACCOUNT_ID:-}" ] && printf 'R2_ACCOUNT_ID=%s\n' "$R2_ACCOUNT_ID"
+            [ -n "${R2_ACCESS_KEY_ID:-}" ] && printf 'R2_ACCESS_KEY_ID=%s\n' "$R2_ACCESS_KEY_ID"
+            [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && printf 'R2_SECRET_ACCESS_KEY=%s\n' "$R2_SECRET_ACCESS_KEY"
+            [ -n "${R2_BUCKET:-}" ] && printf 'R2_BUCKET=%s\n' "$R2_BUCKET"
+            [ -n "${R2_PUBLIC_BASE_URL:-}" ] && printf 'R2_PUBLIC_BASE_URL=%s\n' "$R2_PUBLIC_BASE_URL"
             true
           } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
             "set -euo pipefail; \

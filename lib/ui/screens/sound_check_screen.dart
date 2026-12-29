@@ -154,7 +154,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .asUint8List();
       if (!mounted || opGen != _audioOpGen) return;
       await _player.setVolume(_volume);
-      await _player.setPlaybackRate(0.88);
+      await _player.setPlaybackRate(1.08);
       if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;
@@ -246,6 +246,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
     }
     try {
       await _player.setVolume(_volume);
+      await _player.setPlaybackRate(1.0);
       if (!mounted || opGen != _audioOpGen) return;
       setState(() {
         _errorMsg = null;
@@ -543,10 +544,13 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         children: [
           Icon(icon, size: 17, color: color),
           const SizedBox(width: 6),
-          SizedBox(
-            width: 58,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 64),
             child: Text(
               label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -567,10 +571,12 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
               child: Slider(value: value, onChanged: onChanged),
             ),
           ),
-          SizedBox(
-            width: 38,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 46),
             child: Text(
               '${(value * 100).round()}%',
+              maxLines: 1,
+              softWrap: false,
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 12,

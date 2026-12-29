@@ -4,7 +4,7 @@
 * Web：跨子域 HttpOnly; Secure; SameSite=Lax; Domain=.opencelst.cv Cookie `oc_session` + 存在标识 `oc_auth_hint=1`
 * 原生客户端（Android/iOS/Windows/macOS/Linux）：Authorization: Bearer <token>
 * 单账号唯一在线：登录/注册会吊销传入的旧 Cookie 会话与目标账号的全部历史会话
-* 邮件发送：三通道轮换（Resend + Brevo + Mailjet，统一 发件人 support@opencelst.cv，用户无感知），可选 SMTP 兜底
+* 邮件发送：优先级故障转移（Brevo → Resend → SMTP2GO，可选 Mailjet；系统自动邮件默认发件人 noreply@opencelst.cv、公告 hello@opencelst.cv、回复/反馈 support@opencelst.cv），可选 SMTP 兜底
 """
 from __future__ import annotations
 
@@ -411,12 +411,54 @@ async def verify_human_payload(
 
 
 # ---------------------------------------------------------------------------
-# 邮件发送（Resend + Brevo + Mailjet 三通道轮换，可选 SMTP 兜底）
+# 邮件发送（Brevo → Resend → SMTP2GO 优先级故障转移，可选 Mailjet 与 SMTP 兜底）
 # ---------------------------------------------------------------------------
 
 
-async def send_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
-    return await mail_router.send_email(to_email, subject, html_body, text_body)
+async def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    *,
+    sender: str = "noreply",
+    reply_to: Optional[str] = None,
+) -> bool:
+    return await mail_router.send_email(
+        to_email,
+        subject,
+        html_body,
+        text_body,
+        sender=sender,
+        reply_to=reply_to,
+    )
+
+
+async def send_announcement_email(
+    to_email: str,
+    title: str,
+    body_paragraphs: list[str],
+    *,
+    nickname: str = "",
+    cta_label: str = "",
+    cta_url: str = "",
+    preheader: str = "",
+) -> bool:
+    subject, html_body, text_body = core.render_announcement_email(
+        title,
+        body_paragraphs,
+        nickname=nickname,
+        cta_label=cta_label,
+        cta_url=cta_url,
+        preheader=preheader,
+    )
+    return await mail_router.send_email(
+        to_email,
+        subject,
+        html_body,
+        text_body,
+        sender="hello",
+    )
 
 
 _bg_mail_tasks: set[asyncio.Task] = set()
@@ -474,6 +516,36 @@ def _schedule_premium_thank_you_email(
 ) -> None:
     subject, html_body, text_body = core.render_premium_thank_you_email(
         nickname, user_id, duration_days=duration_days, expires_at=expires_at
+    )
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+def _schedule_invite_reward_email(
+    to_email: str,
+    nickname: str,
+    user_id: str,
+    *,
+    role: str,
+    partner_nickname: str,
+    reward_days: int = core.INVITE_REWARD_DAYS,
+    expires_at: Optional[int] = None,
+) -> None:
+    subject, html_body, text_body = core.render_invite_reward_email(
+        nickname,
+        user_id,
+        role=role,
+        partner_nickname=partner_nickname,
+        reward_days=reward_days,
+        expires_at=expires_at,
     )
 
     async def _run() -> None:
@@ -691,7 +763,7 @@ async def send_email_code(request: Request):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     purpose = str(payload.get("purpose") or "bind_signup").strip()
-    if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account"):
+    if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account", "email_login"):
         return _err("无效的验证码用途", 400)
 
     store = get_store()
@@ -751,6 +823,12 @@ async def send_email_code(request: Request):
                     return _err("该邮箱未绑定任何账号", 404)
                 target_uid = str(found["user_id"])
                 nickname = str(found["username"])
+            elif purpose == "email_login":
+                found = store.find_user_by_email(email)
+                if not found:
+                    return _err("该邮箱未绑定任何账号", 404)
+                target_uid = str(found["user_id"])
+                nickname = str(found["username"])
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
@@ -772,7 +850,7 @@ async def send_email_code(request: Request):
             _auth_secret(), iph, purpose="register"
         )
 
-    if purpose in ("bind_signup", "reset_password"):
+    if purpose in ("bind_signup", "reset_password", "email_login"):
         risk = await _evaluate_request_risk(
             request, ip, iph, scene="send_code", user_id=target_uid or "", account_key=email
         )
@@ -928,6 +1006,30 @@ async def register(request: Request):
     user_dict = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
     if user_dict.get("email"):
         _schedule_welcome_email(str(user_dict["email"]), str(user_dict["username"]), str(user_dict["user_id"]))
+        inviter_uid = str(row["invited_by"] or "") if "invited_by" in row.keys() else ""
+        if inviter_uid:
+            inviter_row = store.get_user_row(inviter_uid)
+            if inviter_row:
+                inviter_pub = store.public_user_dict(inviter_row)
+                if inviter_pub.get("email"):
+                    _schedule_invite_reward_email(
+                        str(inviter_pub["email"]),
+                        str(inviter_pub["username"]),
+                        str(inviter_pub["user_id"]),
+                        role="inviter",
+                        partner_nickname=str(user_dict["username"]),
+                        reward_days=core.INVITE_REWARD_DAYS,
+                        expires_at=inviter_pub.get("pro_expires_at"),
+                    )
+                _schedule_invite_reward_email(
+                    str(user_dict["email"]),
+                    str(user_dict["username"]),
+                    str(user_dict["user_id"]),
+                    role="invitee",
+                    partner_nickname=str(inviter_pub["username"]),
+                    reward_days=core.INVITE_REWARD_DAYS,
+                    expires_at=user_dict.get("pro_expires_at"),
+                )
 
     resp = _json({"ok": True, "user": user_dict, "token": token}, status=201)
     _set_auth_cookies(resp, token, request)
@@ -998,6 +1100,76 @@ async def login(request: Request):
             else None
         )
         return _err(str(exc), 401, extra)
+
+    _consume_graphic_captcha(payload)
+    RISK_ENGINE.record_login_success(
+        iph,
+        str(row["user_id"]),
+        verified_human=human_verified,
+        account_key=acct_key,
+    )
+    old_tok = _extract_token(request)
+    token = store.create_session(
+        str(row["user_id"]),
+        revoke_token=old_tok,
+        ip_hash=iph,
+        ua=request.headers.get("user-agent", ""),
+        ttl_sec=_session_ttl(),
+    )
+    user_dict = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    resp = _json({"ok": True, "user": user_dict, "token": token})
+    _set_auth_cookies(resp, token, request)
+    return resp
+
+
+@router.post("/api/auth/login-email-code")
+async def login_with_email_code(request: Request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+
+    email = str(payload.get("email") or "").strip().lower()
+    code = str(payload.get("code") or "").strip()
+    if not email or not code:
+        return _err("请输入邮箱与 6 位验证码", 400)
+
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    acct_key = email[:64]
+
+    risk = await _evaluate_request_risk(request, ip, iph, scene="login", account_key=acct_key)
+    human_verified = False
+    if risk.require_human_verify:
+        if not await _verify_human_proof(payload, ip, iph, purpose="login"):
+            return _err(
+                risk.summary or "检测到异常行为或风险网络，请先完成人机验证",
+                403,
+                {
+                    "code": "human_verification_required",
+                    "require_human_verify": True,
+                    "risk_reasons": list(risk.reasons),
+                    "risk_summary": risk.summary,
+                    "human_challenge": sec.issue_human_challenge(
+                        _auth_secret(), iph, purpose="login"
+                    ),
+                },
+            )
+        human_verified = True
+
+    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    if captcha_err_resp is not None:
+        return captcha_err_resp
+
+    RISK_ENGINE.record_auth_velocity(iph)
+    store = get_store()
+    try:
+        row = await asyncio.to_thread(store.verify_email_code_login, email=email, code=code)
+    except core.AuthError as exc:
+        RISK_ENGINE.record_login_failure(iph, acct_key)
+        return _err(str(exc), exc.status_code, exc.extra)
 
     _consume_graphic_captcha(payload)
     RISK_ENGINE.record_login_success(
@@ -1188,21 +1360,39 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
     store = get_store()
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    human_verified = False
+    if store.requires_password_change_human_verify(str(user["user_id"])):
+        if not await _verify_human_proof(payload, ip, iph, purpose="change_password"):
+            return _err(
+                "连续修改密码次数较多，请先完成人机验证",
+                403,
+                {
+                    "code": "human_verification_required",
+                    "require_human_verify": True,
+                    "risk_summary": "连续修改密码次数较多，请先完成人机验证",
+                    "human_challenge": sec.issue_human_challenge(
+                        _auth_secret(), iph, purpose="change_password"
+                    ),
+                },
+            )
+        human_verified = True
     try:
         row = await asyncio.to_thread(
             store.change_password,
             user_id=str(user["user_id"]),
             current_password=str(payload.get("current_password") or ""),
             new_password=str(payload.get("new_password") or ""),
+            human_verified=human_verified,
         )
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
-    ip = _client_ip(request)
     token = store.create_session(
         str(row["user_id"]),
         revoke_token=_extract_token(request),
-        ip_hash=core.hash_ip(ip, _auth_secret()),
+        ip_hash=iph,
         ua=request.headers.get("user-agent", ""),
         ttl_sec=_session_ttl(),
     )
@@ -1343,6 +1533,47 @@ async def account_delete_history(record_id: str, user: dict[str, Any] = Depends(
 async def account_list_invites(user: dict[str, Any] = Depends(require_current_user)):
     data = get_store().list_user_invite_codes(str(user["user_id"]))
     return _json({"ok": True, **data}, cache="private, no-store")
+
+
+@router.post("/api/account/invites/apply")
+async def account_apply_invite_code(request: Request, user: dict[str, Any] = Depends(require_current_user)):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    store = get_store()
+    uid = str(user["user_id"])
+    try:
+        result = store.apply_invite_code(user_id=uid, code=str(payload.get("code") or ""))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    inviter_pub = store.public_user_dict(result["inviter_row"], avatar_base_url=_public_api_base(request))
+    invitee_pub = store.public_user_dict(result["invitee_row"], avatar_base_url=_public_api_base(request))
+    days = int(result["reward_days"])
+    if inviter_pub.get("email"):
+        _schedule_invite_reward_email(
+            str(inviter_pub["email"]),
+            str(inviter_pub["username"]),
+            str(inviter_pub["user_id"]),
+            role="inviter",
+            partner_nickname=str(invitee_pub["username"]),
+            reward_days=days,
+            expires_at=inviter_pub.get("pro_expires_at"),
+        )
+    if invitee_pub.get("email"):
+        _schedule_invite_reward_email(
+            str(invitee_pub["email"]),
+            str(invitee_pub["username"]),
+            str(invitee_pub["user_id"]),
+            role="invitee",
+            partner_nickname=str(inviter_pub["username"]),
+            reward_days=days,
+            expires_at=invitee_pub.get("pro_expires_at"),
+        )
+    invites = store.list_user_invite_codes(uid)
+    return _json({"ok": True, "user": invitee_pub, "reward_days": days, "invites": invites})
 
 
 @router.post("/api/account/pro/redeem")

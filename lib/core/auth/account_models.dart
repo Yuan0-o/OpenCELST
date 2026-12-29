@@ -65,8 +65,12 @@ class UserAccount {
   final String? email;
   final int? emailBoundAt;
   final int? emailRebindAvailableAt;
+  final int emailChangeCount;
+  final int emailFreeChangesRemaining;
+  final String? lastUnboundEmail;
   final int? passwordChangedAt;
   final int? passwordChangeAvailableAt;
+  final int passwordChangeStreak;
   final String? avatarUrl;
   final String avatarInitial;
   final bool isPro;
@@ -82,8 +86,12 @@ class UserAccount {
     this.email,
     this.emailBoundAt,
     this.emailRebindAvailableAt,
+    this.emailChangeCount = 0,
+    this.emailFreeChangesRemaining = 1,
+    this.lastUnboundEmail,
     this.passwordChangedAt,
     this.passwordChangeAvailableAt,
+    this.passwordChangeStreak = 0,
     this.avatarUrl,
     required this.avatarInitial,
     this.isPro = false,
@@ -118,11 +126,7 @@ class UserAccount {
     return DateTime.now().millisecondsSinceEpoch ~/ 1000 >= avail;
   }
 
-  bool get canChangePassword {
-    final avail = passwordChangeAvailableAt;
-    if (avail == null) return true;
-    return DateTime.now().millisecondsSinceEpoch ~/ 1000 >= avail;
-  }
+  bool get canChangePassword => true;
 
   factory UserAccount.fromJson(Map<String, dynamic> json) {
     final username = (json['username'] ?? '').toString();
@@ -147,9 +151,15 @@ class UserAccount {
       emailBoundAt: (json['email_bound_at'] as num?)?.toInt(),
       emailRebindAvailableAt:
           (json['email_rebind_available_at'] as num?)?.toInt(),
+      emailChangeCount: (json['email_change_count'] as num?)?.toInt() ?? 0,
+      emailFreeChangesRemaining:
+          (json['email_free_changes_remaining'] as num?)?.toInt() ?? 1,
+      lastUnboundEmail: json['last_unbound_email']?.toString(),
       passwordChangedAt: (json['password_changed_at'] as num?)?.toInt(),
       passwordChangeAvailableAt:
           (json['password_change_available_at'] as num?)?.toInt(),
+      passwordChangeStreak:
+          (json['password_change_streak'] as num?)?.toInt() ?? 0,
       avatarUrl: json['avatar_url']?.toString(),
       avatarInitial: rawInitial.isNotEmpty ? rawInitial : fallbackInit,
       isPro: proFlag,
@@ -167,8 +177,12 @@ class UserAccount {
         'email': email,
         'email_bound_at': emailBoundAt,
         'email_rebind_available_at': emailRebindAvailableAt,
+        'email_change_count': emailChangeCount,
+        'email_free_changes_remaining': emailFreeChangesRemaining,
+        'last_unbound_email': lastUnboundEmail,
         'password_changed_at': passwordChangedAt,
         'password_change_available_at': passwordChangeAvailableAt,
+        'password_change_streak': passwordChangeStreak,
         'avatar_url': avatarUrl,
         'avatar_initial': avatarInitial,
         'is_pro': isPro,
@@ -315,12 +329,20 @@ class InviteSummary {
   final String inviteCode;
   final List<InviteCodeItem> codes;
   final int invitedCount;
+  final int maxUses;
+  final int remainingUses;
+  final bool canApplyInvite;
+  final String inviteCodeUsed;
 
   const InviteSummary({
     this.emailBound = false,
     this.inviteCode = '',
     this.codes = const [],
     this.invitedCount = 0,
+    this.maxUses = 5,
+    this.remainingUses = 5,
+    this.canApplyInvite = false,
+    this.inviteCodeUsed = '',
   });
 
   String get primaryCode {
@@ -338,14 +360,25 @@ class InviteSummary {
             .toList()
         : const <InviteCodeItem>[];
     final singleCode = (json['invite_code'] ?? '').toString().trim();
+    final invited = (json['invited_count'] as num?)?.toInt() ??
+        items.where((e) => e.used).length;
+    final maxU = (json['max_uses'] as num?)?.toInt() ?? 5;
+    final remU = (json['remaining_uses'] as num?)?.toInt() ??
+        (maxU - invited).clamp(0, maxU);
+    final usedStr = (json['invite_code_used'] ?? '').toString().trim();
+    final emailB = json['email_bound'] == true;
     return InviteSummary(
-      emailBound: json['email_bound'] == true,
+      emailBound: emailB,
       inviteCode: singleCode.isNotEmpty
           ? singleCode
           : (items.isNotEmpty ? items.first.code : ''),
       codes: items,
-      invitedCount: (json['invited_count'] as num?)?.toInt() ??
-          items.where((e) => e.used).length,
+      invitedCount: invited,
+      maxUses: maxU,
+      remainingUses: remU,
+      canApplyInvite: json['can_apply_invite'] == true ||
+          (json.containsKey('can_apply_invite') ? false : (emailB && usedStr.isEmpty)),
+      inviteCodeUsed: usedStr,
     );
   }
 }

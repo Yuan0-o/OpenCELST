@@ -115,6 +115,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "import android.app.DownloadManager\n"
                         "import android.app.NotificationChannel\n"
                         "import android.app.NotificationManager\n"
+                        "import android.app.PendingIntent\n"
                         "import android.content.ContentValues\n"
                         "import android.content.Context\n"
                         "import android.content.Intent\n"
@@ -139,7 +140,10 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '    private val browserChannelName = "cv.opencelst.app/browser"\n'
                         '    private val notifyChannelName = "cv.opencelst.app/notifications"\n'
                         '    private val notifyChanId = "opencelst_ai_jobs"\n'
-                        "    private var nextNotifyId = 2001\n\n"
+                        '    private val notifyPayloadExtra = "opencelst_notify_payload"\n'
+                        "    private var nextNotifyId = 2001\n"
+                        "    private var pendingNotifyPayload: String? = null\n"
+                        "    private var notifyChannel: MethodChannel? = null\n\n"
                         "    override fun onCreate(savedInstanceState: Bundle?) {\n"
                         "        WindowCompat.setDecorFitsSystemWindows(window, false)\n"
                         '        @Suppress("DEPRECATION")\n'
@@ -151,6 +155,22 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            window.isNavigationBarContrastEnforced = false\n"
                         "        }\n"
                         "        super.onCreate(savedInstanceState)\n"
+                        "        handleNotifyIntent(intent, emitToDart = false)\n"
+                        "    }\n\n"
+                        "    override fun onNewIntent(intent: Intent) {\n"
+                        "        super.onNewIntent(intent)\n"
+                        "        setIntent(intent)\n"
+                        "        handleNotifyIntent(intent, emitToDart = true)\n"
+                        "    }\n\n"
+                        "    private fun handleNotifyIntent(intent: Intent?, emitToDart: Boolean) {\n"
+                        "        val payload = intent?.getStringExtra(notifyPayloadExtra)?.trim().orEmpty()\n"
+                        "        if (payload.isEmpty()) return\n"
+                        "        intent?.removeExtra(notifyPayloadExtra)\n"
+                        "        if (emitToDart && notifyChannel != null) {\n"
+                        '            notifyChannel?.invokeMethod("onNotificationTap", payload)\n'
+                        "        } else {\n"
+                        "            pendingNotifyPayload = payload\n"
+                        "        }\n"
                         "    }\n\n"
                         "    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {\n"
                         "        super.configureFlutterEngine(flutterEngine)\n"
@@ -185,16 +205,23 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
                         "            }\n"
-                        "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notifyChannelName)\n"
-                        "            .setMethodCallHandler { call, result ->\n"
+                        "        val nch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notifyChannelName)\n"
+                        "        notifyChannel = nch\n"
+                        "        nch.setMethodCallHandler { call, result ->\n"
                         "                when (call.method) {\n"
                         '                    "requestPermission" -> {\n'
                         "                        result.success(requestPostNotifications())\n"
                         "                    }\n"
+                        '                    "getInitialPayload" -> {\n'
+                        "                        val p = pendingNotifyPayload\n"
+                        "                        pendingNotifyPayload = null\n"
+                        "                        result.success(p)\n"
+                        "                    }\n"
                         '                    "show" -> {\n'
                         '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
                         '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
-                        "                        result.success(showLocalNotification(title, body))\n"
+                        '                        val payload = call.argument<String>("payload")?.trim().orEmpty()\n'
+                        "                        result.success(showLocalNotification(title, body, payload))\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
@@ -216,20 +243,28 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "        }\n"
                         "        return granted\n"
                         "    }\n\n"
-                        "    private fun showLocalNotification(title: String, body: String): Boolean {\n"
+                        "    private fun showLocalNotification(title: String, body: String, payload: String = \"\"): Boolean {\n"
                         "        ensureNotifyChannel()\n"
                         "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&\n"
                         "            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {\n"
                         "            return false\n"
                         "        }\n"
                         "        return try {\n"
+                        "            val notifId = nextNotifyId++\n"
+                        "            val tapIntent = Intent(this, MainActivity::class.java).apply {\n"
+                        "                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP\n"
+                        "                if (payload.isNotEmpty()) putExtra(notifyPayloadExtra, payload)\n"
+                        "            }\n"
+                        "            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0\n"
+                        "            val contentIntent = PendingIntent.getActivity(this, notifId, tapIntent, piFlags)\n"
                         "            val builder = NotificationCompat.Builder(this, notifyChanId)\n"
                         "                .setSmallIcon(applicationInfo.icon)\n"
                         '                .setContentTitle(if (title.isEmpty()) "OpenCELST" else title)\n'
                         "                .setContentText(body)\n"
+                        "                .setContentIntent(contentIntent)\n"
                         "                .setAutoCancel(true)\n"
                         "                .setPriority(NotificationCompat.PRIORITY_DEFAULT)\n"
-                        "            NotificationManagerCompat.from(this).notify(nextNotifyId++, builder.build())\n"
+                        "            NotificationManagerCompat.from(this).notify(notifId, builder.build())\n"
                         "            true\n"
                         "        } catch (_: Exception) {\n"
                         "            false\n"
@@ -499,6 +534,15 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 last_dict = ptxt.rfind("</dict>")
                 if last_dict != -1:
                     ptxt = ptxt[:last_dict] + entry + ptxt[last_dict:]
+        for pkey, pdesc in (
+            ("NSCameraUsageDescription", "用于拍摄题目照片并发送给学习助手 Aure 进行解答。"),
+            ("NSPhotoLibraryUsageDescription", "用于从相册选择照片发送给学习助手 Aure 进行解答。"),
+        ):
+            if f"<key>{pkey}</key>" not in ptxt:
+                entry = f"\t<key>{pkey}</key>\n\t<string>{pdesc}</string>\n"
+                last_dict = ptxt.rfind("</dict>")
+                if last_dict != -1:
+                    ptxt = ptxt[:last_dict] + entry + ptxt[last_dict:]
         plist.write_text(ptxt, encoding="utf-8")
         print(f"[iOS] {plist.relative_to(root)} updated (display name + mic permission + file sharing)")
 
@@ -561,27 +605,37 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "import UserNotifications\n\n"
                 "@main\n"
                 "@objc class AppDelegate: FlutterAppDelegate {\n"
+                "  private var notifyChannel: FlutterMethodChannel?\n"
+                "  private var pendingNotifyPayload: String?\n\n"
                 "  override func application(\n"
                 "    _ application: UIApplication,\n"
                 "    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n"
                 "  ) -> Bool {\n"
                 "    GeneratedPluginRegistrant.register(with: self)\n"
+                "    UNUserNotificationCenter.current().delegate = self\n"
                 "    if let controller = window?.rootViewController as? FlutterViewController {\n"
                 '      let channel = FlutterMethodChannel(name: "cv.opencelst.app/notifications", binaryMessenger: controller.binaryMessenger)\n'
-                "      channel.setMethodCallHandler { call, result in\n"
+                "      self.notifyChannel = channel\n"
+                "      channel.setMethodCallHandler { [weak self] call, result in\n"
                 "        switch call.method {\n"
                 '        case "requestPermission":\n'
                 "          UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in\n"
                 "            result(granted)\n"
                 "          }\n"
+                '        case "getInitialPayload":\n'
+                "          let p = self?.pendingNotifyPayload\n"
+                "          self?.pendingNotifyPayload = nil\n"
+                "          result(p)\n"
                 '        case "show":\n'
                 "          let args = call.arguments as? [String: Any]\n"
                 '          let title = (args?["title"] as? String) ?? "OpenCELST"\n'
                 '          let body = (args?["body"] as? String) ?? ""\n'
+                '          let payload = (args?["payload"] as? String) ?? ""\n'
                 "          let content = UNMutableNotificationContent()\n"
                 "          content.title = title\n"
                 "          content.body = body\n"
                 "          content.sound = .default\n"
+                '          if !payload.isEmpty { content.userInfo = ["payload": payload] }\n'
                 "          let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)\n"
                 "          UNUserNotificationCenter.current().add(req) { err in\n"
                 "            result(err == nil)\n"
@@ -592,6 +646,31 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "      }\n"
                 "    }\n"
                 "    return super.application(application, didFinishLaunchingWithOptions: launchOptions)\n"
+                "  }\n\n"
+                "  override func userNotificationCenter(\n"
+                "    _ center: UNUserNotificationCenter,\n"
+                "    willPresent notification: UNNotification,\n"
+                "    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void\n"
+                "  ) {\n"
+                "    if #available(iOS 14.0, *) {\n"
+                "      completionHandler([.banner, .sound])\n"
+                "    } else {\n"
+                "      completionHandler([.alert, .sound])\n"
+                "    }\n"
+                "  }\n\n"
+                "  override func userNotificationCenter(\n"
+                "    _ center: UNUserNotificationCenter,\n"
+                "    didReceive response: UNNotificationResponse,\n"
+                "    withCompletionHandler completionHandler: @escaping () -> Void\n"
+                "  ) {\n"
+                '    if let payload = response.notification.request.content.userInfo["payload"] as? String, !payload.isEmpty {\n'
+                "      if let ch = notifyChannel {\n"
+                '        ch.invokeMethod("onNotificationTap", arguments: payload)\n'
+                "      } else {\n"
+                "        pendingNotifyPayload = payload\n"
+                "      }\n"
+                "    }\n"
+                "    completionHandler()\n"
                 "  }\n"
                 "}\n"
             )

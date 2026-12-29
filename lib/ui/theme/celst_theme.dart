@@ -47,6 +47,28 @@ bool isDesktopLandscape(BuildContext context) {
   return size.width >= 720 && size.width > size.height;
 }
 
+/// Bouncing scroll physics that strictly clamps overscroll at the top edge
+/// while keeping smooth iOS-like bounce at the bottom edge.
+class TopClampingBouncingScrollPhysics extends BouncingScrollPhysics {
+  const TopClampingBouncingScrollPhysics({super.parent});
+
+  @override
+  TopClampingBouncingScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return TopClampingBouncingScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    if (value < position.pixels && position.pixels <= position.minScrollExtent) {
+      return value - position.pixels;
+    }
+    if (value < position.minScrollExtent && position.minScrollExtent < position.pixels) {
+      return value - position.minScrollExtent;
+    }
+    return super.applyBoundaryConditions(position, value);
+  }
+}
+
 /// Cross-platform iOS-like bouncing scroll behavior allowing mouse/trackpad drag on desktop.
 class CelstScrollBehavior extends MaterialScrollBehavior {
   const CelstScrollBehavior();

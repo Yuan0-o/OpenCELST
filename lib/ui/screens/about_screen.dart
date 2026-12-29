@@ -76,9 +76,7 @@ class _AboutScreenState extends State<AboutScreen> {
         try {
           await Clipboard.setData(ClipboardData(text: url));
         } catch (_) {}
-        messenger?.showSnackBar(
-          SnackBar(content: Text('已复制链接，请在浏览器中打开：$url')),
-        );
+        CelstToast.show(context, '已复制链接，请在浏览器中打开：$url');
       }
       return;
     }
@@ -89,13 +87,9 @@ class _AboutScreenState extends State<AboutScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: url));
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('已复制下载链接')),
-      );
+      CelstToast.show(context, '已复制下载链接');
     } catch (_) {
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('复制失败，请稍后重试')),
-      );
+      CelstToast.show(context, '复制失败，请稍后重试');
     }
   }
 
@@ -209,9 +203,7 @@ class _AboutScreenState extends State<AboutScreen> {
       if (newer) {
         await _showUpdateDialog(info);
       } else {
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('当前已是最新版本')),
-        );
+        CelstToast.show(context, '当前已是最新版本');
       }
     } on AuthApiException catch (e) {
       await GlyphGuard.ensure(e.message);
@@ -220,7 +212,7 @@ class _AboutScreenState extends State<AboutScreen> {
         _checking = false;
         _errorMessage = e.message;
       });
-      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+      CelstToast.show(context, e.message);
     } catch (_) {
       if (!mounted) return;
       const fallback = '检查更新失败，请稍后重试';
@@ -228,7 +220,7 @@ class _AboutScreenState extends State<AboutScreen> {
         _checking = false;
         _errorMessage = fallback;
       });
-      messenger?.showSnackBar(const SnackBar(content: Text(fallback)));
+      CelstToast.show(context, fallback);
     }
   }
 

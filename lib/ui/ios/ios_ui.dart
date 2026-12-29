@@ -5,5 +5,6 @@ export 'celst_grouped_list.dart';
 export 'celst_pill_badge.dart';
 export 'celst_segmented_control.dart';
 export 'celst_sheet.dart';
+export 'celst_toast.dart';
 export 'glass_button.dart';
 export 'glass_surface.dart';

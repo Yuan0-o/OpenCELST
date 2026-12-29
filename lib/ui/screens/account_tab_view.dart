@@ -441,25 +441,13 @@ class AccountSecurityPage extends StatelessWidget {
       ),
     );
     if (updated == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('昵称已更新')),
-      );
+      CelstToast.show(context, '昵称已更新');
     }
   }
 
   Future<void> _openBindEmailDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null) return;
-    if (!user.canRebindEmail && user.emailRebindAvailableAt != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '邮箱每 15 天可换绑一次（${_formatAccountDate(user.emailRebindAvailableAt!)} 后可操作）',
-          ),
-        ),
-      );
-      return;
-    }
     final emailCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
     String? err;
@@ -568,13 +556,7 @@ class AccountSecurityPage extends StatelessWidget {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  hadEmail ? '邮箱换绑成功，已发送变更提示邮件' : '邮箱绑定成功',
-                                ),
-                              ),
-                            );
+                            CelstToast.show(context, hadEmail ? '邮箱换绑成功，已发送变更提示邮件' : '邮箱绑定成功',);
                           }
                         } on AuthApiException catch (e) {
                           setLocal(() {
@@ -605,25 +587,13 @@ class AccountSecurityPage extends StatelessWidget {
       ),
     );
     if (unbound == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('邮箱已解绑，已发送解绑安全通知')),
-      );
+      CelstToast.show(context, '邮箱已解绑，已发送解绑安全通知');
     }
   }
 
   Future<void> _openChangePasswordDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null) return;
-    if (!user.canChangePassword && user.passwordChangeAvailableAt != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '密码每 7 天可修改一次（${_formatAccountDate(user.passwordChangeAvailableAt!)} 后可操作）',
-          ),
-        ),
-      );
-      return;
-    }
     final oldCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
@@ -704,11 +674,38 @@ class AccountSecurityPage extends StatelessWidget {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('密码已修改')),
-                            );
+                            CelstToast.show(context, '密码已修改');
                           }
                         } on AuthApiException catch (e) {
+                          if (e.isHumanVerificationRequired && ctx.mounted) {
+                            final token = await showHumanVerifyDialog(
+                              ctx,
+                              authController: authController,
+                              purpose: 'change_password',
+                              riskSummary: e.riskSummary,
+                              initialChallenge: e.humanChallenge,
+                            );
+                            if (token != null && token.isNotEmpty) {
+                              try {
+                                await authController.changePassword(
+                                  currentPassword: oldCtrl.text,
+                                  newPassword: newCtrl.text,
+                                  humanToken: token,
+                                );
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                if (context.mounted) {
+                                  CelstToast.show(context, '密码已修改');
+                                }
+                                return;
+                              } on AuthApiException catch (e2) {
+                                setLocal(() {
+                                  submitting = false;
+                                  err = e2.message;
+                                });
+                                return;
+                              }
+                            }
+                          }
                           setLocal(() {
                             submitting = false;
                             err = e.message;
@@ -724,6 +721,161 @@ class AccountSecurityPage extends StatelessWidget {
     oldCtrl.dispose();
     newCtrl.dispose();
     confirmCtrl.dispose();
+  }
+
+  Future<void> _openResetPasswordByEmailDialog(BuildContext context) async {
+    final user = authController.user;
+    if (user == null || !user.hasEmail) return;
+    final emailCtrl = TextEditingController(text: user.email ?? '');
+    final codeCtrl = TextEditingController();
+    final newPwCtrl = TextEditingController();
+    final captchaCtrl = TextEditingController();
+    final captchaController = GraphicCaptchaController();
+    String? captchaToken;
+    String? err;
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final p = CelstColors.of(ctx);
+          return CelstAlertDialog(
+            title: Text('找回密码', style: IosText.headline(color: p.label)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: emailCtrl,
+                    readOnly: true,
+                    decoration: celstGlassInputDecoration(p, labelText: '已绑定邮箱'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: codeCtrl,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          decoration: celstGlassInputDecoration(p, labelText: '6 位验证码')
+                              .copyWith(counterText: ''),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      VerificationCodeButton(
+                        authController: authController,
+                        purpose: 'reset_password',
+                        emailProvider: () => emailCtrl.text,
+                        onSent: (cd) => CelstToast.show(context, '验证码已发送（${cd}s 后可重发）'),
+                        onError: (m) => setLocal(() => err = m),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: newPwCtrl,
+                    obscureText: true,
+                    decoration: celstGlassInputDecoration(p, labelText: '新密码（6–72 位）'),
+                  ),
+                  const SizedBox(height: 8),
+                  GraphicCaptchaField(
+                    authController: authController,
+                    textController: captchaCtrl,
+                    captchaController: captchaController,
+                    onTokenChanged: (t) => captchaToken = t,
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      err!,
+                      textAlign: TextAlign.center,
+                      style: IosText.caption1(color: p.red),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('取消'),
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              CelstAlertAction(
+                label: Text(submitting ? '重置中' : '确认重置'),
+                isDefault: true,
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setLocal(() {
+                          submitting = true;
+                          err = null;
+                        });
+                        try {
+                          await authController.resetPassword(
+                            email: emailCtrl.text,
+                            code: codeCtrl.text,
+                            newPassword: newPwCtrl.text,
+                            captchaToken: captchaToken ?? captchaController.token,
+                            captchaCode: captchaCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (context.mounted) {
+                            CelstToast.show(context, '密码已重置，请重新登录');
+                          }
+                          await authController.logout();
+                        } on AuthApiException catch (e) {
+                          if (e.isHumanVerificationRequired && ctx.mounted) {
+                            final token = await showHumanVerifyDialog(
+                              ctx,
+                              authController: authController,
+                              purpose: 'reset_password',
+                              riskSummary: e.riskSummary,
+                              initialChallenge: e.humanChallenge,
+                            );
+                            if (token != null && token.isNotEmpty) {
+                              try {
+                                await authController.resetPassword(
+                                  email: emailCtrl.text,
+                                  code: codeCtrl.text,
+                                  newPassword: newPwCtrl.text,
+                                  captchaToken: captchaToken ?? captchaController.token,
+                                  captchaCode: captchaCtrl.text,
+                                  humanToken: token,
+                                );
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                                if (context.mounted) {
+                                  CelstToast.show(context, '密码已重置，请重新登录');
+                                }
+                                await authController.logout();
+                                return;
+                              } on AuthApiException catch (e2) {
+                                setLocal(() {
+                                  submitting = false;
+                                  err = e2.message;
+                                });
+                                return;
+                              }
+                            }
+                          }
+                          setLocal(() {
+                            submitting = false;
+                            err = e.message;
+                          });
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    emailCtrl.dispose();
+    codeCtrl.dispose();
+    newPwCtrl.dispose();
+    captchaCtrl.dispose();
   }
 
   Future<void> _openAvatarDialog(BuildContext context) async {
@@ -779,36 +931,26 @@ class AccountSecurityPage extends StatelessWidget {
         if (editedBytes == null || editedBytes.isEmpty) return;
         await authController.uploadAvatar(editedBytes);
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('头像已更新')),
-          );
+          CelstToast.show(context, '头像已更新');
         }
       } on AuthApiException catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message)),
-          );
+          CelstToast.show(context, e.message);
         }
       } catch (_) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('选择或上传头像失败')),
-          );
+          CelstToast.show(context, '选择或上传头像失败');
         }
       }
     } else if (action == 'reset') {
       try {
         await authController.removeAvatar();
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('已恢复默认首字母头像')),
-          );
+          CelstToast.show(context, '已恢复默认首字母头像');
         }
       } on AuthApiException catch (e) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.message)),
-          );
+          CelstToast.show(context, e.message);
         }
       }
     }
@@ -937,6 +1079,14 @@ class AccountSecurityPage extends StatelessWidget {
                               showChevron: true,
                               onTap: () => _openChangePasswordDialog(context),
                             ),
+                            if (user?.hasEmail == true)
+                              CelstGroupedRow(
+                                icon: Icons.lock_reset_rounded,
+                                iconBg: p.accent,
+                                title: '找回密码',
+                                showChevron: true,
+                                onTap: () => _openResetPasswordByEmailDialog(context),
+                              ),
                           ],
                         ),
                       ),
@@ -1274,9 +1424,7 @@ class _DeleteAccountVerifyDialogState
         emailCode: widget.user.hasEmail ? _codeCtrl.text.trim() : null,
       );
       if (mounted) Navigator.of(context).pop(true);
-      messenger?.showSnackBar(
-        const SnackBar(content: Text('账号已永久注销')),
-      );
+      CelstToast.show(context, '账号已永久注销');
     } on AuthApiException catch (e) {
       if (mounted) {
         setState(() {

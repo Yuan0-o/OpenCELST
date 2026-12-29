@@ -767,6 +767,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   }
 
   Future<void> _openAiSectionDialog() async {
+    if (widget.backgroundJobManager?.hasActiveJob == true) {
+      CelstToast.show(context, '当前账号已有正在生成的试卷，请等待完成后再试');
+      return;
+    }
     final user = widget.authController?.user;
     if (user != null && !user.canGenerateAiPaper) {
       await _promptUpgrade('免费版账号仅支持 1 次 AI 生成题目，开通 Premium 即可无限次 AI 生成专项特训。');
@@ -904,11 +908,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 widget.backgroundJobManager!
                                     .markBackgroundContinued();
                                 if (ctx.mounted) Navigator.pop(ctx);
-                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                  const SnackBar(
-                                    content: Text('已转入后台生成，完成后将自动通知并可进入练习'),
-                                  ),
-                                );
+                                CelstToast.show(context, '已转入后台生成，完成后将自动通知并可进入练习');
                               }
                             : null,
                       ),
@@ -1498,46 +1498,62 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Widget _buildOnlineResourceCard(CelstPalette p, OnlinePaperEntry entry) {
     final badge = (entry.sourceLabel ?? '在线资源').trim();
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch((entry.createdAt ?? '').trim());
+    final dateLabel = m != null ? '${m.group(1)}.${m.group(2)}.${m.group(3)}' : '';
     return GestureDetector(
       onTap: (_loadingPaper || _generating)
           ? null
           : () => _confirmAndStartOnlineResource(entry),
-      child: GlassSurface(
-        backdrop: false,
-        shape: CelstShape.squircle(
-          IosRadius.md,
-          side: BorderSide(color: p.borderSubtle, width: 0.6),
-        ),
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CelstPillBadge(
-                  label: badge,
-                  color: p.accentDark,
-                  backgroundColor: p.accentSoft,
-                ),
-                const Spacer(),
-                Icon(
-                  Icons.play_circle_outline_rounded,
-                  size: 18,
-                  color: p.accent,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              entry.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.subheadline(color: p.label).copyWith(
-                fontWeight: FontWeight.w600,
-                height: 1.3,
+      child: SizedBox(
+        height: 112,
+        child: GlassSurface(
+          backdrop: false,
+          shape: CelstShape.squircle(
+            IosRadius.md,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
+          ),
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: CelstPillBadge(
+                      label: badge,
+                      color: p.accentDark,
+                      backgroundColor: p.accentSoft,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.play_circle_outline_rounded,
+                    size: 18,
+                    color: p.accent,
+                  ),
+                ],
               ),
-            ),
-          ],
+              Text(
+                entry.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: IosText.subheadline(color: p.label).copyWith(
+                  fontWeight: FontWeight.w600,
+                  height: 1.28,
+                ),
+              ),
+              if (dateLabel.isNotEmpty)
+                Text(
+                  '制作于$dateLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.caption2(color: p.secondaryLabel).copyWith(
+                    fontFeatures: IosText.tabular,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

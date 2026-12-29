@@ -402,13 +402,32 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
         <form class="auth-form" id="loginForm" novalidate hidden>
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
-          <div class="auth-field">
-            <label for="ident">用户名 / 8 位用户 ID / 邮箱</label>
-            <input class="auth-input" type="text" id="ident" autocomplete="username" maxlength="120" required>
+          <div class="auth-seg" role="tablist" aria-label="登录方式" style="display:flex;gap:6px;padding:4px;border-radius:999px;background:var(--fill,rgba(120,120,128,.16));margin-bottom:14px;">
+            <button type="button" class="auth-seg-btn is-active" id="modePwBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:var(--bg2,#fff);color:var(--fg,#000);transition:all .18s;">密码登录</button>
+            <button type="button" class="auth-seg-btn" id="modeEmailBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:transparent;color:var(--dim,#666);transition:all .18s;">邮箱验证码</button>
           </div>
-          <div class="auth-field">
-            <label for="pw">密码</label>
-            <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
+          <div id="pwLoginFields">
+            <div class="auth-field">
+              <label for="ident">用户名 / 8 位用户 ID / 邮箱</label>
+              <input class="auth-input" type="text" id="ident" autocomplete="username" maxlength="120" required>
+            </div>
+            <div class="auth-field">
+              <label for="pw">密码</label>
+              <input class="auth-input" type="password" id="pw" autocomplete="current-password" maxlength="72" required>
+            </div>
+          </div>
+          <div id="emailLoginFields" hidden>
+            <div class="auth-field">
+              <label for="loginEmail">已绑定邮箱</label>
+              <input class="auth-input" type="email" id="loginEmail" autocomplete="email" maxlength="120">
+            </div>
+            <div class="auth-field">
+              <label for="loginEmailCode">6 位验证码</label>
+              <div class="auth-row">
+                <input class="auth-input" type="text" id="loginEmailCode" inputmode="numeric" maxlength="6" placeholder="000000">
+                <button class="auth-code-btn" type="button" id="loginEmailSend">发送验证码</button>
+              </div>
+            </div>
           </div>
           <div class="auth-field">
             <label for="loginCaptchaCode">图形验证码</label>
@@ -494,6 +513,7 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
       </div>
       <div class="foot-col">
         <h4>资源</h4>
+        <a href="https://exercise.opencelst.cv">试题资源</a>
         <a href="https://opencelst.cv/license">许可证</a>
         <a href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub</a>
       </div>
@@ -1314,6 +1334,49 @@ $('logoutBtn').addEventListener('click', async function(){
   }
 });
 
+var loginMode = 'password';
+function setLoginMode(mode){
+  loginMode = mode === 'email' ? 'email' : 'password';
+  var isEmail = loginMode === 'email';
+  $('pwLoginFields').hidden = isEmail;
+  $('emailLoginFields').hidden = !isEmail;
+  $('modePwBtn').style.background = isEmail ? 'transparent' : 'var(--bg2,#fff)';
+  $('modePwBtn').style.color = isEmail ? 'var(--dim,#666)' : 'var(--fg,#000)';
+  $('modeEmailBtn').style.background = isEmail ? 'var(--bg2,#fff)' : 'transparent';
+  $('modeEmailBtn').style.color = isEmail ? 'var(--fg,#000)' : 'var(--dim,#666)';
+  $('err').textContent = '';
+}
+$('modePwBtn').addEventListener('click', function(){ setLoginMode('password'); });
+$('modeEmailBtn').addEventListener('click', function(){ setLoginMode('email'); });
+
+var loginEmailCooldown = 0, loginEmailTimer = null;
+$('loginEmailSend').addEventListener('click', async function(){
+  $('err').textContent = '';
+  var email = $('loginEmail').value.trim();
+  if (!email) { $('err').textContent = '请输入已绑定邮箱'; $('loginEmail').focus(); return; }
+  var btn = $('loginEmailSend'); btn.disabled = true; btn.textContent = '发送中…';
+  try {
+    await api('/api/auth/email/send-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, purpose: 'email_login' }),
+      credentials: 'include'
+    });
+    toast('<span class="ck">✓</span><span>登录验证码已发送</span>');
+    loginEmailCooldown = 60;
+    clearInterval(loginEmailTimer);
+    btn.textContent = loginEmailCooldown + 's';
+    loginEmailTimer = setInterval(function(){
+      loginEmailCooldown--;
+      if (loginEmailCooldown <= 0) { clearInterval(loginEmailTimer); btn.disabled = false; btn.textContent = '发送验证码'; }
+      else { btn.textContent = loginEmailCooldown + 's'; }
+    }, 1000);
+  } catch (ex) {
+    btn.disabled = false; btn.textContent = '发送验证码';
+    $('err').textContent = ex.message || '验证码发送失败';
+  }
+});
+
 async function submitLoginRequest(ident, pw, captchaToken, captchaCode, proof){
   var body = {
     identifier: ident,
@@ -1332,19 +1395,47 @@ async function submitLoginRequest(ident, pw, captchaToken, captchaCode, proof){
   });
 }
 
+async function submitEmailLoginRequest(email, code, captchaToken, captchaCode, proof){
+  var body = {
+    email: email,
+    code: code,
+    captcha_token: captchaToken,
+    captcha_code: captchaCode
+  };
+  if (proof && proof.humanToken) body.human_token = proof.humanToken;
+  if (proof && proof.turnstileToken) body.turnstile = proof.turnstileToken;
+  return api('/api/auth/login-email-code', {
+    method:'POST',
+    headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify(body),
+    credentials:'include',
+    cache:'no-store'
+  });
+}
+
 $('loginForm').addEventListener('submit', async function(e){
   e.preventDefault();
   $('err').textContent = '';
-  var ident = $('ident').value.trim();
-  var pw = $('pw').value;
+  var isEmail = loginMode === 'email';
+  var ident = isEmail ? $('loginEmail').value.trim() : $('ident').value.trim();
+  var pw = isEmail ? $('loginEmailCode').value.trim() : $('pw').value;
   var capCode = $('loginCaptchaCode').value.trim().toUpperCase();
-  if (!ident || !pw) { $('err').textContent = '请输入用户名/ID/邮箱和密码'; return; }
+  if (isEmail) {
+    if (!ident || !/^\d{6}$/.test(pw)) { $('err').textContent = '请输入已绑定邮箱与 6 位验证码'; return; }
+  } else {
+    if (!ident || !pw) { $('err').textContent = '请输入用户名/ID/邮箱和密码'; return; }
+  }
   if (!/^[A-Za-z0-9]{4}$/.test(capCode)) { $('err').textContent = '请输入 4 位图形数字字母验证码'; $('loginCaptchaCode').focus(); return; }
   var btn = $('submitBtn'); btn.disabled = true; btn.textContent = '登录中…';
   var usedProof = pendingHumanProof;
   pendingHumanProof = null;
+  var doSubmit = function(proof){
+    return isEmail
+      ? submitEmailLoginRequest(ident, pw, loginCaptchaToken, capCode, proof)
+      : submitLoginRequest(ident, pw, loginCaptchaToken, capCode, proof);
+  };
   try {
-    var j = await submitLoginRequest(ident, pw, loginCaptchaToken, capCode, usedProof);
+    var j = await doSubmit(usedProof);
     broadcastAuth('login', j.user && j.user.user_id);
     location.replace(NEXT_URL);
   } catch (ex) {
@@ -1358,7 +1449,7 @@ $('loginForm').addEventListener('submit', async function(e){
       if (nextProof && nextProof.humanToken) {
         btn.textContent = '登录中…';
         try {
-          var j2 = await submitLoginRequest(ident, pw, loginCaptchaToken, capCode, nextProof);
+          var j2 = await doSubmit(nextProof);
           broadcastAuth('login', j2.user && j2.user.user_id);
           location.replace(NEXT_URL);
           return;

@@ -27,9 +27,12 @@ enum _AuthMode { login, signup }
 
 class _AuthGateScreenState extends State<AuthGateScreen> {
   _AuthMode _mode = _AuthMode.login;
+  bool _emailCodeLogin = false;
 
   final TextEditingController _identCtrl = TextEditingController();
   final TextEditingController _loginPwCtrl = TextEditingController();
+  final TextEditingController _loginEmailCtrl = TextEditingController();
+  final TextEditingController _loginEmailCodeCtrl = TextEditingController();
   final TextEditingController _loginCaptchaCtrl = TextEditingController();
   final GraphicCaptchaController _loginCaptchaController =
       GraphicCaptchaController();
@@ -61,15 +64,23 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   @override
   void initState() {
     super.initState();
+    _regEmailCtrl.addListener(_onRegEmailChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _checkInitialLoginRisk();
     });
   }
 
+  void _onRegEmailChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _regEmailCtrl.removeListener(_onRegEmailChanged);
     _identCtrl.dispose();
     _loginPwCtrl.dispose();
+    _loginEmailCtrl.dispose();
+    _loginEmailCodeCtrl.dispose();
     _loginCaptchaCtrl.dispose();
     _loginCaptchaController.dispose();
     _regNameCtrl.dispose();
@@ -114,12 +125,21 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   }
 
   Future<void> _submitLogin({String? humanTokenOverride}) async {
-    final ident = _identCtrl.text.trim();
-    final pw = _loginPwCtrl.text;
     final capCode = _loginCaptchaCtrl.text.trim();
-    if (ident.isEmpty || pw.isEmpty) {
-      setState(() => _error = '请输入用户名/ID/邮箱和密码');
-      return;
+    if (_emailCodeLogin) {
+      final email = _loginEmailCtrl.text.trim();
+      final otp = _loginEmailCodeCtrl.text.trim();
+      if (email.isEmpty || !RegExp(r'^\d{6}$').hasMatch(otp)) {
+        setState(() => _error = '请输入已绑定邮箱与 6 位验证码');
+        return;
+      }
+    } else {
+      final ident = _identCtrl.text.trim();
+      final pw = _loginPwCtrl.text;
+      if (ident.isEmpty || pw.isEmpty) {
+        setState(() => _error = '请输入用户名/ID/邮箱和密码');
+        return;
+      }
     }
     if (!RegExp(r'^[A-Za-z0-9]{4}$').hasMatch(capCode)) {
       setState(() => _error = '请输入 4 位图形数字字母验证码');
@@ -132,13 +152,23 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
       _error = null;
     });
     try {
-      await widget.authController.login(
-        ident,
-        pw,
-        captchaToken: _loginCaptchaToken ?? _loginCaptchaController.token,
-        captchaCode: capCode.toUpperCase(),
-        humanToken: tokenToUse,
-      );
+      if (_emailCodeLogin) {
+        await widget.authController.loginWithEmailCode(
+          email: _loginEmailCtrl.text.trim(),
+          code: _loginEmailCodeCtrl.text.trim(),
+          captchaToken: _loginCaptchaToken ?? _loginCaptchaController.token,
+          captchaCode: capCode.toUpperCase(),
+          humanToken: tokenToUse,
+        );
+      } else {
+        await widget.authController.login(
+          _identCtrl.text.trim(),
+          _loginPwCtrl.text,
+          captchaToken: _loginCaptchaToken ?? _loginCaptchaController.token,
+          captchaCode: capCode.toUpperCase(),
+          humanToken: tokenToUse,
+        );
+      }
     } on AuthApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'human_verification_required') {
@@ -406,9 +436,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('密码已重置，请用新密码登录')),
-                            );
+                            CelstToast.show(context, '密码已重置，请用新密码登录');
                           }
                         } on AuthApiException catch (e) {
                           if (e.code == 'human_verification_required' &&
@@ -438,11 +466,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                 );
                                 if (ctx.mounted) Navigator.of(ctx).pop();
                                 if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('密码已重置，请用新密码登录'),
-                                    ),
-                                  );
+                                  CelstToast.show(context, '密码已重置，请用新密码登录');
                                 }
                               } on AuthApiException catch (e2) {
                                 setLocal(() {
@@ -696,9 +720,63 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             },
                           ),
                         ] else ...[
-                          _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
-                          const SizedBox(height: 10),
-                          _iosField(p, _loginPwCtrl, '密码', obscureText: true),
+                          CelstSegmentedControl<bool>(
+                            value: _emailCodeLogin,
+                            segments: const [
+                              CelstSegment(value: false, label: '密码登录'),
+                              CelstSegment(value: true, label: '邮箱验证码'),
+                            ],
+                            onChanged: (v) => setState(() {
+                              _emailCodeLogin = v;
+                              _error = null;
+                            }),
+                          ),
+                          const SizedBox(height: 12),
+                          if (!_emailCodeLogin) ...[
+                            _iosField(p, _identCtrl, '用户名 / 8 位 ID / 邮箱'),
+                            const SizedBox(height: 10),
+                            _iosField(p, _loginPwCtrl, '密码', obscureText: true),
+                          ] else ...[
+                            _iosField(
+                              p,
+                              _loginEmailCtrl,
+                              '已绑定邮箱',
+                              keyboardType: TextInputType.emailAddress,
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _iosField(
+                                    p,
+                                    _loginEmailCodeCtrl,
+                                    '6 位验证码',
+                                    keyboardType: TextInputType.number,
+                                    maxLength: 6,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                VerificationCodeButton(
+                                  authController: widget.authController,
+                                  purpose: 'email_login',
+                                  emailProvider: () => _loginEmailCtrl.text,
+                                  onBeforeSend: () =>
+                                      setState(() => _error = null),
+                                  onSent: (cooldown) {
+                                    if (!mounted) return;
+                                    CelstToast.show(
+                                      context,
+                                      '登录验证码已发送（${cooldown}s 后可重发）',
+                                    );
+                                  },
+                                  onError: (msg) {
+                                    if (!mounted) return;
+                                    setState(() => _error = msg);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           GraphicCaptchaField(
                             authController: widget.authController,
@@ -834,13 +912,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                         setState(() => _error = null),
                                     onSent: (cooldown) {
                                       if (!mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）',
-                                          ),
-                                        ),
+                                      CelstToast.show(
+                                        context,
+                                        '验证码已发送，30 分钟内有效（${cooldown}s 后可重发）',
                                       );
                                     },
                                     onError: (msg) {
@@ -853,13 +927,15 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        _iosField(
-                          p,
-                          _regInviteCtrl,
-                          '邀请码（可选，非 Premium 兑换码）',
-                          maxLength: 20,
-                        ),
+                        if (_regEmailCtrl.text.trim().isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _iosField(
+                            p,
+                            _regInviteCtrl,
+                            '邀请码（可选）',
+                            maxLength: 20,
+                          ),
+                        ],
                         if (_error != null) ...[
                           const SizedBox(height: 10),
                           Text(

@@ -32,10 +32,15 @@ SHANGHAI_TZ = _dt.timezone(_dt.timedelta(hours=8))
 EMAIL_CODE_TTL_SEC = 30 * 60  # 30 分钟
 EMAIL_CODE_RESEND_COOLDOWN_SEC = 60  # 60 秒后可再次发送
 EMAIL_REBIND_COOLDOWN_SEC = 15 * 86400  # 15 天
+FREE_EMAIL_CHANGES = 1  # 注册自带 1 次换绑机会
 EMAIL_ALREADY_BOUND_MSG = "该邮箱已被其他账号绑定，一个邮箱仅可对应一个账号和 ID"
 USERNAME_ALREADY_TAKEN_MSG = "该用户名已被使用，请换一个昵称"
 USERNAME_AND_EMAIL_TAKEN_MSG = "该用户名已被使用，且该邮箱已被其他账号绑定（一个邮箱仅可对应一个账号和 ID）"
-PASSWORD_CHANGE_COOLDOWN_SEC = 7 * 86400  # 7 天
+PASSWORD_CHANGE_COOLDOWN_SEC = 7 * 86400  # 历史常量保留兼容，不再限制修改频率
+PASSWORD_CHANGE_HUMAN_VERIFY_THRESHOLD = 3  # 连续修改 3 次后，第 4 次触发人机验证
+PASSWORD_CHANGE_STREAK_WINDOW_SEC = 24 * 3600
+MAX_INVITE_CODE_USES = 5
+INVITE_REWARD_DAYS = 7
 SESSION_DEFAULT_TTL_SEC = 90 * 86400  # 90 天（滑动续期）
 SESSION_MAX_PER_USER = 10
 CHALLENGE_TTL_SEC = 300  # 5 分钟
@@ -1074,8 +1079,13 @@ _EMAIL_ALLOWED_URLS: frozenset[str] = frozenset(
         "https://opencelst.cv",
         "https://opencelst.cv/",
         "https://opencelst.cv/download",
+        "https://opencelst.cv/changelog",
+        "https://opencelst.cv/changelog/",
+        "https://opencelst.cv/issue",
+        "https://opencelst.cv/license",
         "https://app.opencelst.cv",
         "https://app.opencelst.cv/",
+        "https://app.opencelst.cv/issue",
         "mailto:support@opencelst.cv",
     }
 )
@@ -1635,14 +1645,31 @@ def render_verification_email(
 
     if purpose == "reset_password":
         conservative_subject = "重置你的 OpenCELST 密码"
-        badge = "安全验证"
+        badge = "密码找回"
         headline = "重置你的账号密码"
         action_label = "重置登录密码"
-        lead = "我们收到了重置你 OpenCELST 账号密码的请求。为保护账号安全，需要先确认是你本人操作。"
+        lead = (
+            "你正在通过绑定邮箱重置 OpenCELST 登录密码。"
+            "请在 30 分钟内输入下方 6 位验证码以完成密码找回；重置完成后，其余设备的旧登录态将自动失效。"
+            "如非本人操作，无需任何处理，你的原密码仍保持安全。"
+        )
         cta_label = "管理账号安全"
         cta_url = "https://app.opencelst.cv/"
         existing_account = True
         is_password_reset = True
+    elif purpose == "email_login":
+        conservative_subject = "OpenCELST 登录验证码"
+        badge = "邮箱验证码登录"
+        headline = "确认你的登录请求"
+        action_label = "邮箱验证码登录"
+        lead = (
+            "你正在通过邮箱验证码登录 OpenCELST，请在 30 分钟内输入以下 6 位验证码确认本人操作；"
+            "如非本人发起，请忽略此邮件并留意账号安全。"
+        )
+        cta_label = "管理账号安全"
+        cta_url = "https://app.opencelst.cv/"
+        existing_account = True
+        is_password_reset = False
     elif purpose == "bind_account":
         conservative_subject = "确认绑定 OpenCELST 邮箱"
         badge = "安全验证"
@@ -1711,6 +1738,10 @@ def render_verification_email(
     subject = f"OpenCELST 验证码：{clean_code}" if _mail_code_in_subject() else conservative_subject
     if purpose == "unbind_email":
         preheader = f"{clean_code} 是你的 OpenCELST 解绑邮箱验证码，30 分钟内有效。请勿转发给任何人。"
+    elif purpose == "email_login":
+        preheader = f"{clean_code} 是你的 OpenCELST 登录验证码，30 分钟内有效。请勿转发给任何人。"
+    elif purpose == "reset_password":
+        preheader = f"{clean_code} 是你的 OpenCELST 找回密码验证码，30 分钟内有效。请勿转发给任何人。"
     else:
         preheader = f"{clean_code} 是你的 OpenCELST 验证码，30 分钟内有效。请勿转发给任何人。"
     instruction = "请在 OpenCELST 验证页面输入下方临时 6 位数字验证码即可完成确认。"
@@ -2686,6 +2717,203 @@ def render_premium_thank_you_email(
     return subject, html_body, text
 
 
+def render_invite_reward_email(
+    nickname: str,
+    user_id: str,
+    *,
+    role: str = "inviter",
+    partner_nickname: str = "",
+    reward_days: int = INVITE_REWARD_DAYS,
+    expires_at: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """邀请码奖励邮件：与开通/兑换 Premium 感谢邮件保持清晰文案与视觉区分。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_partner = _clean_email_field(partner_nickname, 48) or "好友"
+    clean_uid = _clean_email_field(user_id, 32)
+    days = max(1, int(reward_days))
+    exp_label = f"{format_shanghai_time(expires_at)} (北京时间)" if expires_at else "已生效"
+    is_inviter = (role or "").strip().lower() != "invitee"
+
+    if is_inviter:
+        subject = f"好友同行礼：{clean_partner} 已通过你的邀请加入 OpenCELST"
+        headline = "感谢你将 OpenCELST 分享给朋友"
+        preheader = f"{clean_partner} 使用了你的邀请码，已为你赠送 {days} 天 Premium。"
+        p_lead = (
+            f"你的好友「{clean_partner}」已通过你的专属邀请码完成邮箱绑定并加入 OpenCELST。"
+            f"为感谢这份真诚的推荐，我们已为你们双方各赠送 {days} 天 Premium 体验权益。"
+        )
+        p_sign = "好的学习工具值得被温柔地传递，愿你们在听说备考路上结伴同行、彼此照亮。"
+        role_label = "邀请人奖励"
+    else:
+        subject = f"欢迎同行：已解锁 {days} 天 OpenCELST Premium"
+        headline = "好友同礼已为你点亮"
+        preheader = f"你已使用 {clean_partner} 的邀请码，双方各获赠 {days} 天 Premium。"
+        p_lead = (
+            f"你已成功使用好友「{clean_partner}」的邀请码并完成邮箱绑定。"
+            f"我们已为你和「{clean_partner}」各赠送 {days} 天 OpenCELST Premium 权益，现在即可畅享全真题库与 AI 模拟卷。"
+        )
+        p_sign = "很高兴在这里遇见你，愿每一次开口练习都成为更笃定的自己。"
+        role_label = "受邀新朋友奖励"
+
+    rows: list[tuple[str, str, bool, str]] = [
+        ("奖励类型", role_label, False, ""),
+        ("赠送时长", f"+{days} 天 Premium", True, ""),
+        ("同行伙伴", clean_partner, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("用户 ID", clean_uid, True, ""))
+    rows.append(("当前有效期", exp_label, True, ""))
+
+    text = "\n".join(
+        [
+            subject,
+            "",
+            f"你好，{clean_nick}：",
+            p_lead,
+            "",
+            "礼遇明细",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            p_sign,
+            "",
+            "开始练习：https://app.opencelst.cv",
+            "OpenCELST, Shantou, Guangdong",
+            "https://opencelst.cv · support@opencelst.cv",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_html = _email_btn("进入 OpenCELST 练习", "https://app.opencelst.cv/", variant="primary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;border-collapse:separate;">
+                <tr>
+                  <td style="padding:8px 16px;border-radius:999px;background:linear-gradient(135deg,#5856D6 0%,#30B0C7 100%);background-color:#5856D6;color:#FFFFFF;font-size:13px;font-weight:700;letter-spacing:0.02em;">&#10024;&nbsp;好友同礼 &middot; {days} 天 Premium</td>
+                </tr>
+              </table>
+              <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:26px;line-height:1.28;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">{_html.escape(headline, quote=True)}</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.72;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">礼遇明细</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-letter-card" style="width:100%;background-color:{lt["grouped"]};border:1px solid {lt["separator"]};border-left:3px solid #5856D6;border-radius:16px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:18px 20px;text-align:left;">
+                    <p class="oc-text" style="margin:0;font-size:15px;line-height:1.75;color:{lt["secondary"]};">{_html.escape(p_sign, quote=True)}</p>
+                  </td>
+                </tr>
+              </table>
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因邀请码好友礼遇生效而自动发送的邮件，与购买/兑换 Premium 确认邮件区分，无需回复。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="好友同礼",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_announcement_email(
+    title: str,
+    body_paragraphs: list[str],
+    *,
+    nickname: str = "",
+    cta_label: str = "",
+    cta_url: str = "",
+    preheader: str = "",
+    badge: str = "官方公告",
+) -> tuple[str, str, str]:
+    """官方公告邮件（发件人 hello@opencelst.cv，回复/反馈引导至 support@opencelst.cv）。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_title = _clean_email_field(title, 120) or "OpenCELST 官方公告"
+    clean_nick = _clean_email_field(nickname, 48)
+    clean_badge = _clean_email_field(badge, 24) or "官方公告"
+    cleaned_paras = [p.strip() for p in (body_paragraphs or []) if str(p or "").strip()]
+    if not cleaned_paras:
+        cleaned_paras = ["OpenCELST 发布了一条新公告，请访问官网或应用查看详情。"]
+    clean_preheader = _clean_email_field(preheader, 160) or _clean_email_field(cleaned_paras[0], 140)
+    clean_cta_label = _clean_email_field(cta_label, 48)
+    clean_cta_url = _safe_mail_url(cta_url) if (cta_url or "").strip() else ""
+
+    subject = clean_title
+    greeting_html = (
+        f'<p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">'
+        f'你好，{_html.escape(clean_nick, quote=True)}：</p>'
+        if clean_nick
+        else ""
+    )
+    paras_html = "".join(
+        f'<p class="oc-text" style="margin:0 0 16px;font-size:15px;line-height:1.72;color:{lt["secondary"]};">'
+        f'{_html.escape(p, quote=True)}</p>'
+        for p in cleaned_paras
+    )
+    btn_html = (
+        _email_btn(clean_cta_label, clean_cta_url, variant="primary", full_width=True)
+        if clean_cta_label and clean_cta_url
+        else ""
+    )
+
+    text_lines = [subject, ""]
+    if clean_nick:
+        text_lines.append(f"你好，{clean_nick}：")
+    text_lines.extend(cleaned_paras)
+    if clean_cta_label and clean_cta_url:
+        text_lines.extend(["", f"{clean_cta_label}：{clean_cta_url}"])
+    text_lines.extend(
+        [
+            "",
+            "这是一封由 hello@opencelst.cv 发送的 OpenCELST 官方公告邮件。如需反馈或咨询，请直接回复本邮件或写信至 support@opencelst.cv。",
+            "OpenCELST, Shantou, Guangdong",
+            "https://opencelst.cv · support@opencelst.cv",
+        ]
+    )
+    text = "\n".join(text_lines)
+
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 28px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;border-collapse:separate;">
+                <tr>
+                  <td style="padding:6px 14px;border-radius:999px;background-color:{lt["accent"]};color:#FFFFFF;font-size:12px;font-weight:700;letter-spacing:0.03em;">{_html.escape(clean_badge, quote=True)}</td>
+                </tr>
+              </table>
+              <h1 class="oc-title oc-h1" style="margin:0 0 16px;font-size:26px;line-height:1.28;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">{_html.escape(clean_title, quote=True)}</h1>
+              {greeting_html}
+              {paras_html}
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=[
+            "这是一封由 hello@opencelst.cv 发送的 OpenCELST 官方公告邮件。",
+            "如需反馈或联系我们，请直接回复本邮件或写信至 support@opencelst.cv。",
+        ],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=clean_preheader,
+        badge=clean_badge,
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
 # ---------------------------------------------------------------------------
 # 头像清洗与校验（256x256 PNG，去 EXIF）
 # ---------------------------------------------------------------------------
@@ -2867,6 +3095,15 @@ class AccountStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_invite_codes_owner ON invite_codes(owner_user_id);
 
+                CREATE TABLE IF NOT EXISTS invite_redemptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code TEXT NOT NULL,
+                    inviter_user_id TEXT NOT NULL,
+                    invitee_user_id TEXT NOT NULL UNIQUE,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_invite_redemptions_code ON invite_redemptions(code);
+
                 CREATE TABLE IF NOT EXISTS exam_records (
                     id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
@@ -2910,6 +3147,24 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN invite_code_used TEXT")
             if "email_rebound_at" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN email_rebound_at INTEGER")
+            if "last_unbound_email_lower" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN last_unbound_email_lower TEXT")
+            if "email_change_count" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN email_change_count INTEGER NOT NULL DEFAULT 0")
+            if "password_change_streak" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak INTEGER NOT NULL DEFAULT 0")
+            if "password_change_streak_at" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak_at INTEGER")
+            # 回填历史 invite_redemptions（幂等）
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
+                SELECT invite_code_used, invited_by, user_id, created_at
+                FROM users
+                WHERE invite_code_used IS NOT NULL AND invite_code_used != ''
+                  AND invited_by IS NOT NULL AND invited_by != ''
+                """
+            )
             # 确保测试账号（ZZY、LZD）始终为永久 Pro（严格区分大小写）
             if PERMANENT_PRO_USERNAMES:
                 placeholders = ",".join("?" for _ in PERMANENT_PRO_USERNAMES)
@@ -3095,14 +3350,30 @@ class AccountStore:
         email = row["email"]
         email_bound_at = int(row["email_bound_at"]) if row["email_bound_at"] else None
         email_rebound_at = _row_optional_int(row, "email_rebound_at")
+        email_change_count = 0
+        try:
+            email_change_count = int(row["email_change_count"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            email_change_count = 0
+        last_unbound_email = ""
+        try:
+            last_unbound_email = str(row["last_unbound_email_lower"] or "")
+        except (KeyError, IndexError):
+            last_unbound_email = ""
+        password_change_streak = 0
+        try:
+            password_change_streak = int(row["password_change_streak"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            password_change_streak = 0
         password_changed_at = int(row["password_changed_at"]) if row["password_changed_at"] else None
         created_at = int(row["created_at"])
-        email_rebind_avail = compute_cycle_next_available(
-            created_at, email_rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts
+        email_free_remaining = max(0, FREE_EMAIL_CHANGES - email_change_count)
+        email_rebind_avail = (
+            None
+            if email_free_remaining > 0
+            else compute_cycle_next_available(created_at, email_rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts)
         )
-        password_change_avail = compute_cycle_next_available(
-            created_at, password_changed_at, PASSWORD_CHANGE_COOLDOWN_SEC, ts
-        )
+        password_change_avail = None
         avatar_file = row["avatar_file"]
         avatar_ver = int(row["avatar_version"] or 0)
         avatar_url = ""
@@ -3129,8 +3400,12 @@ class AccountStore:
             "email": email or None,
             "email_bound_at": email_bound_at,
             "email_rebind_available_at": email_rebind_avail,
+            "email_change_count": email_change_count,
+            "email_free_changes_remaining": email_free_remaining,
+            "last_unbound_email": last_unbound_email or None,
             "password_changed_at": password_changed_at,
             "password_change_available_at": password_change_avail,
+            "password_change_streak": password_change_streak,
             "avatar_url": avatar_url or None,
             "avatar_initial": avatar_initial(username),
             "is_pro": is_pro,
@@ -3198,7 +3473,7 @@ class AccountStore:
         user_id: Optional[str] = None,
         current_ts: Optional[int] = None,
     ) -> str:
-        if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account"):
+        if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account", "email_login"):
             raise AuthError("无效的验证码用途")
         clean_email = validate_email(email)
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -3230,6 +3505,12 @@ class AccountStore:
                     raise AuthError("当前账号尚未绑定邮箱")
                 if bound_email != clean_email:
                     raise AuthError("邮箱与当前账号绑定邮箱不一致")
+            elif purpose == "email_login":
+                found = self._conn.execute(
+                    "SELECT * FROM users WHERE email_lower = ?", (clean_email,)
+                ).fetchone()
+                if not found:
+                    raise AuthError("该邮箱未绑定任何账号", status_code=404)
             elif purpose == "delete_account":
                 if not user_id:
                     raise UnauthorizedError()
@@ -3377,15 +3658,43 @@ class AccountStore:
             self._conn.commit()
             return created
 
+    def _grant_pro_days_locked(self, user_id: str, days: int, ts: int) -> Optional[int]:
+        row = self._conn.execute(
+            "SELECT pro_permanent, pro_expires_at FROM users WHERE user_id = ?", (str(user_id),)
+        ).fetchone()
+        if not row:
+            return None
+        if int(row["pro_permanent"] or 0) == 1:
+            return None
+        raw_exp = int(row["pro_expires_at"]) if row["pro_expires_at"] is not None else 0
+        base_ts = max(int(ts), raw_exp)
+        new_exp = base_ts + int(days) * 86400
+        self._conn.execute(
+            "UPDATE users SET pro_expires_at = ?, updated_at = ? WHERE user_id = ?",
+            (new_exp, int(ts), str(user_id)),
+        )
+        return new_exp
+
     def list_user_invite_codes(self, user_id: str) -> dict[str, Any]:
         uid = str(user_id)
         with self._lock:
-            user = self._conn.execute("SELECT email_lower FROM users WHERE user_id = ?", (uid,)).fetchone()
+            user = self._conn.execute(
+                "SELECT email_lower, invite_code_used FROM users WHERE user_id = ?", (uid,)
+            ).fetchone()
             if not user:
                 raise UnauthorizedError()
             email_bound = bool(user["email_lower"])
             if not email_bound:
-                return {"email_bound": False, "invite_code": "", "codes": [], "invited_count": 0}
+                return {
+                    "email_bound": False,
+                    "invite_code": "",
+                    "codes": [],
+                    "invited_count": 0,
+                    "max_uses": MAX_INVITE_CODE_USES,
+                    "remaining_uses": 0,
+                    "can_apply_invite": False,
+                    "invite_code_used": "",
+                }
             self._ensure_user_invite_codes_locked(uid)
             self._conn.commit()
             primary = self._conn.execute(
@@ -3399,26 +3708,123 @@ class AccountStore:
                 """,
                 (uid,),
             ).fetchone()
+            invite_code_used = str(user["invite_code_used"] or "").strip()
+            used_red = self._conn.execute(
+                "SELECT code FROM invite_redemptions WHERE invitee_user_id = ?", (uid,)
+            ).fetchone()
+            can_apply = not bool(invite_code_used) and used_red is None
+            if not primary:
+                return {
+                    "email_bound": True,
+                    "invite_code": "",
+                    "codes": [],
+                    "invited_count": 0,
+                    "max_uses": MAX_INVITE_CODE_USES,
+                    "remaining_uses": MAX_INVITE_CODE_USES,
+                    "can_apply_invite": can_apply,
+                    "invite_code_used": invite_code_used,
+                }
+            p_code = str(primary["code"])
             cnt_row = self._conn.execute(
-                "SELECT COUNT(*) AS c FROM users WHERE invited_by = ?",
-                (uid,),
+                "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?",
+                (p_code,),
             ).fetchone()
             invited_count = int(cnt_row["c"]) if cnt_row else 0
-            if not primary:
-                return {"email_bound": True, "invite_code": "", "codes": [], "invited_count": invited_count}
+            remaining_uses = max(0, MAX_INVITE_CODE_USES - invited_count)
             entry = {
-                "code": str(primary["code"]),
+                "code": p_code,
                 "created_at": int(primary["created_at"]),
-                "used": primary["used_by"] is not None or invited_count > 0,
+                "used": invited_count >= MAX_INVITE_CODE_USES,
+                "used_count": invited_count,
+                "max_uses": MAX_INVITE_CODE_USES,
+                "remaining_uses": remaining_uses,
                 "used_by": str(primary["used_by"]) if primary["used_by"] else None,
                 "used_by_username": str(primary["used_by_username"]) if primary["used_by_username"] else None,
                 "used_at": int(primary["used_at"]) if primary["used_at"] is not None else None,
             }
             return {
                 "email_bound": True,
-                "invite_code": str(primary["code"]),
+                "invite_code": p_code,
                 "codes": [entry],
                 "invited_count": invited_count,
+                "max_uses": MAX_INVITE_CODE_USES,
+                "remaining_uses": remaining_uses,
+                "can_apply_invite": can_apply,
+                "invite_code_used": invite_code_used,
+            }
+
+    def apply_invite_code(
+        self,
+        *,
+        user_id: str,
+        code: str,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        clean_invite = normalize_invite_code(code)
+        if not clean_invite:
+            raise AuthError("请输入有效的邀请码", status_code=400, extra={"code": "invalid_invite_code"})
+        with self._lock:
+            user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not user:
+                raise UnauthorizedError()
+            if not user["email_lower"]:
+                raise AuthError("请先绑定邮箱后再使用邀请码", status_code=400, extra={"code": "email_required"})
+            already_used = str(user["invite_code_used"] or "").strip()
+            existing_red = self._conn.execute(
+                "SELECT code FROM invite_redemptions WHERE invitee_user_id = ?", (uid,)
+            ).fetchone()
+            if already_used or existing_red is not None:
+                raise ConflictError("当前账号已使用过邀请码", extra={"code": "invite_already_used"})
+            inv_row = self._conn.execute(
+                "SELECT code, owner_user_id FROM invite_codes WHERE code = ?",
+                (clean_invite,),
+            ).fetchone()
+            if not inv_row:
+                raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code"})
+            inviter_uid = str(inv_row["owner_user_id"])
+            if inviter_uid == uid:
+                raise AuthError("不能使用自己的邀请码", status_code=400, extra={"code": "self_invite"})
+            inviter = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (inviter_uid,)).fetchone()
+            if not inviter or not inviter["email_lower"]:
+                raise AuthError("邀请码当前不可用", status_code=400, extra={"code": "invite_unavailable"})
+            cnt_row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?", (clean_invite,)
+            ).fetchone()
+            used_count = int(cnt_row["c"]) if cnt_row else 0
+            if used_count >= MAX_INVITE_CODE_USES:
+                raise AuthError(
+                    f"该邀请码已达 {MAX_INVITE_CODE_USES} 次使用上限",
+                    status_code=400,
+                    extra={"code": "invite_limit_reached"},
+                )
+            self._conn.execute(
+                """
+                INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (clean_invite, inviter_uid, uid, ts),
+            )
+            self._conn.execute(
+                "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
+                (uid, ts, clean_invite),
+            )
+            self._conn.execute(
+                "UPDATE users SET invited_by = ?, invite_code_used = ?, updated_at = ? WHERE user_id = ?",
+                (inviter_uid, clean_invite, ts, uid),
+            )
+            self._grant_pro_days_locked(inviter_uid, INVITE_REWARD_DAYS, ts)
+            self._grant_pro_days_locked(uid, INVITE_REWARD_DAYS, ts)
+            self._conn.commit()
+            inviter_after = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (inviter_uid,)).fetchone()
+            invitee_after = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            assert inviter_after is not None and invitee_after is not None
+            return {
+                "code": clean_invite,
+                "reward_days": INVITE_REWARD_DAYS,
+                "inviter_row": inviter_after,
+                "invitee_row": invitee_after,
             }
 
     def register_user(
@@ -3446,23 +3852,55 @@ class AccountStore:
         with self._lock:
             self._check_register_conflicts_locked(clean_name, clean_email)
             if clean_invite:
+                if not clean_email:
+                    raise AuthError(
+                        "请先绑定邮箱后再使用邀请码",
+                        status_code=400,
+                        extra={"code": "email_required", "field": "invite_code"},
+                    )
                 inv_row = self._conn.execute(
                     "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
                     (clean_invite,),
                 ).fetchone()
                 if not inv_row:
                     raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                cnt_row = self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?",
+                    (clean_invite,),
+                ).fetchone()
+                if int(cnt_row["c"] if cnt_row else 0) >= MAX_INVITE_CODE_USES:
+                    raise AuthError(
+                        f"该邀请码已达 {MAX_INVITE_CODE_USES} 次使用上限",
+                        status_code=400,
+                        extra={"code": "invite_limit_reached", "field": "invite_code"},
+                    )
         pw_hash = hash_password(clean_pw)
         with self._lock:
             self._check_register_conflicts_locked(clean_name, clean_email)
             inviter_uid: Optional[str] = None
             if clean_invite:
+                if not clean_email:
+                    raise AuthError(
+                        "请先绑定邮箱后再使用邀请码",
+                        status_code=400,
+                        extra={"code": "email_required", "field": "invite_code"},
+                    )
                 inv_row = self._conn.execute(
                     "SELECT code, owner_user_id, used_by FROM invite_codes WHERE code = ?",
                     (clean_invite,),
                 ).fetchone()
                 if not inv_row:
                     raise AuthError("邀请码无效或不存在", status_code=400, extra={"code": "invalid_invite_code", "field": "invite_code"})
+                cnt_row = self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?",
+                    (clean_invite,),
+                ).fetchone()
+                if int(cnt_row["c"] if cnt_row else 0) >= MAX_INVITE_CODE_USES:
+                    raise AuthError(
+                        f"该邀请码已达 {MAX_INVITE_CODE_USES} 次使用上限",
+                        status_code=400,
+                        extra={"code": "invite_limit_reached", "field": "invite_code"},
+                    )
                 inviter_uid = str(inv_row["owner_user_id"])
             if clean_email:
                 self._consume_email_code_locked(
@@ -3500,10 +3938,26 @@ class AccountStore:
                         ts,
                     ),
                 )
-                if clean_invite:
+                if clean_invite and inviter_uid and clean_email:
                     self._conn.execute(
                         "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
                         (user_id, ts, clean_invite),
+                    )
+                    self._conn.execute(
+                        """
+                        INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (clean_invite, inviter_uid, user_id, ts),
+                    )
+                    self._grant_pro_days_locked(inviter_uid, INVITE_REWARD_DAYS, ts)
+                    self._grant_pro_days_locked(user_id, INVITE_REWARD_DAYS, ts)
+                if clean_email:
+                    self._conn.execute(
+                        """
+                        UPDATE users SET last_unbound_email_lower = ? WHERE user_id = ?
+                        """,
+                        (clean_email, user_id),
                     )
                 if clean_email:
                     self._conn.execute(
@@ -3629,7 +4083,33 @@ class AccountStore:
             raise UnauthorizedError("用户名/ID/邮箱或密码错误")
         return row
 
-    # ---- 邮箱绑定 / 换绑（15 天冷却）----
+    def verify_email_code_login(
+        self,
+        *,
+        email: str,
+        code: str,
+        current_ts: Optional[int] = None,
+    ) -> sqlite3.Row:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_email = validate_email(email)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM users WHERE email_lower = ?",
+                (clean_email,),
+            ).fetchone()
+            if not row:
+                raise AuthError("该邮箱未绑定任何账号", status_code=404)
+            self._consume_email_code_locked(
+                email_lower=clean_email,
+                purpose="email_login",
+                code=code,
+                user_id=str(row["user_id"]),
+                current_ts=ts,
+            )
+            self._conn.commit()
+            return row
+
+    # ---- 邮箱绑定 / 换绑（原邮箱随时绑回 + 注册自带 1 次换绑 + 后端可重置 + 15 天周期）----
 
     def check_email_bind_allowed(self, user_id: str, new_email: str, *, current_ts: Optional[int] = None) -> str:
         clean_email = validate_email(new_email)
@@ -3638,8 +4118,38 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             if not user:
                 raise UnauthorizedError()
-            if user["email_lower"] == clean_email:
+            current_lower = str(user["email_lower"] or "").strip().lower()
+            if current_lower == clean_email:
                 raise ConflictError("该邮箱已绑定在当前账号")
+            taken = self._conn.execute(
+                "SELECT 1 FROM users WHERE email_lower = ? AND user_id != ?",
+                (clean_email, str(user_id)),
+            ).fetchone()
+            if taken:
+                raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+
+            # 首次绑定：始终允许
+            if not current_lower and not user["email_bound_at"]:
+                return clean_email
+
+            # 解绑后绑回原邮箱：随时允许
+            last_unbound = ""
+            try:
+                last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
+            except (KeyError, IndexError):
+                last_unbound = ""
+            if not current_lower and last_unbound and clean_email == last_unbound:
+                return clean_email
+
+            # 注册时自带的免费换绑次数（可由后端随时重置）
+            change_count = 0
+            try:
+                change_count = int(user["email_change_count"] or 0)
+            except (KeyError, IndexError, TypeError, ValueError):
+                change_count = 0
+            if change_count < FREE_EMAIL_CHANGES:
+                return clean_email
+
             rebound_at = _row_optional_int(user, "email_rebound_at")
             avail = compute_cycle_next_available(
                 int(user["created_at"]), rebound_at, EMAIL_REBIND_COOLDOWN_SEC, ts
@@ -3650,12 +4160,6 @@ class AccountStore:
                     f"邮箱每 15 天可换绑一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
                     available_at=avail,
                 )
-            taken = self._conn.execute(
-                "SELECT 1 FROM users WHERE email_lower = ? AND user_id != ?",
-                (clean_email, str(user_id)),
-            ).fetchone()
-            if taken:
-                raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
         return clean_email
 
     def bind_email(
@@ -3669,13 +4173,22 @@ class AccountStore:
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
             prev_row = self._conn.execute(
-                "SELECT email_lower, email_bound_at FROM users WHERE user_id = ?",
+                "SELECT * FROM users WHERE user_id = ?",
                 (str(user_id),),
             ).fetchone()
-            had_email = bool(prev_row and prev_row["email_lower"])
-            had_ever_bound = bool(prev_row and (prev_row["email_lower"] or prev_row["email_bound_at"]))
+            if not prev_row:
+                raise UnauthorizedError()
+            current_lower = str(prev_row["email_lower"] or "").strip().lower()
+            had_email = bool(current_lower)
+            last_unbound = ""
+            try:
+                last_unbound = str(prev_row["last_unbound_email_lower"] or "").strip().lower()
+            except (KeyError, IndexError):
+                last_unbound = ""
             expected_purpose = "change_email" if had_email else "bind_account"
             clean_email = self.check_email_bind_allowed(user_id, email, current_ts=ts)
+            is_initial_bind = (not current_lower) and (not prev_row["email_bound_at"])
+            is_rebind_original = (not current_lower) and bool(last_unbound) and (clean_email == last_unbound)
             try:
                 self._consume_email_code_locked(
                     email_lower=clean_email,
@@ -3686,7 +4199,6 @@ class AccountStore:
                 )
             except AuthError:
                 if had_email:
-                    # Fallback compatibility for older clients that still send bind_account
                     self._consume_email_code_locked(
                         email_lower=clean_email,
                         purpose="bind_account",
@@ -3697,23 +4209,26 @@ class AccountStore:
                 else:
                     raise
             try:
-                if had_ever_bound:
+                if is_initial_bind or is_rebind_original:
                     self._conn.execute(
                         """
                         UPDATE users
-                        SET email = ?, email_lower = ?, email_bound_at = ?, email_rebound_at = ?, updated_at = ?
+                        SET email = ?, email_lower = ?, email_bound_at = COALESCE(email_bound_at, ?),
+                            last_unbound_email_lower = ?, updated_at = ?
                         WHERE user_id = ?
                         """,
-                        (clean_email, clean_email, ts, ts, ts, str(user_id)),
+                        (clean_email, clean_email, ts, clean_email, ts, str(user_id)),
                     )
                 else:
                     self._conn.execute(
                         """
                         UPDATE users
-                        SET email = ?, email_lower = ?, email_bound_at = ?, updated_at = ?
+                        SET email = ?, email_lower = ?, email_bound_at = COALESCE(email_bound_at, ?),
+                            email_rebound_at = ?, email_change_count = COALESCE(email_change_count, 0) + 1,
+                            last_unbound_email_lower = ?, updated_at = ?
                         WHERE user_id = ?
                         """,
-                        (clean_email, clean_email, ts, ts, str(user_id)),
+                        (clean_email, clean_email, ts, ts, clean_email, ts, str(user_id)),
                     )
                 self._conn.execute(
                     """
@@ -3755,19 +4270,19 @@ class AccountStore:
                 user_id=uid,
                 current_ts=ts,
             )
-            # 刻意保留 email_bound_at 并写入 email_rebound_at，避免通过解绑绕过 15 天换绑冷却
+            # 保留 last_unbound_email_lower，使用户可随时绑回原邮箱；不消耗换绑周期冷却
             self._conn.execute(
                 """
                 UPDATE users
-                SET email = NULL, email_lower = NULL, email_rebound_at = ?, updated_at = ?
+                SET email = NULL, email_lower = NULL, last_unbound_email_lower = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (ts, ts, uid),
+                (bound_email.lower(), ts, uid),
             )
             self._conn.execute(
                 """
                 UPDATE email_codes SET consumed_at = ?
-                WHERE email_lower = ? AND purpose IN ('unbind_email', 'reset_password', 'delete_account') AND consumed_at IS NULL
+                WHERE email_lower = ? AND purpose IN ('unbind_email', 'reset_password', 'delete_account', 'email_login') AND consumed_at IS NULL
                 """,
                 (ts, bound_email),
             )
@@ -3775,6 +4290,32 @@ class AccountStore:
             row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             assert row is not None
             return row, old_email
+
+    def reset_email_bind_quota(
+        self,
+        user_id: str,
+        *,
+        count: int = 0,
+        current_ts: Optional[int] = None,
+    ) -> sqlite3.Row:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            if not row:
+                raise AuthError("未找到指定用户", status_code=404)
+            self._conn.execute(
+                """
+                UPDATE users
+                SET email_change_count = ?, email_rebound_at = NULL, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (max(0, int(count)), ts, uid),
+            )
+            self._conn.commit()
+            updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            assert updated is not None
+            return updated
 
     # ---- 修改昵称 ----
 
@@ -3812,7 +4353,27 @@ class AccountStore:
             assert updated is not None
             return updated
 
-    # ---- 修改密码（校验原密码 + 禁止相同 + 7 天冷却）& 邮箱找回 ----
+    # ---- 修改密码（无 7 天限制；连续修改第 4 次触发人机验证）& 邮箱找回 ----
+
+    def requires_password_change_human_verify(
+        self,
+        user_id: str,
+        *,
+        current_ts: Optional[int] = None,
+    ) -> bool:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            user = self._conn.execute(
+                "SELECT password_change_streak, password_change_streak_at FROM users WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            if not user:
+                return False
+            streak = int(user["password_change_streak"] or 0)
+            streak_at = int(user["password_change_streak_at"] or 0)
+            if streak_at > 0 and ts - streak_at > PASSWORD_CHANGE_STREAK_WINDOW_SEC:
+                return False
+            return streak >= PASSWORD_CHANGE_HUMAN_VERIFY_THRESHOLD
 
     def change_password(
         self,
@@ -3820,6 +4381,7 @@ class AccountStore:
         user_id: str,
         current_password: str,
         new_password: str,
+        human_verified: bool = False,
         current_ts: Optional[int] = None,
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -3830,25 +4392,31 @@ class AccountStore:
                 raise UnauthorizedError()
             if not verify_password(current_password, str(user["password_hash"])):
                 raise AuthError("原密码不正确", status_code=400)
-            changed_at = user["password_changed_at"]
-            avail = compute_cycle_next_available(
-                int(user["created_at"]),
-                int(changed_at) if changed_at else None,
-                PASSWORD_CHANGE_COOLDOWN_SEC,
-                ts,
-            )
-            if avail is not None and ts < avail:
-                rem = remaining_days_label(avail, ts)
-                raise CooldownError(
-                    f"密码每 7 天可修改一次，还需等待 {rem}（{format_shanghai_time(avail)} 后可操作）",
-                    available_at=avail,
-                )
             if verify_password(clean_new, str(user["password_hash"])):
                 raise AuthError("新密码不能与原密码相同", status_code=400)
+            prev_streak = 0
+            prev_streak_at = 0
+            try:
+                prev_streak = int(user["password_change_streak"] or 0)
+                prev_streak_at = int(user["password_change_streak_at"] or 0)
+            except (KeyError, IndexError, TypeError, ValueError):
+                prev_streak = 0
+                prev_streak_at = 0
+            if prev_streak_at > 0 and ts - prev_streak_at > PASSWORD_CHANGE_STREAK_WINDOW_SEC:
+                prev_streak = 0
+            if human_verified:
+                next_streak = 0
+            else:
+                next_streak = prev_streak + 1
             new_hash = hash_password(clean_new)
             self._conn.execute(
-                "UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE user_id = ?",
-                (new_hash, ts, ts, str(user_id)),
+                """
+                UPDATE users
+                SET password_hash = ?, password_changed_at = ?,
+                    password_change_streak = ?, password_change_streak_at = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (new_hash, ts, next_streak, ts, ts, str(user_id)),
             )
             self._conn.commit()
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()

@@ -6,6 +6,7 @@ import '../navigation/online_assessment_router.dart';
 enum BrowserDownloadStatus {
   pending,
   downloading,
+  paused,
   handedOff,
   completed,
   failed,
@@ -60,6 +61,42 @@ class BrowserDownloadItem {
   bool get isActive =>
       status == BrowserDownloadStatus.pending ||
       status == BrowserDownloadStatus.downloading;
+
+  bool get isPaused => status == BrowserDownloadStatus.paused;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'filename': filename,
+        'status': status.name,
+        'receivedBytes': receivedBytes,
+        'totalBytes': totalBytes,
+        'savedPath': savedPath,
+        'message': message,
+        'startedAt': startedAt.toIso8601String(),
+      };
+
+  factory BrowserDownloadItem.fromJson(Map<String, dynamic> json) {
+    final stName = (json['status'] ?? '').toString();
+    final status = BrowserDownloadStatus.values.firstWhere(
+      (s) => s.name == stName,
+      orElse: () => BrowserDownloadStatus.completed,
+    );
+    return BrowserDownloadItem(
+      id: (json['id'] ?? '').toString(),
+      url: (json['url'] ?? '').toString(),
+      filename: (json['filename'] ?? 'download').toString(),
+      status: status == BrowserDownloadStatus.downloading
+          ? BrowserDownloadStatus.paused
+          : status,
+      receivedBytes: (json['receivedBytes'] as num?)?.toInt() ?? 0,
+      totalBytes: (json['totalBytes'] as num?)?.toInt(),
+      savedPath: json['savedPath']?.toString(),
+      message: json['message']?.toString(),
+      startedAt: DateTime.tryParse((json['startedAt'] ?? '').toString()) ??
+          DateTime.now(),
+    );
+  }
 
   BrowserDownloadItem copyWith({
     String? id,

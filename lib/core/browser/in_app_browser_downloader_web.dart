@@ -22,17 +22,29 @@ class BrowserDownloadExecutionResult {
   });
 }
 
+Future<bool> deleteDownloadedFile(String? path) async => false;
+
 class BrowserDownloadCancellationToken {
   bool _cancelled = false;
+  bool _paused = false;
   VoidCallback? _onCancel;
 
   bool get isCancelled => _cancelled;
+  bool get isPaused => _paused;
 
   void bind(VoidCallback onCancel) {
     _onCancel = onCancel;
-    if (_cancelled) {
+    if (_cancelled || _paused) {
       onCancel();
     }
+  }
+
+  void pause() {
+    if (_paused || _cancelled) return;
+    _paused = true;
+    final cb = _onCancel;
+    _onCancel = null;
+    if (cb != null) cb();
   }
 
   void cancel() {
@@ -53,6 +65,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   BrowserDownloadCancellationToken? cancelToken,
   http.Client? httpClient,
   String? downloadDirectoryOverride,
+  String? resumePath,
 }) async {
   final cleanUrl = request.url.trim();
   final filename = resolveDownloadFilename(

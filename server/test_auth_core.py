@@ -172,26 +172,30 @@ class AuthCoreTests(unittest.TestCase):
             self.store.change_password(
                 user_id=u["user_id"], current_password="password1", new_password="password1", current_ts=t0 + 10
             )
-        # First change succeeds
+        # First 3 consecutive changes succeed immediately with no 7-day cooldown
+        self.assertFalse(self.store.requires_password_change_human_verify(u["user_id"], current_ts=t0 + 10))
         self.store.change_password(
             user_id=u["user_id"], current_password="password1", new_password="password2", current_ts=t0 + 10
         )
-        # Second change within 7 days rejected
-        with self.assertRaises(ac.CooldownError):
-            self.store.change_password(
-                user_id=u["user_id"],
-                current_password="password2",
-                new_password="password3",
-                current_ts=t0 + 10 + 6 * 86400,
-            )
-        # After 7 days succeeds
+        self.assertFalse(self.store.requires_password_change_human_verify(u["user_id"], current_ts=t0 + 20))
+        self.store.change_password(
+            user_id=u["user_id"], current_password="password2", new_password="password3", current_ts=t0 + 20
+        )
+        self.assertFalse(self.store.requires_password_change_human_verify(u["user_id"], current_ts=t0 + 30))
+        self.store.change_password(
+            user_id=u["user_id"], current_password="password3", new_password="password3b", current_ts=t0 + 30
+        )
+        # 4th consecutive change requires human verification, and passing it resets the streak
+        self.assertTrue(self.store.requires_password_change_human_verify(u["user_id"], current_ts=t0 + 40))
         self.store.change_password(
             user_id=u["user_id"],
-            current_password="password2",
-            new_password="password3",
-            current_ts=t0 + 10 + 7 * 86400 + 1,
+            current_password="password3b",
+            new_password="password3c",
+            human_verified=True,
+            current_ts=t0 + 40,
         )
-        self.assertEqual(self.store.verify_login("Bob", "password3")["user_id"], u["user_id"])
+        self.assertFalse(self.store.requires_password_change_human_verify(u["user_id"], current_ts=t0 + 50))
+        self.assertEqual(self.store.verify_login("Bob", "password3c")["user_id"], u["user_id"])
 
         # Email password reset revokes active sessions
         tok = self.store.create_session(u["user_id"], current_ts=t0 + 8 * 86400)
@@ -540,7 +544,7 @@ class AuthCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
             manifest = preview_emails.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 11)
+            self.assertEqual(len(manifest), 14)
             self.assertTrue((out_dir / "index.html").is_file())
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
             self.assertTrue((out_dir / "assets" / "noise.png").is_file())
@@ -557,8 +561,11 @@ class AuthCoreTests(unittest.TestCase):
             self.assertNotIn("双击数字或点击上方按钮一键复制", verify_light)
             self.assertNotIn("copy.html", verify_light)
             self.assertTrue((out_dir / "verification_change_email.light.html").is_file())
+            self.assertTrue((out_dir / "verification_email_login.light.html").is_file())
             self.assertTrue((out_dir / "email_changed.light.html").is_file())
             self.assertTrue((out_dir / "premium_thank_you.light.html").is_file())
+            self.assertTrue((out_dir / "invite_reward_inviter.light.html").is_file())
+            self.assertTrue((out_dir / "invite_reward_invitee.light.html").is_file())
             for item in manifest:
                 self.assertTrue((out_dir / item["light"]).is_file())
                 self.assertTrue((out_dir / item["dark"]).is_file())
@@ -1691,9 +1698,16 @@ class AuthCoreTests(unittest.TestCase):
                 0,
             )
 
-        # Same user still blocked by 15-day rebind cooldown
-        with self.assertRaises(ac.CooldownError):
-            self.store.check_email_bind_allowed(uid, "newmail@example.com", current_ts=t0 + 14 * 86400)
+        # Rebinding back to original email is always allowed after unbind
+        self.assertEqual(
+            self.store.check_email_bind_allowed(uid, "unbindme@example.com", current_ts=t0 + 35),
+            "unbindme@example.com",
+        )
+        # Registration grants 1 free change to a new email
+        self.assertEqual(
+            self.store.check_email_bind_allowed(uid, "newmail@example.com", current_ts=t0 + 35),
+            "newmail@example.com",
+        )
 
         # Another account can register with the released email
         signup_code2 = self.store.create_email_code(
@@ -1708,13 +1722,35 @@ class AuthCoreTests(unittest.TestCase):
         )
         self.assertNotEqual(u2["user_id"], uid)
 
-        # After 15 days, original user can bind a new email again
-        t_after = t0 + 15 * 86400 + 1
+        # First bind to a new email consumes the 1 free change (email_change_count: 0 -> 1)
         rebind_code = self.store.create_email_code(
-            email="newmail@example.com", purpose="bind_account", user_id=uid, current_ts=t_after
+            email="newmail@example.com", purpose="bind_account", user_id=uid, current_ts=t0 + 50
         )
-        u_rebound = self.store.bind_email(user_id=uid, email="newmail@example.com", code=rebind_code, current_ts=t_after)
+        u_rebound = self.store.bind_email(user_id=uid, email="newmail@example.com", code=rebind_code, current_ts=t0 + 50)
         self.assertEqual(u_rebound["email"], "newmail@example.com")
+        self.assertEqual(int(u_rebound["email_change_count"]), 1)
+
+        # Second unbind + binding a third new email within 15 days hits CooldownError
+        unbind_code2 = self.store.create_email_code(
+            email="newmail@example.com", purpose="unbind_email", user_id=uid, current_ts=t0 + 60
+        )
+        self.store.unbind_email(user_id=uid, code=unbind_code2, current_ts=t0 + 65)
+        with self.assertRaises(ac.CooldownError):
+            self.store.check_email_bind_allowed(uid, "thirdmail@example.com", current_ts=t0 + 70)
+
+        # Backend reset_email_bind_quota immediately restores binding to a new email
+        self.store.reset_email_bind_quota(uid, count=0, current_ts=t0 + 75)
+        self.assertEqual(
+            self.store.check_email_bind_allowed(uid, "thirdmail@example.com", current_ts=t0 + 80),
+            "thirdmail@example.com",
+        )
+        rebind_code3 = self.store.create_email_code(
+            email="thirdmail@example.com", purpose="bind_account", user_id=uid, current_ts=t0 + 80
+        )
+        u_rebound3 = self.store.bind_email(
+            user_id=uid, email="thirdmail@example.com", code=rebind_code3, current_ts=t0 + 80
+        )
+        self.assertEqual(u_rebound3["email"], "thirdmail@example.com")
 
     def test_unbind_email_route_and_receipt_email(self) -> None:
         auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
@@ -1882,39 +1918,87 @@ class AuthCoreTests(unittest.TestCase):
         chg_code = self.store.create_email_code(email="inviter2@example.com", purpose="change_email", user_id=inviter["user_id"], current_ts=t0 + 16 * 86400)
         self.assertEqual(len(chg_code), 6)
 
-        # New user registers with optional invite code
-        invitee = self.store.register_user(
-            username="Invitee",
-            password="password2",
-            invite_code=first_code,
-            current_ts=t0 + 6,
-        )
-        self.assertTrue(invitee["user_id"])
-        after = self.store.list_user_invite_codes(inviter["user_id"])
-        self.assertEqual(len(after["codes"]), 1)
-        self.assertEqual(after["invited_count"], 1)
-        used_item = after["codes"][0]
-        self.assertTrue(used_item["used"])
-        self.assertEqual(used_item["used_by"], invitee["user_id"])
+        # Unbound signup cannot redeem an invite code
+        with self.assertRaises(ac.AuthError) as unbound_err:
+            self.store.register_user(
+                username="InviteeNoMail",
+                password="password2",
+                invite_code=first_code,
+                current_ts=t0 + 6,
+            )
+        self.assertIn("请先绑定邮箱后再使用邀请码", str(unbound_err.exception))
 
-        # Another new user can also use the owner's single permanent personal invite code
-        invitee2 = self.store.register_user(
-            username="Invitee2",
+        # First 4 invitees register WITH verified email + invite code -> both sides get +7d Premium each time
+        for idx in range(1, 5):
+            em = f"invitee{idx}@example.com"
+            ec = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0 + 10 + idx)
+            inv_u = self.store.register_user(
+                username=f"Invitee{idx}",
+                password="password2",
+                email=em,
+                email_code=ec,
+                invite_code=first_code,
+                current_ts=t0 + 10 + idx,
+            )
+            self.assertEqual(int(inv_u["pro_expires_at"]), (t0 + 10 + idx) + 7 * 86400)
+        after4 = self.store.list_user_invite_codes(inviter["user_id"])
+        self.assertEqual(after4["invited_count"], 4)
+        self.assertEqual(after4["remaining_uses"], 1)
+        inviter_after4 = self.store.get_user_row(inviter["user_id"])
+        self.assertGreaterEqual(int(inviter_after4["pro_expires_at"]), t0 + 4 * 7 * 86400)
+
+        # 5th redemption via apply_invite_code on an already-registered email-bound user succeeds
+        ec5 = self.store.create_email_code(email="invitee5@example.com", purpose="bind_signup", current_ts=t0 + 20)
+        invitee5 = self.store.register_user(
+            username="Invitee5",
             password="password3",
-            invite_code=first_code,
-            current_ts=t0 + 10,
+            email="invitee5@example.com",
+            email_code=ec5,
+            current_ts=t0 + 20,
         )
-        self.assertTrue(invitee2["user_id"])
-        after2 = self.store.list_user_invite_codes(inviter["user_id"])
-        self.assertEqual(after2["invited_count"], 2)
+        prev_inviter_exp = int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"])
+        res5 = self.store.apply_invite_code(user_id=invitee5["user_id"], code=first_code, current_ts=t0 + 25)
+        self.assertEqual(res5["reward_days"], 7)
+        self.assertEqual(int(self.store.get_user_row(invitee5["user_id"])["pro_expires_at"]), (t0 + 25) + 7 * 86400)
+        self.assertEqual(
+            int(self.store.get_user_row(inviter["user_id"])["pro_expires_at"]),
+            prev_inviter_exp + 7 * 86400,
+        )
+        after5 = self.store.list_user_invite_codes(inviter["user_id"])
+        self.assertEqual(after5["invited_count"], 5)
+        self.assertEqual(after5["remaining_uses"], 0)
 
-        # Invalid/unknown invite code still fails
+        # 6th attempt hits the 5-use cap
+        ec6 = self.store.create_email_code(email="invitee6@example.com", purpose="bind_signup", current_ts=t0 + 30)
         with self.assertRaises(ac.AuthError):
             self.store.register_user(
-                username="Invitee3",
+                username="Invitee6",
                 password="password4",
+                email="invitee6@example.com",
+                email_code=ec6,
+                invite_code=first_code,
+                current_ts=t0 + 30,
+            )
+
+        # Email OTP login works for bound users
+        login_otp = self.store.create_email_code(
+            email="inviter@example.com", purpose="email_login", user_id=inviter["user_id"], current_ts=t0 + 40
+        )
+        logged_row = self.store.verify_email_code_login(
+            email="inviter@example.com", code=login_otp, current_ts=t0 + 45
+        )
+        self.assertEqual(logged_row["user_id"], inviter["user_id"])
+
+        # Invalid/unknown invite code still fails
+        ec_bad = self.store.create_email_code(email="invitee-bad@example.com", purpose="bind_signup", current_ts=t0 + 50)
+        with self.assertRaises(ac.AuthError):
+            self.store.register_user(
+                username="InviteeBad",
+                password="password4",
+                email="invitee-bad@example.com",
+                email_code=ec_bad,
                 invite_code="ZZZZZZZZ",
-                current_ts=t0 + 12,
+                current_ts=t0 + 50,
             )
 
     def test_online_feed_paper_allowed_and_mail_hooks_contracts(self) -> None:

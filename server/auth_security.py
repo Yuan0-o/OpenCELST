@@ -66,7 +66,7 @@ HUMAN_SLIDER_TOLERANCE = 0.065
 HUMAN_SLIDER_MIN_MS = 180
 HUMAN_SLIDER_MAX_MS = 120000
 VALID_HUMAN_PURPOSES: frozenset[str] = frozenset(
-    {"register", "login", "send_code", "reset_password"}
+    {"register", "login", "send_code", "reset_password", "change_password"}
 )
 
 # 常见数据中心 / 云厂商 / VPN / 代理 ASN（可通过 AUTH_RISK_ASN_LIST 覆盖，设 none 关闭）
@@ -682,7 +682,9 @@ def issue_human_challenge(
     purpose: str = "login",
     current_ts: Optional[int] = None,
 ) -> dict[str, Any]:
-    rs = _get_rust()
+    norm_p = _normalize_purpose(purpose)
+    # Precompiled Rust native module may not include newly added purposes like change_password.
+    rs = None if norm_p == "change_password" else _get_rust()
     if rs is not None and hasattr(rs, "issue_human_challenge"):
         ts_arg = None if current_ts is None else int(current_ts)
         token, target_ratio, tolerance, min_ms, expires_in, norm_purpose = rs.issue_human_challenge(
@@ -738,7 +740,8 @@ def verify_human_slider(
     challenge_replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
 ) -> tuple[bool, str, Optional[str]]:
-    rs = _get_rust()
+    # Precompiled Rust native module may not include newly added purposes like change_password.
+    rs = None if ".change_password." in str(hv_token or "") else _get_rust()
     if rs is not None and hasattr(rs, "verify_human_slider"):
         rs_guard = getattr(challenge_replay_guard, "_rust", None) if challenge_replay_guard is not None else None
         if challenge_replay_guard is None or rs_guard is not None:
@@ -847,7 +850,13 @@ def verify_human_token(
     replay_guard: Optional[ReplayGuardLike] = None,
     current_ts: Optional[int] = None,
 ) -> bool:
-    rs = _get_rust()
+    # Precompiled Rust native module may not include newly added purposes like change_password.
+    rs = (
+        None
+        if _normalize_purpose(expected_purpose) == "change_password"
+        or ".change_password." in str(human_token or "")
+        else _get_rust()
+    )
     if rs is not None and hasattr(rs, "verify_human_token"):
         rs_guard = getattr(replay_guard, "_rust", None) if replay_guard is not None else None
         if replay_guard is None or rs_guard is not None:

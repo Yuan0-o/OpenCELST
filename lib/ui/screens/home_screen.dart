@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -8,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../../core/ai/assistant_store.dart';
 import '../../core/ai/background_paper_job_manager.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/auth/account_models.dart';
@@ -34,6 +36,7 @@ import 'history_tab_view.dart';
 import 'issue_screen.dart';
 import 'placeholder_tab_views.dart';
 import 'section_training_tab_view.dart';
+import 'settings_pages.dart';
 
 enum HomeTab { home, history, assistant, account }
 
@@ -90,6 +93,10 @@ class HomeScreen extends StatefulWidget {
   final BackgroundPaperJobManager? backgroundJobManager;
   final AuthController? authController;
   final ExamHistoryStore? historyStore;
+  final AssistantStore? assistantStore;
+  final AssistantConversation? initialAssistantConversation;
+  final ValueChanged<AssistantConversation>? onAssistantConversationChanged;
+  final ValueNotifier<String?>? notificationPayloadNotifier;
   final HomeTab initialTab;
   final bool openIssueOnStart;
   final String? initialIssueTicket;
@@ -107,6 +114,10 @@ class HomeScreen extends StatefulWidget {
     this.backgroundJobManager,
     this.authController,
     this.historyStore,
+    this.assistantStore,
+    this.initialAssistantConversation,
+    this.onAssistantConversationChanged,
+    this.notificationPayloadNotifier,
     this.initialTab = HomeTab.home,
     this.openIssueOnStart = false,
     this.initialIssueTicket,
@@ -145,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   HomeTab _activeTab = HomeTab.home;
+  bool _returnToAssistantOnRootBack = false;
   ExamSection _trainingSection = ExamSection.partA;
   int _historyActivationSeq = 0;
   DateTime? _lastBackPressAt;
@@ -172,6 +184,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final Set<String> _sessionGeneratedAiPaperIds = {};
   List<OnlinePaperEntry> _onlinePapers = const [];
   List<OnlinePaperEntry> _onlineFeedPapers = const [];
+  int _feedOffset = 0;
+  bool _refreshingFeed = false;
   int _visibleFeedCount = 6;
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
@@ -298,6 +312,102 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _onBackgroundPaperReady(CelstPaper paper, String section, String jobId) {
+    if (!mounted) return;
+    _sessionGeneratedAiPaperIds.add(paper.id);
+    _localPaperCache[paper.id] = paper;
+    setState(() {
+      if (_statusMessage == '已转入后台生成') {
+        _statusMessage = null;
+      }
+      final entry = OnlinePaperEntry(
+        id: paper.id,
+        title: paper.title,
+        url: '',
+        sourceType: 'ai_local',
+        sourceLabel: 'AI 模拟卷',
+        hasPartAVideo: paper.partA.videoSource != null,
+        createdAt: DateTime.now().toIso8601String(),
+      );
+      if (section == 'part_a') {
+        _sectionAiEntries[ExamSection.partA] = [
+          entry,
+          ...(_sectionAiEntries[ExamSection.partA] ?? const [])
+              .where((e) => e.id != entry.id),
+        ];
+      } else if (section == 'part_b') {
+        _sectionAiEntries[ExamSection.partB] = [
+          entry,
+          ...(_sectionAiEntries[ExamSection.partB] ?? const [])
+              .where((e) => e.id != entry.id),
+        ];
+      } else if (section == 'part_c') {
+        _sectionAiEntries[ExamSection.partC] = [
+          entry,
+          ...(_sectionAiEntries[ExamSection.partC] ?? const [])
+              .where((e) => e.id != entry.id),
+        ];
+      } else {
+        _onlinePapers = [
+          entry,
+          ..._onlinePapers.where((e) => e.id != entry.id),
+        ];
+      }
+    });
+    unawaited(_loadOnlineScrapedFeed());
+  }
+
+  void _onNotificationPayloadChanged() {
+    final notifier = widget.notificationPayloadNotifier;
+    final raw = notifier?.value;
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    notifier!.value = null;
+    unawaited(_handleNotificationTapPayload(raw));
+  }
+
+  Future<void> _handleNotificationTapPayload(String raw) async {
+    try {
+      final obj = jsonDecode(raw);
+      if (obj is! Map) return;
+      if (obj['type']?.toString() != 'paper_ready') return;
+      final jobId = obj['jobId']?.toString() ?? '';
+      final paperId = obj['paperId']?.toString() ?? '';
+      CelstPaper? paper = _localPaperCache[paperId] ??
+          widget.backgroundJobManager?.getDownloadedPaper(
+            jobId: jobId,
+            paperId: paperId,
+          );
+      if (paper == null && jobId.isNotEmpty) {
+        final svc = widget.aiPaperService ?? AiPaperService(widget.keyPool);
+        paper = await svc.downloadFinishedJobPaper(jobId, paperId: paperId);
+      }
+      if (paper == null || !mounted) return;
+      final resolved = paper;
+      _sessionGeneratedAiPaperIds.add(resolved.id);
+      _localPaperCache[resolved.id] = resolved;
+      setState(() {
+        _activeTab = HomeTab.home;
+        _selectedPaper = resolved;
+        _statusMessage = null;
+      });
+      final strictMode = await _askExamModeDialog();
+      if (strictMode == null || !mounted) return;
+      final user = widget.authController?.user;
+      widget.onEnterSoundCheck(
+        ExamStartConfig(
+          candidateNo: user?.userId ?? '202700010088',
+          candidateName: user?.username ?? '考生',
+          practiceMode: !strictMode,
+          strictExamMode: strictMode,
+          volume: _volume,
+          recordVolume: 0.85,
+          paper: resolved,
+          section: ExamSection.full,
+        ),
+      );
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
@@ -306,7 +416,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _historyActivationSeq = 1;
     }
     widget.authController?.addListener(_onAuthChanged);
+    widget.backgroundJobManager?.onPaperReady = _onBackgroundPaperReady;
+    widget.notificationPayloadNotifier?.addListener(_onNotificationPayloadChanged);
     OnlineAssessmentRouter.instance.addListener(_onOnlineAssessmentReturn);
+    if (widget.notificationPayloadNotifier?.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onNotificationPayloadChanged();
+      });
+    }
     unawaited(
       (widget.aiPaperService ?? AiPaperService(widget.keyPool))
           .cancelOrphanedJobIfAny(),
@@ -334,10 +451,21 @@ class _HomeScreenState extends State<HomeScreen> {
       oldWidget.authController?.removeListener(_onAuthChanged);
       widget.authController?.addListener(_onAuthChanged);
     }
+    if (oldWidget.notificationPayloadNotifier != widget.notificationPayloadNotifier) {
+      oldWidget.notificationPayloadNotifier?.removeListener(_onNotificationPayloadChanged);
+      widget.notificationPayloadNotifier?.addListener(_onNotificationPayloadChanged);
+    }
+    if (oldWidget.backgroundJobManager != widget.backgroundJobManager) {
+      widget.backgroundJobManager?.onPaperReady = _onBackgroundPaperReady;
+    }
   }
 
   @override
   void dispose() {
+    widget.notificationPayloadNotifier?.removeListener(_onNotificationPayloadChanged);
+    if (widget.backgroundJobManager?.onPaperReady == _onBackgroundPaperReady) {
+      widget.backgroundJobManager?.onPaperReady = null;
+    }
     OnlineAssessmentRouter.instance.removeListener(_onOnlineAssessmentReturn);
     widget.authController?.removeListener(_onAuthChanged);
     _localHistoryStore?.dispose();
@@ -378,30 +506,55 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(_loadOnlineScrapedFeed());
   }
 
-  Future<void> _loadOnlineScrapedFeed() async {
+  Future<void> _loadOnlineScrapedFeed({bool forceRemote = false}) async {
+    if (!forceRemote && _onlineFeedPapers.length > _visibleFeedCount) {
+      setState(() {
+        _feedOffset = (_feedOffset + _visibleFeedCount) % _onlineFeedPapers.length;
+      });
+      unawaited(_loadOnlineScrapedFeed(forceRemote: true));
+      return;
+    }
+    if (_refreshingFeed) return;
+    _refreshingFeed = true;
     final apiBase = widget.authController?.apiBaseUrl ??
         widget.aiPaperService?.config.apiBaseUrl ??
         '';
-    if (apiBase.trim().isEmpty) return;
-    final bank = await widget.paperRepository.fetchOnlineBank(
-      apiBase,
-      kind: 'full',
-      limit: 20,
-    );
-    if (!mounted) return;
-    if (bank.isNotEmpty) {
-      setState(() {
-        _onlineFeedPapers = bank;
-        _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
-      });
+    if (apiBase.trim().isEmpty) {
+      _refreshingFeed = false;
       return;
     }
-    final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
-    if (!mounted || feed.isEmpty) return;
-    setState(() {
-      _onlineFeedPapers = feed.take(20).toList();
-      _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
-    });
+    try {
+      final bank = await widget.paperRepository.fetchOnlineBank(
+        apiBase,
+        kind: 'full',
+        limit: 24,
+      );
+      if (!mounted) return;
+      if (bank.isNotEmpty) {
+        setState(() {
+          _onlineFeedPapers = bank;
+          _feedOffset = _feedOffset % _onlineFeedPapers.length;
+          _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
+        });
+        return;
+      }
+      final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
+      if (!mounted || feed.isEmpty) return;
+      setState(() {
+        _onlineFeedPapers = feed.take(24).toList();
+        _feedOffset = _feedOffset % _onlineFeedPapers.length;
+        _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
+      });
+    } finally {
+      _refreshingFeed = false;
+    }
+  }
+
+  String _formatDotDate(String? raw) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch((raw ?? '').trim());
+    if (m != null) return '${m.group(1)}.${m.group(2)}.${m.group(3)}';
+    final now = DateTime.now();
+    return '${now.year}.${now.month.toString().padLeft(2, '0')}.${now.day.toString().padLeft(2, '0')}';
   }
 
   Future<String?> _askCustomZipName(String defaultName) async {
@@ -515,9 +668,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _loadingPaper = false;
         _statusMessage = '加载在线试卷失败';
       });
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('加载在线试卷失败，请稍后重试')),
-      );
+      CelstToast.show(context, '加载在线试卷失败，请稍后重试');
     }
   }
 
@@ -527,7 +678,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return AnimatedBuilder(
       animation: mgr,
       builder: (ctx, _) {
-        final jobs = mgr.visibleJobs;
+        final jobs = mgr.activeJobs;
         if (jobs.isEmpty) return const SizedBox.shrink();
         final p = CelstColors.of(ctx);
         return Padding(
@@ -541,32 +692,25 @@ class _HomeScreenState extends State<HomeScreen> {
                   shape: CelstShape.squircle(
                     IosRadius.lg,
                     side: BorderSide(
-                      color: job.isReady
-                          ? p.green.withValues(alpha: 0.45)
-                          : (job.isFailed
-                              ? p.red.withValues(alpha: 0.45)
-                              : p.accent.withValues(alpha: 0.35)),
+                      color: p.accent.withValues(alpha: 0.35),
                       width: 0.8,
                     ),
                   ),
                   backdrop: false,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   child: Row(
                     children: [
-                      if (job.isActive)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2.2),
-                        )
-                      else
-                        Icon(
-                          job.isReady
-                              ? Icons.check_circle_rounded
-                              : Icons.error_outline_rounded,
-                          size: 22,
-                          color: job.isReady ? p.green : p.red,
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          value: (job.progress / 100.0).clamp(0.08, 1.0),
+                          strokeWidth: 2.6,
+                          strokeCap: StrokeCap.round,
+                          backgroundColor: p.fill,
+                          color: p.accent,
                         ),
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -574,67 +718,34 @@ class _HomeScreenState extends State<HomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              job.isReady
-                                  ? (job.readyPaper?.title.isNotEmpty == true
-                                      ? '已生成：${job.readyPaper!.title}'
-                                      : 'AI 试卷已生成就绪')
-                                  : (job.isFailed
-                                      ? 'AI 生成失败'
-                                      : '后台生成中 · ${job.progress}%'),
+                              '后台生成中 · ${job.progress}%',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: IosText.subheadline(color: p.label).copyWith(
                                 fontWeight: FontWeight.w600,
+                                height: 1.25,
                                 fontFeatures: IosText.tabular,
                               ),
                             ),
-                            if (job.isActive && job.message.isNotEmpty)
+                            if (job.message.isNotEmpty) ...[
+                              const SizedBox(height: IosSpacing.s4),
                               Text(
                                 job.message,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: IosText.caption2(color: p.secondaryLabel),
-                              )
-                            else if (job.isFailed &&
-                                (job.error?.isNotEmpty ?? false))
-                              Text(
-                                job.error!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: IosText.caption2(color: p.redText),
+                                style: IosText.caption2(color: p.secondaryLabel)
+                                    .copyWith(height: 1.35),
                               ),
+                            ],
                           ],
                         ),
                       ),
                       const SizedBox(width: 8),
-                      if (job.isReady && job.readyPaper != null)
-                        GlassButton(
-                          variant: GlassButtonVariant.filled,
-                          onPressed: () {
-                            final paper = job.readyPaper!;
-                            _sessionGeneratedAiPaperIds.add(paper.id);
-                            _localPaperCache[paper.id] = paper;
-                            _addAndSelectLocalPaper(
-                              paper,
-                              status: '已就绪：${paper.title}',
-                            );
-                            mgr.dismissJob(job.jobId);
-                            unawaited(_enterSoundCheck());
-                          },
-                          child: const Text('进入考试'),
-                        )
-                      else if (job.isActive)
-                        GlassButton(
-                          variant: GlassButtonVariant.plain,
-                          onPressed: () => unawaited(mgr.cancelJob(job.jobId)),
-                          child: Text('取消', style: IosText.footnote(color: p.red)),
-                        )
-                      else
-                        IconButton(
-                          tooltip: '关闭',
-                          onPressed: () => mgr.dismissJob(job.jobId),
-                          icon: Icon(Icons.close_rounded, size: 18, color: p.secondaryLabel),
-                        ),
+                      GlassButton(
+                        variant: GlassButtonVariant.plain,
+                        onPressed: () => unawaited(mgr.cancelJob(job.jobId)),
+                        child: Text('取消', style: IosText.footnote(color: p.red)),
+                      ),
                     ],
                   ),
                 ),
@@ -650,8 +761,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildOnlineFeedSection({required bool desktop}) {
     if (_onlineFeedPapers.isEmpty) return const SizedBox.shrink();
     final p = CelstColors.of(context);
-    final shown = _onlineFeedPapers.take(_visibleFeedCount).toList();
-    final hasMore = shown.length < _onlineFeedPapers.length;
+    final total = _onlineFeedPapers.length;
+    final rotated = <OnlinePaperEntry>[];
+    for (var i = 0; i < total; i++) {
+      rotated.add(_onlineFeedPapers[(_feedOffset + i) % total]);
+    }
+    final shown = rotated.take(_visibleFeedCount).toList();
+    final hasMore = shown.length < total;
+    final cardH = desktop ? 118.0 : 112.0;
     final rows = <Widget>[];
     for (var i = 0; i < shown.length; i += 2) {
       final left = shown[i];
@@ -662,11 +779,11 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _buildFeedCard(p, left)),
+              Expanded(child: _buildFeedCard(p, left, height: cardH)),
               const SizedBox(width: IosSpacing.s12),
               Expanded(
                 child: right != null
-                    ? _buildFeedCard(p, right)
+                    ? _buildFeedCard(p, right, height: cardH)
                     : const SizedBox.shrink(),
               ),
             ],
@@ -722,8 +839,7 @@ class _HomeScreenState extends State<HomeScreen> {
               variant: GlassButtonVariant.glass,
               onPressed: () {
                 setState(() {
-                  _visibleFeedCount = (_visibleFeedCount + 6)
-                      .clamp(6, _onlineFeedPapers.length);
+                  _visibleFeedCount = (_visibleFeedCount + 6).clamp(6, total);
                 });
               },
               child: const Text('加载更多试题'),
@@ -734,53 +850,61 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildFeedCard(CelstPalette p, OnlinePaperEntry entry) {
+  Widget _buildFeedCard(
+    CelstPalette p,
+    OnlinePaperEntry entry, {
+    double height = 112.0,
+  }) {
     final badge = (entry.sourceLabel ?? '在线题库').trim();
     return GestureDetector(
       onTap: _loadingPaper ? null : () => _startOnlineFeedPaper(entry),
-      child: GlassSurface(
-        backdrop: false,
-        shape: CelstShape.squircle(
-          IosRadius.md,
-          side: BorderSide(color: p.borderSubtle, width: 0.6),
-        ),
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CelstPillBadge(
-                  label: badge,
-                  color: p.accentDark,
-                  backgroundColor: p.accentSoft,
-                ),
-                const Spacer(),
-                Icon(
-                  Icons.play_circle_outline_rounded,
-                  size: 18,
-                  color: p.accent,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              entry.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: IosText.subheadline(color: p.label)
-                  .copyWith(fontWeight: FontWeight.w600, height: 1.3),
-            ),
-            if (entry.topic != null && entry.topic!.trim().isNotEmpty) ...[
-              const SizedBox(height: 4),
+      child: SizedBox(
+        height: height,
+        child: GlassSurface(
+          backdrop: false,
+          shape: CelstShape.squircle(
+            IosRadius.md,
+            side: BorderSide(color: p.borderSubtle, width: 0.6),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: CelstPillBadge(
+                      label: badge,
+                      color: p.accentDark,
+                      backgroundColor: p.accentSoft,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.play_circle_outline_rounded,
+                    size: 18,
+                    color: p.accent,
+                  ),
+                ],
+              ),
               Text(
-                entry.topic!.trim(),
+                entry.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: IosText.subheadline(color: p.label)
+                    .copyWith(fontWeight: FontWeight.w600, height: 1.28),
+              ),
+              Text(
+                '制作于${_formatDotDate(entry.createdAt)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: IosText.caption2(color: p.secondaryLabel),
+                style: IosText.caption2(color: p.secondaryLabel).copyWith(
+                  fontFeatures: IosText.tabular,
+                ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -978,6 +1102,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openAiGenerateDialog() async {
+    if (widget.backgroundJobManager?.hasActiveJob == true) {
+      CelstToast.show(context, '当前账号已有正在生成的试卷，请等待完成后再试');
+      return;
+    }
     if (_enforcePro && !_currentUser!.canGenerateAiPaper) {
       await _promptUpgrade('非 Premium 账号仅支持 1 次 AI 生成模拟卷，升级 OpenCELST Premium 即可无限次 AI 生卷。');
       return;
@@ -1109,11 +1237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 widget.backgroundJobManager!
                                     .markBackgroundContinued();
                                 if (ctx.mounted) Navigator.pop(ctx);
-                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                  const SnackBar(
-                                    content: Text('已转入后台生成，完成后将自动通知并可进入考试'),
-                                  ),
-                                );
+                                CelstToast.show(context, '已转入后台生成，完成后将自动通知并可进入考试');
                               }
                             : null,
                       ),
@@ -1194,13 +1318,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _generatingPaper = false;
                                 _aiProgress = null;
                               });
-                              _addAndSelectLocalPaper(
-                                paper,
-                                status: '已生成模拟卷：${paper.title}',
-                              );
+                              _addAndSelectLocalPaper(paper);
                               unawaited(widget.authController?.refreshMe());
                               if (ctx.mounted) Navigator.pop(ctx);
                             } on AiGenerationCancelledException {
+                              return;
+                            } on ActivePaperJobExistsException catch (e) {
+                              if (mounted) {
+                                setState(() {
+                                  _generatingPaper = false;
+                                  _aiProgress = null;
+                                });
+                              }
+                              unawaited(widget.backgroundJobManager?.syncNow());
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              if (mounted) CelstToast.show(context, e.message);
                               return;
                             } on AiProRequiredException catch (e) {
                               if (token.isCancelled ||
@@ -1401,22 +1533,41 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     switch (target) {
       case 'home':
+        _returnToAssistantOnRootBack = true;
         _switchTab(HomeTab.home);
         break;
       case 'training':
-        _switchTab(HomeTab.home);
-        _openSectionTrainingDetail(_trainingSection);
+        _openSectionTrainingDetail(_trainingSection, returnTab: HomeTab.assistant);
         break;
       case 'history':
+        _returnToAssistantOnRootBack = true;
         _switchTab(HomeTab.history);
         break;
       case 'account':
+        _returnToAssistantOnRootBack = true;
         _switchTab(HomeTab.account);
+        break;
+      case 'settings':
+        if (widget.authController != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SettingsPage(
+                authController: widget.authController!,
+                historyStore: _effectiveHistoryStore,
+              ),
+            ),
+          );
+        }
         break;
     }
   }
 
   void _handleRootBackPressed() {
+    if (_returnToAssistantOnRootBack && _activeTab != HomeTab.assistant) {
+      _returnToAssistantOnRootBack = false;
+      _switchTab(HomeTab.assistant);
+      return;
+    }
     if (_activeTab != HomeTab.home) {
       _switchTab(HomeTab.home);
       return;
@@ -1426,20 +1577,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_lastBackPressAt != null &&
         now.difference(_lastBackPressAt!) <=
             const Duration(milliseconds: 2500)) {
-      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+      CelstToast.hideCurrent();
       SystemNavigator.pop();
       return;
     }
     _lastBackPressAt = now;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.hideCurrentSnackBar();
-    messenger?.showSnackBar(
-      const SnackBar(
-        content: Text('再按一次退出应用'),
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: 2),
-      ),
-    );
+    CelstToast.show(context, '再按一次退出应用', duration: const Duration(seconds: 2));
   }
 
   @override
@@ -1447,7 +1590,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final desktop = isDesktopLandscape(context);
 
     return PopScope(
-      canPop: kIsWeb && _activeTab == HomeTab.home,
+      canPop: kIsWeb && _activeTab == HomeTab.home && !_returnToAssistantOnRootBack,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _handleRootBackPressed();
       },
@@ -1480,6 +1623,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       AssistantTabView(
                         authController: widget.authController,
                         historyStore: _effectiveHistoryStore,
+                        store: widget.assistantStore,
+                        initialConversation: widget.initialAssistantConversation,
+                        onConversationChanged: widget.onAssistantConversationChanged,
                         onNavigate: _handleAssistantNavigate,
                       ),
                       (widget.authController != null &&
@@ -1506,6 +1652,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   selectedIndex: _activeTab.index,
                   items: _navItems,
                   onSelected: (index) {
+                    _returnToAssistantOnRootBack = false;
                     _switchTab(HomeTab.values[index]);
                   },
                 ),
@@ -1562,7 +1709,7 @@ class _HomeScreenState extends State<HomeScreen> {
           return false;
         },
         child: SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
+      physics: const TopClampingBouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(
@@ -2090,7 +2237,7 @@ class _HomeScreenState extends State<HomeScreen> {
           return false;
         },
         child: SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
+      physics: const TopClampingBouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],
       padding: celstTabScrollPadding(context),
       child: Align(

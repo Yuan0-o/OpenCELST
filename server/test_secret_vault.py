@@ -137,7 +137,7 @@ class SecretVaultStorageTests(unittest.TestCase):
             self.assertIn("[2] CI-Only Build & Deploy Secrets", raw_text)
             self.assertIn("[3] AI & Speech Services", raw_text)
             self.assertIn("[4] Stock Video & Media APIs", raw_text)
-            self.assertIn("[5] Email Delivery Rotation", raw_text)
+            self.assertIn("[5] Email Delivery Failover", raw_text)
             self.assertIn("[6] Auth, Security & Community Feedback", raw_text)
             self.assertIn("[7] Additional Runtime Keys", raw_text)
 
@@ -267,6 +267,17 @@ class SecretVaultStorageTests(unittest.TestCase):
             for k in ("XF_APP_ID", "XF_APPID", "SPARK_APP_ID", "SPARK_APPID"):
                 self.assertTrue(sv._is_denied_output_key(k), f"{k} should be denied in CI vault output")
 
+    def test_mail_from_legacy_migration_and_role_env_deny_list(self) -> None:
+        for k in ("MAIL_FROM", "MAIL_FROM_NOREPLY", "MAIL_FROM_HELLO", "MAIL_FROM_SUPPORT", "MAIL_REPLY_TO"):
+            self.assertTrue(sv._is_denied_output_key(k), f"{k} must never be exported via CI vault")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "secrets.env"
+            target.write_text("MAIL_FROM=OpenCELST Support <support@opencelst.cv>\n", encoding="utf-8")
+            sv.reorganize_vault_file(target)
+            parsed = sv.parse_env_file(target)
+            self.assertEqual(parsed.get("MAIL_FROM"), "OpenCELST <noreply@opencelst.cv>")
+
 
 @unittest.skipUnless(HAS_CRYPTO_JWT and HAS_FASTAPI, "Requires PyJWT[crypto] and FastAPI")
 class SecretVaultApiSecurityTests(unittest.TestCase):
@@ -293,6 +304,7 @@ class SecretVaultApiSecurityTests(unittest.TestCase):
                 "SPARK_API_KEY": "spark-must-never-leak",
                 "XF_KEY_POOL_B64": "W10=",
                 "RESEND_API_KEY": "re_must_never_leak",
+                "SMTP2GO_API_KEY": "api_s2g_must_never_leak",
                 "VIMEO_ACCESS_TOKEN": "vimeo_must_never_leak",
                 "EUROPEANA_API_KEY": "euro_must_never_leak",
                 "ACCESS_TOKEN": "access_must_never_leak",
@@ -413,6 +425,7 @@ class SecretVaultApiSecurityTests(unittest.TestCase):
             "SPARK_API_KEY",
             "XF_KEY_POOL_B64",
             "RESEND_API_KEY",
+            "SMTP2GO_API_KEY",
             "VIMEO_ACCESS_TOKEN",
             "EUROPEANA_API_KEY",
             "ACCESS_TOKEN",

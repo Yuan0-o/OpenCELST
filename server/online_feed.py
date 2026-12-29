@@ -75,6 +75,8 @@ class OnlineFeedManager:
         self._lock = threading.RLock()
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_event: Optional[asyncio.Event] = None
+        self._cached_mtime_ns: int = -1
+        self._cached_state: Optional[dict[str, Any]] = None
         self._ensure_dirs()
 
     def _ensure_dirs(self) -> None:
@@ -83,24 +85,36 @@ class OnlineFeedManager:
 
     def _load_state_locked(self) -> dict[str, Any]:
         if not self.state_path.is_file():
+            self._cached_mtime_ns = -1
+            self._cached_state = None
             return {"day_key": "", "used_video_keys": [], "used_topics": [], "slots": {}}
         try:
+            st = self.state_path.stat()
+            if st.st_mtime_ns == self._cached_mtime_ns and self._cached_state is not None:
+                return self._cached_state
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data.setdefault("day_key", "")
                 data.setdefault("used_video_keys", [])
                 data.setdefault("used_topics", [])
                 data.setdefault("slots", {})
+                self._cached_mtime_ns = st.st_mtime_ns
+                self._cached_state = data
                 return data
         except Exception:
             pass
-        return {"day_key": "", "used_video_keys": [], "used_topics": [], "slots": {}}
+        return self._cached_state or {"day_key": "", "used_video_keys": [], "used_topics": [], "slots": {}}
 
     def _save_state_locked(self, state: dict[str, Any]) -> None:
         self._ensure_dirs()
         tmp = self.state_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.state_path)
+        try:
+            self._cached_mtime_ns = self.state_path.stat().st_mtime_ns
+            self._cached_state = state
+        except OSError:
+            self._cached_mtime_ns = -1
 
     def _rollover_day_locked(self, state: dict[str, Any], cur_day: str) -> bool:
         if state.get("day_key") == cur_day:
@@ -228,7 +242,14 @@ class OnlineFeedManager:
             "working_hours": f"{WORK_START_HOUR:02d}:00-{WORK_END_HOUR:02d}:00",
             "working_now": is_working_hour(cur),
             "max_cards": self.max_cards,
-            "items": items[: self.max_cards],
+            "items": [
+                {
+                    **it,
+                    "createdAt": str(it.get("createdAt") or cur_day),
+                }
+                for it in items[: self.max_cards]
+                if isinstance(it, dict)
+            ],
         }
 
     def start_background_loop(

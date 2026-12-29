@@ -365,6 +365,17 @@ class AiProRequiredException implements Exception {
   String toString() => message;
 }
 
+/// Thrown when the account already has an active paper generation job running on another device/session.
+class ActivePaperJobExistsException implements Exception {
+  final String message;
+  final Map<String, dynamic>? activeJob;
+
+  const ActivePaperJobExistsException(this.message, {this.activeJob});
+
+  @override
+  String toString() => message;
+}
+
 /// Cooperative cancellation token for [AiPaperService.generatePaper].
 class AiGenerationCancelToken {
   bool _cancelled = false;
@@ -567,7 +578,12 @@ class AiPaperService {
   }
 
   /// Downloads a finished cloud job `.zip` and imports it into a [CelstPaper].
-  Future<CelstPaper?> downloadFinishedJobPaper(String jobId) async {
+  /// Includes retry + Web zero-preflight `/papers/<paper_id>.zip` fallback.
+  Future<CelstPaper?> downloadFinishedJobPaper(
+    String jobId, {
+    String? downloadUrl,
+    String? paperId,
+  }) async {
     if (!_config.hasBackendServer || jobId.trim().isEmpty) return null;
     final base = _config.apiBaseUrl.endsWith('/')
         ? _config.apiBaseUrl.substring(0, _config.apiBaseUrl.length - 1)
@@ -576,23 +592,62 @@ class AiPaperService {
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
       if (_activeAuthToken != null) 'Authorization': 'Bearer $_activeAuthToken',
     };
+    final candidates = <({Uri uri, bool withAuth})>[
+      (
+        uri: Uri.parse('$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download'),
+        withAuth: true,
+      ),
+      if (downloadUrl != null && downloadUrl.trim().isNotEmpty)
+        (
+          uri: Uri.parse(
+            downloadUrl.startsWith('http')
+                ? downloadUrl.trim()
+                : (downloadUrl.startsWith('/')
+                    ? '$base${downloadUrl.trim()}'
+                    : '$base/${downloadUrl.trim()}'),
+          ),
+          withAuth: false,
+        ),
+      if (paperId != null && paperId.trim().isNotEmpty)
+        (
+          uri: Uri.parse('$base/papers/${Uri.encodeComponent(paperId.trim())}.zip'),
+          withAuth: false,
+        ),
+    ];
     final client = httpClient ?? createAuthHttpClient();
+    final plainClient = httpClient ?? http.Client();
     try {
-      final resp = await client
-          .get(
-            Uri.parse('$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download'),
-            headers: headers,
-          )
-          .timeout(const Duration(seconds: 60));
-      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
-      return PaperRepository.importFromZipBytes(
-        resp.bodyBytes,
-        fileName: '$jobId.zip',
-      );
-    } catch (_) {
+      for (final c in candidates) {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            final resp = await (c.withAuth ? client : plainClient)
+                .get(c.uri, headers: c.withAuth ? headers : null)
+                .timeout(const Duration(seconds: 60));
+            if (resp.statusCode == 200 &&
+                resp.bodyBytes.length > 4 &&
+                resp.bodyBytes[0] == 0x50 &&
+                resp.bodyBytes[1] == 0x4B) {
+              final rawPaper = PaperRepository.importFromZipBytes(
+                resp.bodyBytes,
+                fileName: '$jobId.zip',
+              );
+              final resolved = _resolveRelativeVideoUrl(rawPaper, base);
+              await GlyphGuard.ensurePaper(resolved);
+              return resolved;
+            }
+          } catch (_) {
+            if (attempt == 0) {
+              await Future<void>.delayed(const Duration(milliseconds: 500));
+            }
+          }
+        }
+      }
       return null;
     } finally {
-      if (httpClient == null) client.close();
+      if (httpClient == null) {
+        client.close();
+        plainClient.close();
+      }
     }
   }
 
@@ -1682,7 +1737,7 @@ class AiPaperService {
             )
             .timeout(const Duration(seconds: 30));
       }
-      if (cancelToken?.isCancelled == true) {
+      if (cancelToken?.isCancelled == true && cancelToken?.isDetached != true) {
         if (createResp.statusCode == 200 ||
             createResp.statusCode == 201 ||
             createResp.statusCode == 202) {
@@ -1701,6 +1756,9 @@ class AiPaperService {
         }
         throw const AiGenerationCancelledException();
       }
+      if (cancelToken?.isDetached == true) {
+        throw const AiGenerationCancelledException();
+      }
 
       if (createResp.statusCode == 200 ||
           createResp.statusCode == 201 ||
@@ -1715,8 +1773,11 @@ class AiPaperService {
         activeJobId = jobId;
         exitGuard.updateJobId(jobId);
         await _saveActiveJobRef(jobId);
-        if (cancelToken?.isCancelled == true) {
+        if (cancelToken?.isCancelled == true && cancelToken?.isDetached != true) {
           notifyCancelJob(jobId);
+          throw const AiGenerationCancelledException();
+        }
+        if (cancelToken?.isDetached == true) {
           throw const AiGenerationCancelledException();
         }
         if ((createdJson['status'] ?? '').toString().toLowerCase() ==
@@ -2030,6 +2091,21 @@ class AiPaperService {
         throw TimeoutException('云端出卷任务超时（${backendJobTimeout.inSeconds} 秒）');
       }
 
+      if (createResp.statusCode == 409) {
+        try {
+          final obj = jsonDecode(utf8.decode(createResp.bodyBytes, allowMalformed: true));
+          if (obj is Map && obj['code']?.toString() == 'active_job_exists') {
+            throw ActivePaperJobExistsException(
+              (obj['error'] ?? obj['detail'] ?? '当前账号已有正在生成的试卷，请等待完成后再试').toString(),
+              activeJob: obj['job'] is Map
+                  ? Map<String, dynamic>.from(obj['job'] as Map)
+                  : null,
+            );
+          }
+        } on ActivePaperJobExistsException {
+          rethrow;
+        } catch (_) {}
+      }
       if (createResp.statusCode == 401 || createResp.statusCode == 403) {
         _throwProOrAuthException(createResp);
       }

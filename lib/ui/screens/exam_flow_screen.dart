@@ -172,7 +172,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
-  static const double kOfficialPromptSpeedFactor = 0.95;
+  static const double kOfficialPromptSpeedFactor = 1.08;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
 

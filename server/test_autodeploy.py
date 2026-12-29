@@ -891,7 +891,7 @@ server {{
             self.assertIn("SPARK_API_KEY=keep-me", updated)
             self.assertIn("FEEDBACK_KEY_PEPPER=keep-pepper-xyz", updated)
             self.assertIn("AUTH_COOKIE_DOMAIN=.opencelst.cv", updated)
-            self.assertIn("MAIL_FROM=OpenCELST Support <support@opencelst.cv>", updated)
+            self.assertIn("MAIL_FROM=OpenCELST <noreply@opencelst.cv>", updated)
             self.assertIn("GH_TOKEN=ghp_dummy_secret_value", updated)
             self.assertIn("GH_WEBHOOK_SECRET=wh_dummy_secret_value", updated)
             self.assertIn("FEEDBACK_REPO=Yuan0-o/OpenCELST-feedback", updated)
@@ -910,6 +910,21 @@ server {{
             self.assertNotIn("AUTH_SECRET", proc2.stdout)
             self.assertIn(f"AUTH_SECRET={first_secret}", env_path.read_text(encoding="utf-8"))
 
+            # Legacy MAIL_FROM (support@) must be migrated to noreply@ on next deploy.
+            legacy_env_path = Path(tmp) / ".legacy.env"
+            legacy_env_path.write_text(
+                "MAIL_FROM=OpenCELST Support <support@opencelst.cv>\nAUTH_SECRET=keep\nAUTH_COOKIE_DOMAIN=.opencelst.cv\nFEEDBACK_REPO=Yuan0-o/OpenCELST-feedback\nFEEDBACK_KEY_PEPPER=keep-p\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [sys.executable, "-", str(legacy_env_path), str(example_path), str(secrets_path)],
+                input=script,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("MAIL_FROM=OpenCELST <noreply@opencelst.cv>", legacy_env_path.read_text(encoding="utf-8"))
+
             # Existing BREVO_API_KEY in VPS .env must be preserved when absent from secrets_path,
             # and incoming MAILJET_API_KEY / MAILJET_API_SECRET must be upserted without printing values.
             env_path.write_text(
@@ -917,7 +932,7 @@ server {{
                 encoding="utf-8",
             )
             secrets_path.write_text(
-                "MAILJET_API_KEY=mj_dummy_key_val\nMAILJET_API_SECRET=mj_dummy_secret_val\n",
+                "SMTP2GO_API_KEY=api_s2g_dummy_val\nMAILJET_API_KEY=mj_dummy_key_val\nMAILJET_API_SECRET=mj_dummy_secret_val\n",
                 encoding="utf-8",
             )
             proc3 = subprocess.run(
@@ -927,13 +942,16 @@ server {{
                 text=True,
                 check=True,
             )
+            self.assertNotIn("api_s2g_dummy_val", proc3.stdout + proc3.stderr)
             self.assertNotIn("mj_dummy_key_val", proc3.stdout + proc3.stderr)
             self.assertNotIn("mj_dummy_secret_val", proc3.stdout + proc3.stderr)
             self.assertNotIn("BREVO_API_KEY", proc3.stdout)
+            self.assertIn("SMTP2GO_API_KEY", proc3.stdout)
             self.assertIn("MAILJET_API_KEY", proc3.stdout)
             self.assertIn("MAILJET_API_SECRET", proc3.stdout)
             updated3 = env_path.read_text(encoding="utf-8")
             self.assertIn("BREVO_API_KEY=bv_existing_keep_me", updated3)
+            self.assertIn("SMTP2GO_API_KEY=api_s2g_dummy_val", updated3)
             self.assertIn("MAILJET_API_KEY=mj_dummy_key_val", updated3)
             self.assertIn("MAILJET_API_SECRET=mj_dummy_secret_val", updated3)
 

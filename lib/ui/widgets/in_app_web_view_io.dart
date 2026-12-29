@@ -34,6 +34,23 @@ class InAppWebControllerHandle {
 bool get isNativeWebViewSupported =>
     Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
+final Set<WebViewController> _liveControllers = {};
+
+Future<void> clearWebViewBrowsingData() async {
+  if (!isNativeWebViewSupported) return;
+  try {
+    await WebViewCookieManager().clearCookies();
+  } catch (_) {}
+  for (final ctrl in _liveControllers.toList()) {
+    try {
+      await ctrl.clearCache();
+    } catch (_) {}
+    try {
+      await ctrl.clearLocalStorage();
+    } catch (_) {}
+  }
+}
+
 const String _desktopChromeUserAgent =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
     'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -161,6 +178,7 @@ Widget buildInAppWebView({
   ValueChanged<String>? onInterceptOnlineAssessment,
   ValueChanged<BrowserDownloadRequest>? onDownloadRequested,
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
+  ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
 }) {
   if (!isNativeWebViewSupported) {
@@ -176,6 +194,7 @@ Widget buildInAppWebView({
     onInterceptOnlineAssessment: onInterceptOnlineAssessment,
     onDownloadRequested: onDownloadRequested,
     onHistoryChanged: onHistoryChanged,
+    onOpenNewTab: onOpenNewTab,
     backgroundColor: backgroundColor,
   );
 }
@@ -190,6 +209,7 @@ class _NativeWebViewHost extends StatefulWidget {
   final ValueChanged<String>? onInterceptOnlineAssessment;
   final ValueChanged<BrowserDownloadRequest>? onDownloadRequested;
   final void Function(bool canGoBack, bool canGoForward)? onHistoryChanged;
+  final ValueChanged<String>? onOpenNewTab;
   final Color? backgroundColor;
 
   const _NativeWebViewHost({
@@ -202,6 +222,7 @@ class _NativeWebViewHost extends StatefulWidget {
     this.onInterceptOnlineAssessment,
     this.onDownloadRequested,
     this.onHistoryChanged,
+    this.onOpenNewTab,
     this.backgroundColor,
   });
 
@@ -311,7 +332,11 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
               );
               return;
             }
-            unawaited(_loadUrl(url));
+            if (widget.onOpenNewTab != null) {
+              widget.onOpenNewTab!(url);
+            } else {
+              unawaited(_loadUrl(url));
+            }
             return;
           }
         }
@@ -409,11 +434,13 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
       unawaited(_controller.setBackgroundColor(bg).catchError((_) {}));
     }
     if (isOnlineAssessmentUrl(widget.url)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      _liveControllers.add(_controller);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
         _maybeIntercept(widget.url);
       });
     } else if (isLikelyDownloadUrl(widget.url)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      _liveControllers.add(_controller);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _emitDownload(url: widget.url);
       });
@@ -423,6 +450,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
         _controller.loadRequest(uri);
       }
     }
+    _liveControllers.add(_controller);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       widget.onControllerReady?.call(
@@ -458,6 +486,12 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             .catchError((_) {}),
       );
     }
+  }
+
+  @override
+  void dispose() {
+    _liveControllers.remove(_controller);
+    super.dispose();
   }
 
   @override

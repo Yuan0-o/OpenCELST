@@ -27,6 +27,8 @@ class IosColors {
 
   // Brand logo accent (kept for logo / ambient mesh only)
   static const Color brandBlue = Color(0xFF1F72D4);
+  static const Color logoBadgeDarkStart = Color(0xFF0A2E6E);
+  static const Color logoBadgeDarkEnd = Color(0xFF1049AD);
 
   // Labels
   static const Color labelLight = Color(0xFF000000);

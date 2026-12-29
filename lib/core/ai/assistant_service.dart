@@ -9,6 +9,7 @@ import '../auth/account_models.dart';
 import '../auth/auth_controller.dart';
 import '../auth/auth_http_client.dart';
 import '../history/exam_history_store.dart';
+import 'assistant_attachment.dart';
 
 /// One chat bubble. [role] is `user` or `assistant`.
 class AssistantMessage {
@@ -23,6 +24,9 @@ class AssistantMessage {
   /// Failed assistant reply (content holds the error text).
   final bool isError;
 
+  /// Uploaded attachments attached to this message (max 3).
+  final List<AssistantAttachment> attachments;
+
   const AssistantMessage({
     required this.id,
     required this.role,
@@ -30,11 +34,16 @@ class AssistantMessage {
     required this.createdAt,
     this.isGreeting = false,
     this.isError = false,
+    this.attachments = const [],
   });
 
   bool get isUser => role == 'user';
 
-  AssistantMessage copyWith({String? content, bool? isError}) =>
+  AssistantMessage copyWith({
+    String? content,
+    bool? isError,
+    List<AssistantAttachment>? attachments,
+  }) =>
       AssistantMessage(
         id: id,
         role: role,
@@ -42,6 +51,7 @@ class AssistantMessage {
         createdAt: createdAt,
         isGreeting: isGreeting,
         isError: isError ?? this.isError,
+        attachments: attachments ?? this.attachments,
       );
 
   Map<String, dynamic> toJson() => {
@@ -51,12 +61,22 @@ class AssistantMessage {
         'ts': createdAt.millisecondsSinceEpoch,
         if (isGreeting) 'greeting': true,
         if (isError) 'error': true,
+        if (attachments.isNotEmpty)
+          'attachments': [for (final a in attachments) a.toJson()],
       };
 
   static AssistantMessage? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final role = raw['role']?.toString() ?? '';
     if (role != 'user' && role != 'assistant') return null;
+    final rawAtt = raw['attachments'];
+    final parsedAtt = <AssistantAttachment>[];
+    if (rawAtt is List) {
+      for (final item in rawAtt) {
+        final a = AssistantAttachment.fromJson(item);
+        if (a != null) parsedAtt.add(a);
+      }
+    }
     return AssistantMessage(
       id: raw['id']?.toString() ??
           DateTime.now().microsecondsSinceEpoch.toString(),
@@ -67,6 +87,7 @@ class AssistantMessage {
       ),
       isGreeting: raw['greeting'] == true,
       isError: raw['error'] == true,
+      attachments: parsedAtt,
     );
   }
 }
@@ -182,11 +203,31 @@ class AssistantAction {
   const AssistantAction(this.kind, this.value);
 }
 
-final RegExp _actionRe = RegExp(r'\[\[(open|goto):([^\]\s]+)\]\]');
+final RegExp _actionRe = RegExp(r'\[\[(open|goto|search|fetch):([^\]\s]+)\]\]');
 final RegExp _partialActionRe = RegExp(r'\[\[[^\]]*$|\[$');
+
+const Set<String> _placeholderHosts = {
+  'example.com',
+  'www.example.com',
+  'example.org',
+  'example.net',
+};
+
+bool isPlaceholderAssistantUrl(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || uri.host.isEmpty) return true;
+  final h = uri.host.toLowerCase();
+  return _placeholderHosts.contains(h) || h.endsWith('.example.com');
+}
 
 List<AssistantAction> parseAssistantActions(String text) => _actionRe
     .allMatches(text)
+    .where((m) {
+      final kind = m.group(1)!;
+      final val = m.group(2)!;
+      if (kind == 'open' && isPlaceholderAssistantUrl(val)) return false;
+      return true;
+    })
     .map((m) => AssistantAction(m.group(1)!, m.group(2)!))
     .toList(growable: false);
 
@@ -322,6 +363,8 @@ class AssistantService {
     required String context,
     AssistantCustomLlm? custom,
     String? modelId,
+    List<String> attachmentIds = const [],
+    ValueChanged<String>? onStatus,
   }) {
     final ctl = StreamController<String>();
     final client = clientFactory();
@@ -371,6 +414,8 @@ class AssistantService {
           ],
           'context': context,
           if (trimmedModelId.isNotEmpty) 'model': trimmedModelId,
+          if (attachmentIds.isNotEmpty)
+            'attachments': attachmentIds.take(kMaxAssistantAttachments).toList(),
           if (custom != null && custom.isActive) 'custom': custom.toJson(),
         });
 
@@ -431,6 +476,10 @@ class AssistantService {
                   finish();
                   return;
                 }
+                final statusText = ev['status']?.toString();
+                if (statusText != null && statusText.isNotEmpty) {
+                  onStatus?.call(statusText);
+                }
                 final delta = ev['delta']?.toString();
                 if (delta != null && delta.isNotEmpty && !closed && !ctl.isClosed) {
                   ctl.add(delta);
@@ -460,6 +509,27 @@ class AssistantService {
     }());
 
     return ctl.stream;
+  }
+
+  Future<void> deleteAttachment(String assetId) async {
+    final aid = assetId.trim();
+    if (aid.isEmpty) return;
+    final client = clientFactory();
+    try {
+      final headers = <String, String>{
+        if (!kIsWeb && (auth.activeToken?.isNotEmpty ?? false))
+          'Authorization': 'Bearer ${auth.activeToken}',
+      };
+      await client
+          .delete(
+            Uri.parse('${auth.apiBaseUrl}/api/assistant/attachments/${Uri.encodeComponent(aid)}'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+    } finally {
+      client.close();
+    }
   }
 
   /// Auto-fetches available model IDs for a user-supplied OpenAI-compatible API endpoint
