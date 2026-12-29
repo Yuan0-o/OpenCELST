@@ -2999,7 +2999,13 @@ void main() {
     expect(find.textContaining('13417093336'), findsOneWidget);
 
     // Redeeming a code opens the Liquid Glass thank-you dialog with founder signature
-    await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
+    await tester.scrollUntilVisible(
+      find.text('输入兑换码开通 Premium'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Premium-TEST-CODE-1234');

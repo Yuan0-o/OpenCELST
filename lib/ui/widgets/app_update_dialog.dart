@@ -140,11 +140,16 @@ class AppUpdateDialog extends StatelessWidget {
                         fontFeatures: IosText.tabular,
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      speedText.isNotEmpty ? '$sizeText · $speedText' : sizeText,
-                      style: IosText.caption1(color: p.secondaryLabel).copyWith(
-                        fontFeatures: IosText.tabular,
+                    const SizedBox(width: IosSpacing.s8),
+                    Expanded(
+                      child: Text(
+                        speedText.isNotEmpty ? '$sizeText · $speedText' : sizeText,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.caption1(color: p.secondaryLabel).copyWith(
+                          fontFeatures: IosText.tabular,
+                        ),
                       ),
                     ),
                   ],

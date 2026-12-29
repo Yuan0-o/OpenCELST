@@ -182,8 +182,8 @@ class AppUpdateManager extends ChangeNotifier {
       return;
     }
     final results = await Future.wait<Object>([
-      AppUpdateSettingsStore.loadAutoUpdateEnabled(defaultValue: true),
-      AppUpdateSettingsStore.loadShizukuEnabled(defaultValue: false),
+      AppUpdateSettingsStore.loadAutoUpdateEnabled(defaultValue: _autoUpdateEnabled),
+      AppUpdateSettingsStore.loadShizukuEnabled(defaultValue: _shizukuEnabled),
       AppUpdateChannelStore.load(defaultChannel: releaseChannel),
     ]);
     _autoUpdateEnabled = results[0] as bool;
