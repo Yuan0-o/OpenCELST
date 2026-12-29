@@ -61,6 +61,20 @@ class InAppBrowserStore extends ChangeNotifier {
   List<BrowserDownloadItem> get downloads => List.unmodifiable(_downloads);
   String get retentionPolicy => _retentionPolicy;
 
+  @visibleForTesting
+  void resetForTesting() {
+    for (final token in _tokens.values) {
+      token.cancel();
+    }
+    _tokens.clear();
+    _requests.clear();
+    _history.clear();
+    _downloads.clear();
+    _retentionPolicy = 'all';
+    _loaded = false;
+    _seq = 0;
+  }
+
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;

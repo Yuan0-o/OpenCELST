@@ -693,13 +693,16 @@ def apply_nginx_cache_headers(
             if not has_ex:
                 ensure_nginx_static_vhost(
                     EXERCISE_DOMAIN,
-                    root=ex_root,
+                    root_override=ex_root,
                     nginx_root=nginx_root,
                     validate_cmd=validate_cmd,
                     reload_cmd=reload_cmd,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(
+                f"[warn] failed to auto-provision {EXERCISE_DOMAIN} vhost: {exc}",
+                file=sys.stderr,
+            )
     app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
@@ -712,6 +715,7 @@ def apply_nginx_cache_headers(
     domain_to_snippet: dict[str, str] = {
         APP_DOMAIN: str(app_snippet_path),
         LANDING_DOMAIN: str(static_snippet_path),
+        EXERCISE_DOMAIN: str(static_snippet_path),
     }
     for dom, target_url in LEGACY_REDIRECT_MAP.items():
         redir_path = snippet_dir / LEGACY_REDIRECT_SNIPPET_NAMES[dom]
@@ -961,6 +965,7 @@ def ensure_nginx_static_vhost(
     validate_cmd: Sequence[str] | None = None,
     reload_cmd: Sequence[str] | None = None,
     dry_run: bool = False,
+    root_override: Path | str | None = None,
 ) -> dict[str, object]:
     """Idempotently provision an Nginx vhost for a static subdomain by cloning an existing one.
 
@@ -1020,7 +1025,11 @@ def ensure_nginx_static_vhost(
         }
 
     slug = domain.split(".")[0]
-    new_root = _derive_cloned_webroot(matched_root, matched_template_domain, domain)
+    new_root = (
+        str(root_override)
+        if root_override is not None and str(root_override).strip()
+        else _derive_cloned_webroot(matched_root, matched_template_domain, domain)
+    )
     cloned_parts = [
         _rewrite_cloned_nginx_block(
             matched_text[b.start : b.end],
@@ -1148,10 +1157,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         dry_run = bool(args.dry_run and not args.apply)
         if args.nginx_root.is_dir():
             for domain in args.ensure_static_vhost:
+                override = (
+                    os.environ.get("VPS_EXERCISE_ROOT", "/var/www/opencelst-exercise")
+                    if domain == EXERCISE_DOMAIN
+                    else None
+                )
                 res = ensure_nginx_static_vhost(
                     domain,
                     nginx_root=args.nginx_root,
                     dry_run=dry_run,
+                    root_override=override,
                 )
                 print(f"[ensure static vhost] {res}")
 

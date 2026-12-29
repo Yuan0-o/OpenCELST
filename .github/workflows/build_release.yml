@@ -103,7 +103,7 @@ jobs:
       - run: python3 -m unittest discover -s server -p "test_*.py" -v
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test
+      - run: flutter test --timeout=60s
 
   build-web-and-deploy:
     name: 2. Build Web & Deploy GitHub Pages

@@ -1156,6 +1156,50 @@ server {
         self.assertEqual(deploy_sh.count('run_priv install -d -m 0755 "$target_dir"'), 2)
         self.assertEqual(deploy_sh.count('run_priv chmod 0755 "$target_dir"'), 2)
 
+    def test_apply_nginx_cache_headers_auto_provisions_exercise_vhost(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            avail = nginx_root / "sites-available"
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            avail.mkdir()
+            enabled.mkdir()
+            ex_root = nginx_root / "www" / "opencelst-exercise"
+            ex_root.mkdir(parents=True)
+            (ex_root / "index.html").write_text("<html>exercise</html>", encoding="utf-8")
+            tpl = avail / "opencelst-landing.conf"
+            tpl.write_text(
+                """
+server {
+    listen 443 ssl;
+    server_name opencelst.cv;
+    root /var/www/opencelst-landing;
+    index index.html;
+}
+""",
+                encoding="utf-8",
+            )
+            (enabled / "opencelst-landing.conf").symlink_to(tpl)
+
+            with mock.patch.dict(os.environ, {"VPS_EXERCISE_ROOT": str(ex_root)}):
+                res = cwch.apply_nginx_cache_headers(
+                    nginx_root=nginx_root,
+                    snippet_dir=snippets,
+                    validate_cmd=[sys.executable, "-c", "pass"],
+                    reload_cmd=[sys.executable, "-c", "pass"],
+                )
+
+            ex_cfg = avail / "opencelst-exercise.conf"
+            ex_link = enabled / "opencelst-exercise.conf"
+            self.assertTrue(ex_cfg.is_file(), "exercise vhost config should be created")
+            self.assertTrue(ex_link.is_symlink(), "exercise vhost symlink should be created")
+            cfg_text = ex_cfg.read_text(encoding="utf-8")
+            self.assertIn("server_name exercise.opencelst.cv;", cfg_text)
+            self.assertIn(f"root {ex_root};", cfg_text)
+            self.assertIn(cwch.EXERCISE_DOMAIN, res["injected_domains"])
+
 
 if __name__ == "__main__":
     unittest.main()

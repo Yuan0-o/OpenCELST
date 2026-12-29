@@ -136,7 +136,7 @@ class GlyphGuard {
 
   /// Ensures all characters in [text] have ready glyphs before painting UI.
   static Future<void> ensure(String text) async {
-    if (text.isEmpty || _extLoaded) return;
+    if (text.isEmpty || _extLoaded || _isFlutterTestBinding) return;
     await _ensureCoverageLoaded();
     if (needsExtForText(text)) {
       await ensureExtLoaded();

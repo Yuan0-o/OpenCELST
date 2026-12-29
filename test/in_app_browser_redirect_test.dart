@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/browser/in_app_browser_download.dart';
+import 'package:opencelst/core/browser/in_app_browser_store.dart';
 import 'package:opencelst/core/navigation/online_assessment_router.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/ui/ios/celst_toast.dart';
@@ -27,6 +28,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    InAppBrowserStore.instance.resetForTesting();
     CelstToast.clearAll();
     OnlineAssessmentRouter.instance.reset();
   });

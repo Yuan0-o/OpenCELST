@@ -56,11 +56,12 @@ void returnToAppFromOnlineAssessment(
   final evt = OnlineAssessmentRouter.instance.requestReturn(url);
   onReturnToApp?.call(url);
   final nav = Navigator.maybeOf(context);
+  final toastContext = nav?.context ?? context;
   if (nav != null && nav.canPop()) {
     nav.popUntil((route) => route.isFirst);
   }
   CelstToast.show(
-    context,
+    toastContext,
     evt.target == OnlineAssessmentTarget.issue
         ? '已返回应用内问题反馈'
         : '已返回应用内测评',
@@ -394,6 +395,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _omniboxFocus.removeListener(_handleOmniboxFocusChanged);
     _omniboxFocus.dispose();
     _omniboxController.dispose();
+    for (final token in _cancelTokens.values) {
+      token.cancel();
+    }
+    _cancelTokens.clear();
     _downloadsVersion.dispose();
     super.dispose();
   }
@@ -822,6 +827,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         if (!mounted || _returnedToApp) return;
         setState(() {
           _title = nextTitle;
+          _activeTab?.title = nextTitle;
+          _activeTab?.url = url;
           _readerBlocks = parsed.blocks;
           _readerLoading = false;
           _progress = 1.0;

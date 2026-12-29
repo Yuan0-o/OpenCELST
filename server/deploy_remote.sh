@@ -204,7 +204,22 @@ if not existing.get("AUTH_COOKIE_DOMAIN"):
     updates["AUTH_COOKIE_DOMAIN"] = ".opencelst.cv"
 if not existing.get("MAIL_FROM") or existing.get("MAIL_FROM") == "OpenCELST Support <support@opencelst.cv>":
     updates["MAIL_FROM"] = "OpenCELST <noreply@opencelst.cv>"
-for opt_key in ("RESEND_API_KEY", "BREVO_API_KEY", "SMTP2GO_API_KEY", "MAILJET_API_KEY", "MAILJET_API_SECRET", "MAIL_PROVIDER_ORDER", "MAIL_ROUTING_MODE", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"):
+for opt_key in (
+    "RESEND_API_KEY",
+    "BREVO_API_KEY",
+    "SMTP2GO_API_KEY",
+    "MAILJET_API_KEY",
+    "MAILJET_API_SECRET",
+    "MAIL_PROVIDER_ORDER",
+    "MAIL_ROUTING_MODE",
+    "TURNSTILE_SITE_KEY",
+    "TURNSTILE_SECRET",
+    "R2_ACCOUNT_ID",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "R2_PUBLIC_BASE_URL",
+):
     if incoming.get(opt_key):
         updates[opt_key] = incoming[opt_key]
 
@@ -410,6 +425,7 @@ eval "$(python3 "$CACHE_TOOL" --discover-roots)"
 echo "Resolved webroots:"
 echo "  app.opencelst.cv       -> ${APP_WEB_ROOT:-<not found>}"
 echo "  opencelst.cv           -> ${LANDING_ROOT:-<not found>}"
+echo "  exercise.opencelst.cv  -> ${EXERCISE_ROOT:-<not found>}"
 echo "  [legacy] download      -> ${DOWNLOAD_ROOT:-<not found>}"
 echo "  [legacy] issue         -> ${ISSUE_ROOT:-<not found>}"
 echo "  [legacy] changelog     -> ${CHANGELOG_ROOT:-<not found>}"
@@ -919,6 +935,13 @@ def _cleanup_generated(paper_ids):
                     os.replace(tmp_idx, idx_path)
         except Exception as exc:
             print(f"[warn] cleanup index.json failed: {exc}", flush=True)
+    try:
+        from server import exercise_catalog as _ex_cat
+        cat = _ex_cat.ExerciseCatalog(repo_dir / "server" / "data")
+        for pid in id_set:
+            cat.unregister_paper(pid)
+    except Exception as exc:
+        print(f"[warn] cleanup exercise_catalog failed: {exc}", flush=True)
 
 try:
     store.set_user_pro(identifier=uid, add_days=1)
