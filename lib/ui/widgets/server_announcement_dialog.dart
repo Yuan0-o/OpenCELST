@@ -7,27 +7,35 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
+/// User action returned by [showServerAnnouncementDialog].
+enum ServerAnnouncementAction {
+  dismissOnce,
+  hideToday,
+}
+
 /// Displays a modern iOS Liquid Glass modal for a server announcement.
 ///
-/// Returns `true` only when the user explicitly confirms by tapping "我知道了".
-Future<bool> showServerAnnouncementDialog(
+/// Returns [ServerAnnouncementAction.hideToday] when the user taps "今日不再显示",
+/// or [ServerAnnouncementAction.dismissOnce] when tapping "我知道了".
+Future<ServerAnnouncementAction?> showServerAnnouncementDialog(
   BuildContext context,
   ServerAnnouncement announcement,
 ) async {
   await GlyphGuard.ensure('${announcement.title}\n${announcement.content}');
-  if (!context.mounted) return false;
-  final result = await showDialog<bool>(
+  if (!context.mounted) return null;
+  return showDialog<ServerAnnouncementAction>(
     context: context,
     barrierDismissible: false,
     builder: (_) => ServerAnnouncementDialog(announcement: announcement),
   );
-  return result == true;
 }
 
 class ServerAnnouncementDialog extends StatelessWidget {
   static const Key dialogKey = ValueKey('server-announcement-dialog');
   static const Key titleKey = ValueKey('server-announcement-title');
   static const Key contentKey = ValueKey('server-announcement-content');
+  static const Key hideTodayButtonKey =
+      ValueKey('server-announcement-hide-today');
   static const Key confirmButtonKey = ValueKey('server-announcement-confirm');
 
   final ServerAnnouncement announcement;
@@ -127,9 +135,17 @@ class ServerAnnouncementDialog extends StatelessWidget {
         ),
         actions: [
           CelstAlertAction(
+            label: const Text('今日不再显示', key: hideTodayButtonKey),
+            onPressed: () => Navigator.of(context).pop(
+              ServerAnnouncementAction.hideToday,
+            ),
+          ),
+          CelstAlertAction(
             label: const Text('我知道了', key: confirmButtonKey),
             isDefault: true,
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(context).pop(
+              ServerAnnouncementAction.dismissOnce,
+            ),
           ),
         ],
       ),

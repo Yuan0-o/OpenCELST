@@ -178,7 +178,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _lastAnnouncementCheckAt = DateTime.now();
     try {
       final ann = await _announcementService.fetchPendingAnnouncement(apiBase);
-      if (!mounted || ann == null) return;
+      if (!mounted) return;
+      if (ann == null) {
+        _pendingAnnouncement = null;
+        return;
+      }
       await GlyphGuard.ensure('${ann.title}\n${ann.content}');
       if (!mounted) return;
       _pendingAnnouncement = ann;
@@ -220,16 +224,22 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
       final ann = _pendingAnnouncement!;
       try {
-        if (await _announcementService.isConfirmed(ann.ackKey)) {
+        if (!ann.isActiveAt(_announcementService.now()) ||
+            await _announcementService.shouldSuppress(ann.ackKey)) {
           if (_pendingAnnouncement?.ackKey == ann.ackKey) {
             _pendingAnnouncement = null;
           }
           return;
         }
         if (!ctx.mounted) return;
-        final confirmed = await showServerAnnouncementDialog(ctx, ann);
-        if (confirmed) {
-          await _announcementService.markConfirmed(ann.ackKey);
+        final action = await showServerAnnouncementDialog(ctx, ann);
+        if (action == ServerAnnouncementAction.hideToday) {
+          await _announcementService.hideForToday(ann.ackKey);
+          if (_pendingAnnouncement?.ackKey == ann.ackKey) {
+            _pendingAnnouncement = null;
+          }
+        } else if (action == ServerAnnouncementAction.dismissOnce) {
+          _announcementService.dismissForSession(ann.ackKey);
           if (_pendingAnnouncement?.ackKey == ann.ackKey) {
             _pendingAnnouncement = null;
           }

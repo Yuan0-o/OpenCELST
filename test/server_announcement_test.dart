@@ -15,7 +15,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('ServerAnnouncement.fromJson', () {
+  group('ServerAnnouncement.fromJson & isActiveAt', () {
     test('parses valid payload and falls back ackKey/id cleanly', () {
       final a = ServerAnnouncement.fromJson({
         'id': 'ann-1',
@@ -23,6 +23,8 @@ void main() {
         'title': '  系统公告  ',
         'content': '  今晚维护  ',
         'enabled': true,
+        'starts_at': '2026-12-29T08:00:00+08:00',
+        'ends_at': '2026-12-29T20:00:00+08:00',
         'updated_at': '2026-12-29T12:00:00+08:00',
       });
       expect(a, isNotNull);
@@ -30,7 +32,30 @@ void main() {
       expect(a.ackKey, 'ann-1:abc123');
       expect(a.title, '系统公告');
       expect(a.content, '今晚维护');
+      expect(a.startsAt, isNotNull);
+      expect(a.endsAt, isNotNull);
       expect(a.updatedAt, isNotNull);
+
+      expect(
+        a.isActiveAt(DateTime.parse('2026-12-29T07:59:59+08:00')),
+        isFalse,
+      );
+      expect(
+        a.isActiveAt(DateTime.parse('2026-12-29T08:00:00+08:00')),
+        isTrue,
+      );
+      expect(
+        a.isActiveAt(DateTime.parse('2026-12-29T15:00:00+08:00')),
+        isTrue,
+      );
+      expect(
+        a.isActiveAt(DateTime.parse('2026-12-29T20:00:00+08:00')),
+        isTrue,
+      );
+      expect(
+        a.isActiveAt(DateTime.parse('2026-12-29T20:00:01+08:00')),
+        isFalse,
+      );
 
       final b = ServerAnnouncement.fromJson({
         'ack_key': 'digest-only',
@@ -41,9 +66,10 @@ void main() {
       expect(b, isNotNull);
       expect(b!.id, 'digest-only');
       expect(b.ackKey, 'digest-only');
+      expect(b.isActiveAt(DateTime(2026, 12, 29, 12, 0)), isTrue);
     });
 
-    test('returns null when disabled or empty', () {
+    test('returns null when disabled, empty, or missing identifier', () {
       expect(
         ServerAnnouncement.fromJson({
           'id': 'ann-1',
@@ -72,61 +98,9 @@ void main() {
   });
 
   group('AnnouncementService', () {
-    test('fetches active announcement and handles error payloads gracefully',
+    test('returns null on error, empty, disabled, future, or expired payloads',
         () async {
-      final okService = AnnouncementService(
-        httpClient: MockClient(
-          (_) async => http.Response(
-            jsonEncode({
-              'ok': true,
-              'announcement': {
-                'id': 'ann-10',
-                'ack_key': 'ann-10:deadbeef',
-                'title': '版本更新',
-                'content': '修复若干问题',
-                'enabled': true,
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          ),
-        ),
-      );
-      final ann = await okService.fetchPendingAnnouncement('https://api.example.com/');
-      expect(ann, isNotNull);
-      expect(ann!.title, '版本更新');
-
-      await okService.markConfirmed(ann.ackKey);
-      expect(
-        await okService.fetchPendingAnnouncement('https://api.example.com'),
-        isNull,
-      );
-
-      // New ack_key pops again
-      final nextService = AnnouncementService(
-        httpClient: MockClient(
-          (_) async => http.Response(
-            jsonEncode({
-              'ok': true,
-              'announcement': {
-                'id': 'ann-11',
-                'ack_key': 'ann-11:cafebabe',
-                'title': '新公告',
-                'content': '内容已更新',
-                'enabled': true,
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          ),
-        ),
-      );
-      final ann2 =
-          await nextService.fetchPendingAnnouncement('https://api.example.com');
-      expect(ann2, isNotNull);
-      expect(ann2!.ackKey, 'ann-11:cafebabe');
-
-      // Error responses return null without throwing
+      final now = DateTime.parse('2026-12-29T12:00:00+08:00');
       for (final client in [
         MockClient((_) async => http.Response('err', 500)),
         MockClient((_) async => http.Response('{bad-json', 200)),
@@ -136,9 +110,61 @@ void main() {
             200,
           ),
         ),
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'ok': true,
+              'announcement': {
+                'id': 'ann-off',
+                'ack_key': 'ann-off:1',
+                'title': '已关闭',
+                'enabled': false,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'ok': true,
+              'announcement': {
+                'id': 'ann-future',
+                'ack_key': 'ann-future:1',
+                'title': '未开始',
+                'content': '尚未生效',
+                'enabled': true,
+                'starts_at': '2026-12-29T12:05:00+08:00',
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'ok': true,
+              'announcement': {
+                'id': 'ann-expired',
+                'ack_key': 'ann-expired:1',
+                'title': '已过期',
+                'content': '已失效',
+                'enabled': true,
+                'ends_at': '2026-12-29T11:59:59+08:00',
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
         MockClient((_) async => throw Exception('offline')),
       ]) {
-        final svc = AnnouncementService(httpClient: client);
+        final svc = AnnouncementService(
+          httpClient: client,
+          nowProvider: () => now,
+        );
         expect(
           await svc.fetchPendingAnnouncement('https://api.example.com'),
           isNull,
@@ -146,19 +172,159 @@ void main() {
       }
     });
 
-    test('caps stored confirmed keys at maxStoredConfirmedKeys', () async {
-      final svc = AnnouncementService();
-      for (var i = 0; i < AnnouncementService.maxStoredConfirmedKeys + 10; i++) {
-        await svc.markConfirmed('ann-$i');
+    test('dismissForSession only suppresses within current instance and day',
+        () async {
+      DateTime currentNow = DateTime(2026, 12, 29, 10, 0);
+      MockClient makeClient() => MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'ok': true,
+                'announcement': {
+                  'id': 'ann-10',
+                  'ack_key': 'ann-10:deadbeef',
+                  'title': '版本更新',
+                  'content': '修复若干问题',
+                  'enabled': true,
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            ),
+          );
+
+      final svc = AnnouncementService(
+        httpClient: makeClient(),
+        nowProvider: () => currentNow,
+      );
+      final ann = await svc.fetchPendingAnnouncement('https://api.example.com/');
+      expect(ann, isNotNull);
+      expect(ann!.title, '版本更新');
+
+      svc.dismissForSession(ann.ackKey);
+      expect(
+        await svc.fetchPendingAnnouncement('https://api.example.com'),
+        isNull,
+      );
+
+      // Fresh instance on the same day still receives the announcement
+      final freshSameDay = AnnouncementService(
+        httpClient: makeClient(),
+        nowProvider: () => currentNow,
+      );
+      expect(
+        await freshSameDay.fetchPendingAnnouncement('https://api.example.com'),
+        isNotNull,
+      );
+
+      // Next calendar day resets even in the same instance
+      currentNow = DateTime(2026, 12, 30, 0, 5);
+      expect(
+        await svc.fetchPendingAnnouncement('https://api.example.com'),
+        isNotNull,
+      );
+    });
+
+    test(
+        'hideForToday persists per calendar day, allows new ack_key, and resets tomorrow',
+        () async {
+      DateTime currentNow = DateTime(2026, 12, 29, 10, 0);
+      Map<String, dynamic> payload = {
+        'ok': true,
+        'announcement': {
+          'id': 'ann-10',
+          'ack_key': 'ann-10:deadbeef',
+          'title': '版本更新',
+          'content': '修复若干问题',
+          'enabled': true,
+        },
+      };
+      MockClient makeClient() => MockClient(
+            (_) async => http.Response(
+              jsonEncode(payload),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            ),
+          );
+
+      final svc1 = AnnouncementService(
+        httpClient: makeClient(),
+        nowProvider: () => currentNow,
+      );
+      final ann = await svc1.fetchPendingAnnouncement('https://api.example.com');
+      expect(ann, isNotNull);
+
+      await svc1.hideForToday(ann!.ackKey);
+      expect(await svc1.isHiddenToday(ann.ackKey), isTrue);
+
+      // Persists across fresh instances on the same local day
+      currentNow = DateTime(2026, 12, 29, 23, 50);
+      final svc2 = AnnouncementService(
+        httpClient: makeClient(),
+        nowProvider: () => currentNow,
+      );
+      expect(
+        await svc2.fetchPendingAnnouncement('https://api.example.com'),
+        isNull,
+      );
+
+      // Different ack_key still shows today
+      payload = {
+        'ok': true,
+        'announcement': {
+          'id': 'ann-11',
+          'ack_key': 'ann-11:cafebabe',
+          'title': '新公告',
+          'content': '内容已更新',
+          'enabled': true,
+        },
+      };
+      final ann2 = await svc2.fetchPendingAnnouncement('https://api.example.com');
+      expect(ann2, isNotNull);
+      expect(ann2!.ackKey, 'ann-11:cafebabe');
+
+      // Tomorrow: original ack_key shows again
+      currentNow = DateTime(2026, 12, 30, 0, 5);
+      payload = {
+        'ok': true,
+        'announcement': {
+          'id': 'ann-10',
+          'ack_key': 'ann-10:deadbeef',
+          'title': '版本更新',
+          'content': '修复若干问题',
+          'enabled': true,
+        },
+      };
+      final svc3 = AnnouncementService(
+        httpClient: makeClient(),
+        nowProvider: () => currentNow,
+      );
+      final annTomorrow =
+          await svc3.fetchPendingAnnouncement('https://api.example.com');
+      expect(annTomorrow, isNotNull);
+      expect(annTomorrow!.ackKey, 'ann-10:deadbeef');
+    });
+
+    test('prunes previous-day entries and caps stored hidden keys', () async {
+      final today = DateTime(2026, 12, 29, 12, 0);
+      SharedPreferences.setMockInitialValues({
+        AnnouncementService.hiddenTodayPrefsKey: jsonEncode({
+          'stale-key': '2026-12-28',
+        }),
+      });
+      final svc = AnnouncementService(nowProvider: () => today);
+      for (var i = 0; i < AnnouncementService.maxStoredHiddenKeys + 10; i++) {
+        await svc.hideForToday('ann-$i');
       }
       final prefs = await SharedPreferences.getInstance();
-      final stored =
-          prefs.getStringList(AnnouncementService.confirmedKeysPrefsKey) ?? [];
-      expect(stored.length, AnnouncementService.maxStoredConfirmedKeys);
-      expect(stored.contains('ann-0'), isFalse);
+      final raw = prefs.getString(AnnouncementService.hiddenTodayPrefsKey);
+      expect(raw, isNotNull);
+      final stored = Map<String, dynamic>.from(jsonDecode(raw!) as Map);
+      expect(stored.containsKey('stale-key'), isFalse);
+      expect(stored.length, AnnouncementService.maxStoredHiddenKeys);
+      expect(stored.containsKey('ann-0'), isFalse);
       expect(
-        stored.contains(
-          'ann-${AnnouncementService.maxStoredConfirmedKeys + 9}',
+        stored.containsKey(
+          'ann-${AnnouncementService.maxStoredHiddenKeys + 9}',
         ),
         isTrue,
       );
@@ -166,22 +332,37 @@ void main() {
   });
 
   testWidgets(
-      'ServerAnnouncementDialog renders across light, dark, and highContrast modes',
+      'ServerAnnouncementDialog renders both actions across light, dark, and highContrast modes',
       (tester) async {
     final ann = ServerAnnouncement(
       id: 'ann-ui',
       ackKey: 'ann-ui:111',
       title: '考试提醒',
-      content: '请保持网络稳定，完成确认后本次公告不再弹出。',
+      content: '请保持网络稳定，点击今日不再显示后明天再次提示。',
       updatedAt: DateTime(2026, 12, 29, 12, 30),
     );
 
     for (final spec in [
-      (theme: CelstColors.theme(), highContrast: false),
-      (theme: CelstColors.darkTheme(), highContrast: false),
-      (theme: CelstColors.theme(), highContrast: true),
+      (
+        theme: CelstColors.theme(),
+        highContrast: false,
+        tapKey: ServerAnnouncementDialog.confirmButtonKey,
+        expected: ServerAnnouncementAction.dismissOnce,
+      ),
+      (
+        theme: CelstColors.darkTheme(),
+        highContrast: false,
+        tapKey: ServerAnnouncementDialog.hideTodayButtonKey,
+        expected: ServerAnnouncementAction.hideToday,
+      ),
+      (
+        theme: CelstColors.theme(),
+        highContrast: true,
+        tapKey: ServerAnnouncementDialog.hideTodayButtonKey,
+        expected: ServerAnnouncementAction.hideToday,
+      ),
     ]) {
-      bool? result;
+      ServerAnnouncementAction? result;
       await tester.pumpWidget(
         MaterialApp(
           theme: spec.theme,
@@ -210,7 +391,8 @@ void main() {
       expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
       expect(find.text('系统公告'), findsOneWidget);
       expect(find.text('考试提醒'), findsOneWidget);
-      expect(find.text('请保持网络稳定，完成确认后本次公告不再弹出。'), findsOneWidget);
+      expect(find.text('请保持网络稳定，点击今日不再显示后明天再次提示。'), findsOneWidget);
+      expect(find.text('今日不再显示'), findsOneWidget);
       expect(find.text('我知道了'), findsOneWidget);
 
       // Barrier tap does not dismiss
@@ -218,17 +400,64 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
 
-      // Explicit confirm closes dialog and returns true
-      await tester.tap(find.byKey(ServerAnnouncementDialog.confirmButtonKey));
+      await tester.tap(find.byKey(spec.tapKey));
       await tester.pumpAndSettle();
-      expect(result, isTrue);
+      expect(result, spec.expected);
       expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
     }
   });
 
   testWidgets(
-      'OpenCelstApp shows announcement once per ack_key and re-shows when updated',
+      'OpenCelstApp renders nothing when there is no active announcement or request fails',
       (tester) async {
+    final responses = [
+      () async => http.Response(
+            jsonEncode({'ok': true, 'announcement': null}),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+      () async => http.Response(
+            jsonEncode({
+              'ok': true,
+              'announcement': {
+                'id': 'ann-off',
+                'ack_key': 'ann-off:000',
+                'title': '停用公告',
+                'content': '不应显示',
+                'enabled': false,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+      () async => http.Response('server error', 500),
+    ];
+
+    for (var idx = 0; idx < responses.length; idx++) {
+      await tester.pumpWidget(
+        OpenCelstApp(
+          key: ValueKey('no-ann-$idx'),
+          announcementService: AnnouncementService(
+            httpClient: MockClient((_) => responses[idx]()),
+          ),
+        ),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('系统公告'), findsNothing);
+      expect(find.text('今日不再显示'), findsNothing);
+      expect(find.text('暂无公告'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+    }
+  });
+
+  testWidgets(
+      'OpenCelstApp supports dismissOnce, hideToday, updated ack_key, and next-day reset',
+      (tester) async {
+    DateTime currentNow = DateTime(2026, 12, 29, 10, 0);
     Map<String, dynamic> activePayload = {
       'ok': true,
       'announcement': {
@@ -241,6 +470,7 @@ void main() {
     };
 
     AnnouncementService makeService() => AnnouncementService(
+          nowProvider: () => currentNow,
           httpClient: MockClient(
             (_) async => http.Response(
               jsonEncode(activePayload),
@@ -250,7 +480,7 @@ void main() {
           ),
         );
 
-    // 1st launch: shows announcement v1
+    // Launch 1 (Day 1 10:00): shows v1, tap "我知道了" -> closes
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-1'),
@@ -262,7 +492,8 @@ void main() {
     }
     expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
     expect(find.text('第一条公告'), findsOneWidget);
-    expect(find.text('这是第一条公告内容'), findsOneWidget);
+    expect(find.text('今日不再显示'), findsOneWidget);
+    expect(find.text('我知道了'), findsOneWidget);
 
     await tester.tap(find.byKey(ServerAnnouncementDialog.confirmButtonKey));
     for (var i = 0; i < 6; i++) {
@@ -270,7 +501,8 @@ void main() {
     }
     expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
 
-    // 2nd launch: same ack_key does NOT pop again
+    // Launch 2 (Day 1 11:00, fresh launch): shows v1 again, tap "今日不再显示"
+    currentNow = DateTime(2026, 12, 29, 11, 0);
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-2'),
@@ -280,9 +512,28 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+    expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
+    await tester.tap(find.byKey(ServerAnnouncementDialog.hideTodayButtonKey));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
 
-    // 3rd launch: updated ack_key DOES pop again with new text
+    // Launch 3 (Day 1 22:00, fresh launch): hidden for today
+    currentNow = DateTime(2026, 12, 29, 22, 0);
+    await tester.pumpWidget(
+      OpenCelstApp(
+        key: const ValueKey('launch-3'),
+        announcementService: makeService(),
+      ),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
+
+    // Launch 4 (Day 1 22:30): updated ack_key pops even on the same day
+    currentNow = DateTime(2026, 12, 29, 22, 30);
     activePayload = {
       'ok': true,
       'announcement': {
@@ -295,7 +546,7 @@ void main() {
     };
     await tester.pumpWidget(
       OpenCelstApp(
-        key: const ValueKey('launch-3'),
+        key: const ValueKey('launch-4'),
         announcementService: makeService(),
       ),
     );
@@ -305,5 +556,29 @@ void main() {
     expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
     expect(find.text('第二条公告'), findsOneWidget);
     expect(find.text('后台已发布新公告'), findsOneWidget);
+
+    // Launch 5 (Day 2 08:00): original v1 shows again on the next day
+    currentNow = DateTime(2026, 12, 30, 8, 0);
+    activePayload = {
+      'ok': true,
+      'announcement': {
+        'id': 'ann-v1',
+        'ack_key': 'ann-v1:aaa',
+        'title': '第一条公告',
+        'content': '这是第一条公告内容',
+        'enabled': true,
+      },
+    };
+    await tester.pumpWidget(
+      OpenCelstApp(
+        key: const ValueKey('launch-5'),
+        announcementService: makeService(),
+      ),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
+    expect(find.text('第一条公告'), findsOneWidget);
   });
 }

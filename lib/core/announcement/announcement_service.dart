@@ -52,23 +52,67 @@ class ServerAnnouncement {
       updatedAt: _parseDate(json['updated_at']),
     );
   }
+
+  /// Returns whether this announcement is within its optional `[startsAt, endsAt]` window.
+  bool isActiveAt(DateTime now) {
+    if (startsAt != null && now.isBefore(startsAt!)) return false;
+    if (endsAt != null && now.isAfter(endsAt!)) return false;
+    return true;
+  }
 }
 
-/// Fetches server announcements and tracks which announcement `ack_key` values
-/// the user has explicitly confirmed on this device.
+/// Fetches server announcements and tracks per-session dismissals and
+/// per-day "今日不再显示" suppressions on this device.
 class AnnouncementService {
-  static const String confirmedKeysPrefsKey =
-      'opencelst_ack_announcement_keys_v1';
-  static const int maxStoredConfirmedKeys = 50;
+  static const String hiddenTodayPrefsKey =
+      'opencelst_announcement_hidden_today_v1';
+  static const int maxStoredHiddenKeys = 50;
 
   final http.Client? _httpClient;
   final Future<SharedPreferences> Function() _prefsProvider;
+  final DateTime Function() _nowProvider;
+  final Map<String, String> _sessionDismissedDayByKey = <String, String>{};
 
   AnnouncementService({
     http.Client? httpClient,
     Future<SharedPreferences> Function()? prefsProvider,
+    DateTime Function()? nowProvider,
   })  : _httpClient = httpClient,
-        _prefsProvider = prefsProvider ?? SharedPreferences.getInstance;
+        _prefsProvider = prefsProvider ?? SharedPreferences.getInstance,
+        _nowProvider = nowProvider ?? DateTime.now;
+
+  DateTime now() => _nowProvider();
+
+  static String localDayKey(DateTime dt) {
+    final local = dt.toLocal();
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '${local.year}-$m-$d';
+  }
+
+  String _todayKey() => localDayKey(_nowProvider());
+
+  Map<String, String> _readHiddenDayMap(SharedPreferences prefs) {
+    final raw = prefs.getString(hiddenTodayPrefsKey);
+    if (raw == null || raw.trim().isEmpty) return <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, String>{};
+      final result = <String, String>{};
+      decoded.forEach((key, value) {
+        if (key is String && value is String) {
+          final cleanKey = key.trim();
+          final cleanVal = value.trim();
+          if (cleanKey.isNotEmpty && cleanVal.isNotEmpty) {
+            result[cleanKey] = cleanVal;
+          }
+        }
+      });
+      return result;
+    } catch (_) {
+      return <String, String>{};
+    }
+  }
 
   Future<ServerAnnouncement?> fetchActiveAnnouncement(String apiBaseUrl) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -96,32 +140,51 @@ class AnnouncementService {
     }
   }
 
-  Future<bool> isConfirmed(String ackKey) async {
+  bool isDismissedInSession(String ackKey) {
+    final cleanKey = ackKey.trim();
+    if (cleanKey.isEmpty) return true;
+    return _sessionDismissedDayByKey[cleanKey] == _todayKey();
+  }
+
+  void dismissForSession(String ackKey) {
+    final cleanKey = ackKey.trim();
+    if (cleanKey.isEmpty) return;
+    _sessionDismissedDayByKey[cleanKey] = _todayKey();
+  }
+
+  Future<bool> isHiddenToday(String ackKey) async {
     final cleanKey = ackKey.trim();
     if (cleanKey.isEmpty) return true;
     try {
       final prefs = await _prefsProvider();
-      final list = prefs.getStringList(confirmedKeysPrefsKey) ?? const [];
-      return list.contains(cleanKey);
+      final map = _readHiddenDayMap(prefs);
+      return map[cleanKey] == _todayKey();
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> markConfirmed(String ackKey) async {
+  Future<void> hideForToday(String ackKey) async {
     final cleanKey = ackKey.trim();
     if (cleanKey.isEmpty) return;
+    final today = _todayKey();
+    _sessionDismissedDayByKey[cleanKey] = today;
     try {
       final prefs = await _prefsProvider();
-      final existing =
-          List<String>.from(prefs.getStringList(confirmedKeysPrefsKey) ?? const []);
-      existing.removeWhere((k) => k == cleanKey);
-      existing.add(cleanKey);
-      if (existing.length > maxStoredConfirmedKeys) {
-        existing.removeRange(0, existing.length - maxStoredConfirmedKeys);
+      final existing = _readHiddenDayMap(prefs);
+      existing.removeWhere((_, day) => day != today);
+      existing.remove(cleanKey);
+      existing[cleanKey] = today;
+      while (existing.length > maxStoredHiddenKeys) {
+        existing.remove(existing.keys.first);
       }
-      await prefs.setStringList(confirmedKeysPrefsKey, existing);
+      await prefs.setString(hiddenTodayPrefsKey, jsonEncode(existing));
     } catch (_) {}
+  }
+
+  Future<bool> shouldSuppress(String ackKey) async {
+    if (isDismissedInSession(ackKey)) return true;
+    return isHiddenToday(ackKey);
   }
 
   Future<ServerAnnouncement?> fetchPendingAnnouncement(
@@ -129,7 +192,8 @@ class AnnouncementService {
   ) async {
     final ann = await fetchActiveAnnouncement(apiBaseUrl);
     if (ann == null) return null;
-    if (await isConfirmed(ann.ackKey)) return null;
+    if (!ann.isActiveAt(_nowProvider())) return null;
+    if (await shouldSuppress(ann.ackKey)) return null;
     return ann;
   }
 }
