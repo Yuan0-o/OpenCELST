@@ -431,15 +431,21 @@ class AssistantService {
             429 => '发送太频繁了，请稍后再试',
             _ => '助手暂时不可用（${resp.statusCode}）',
           };
+          String? errCode;
           try {
             final d = jsonDecode(body);
             if (d is Map) {
               final e = (d['error'] ?? d['detail'])?.toString() ?? '';
               if (e.trim().isNotEmpty) msg = e;
+              final c = d['code']?.toString().trim() ?? '';
+              if (c.isNotEmpty) errCode = c;
             }
           } catch (_) {
             final m = RegExp(r'"error":\s*"([^"]+)"').firstMatch(body);
             if (m != null) msg = m.group(1)!;
+          }
+          if (resp.statusCode == 401) {
+            unawaited(auth.handleUnauthorizedResponse(message: msg, code: errCode));
           }
           if (!closed && !ctl.isClosed) {
             ctl.addError(AssistantException(msg));
@@ -520,12 +526,26 @@ class AssistantService {
         if (!kIsWeb && (auth.activeToken?.isNotEmpty ?? false))
           'Authorization': 'Bearer ${auth.activeToken}',
       };
-      await client
+      final resp = await client
           .delete(
             Uri.parse('${auth.apiBaseUrl}/api/assistant/attachments/${Uri.encodeComponent(aid)}'),
             headers: headers,
           )
           .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 401) {
+        String? msg;
+        String? code;
+        try {
+          final d = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
+          if (d is Map) {
+            final e = (d['error'] ?? d['detail'])?.toString().trim() ?? '';
+            if (e.isNotEmpty) msg = e;
+            final c = d['code']?.toString().trim() ?? '';
+            if (c.isNotEmpty) code = c;
+          }
+        } catch (_) {}
+        unawaited(auth.handleUnauthorizedResponse(message: msg, code: code));
+      }
     } catch (_) {
     } finally {
       client.close();
@@ -562,6 +582,17 @@ class AssistantService {
           )
           .timeout(const Duration(seconds: 18));
       final body = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (resp.statusCode == 401) {
+        String? msg;
+        String? code;
+        if (body is Map) {
+          final e = (body['error'] ?? body['detail'])?.toString().trim() ?? '';
+          if (e.isNotEmpty) msg = e;
+          final c = body['code']?.toString().trim() ?? '';
+          if (c.isNotEmpty) code = c;
+        }
+        unawaited(auth.handleUnauthorizedResponse(message: msg, code: code));
+      }
       if (body is! Map) {
         throw const AssistantException('拉取模型列表返回格式无效');
       }

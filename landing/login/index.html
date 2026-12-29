@@ -448,7 +448,7 @@ html[data-theme=light] .oc-alert-bg{background:rgba(0,0,0,.28)}
 
         <form class="auth-form auth-reset" id="resetForm" novalidate hidden>
           <h2>重置密码</h2>
-          <p class="auth-sub">仅限已绑定邮箱的账号通过 6 位验证码重置密码。</p>
+          <p class="auth-sub">仅限已绑定邮箱的账号通过 6 位验证码重置密码；重置后，所有设备的旧登录态将自动失效。</p>
           <div class="auth-field">
             <label for="rsEmail">已绑定邮箱</label>
             <input class="auth-input" type="email" id="rsEmail" autocomplete="email" maxlength="120" required>
@@ -1184,6 +1184,21 @@ var rsCaptchaToken = '';
 if (Q.get('deleted') === '1') {
   toast('<span class="ck">✓</span><span>账号已永久注销，感谢曾使用 OpenCELST</span>');
   try { history.replaceState(null, '', location.pathname); } catch (e) {}
+} else if (Q.get('reason')) {
+  var reasonCode = Q.get('reason');
+  if (reasonCode === 'password_reset') {
+    toast('<span>账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录</span>');
+  } else if (reasonCode === 'password_change') {
+    toast('<span>账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录</span>');
+  } else if (reasonCode === 'session_expired') {
+    toast('<span>登录态已失效，请重新登录</span>');
+  }
+  try {
+    var cleanParams = new URLSearchParams(location.search);
+    cleanParams.delete('reason');
+    var qs = cleanParams.toString();
+    history.replaceState(null, '', location.pathname + (qs ? ('?' + qs) : ''));
+  } catch (e) {}
 }
 
 function loadGraphicCaptcha(btnId, imgId, onToken){
@@ -1577,7 +1592,8 @@ $('resetForm').addEventListener('submit', async function(e){
   var btn = $('rsSubmit'); btn.disabled = true; btn.textContent = '提交中…';
   try {
     await submitResetPw(email, code, pw, rsCaptchaToken, capCode, null);
-    toast('<span class="ck">✓</span><span>密码已重置，请用新密码登录</span>');
+    broadcastAuth('password_reset', '');
+    toast('<span class="ck">✓</span><span>密码已重置，所有设备的旧登录态已失效，请用新密码登录</span>');
     $('ident').value = email;
     $('pw').value = '';
     showLogin();
@@ -1592,7 +1608,8 @@ $('resetForm').addEventListener('submit', async function(e){
       if (proof && proof.humanToken) {
         try {
           await submitResetPw(email, code, pw, rsCaptchaToken, capCode, proof);
-          toast('<span class="ck">✓</span><span>密码已重置，请用新密码登录</span>');
+          broadcastAuth('password_reset', '');
+          toast('<span class="ck">✓</span><span>密码已重置，所有设备的旧登录态已失效，请用新密码登录</span>');
           $('ident').value = email;
           $('pw').value = '';
           showLogin();
@@ -1625,8 +1642,22 @@ api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j
   } else {
     checkLoginRiskStatus(false);
   }
-}).catch(function(){
+}).catch(function(ex){
+  if (ex && ex.status === 401 && ex.data && ex.data.session_invalidated && ex.message) {
+    toast('<span>' + esc(ex.message) + '</span>');
+  }
   checkLoginRiskStatus(false);
+});
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden || $('activeBox').hidden) return;
+  api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
+    if (!j || !j.user) checkLoginRiskStatus(false);
+  }).catch(function(ex){
+    if (ex && ex.status === 401) {
+      if (ex.message) toast('<span>' + esc(ex.message) + '</span>');
+      checkLoginRiskStatus(false);
+    }
+  });
 });
 
 })();

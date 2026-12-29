@@ -18,6 +18,7 @@ void redirectToLogin({
   String? nextUrl,
   bool loggedOut = false,
   bool accountDeleted = false,
+  String? sessionInvalidReason,
 }) {}
 
 void broadcastAuthEvent(String type, {String userId = ''}) {}

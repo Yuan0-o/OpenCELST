@@ -578,6 +578,37 @@ def _schedule_email_unbound_email(to_email: str, nickname: str, user_id: str) ->
 # ---------------------------------------------------------------------------
 
 
+class SessionInvalidatedError(HTTPException):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        self.message = message
+        self.status_code = 401
+        self.detail = message
+        self.headers = {"X-Auth-Invalid-Code": code}
+        try:
+            super().__init__(status_code=401, detail=message, headers=self.headers)
+        except TypeError:
+            super().__init__(message)
+
+
+def get_revoked_session_error(request: Request) -> Optional[SessionInvalidatedError]:
+    tok = _extract_token(request)
+    if not tok:
+        return None
+    reason = get_store().get_session_revocation(tok)
+    if reason == core.SESSION_REVOKED_REASON_PASSWORD_RESET:
+        return SessionInvalidatedError(
+            "session_revoked_password_reset",
+            core.SESSION_REVOKED_PASSWORD_RESET_MSG,
+        )
+    if reason == core.SESSION_REVOKED_REASON_PASSWORD_CHANGE:
+        return SessionInvalidatedError(
+            "session_revoked_password_change",
+            core.SESSION_REVOKED_PASSWORD_CHANGE_MSG,
+        )
+    return None
+
+
 def get_optional_user(request: Request) -> Optional[dict[str, Any]]:
     token = _extract_token(request)
     if not token:
@@ -595,6 +626,9 @@ def get_current_user(request: Request) -> Optional[dict[str, Any]]:
 def require_current_user(request: Request) -> dict[str, Any]:
     user = get_optional_user(request)
     if not user:
+        revoked_err = get_revoked_session_error(request)
+        if revoked_err is not None:
+            raise revoked_err
         raise HTTPException(status_code=401, detail="请先登录")
     return user
 
@@ -1219,7 +1253,23 @@ async def logout(request: Request):
 async def auth_me(request: Request):
     user = get_optional_user(request)
     if not user:
-        return _err("请先登录", 401)
+        revoked_err = get_revoked_session_error(request)
+        if revoked_err is not None:
+            resp = _err(
+                revoked_err.message,
+                401,
+                {
+                    "detail": revoked_err.message,
+                    "code": revoked_err.code,
+                    "session_invalidated": True,
+                },
+            )
+            _clear_auth_cookies(resp, request)
+            return resp
+        resp = _err("请先登录", 401)
+        if request.cookies.get(SESSION_COOKIE_NAME):
+            _clear_auth_cookies(resp, request)
+        return resp
     tok = _extract_token(request)
     resp = _json({"ok": True, "user": user}, cache="private, no-store")
     if tok and get_store().refresh_session_if_needed(tok, ttl_sec=_session_ttl()):
@@ -1273,7 +1323,7 @@ async def password_reset(request: Request):
         RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     _consume_graphic_captcha(payload)
-    resp = _json({"ok": True})
+    resp = _json({"ok": True, "sessions_revoked": True})
     _clear_auth_cookies(resp, request)
     return resp
 
@@ -1397,7 +1447,7 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
         ttl_sec=_session_ttl(),
     )
     updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
-    resp = _json({"ok": True, "user": updated, "token": token})
+    resp = _json({"ok": True, "user": updated, "token": token, "other_sessions_revoked": True})
     _set_auth_cookies(resp, token, request)
     return resp
 

@@ -1430,6 +1430,23 @@ $('signupForm').addEventListener('submit', function(e){
 api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
   if (j && j.user) showActive(j.user);
 }).catch(function(){});
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden || $('activeBox').hidden) return;
+  api('/api/auth/me', { credentials:'include', cache:'no-store' }).then(function(j){
+    if (!j || !j.user) {
+      $('activeBox').hidden = true;
+      if ($('signupHvGate') && !signupHumanToken) $('signupHvGate').hidden = false;
+      else $('signupForm').hidden = false;
+    }
+  }).catch(function(ex){
+    if (ex && ex.status === 401) {
+      $('activeBox').hidden = true;
+      if ($('signupHvGate') && !signupHumanToken) $('signupHvGate').hidden = false;
+      else $('signupForm').hidden = false;
+      if (ex.message) toast('<span>' + esc(ex.message) + '</span>');
+    }
+  });
+});
 
 })();
 </script>

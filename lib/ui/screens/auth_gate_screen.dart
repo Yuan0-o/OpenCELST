@@ -58,6 +58,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   bool _checkingLoginRisk = true;
   bool _requireLoginHvGate = false;
   String? _loginHvSummary;
+  String? _sessionNotice;
   bool _busy = false;
   String? _error;
 
@@ -97,6 +98,12 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   }
 
   Future<void> _checkInitialLoginRisk() async {
+    final invalidNotice =
+        widget.authController.consumePendingSessionInvalidNotice();
+    final invalidMsg = invalidNotice.message?.trim();
+    if (invalidMsg != null && invalidMsg.isNotEmpty) {
+      setState(() => _sessionNotice = invalidMsg);
+    }
     final pendingLogout = widget.authController.consumePendingLogoutRisk();
     if (pendingLogout.required) {
       setState(() {
@@ -150,6 +157,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _sessionNotice = null;
     });
     try {
       if (_emailCodeLogin) {
@@ -280,6 +288,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _sessionNotice = null;
     });
     try {
       await widget.authController.register(
@@ -340,7 +349,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '仅限已绑定邮箱的账号通过 6 位验证码重置。',
+                    '仅限已绑定邮箱的账号通过 6 位验证码重置；重置后，所有设备的旧登录态将自动失效。',
                     textAlign: TextAlign.center,
                     style: IosText.caption1(color: p.secondaryLabel),
                   ),
@@ -436,7 +445,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (mounted) {
-                            CelstToast.show(context, '密码已重置，请用新密码登录');
+                            CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请用新密码登录');
                           }
                         } on AuthApiException catch (e) {
                           if (e.code == 'human_verification_required' &&
@@ -466,7 +475,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                 );
                                 if (ctx.mounted) Navigator.of(ctx).pop();
                                 if (mounted) {
-                                  CelstToast.show(context, '密码已重置，请用新密码登录');
+                                  CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请用新密码登录');
                                 }
                               } on AuthApiException catch (e2) {
                                 setLocal(() {
@@ -673,6 +682,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         onChanged: (m) => setState(() {
                           _mode = m;
                           _error = null;
+                          _sessionNotice = null;
                         }),
                         segments: const [
                           CelstSegment(value: _AuthMode.login, label: '登录'),
@@ -681,6 +691,40 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       ),
                       const SizedBox(height: 18),
                       if (_mode == _AuthMode.login) ...[
+                        if (_sessionNotice != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: CelstShape.squircleDecoration(
+                              radius: IosRadius.sm,
+                              color: p.orange.withValues(alpha: 0.14),
+                              side: BorderSide(
+                                color: p.orange.withValues(alpha: 0.35),
+                                width: 0.6,
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  size: 16,
+                                  color: p.orange,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _sessionNotice!,
+                                    style: IosText.footnote(color: p.label),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         if (_checkingLoginRisk) ...[
                           const SizedBox(height: 16),
                           const Center(

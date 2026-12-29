@@ -56,12 +56,16 @@ void redirectToLogin({
   String? nextUrl,
   bool loggedOut = false,
   bool accountDeleted = false,
+  String? sessionInvalidReason,
 }) {
   try {
     final base = Uri.parse('https://app.opencelst.cv/login');
     final params = <String, String>{};
     if (accountDeleted) {
       params['deleted'] = '1';
+    } else if (sessionInvalidReason != null &&
+        sessionInvalidReason.isNotEmpty) {
+      params['reason'] = sessionInvalidReason;
     } else if (loggedOut) {
       params['logged_out'] = '1';
     }
@@ -102,6 +106,7 @@ void broadcastAuthEvent(String type, {String userId = ''}) {
 void Function() listenAuthEvents(AuthEventCallback onEvent) {
   JSFunction? storageListener;
   JSFunction? pageShowListener;
+  JSFunction? visibilityListener;
   web.BroadcastChannel? channel;
 
   try {
@@ -139,6 +144,17 @@ void Function() listenAuthEvents(AuthEventCallback onEvent) {
   } catch (_) {}
 
   try {
+    visibilityListener = ((web.Event _) {
+      try {
+        if (!web.document.hidden) {
+          onEvent('visibility_resume', '');
+        }
+      } catch (_) {}
+    }).toJS;
+    web.document.addEventListener('visibilitychange', visibilityListener);
+  } catch (_) {}
+
+  try {
     channel = web.BroadcastChannel('oc-auth');
     channel.onmessage = ((web.MessageEvent event) {
       try {
@@ -166,6 +182,12 @@ void Function() listenAuthEvents(AuthEventCallback onEvent) {
     if (pl != null) {
       try {
         web.window.removeEventListener('pageshow', pl);
+      } catch (_) {}
+    }
+    final vl = visibilityListener;
+    if (vl != null) {
+      try {
+        web.document.removeEventListener('visibilitychange', vl);
       } catch (_) {}
     }
     final ch = channel;

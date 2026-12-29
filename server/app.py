@@ -247,6 +247,31 @@ async def _security_headers_middleware(request: Request, call_next):
     return response
 
 
+@app.exception_handler(auth.SessionInvalidatedError)
+async def _session_invalidated_handler(request: Request, exc: auth.SessionInvalidatedError):
+    origin = (request.headers.get("origin") or "").strip()
+    headers = dict(_NO_CACHE_HEADERS)
+    headers["X-Auth-Invalid-Code"] = exc.code
+    if origin and _ALLOWED_ORIGIN_REGEX.match(origin):
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
+    resp = JSONResponse(
+        {
+            "ok": False,
+            "error": exc.message,
+            "detail": exc.message,
+            "code": exc.code,
+            "session_invalidated": True,
+        },
+        status_code=401,
+        headers=headers,
+    )
+    if request.cookies.get(auth.SESSION_COOKIE_NAME):
+        auth._clear_auth_cookies(resp, request)
+    return resp
+
+
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception):
     origin = (request.headers.get("origin") or "").strip()
@@ -429,8 +454,14 @@ def _check_token(
     x_access_token: Optional[str],
     request: Optional[Request] = None,
 ) -> None:
-    if request is not None and auth.get_optional_user(request) is not None:
-        return
+    if request is not None:
+        if auth.get_optional_user(request) is not None:
+            return
+        revoked_fn = getattr(auth, "get_revoked_session_error", None)
+        if callable(revoked_fn):
+            revoked_err = revoked_fn(request)
+            if revoked_err is not None:
+                raise revoked_err
     expected = os.environ.get("ACCESS_TOKEN", "").strip()
     if expected and not hmac.compare_digest((x_access_token or "").strip(), expected):
         raise HTTPException(status_code=401, detail="访问口令无效或缺失（X-Access-Token）")

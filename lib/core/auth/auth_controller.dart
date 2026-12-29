@@ -212,6 +212,11 @@ class AuthController extends ChangeNotifier {
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
   bool _pendingLogoutRisk = false;
   String? _pendingLogoutRiskSummary;
+  String? _pendingSessionInvalidMessage;
+  String? _pendingSessionInvalidCode;
+  DateTime? _lastSessionVerifyAt;
+  bool _verifyingSession = false;
+  bool _handlingUnauthorized = false;
   bool _pendingWelcomeOnboarding = false;
   String? _lastCaptchaProof;
   void Function()? _cancelWebListener;
@@ -257,6 +262,37 @@ class AuthController extends ChangeNotifier {
     _pendingLogoutRiskSummary = null;
     return res;
   }
+
+  /// Consumes the reason/message if the previous session was invalidated server-side.
+  ({String? message, String? code}) consumePendingSessionInvalidNotice() {
+    final res = (
+      message: _pendingSessionInvalidMessage,
+      code: _pendingSessionInvalidCode,
+    );
+    _pendingSessionInvalidMessage = null;
+    _pendingSessionInvalidCode = null;
+    return res;
+  }
+
+  static String? _defaultSessionInvalidMessage(String? code) => switch (code) {
+        'session_revoked_password_reset' =>
+          '账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录',
+        'session_revoked_password_change' =>
+          '账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录',
+        _ => null,
+      };
+
+  static String? _webReasonForInvalidCode(
+    String? code, {
+    String? message,
+  }) =>
+      switch (code) {
+        'session_revoked_password_reset' => 'password_reset',
+        'session_revoked_password_change' => 'password_change',
+        _ => (message != null && message.trim().isNotEmpty)
+            ? 'session_expired'
+            : null,
+      };
 
   AuthController({
     String Function()? apiBaseUrlProvider,
@@ -414,6 +450,19 @@ class AuthController extends ChangeNotifier {
       if (_disposed) return;
       if (type == 'logout') {
         unawaited(_handleForcedUnauth(loggedOut: true));
+      } else if (type == 'password_reset') {
+        unawaited(
+          _handleForcedUnauth(
+            loggedOut: false,
+            invalidReasonCode: 'session_revoked_password_reset',
+          ),
+        );
+      } else if (type == 'visibility_resume') {
+        if (isAuthenticated) {
+          unawaited(
+            verifySessionIfNeeded(minInterval: const Duration(seconds: 5)),
+          );
+        }
       } else if (type == 'login' &&
           _user != null &&
           userId.isNotEmpty &&
@@ -480,16 +529,80 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _handleForcedUnauth({bool loggedOut = false}) async {
+  Future<void> _handleForcedUnauth({
+    bool loggedOut = false,
+    String? invalidReasonCode,
+    String? invalidReasonMessage,
+    bool redirect = true,
+  }) async {
+    final wasAuthenticated =
+        _user != null || (_nativeToken != null && _nativeToken!.isNotEmpty);
+    final cleanCode = invalidReasonCode?.trim();
+    final effectiveCode =
+        (cleanCode != null && cleanCode.isNotEmpty) ? cleanCode : null;
+    final cleanMsg = invalidReasonMessage?.trim();
+    final effectiveMsg = (cleanMsg != null && cleanMsg.isNotEmpty)
+        ? cleanMsg
+        : _defaultSessionInvalidMessage(effectiveCode);
+    if (!loggedOut && (wasAuthenticated || effectiveCode != null)) {
+      _pendingSessionInvalidCode = effectiveCode;
+      _pendingSessionInvalidMessage = effectiveMsg;
+    }
     await _persistNativeToken(null);
+    unawaited(_persistCachedUser(null));
     clearWebUserSessionArtifacts();
     _clearAvatarCache();
     _user = null;
     _status = AuthStatus.unauthenticated;
+    _lastSessionVerifyAt = null;
     _sessionGeneration++;
     _safeNotify();
-    if (isHostedWebApp) {
-      redirectToLogin(loggedOut: loggedOut);
+    if (redirect && isHostedWebApp) {
+      redirectToLogin(
+        loggedOut: loggedOut,
+        sessionInvalidReason: loggedOut
+            ? null
+            : _webReasonForInvalidCode(
+                effectiveCode,
+                message: effectiveMsg,
+              ),
+      );
+    }
+  }
+
+  Future<void> handleUnauthorizedResponse({
+    String? message,
+    String? code,
+  }) async {
+    if (_disposed || !isAuthenticated || _handlingUnauthorized) return;
+    _handlingUnauthorized = true;
+    try {
+      await _handleForcedUnauth(
+        loggedOut: false,
+        invalidReasonCode: code,
+        invalidReasonMessage: message,
+      );
+    } finally {
+      _handlingUnauthorized = false;
+    }
+  }
+
+  Future<bool> verifySessionIfNeeded({
+    Duration minInterval = const Duration(seconds: 15),
+  }) async {
+    if (_disposed || !isAuthenticated || _verifyingSession) {
+      return isAuthenticated;
+    }
+    final last = _lastSessionVerifyAt;
+    if (last != null && DateTime.now().difference(last) < minInterval) {
+      return true;
+    }
+    _verifyingSession = true;
+    _lastSessionVerifyAt = DateTime.now();
+    try {
+      return await refreshMe(redirectOnUnauth: isHostedWebApp);
+    } finally {
+      _verifyingSession = false;
     }
   }
 
@@ -527,10 +640,19 @@ class AuthController extends ChangeNotifier {
     } catch (_) {}
 
     if (resp.statusCode == 401 && authFailureLogsOut) {
-      await _handleForcedUnauth(loggedOut: false);
+      final rawCode = data['code']?.toString().trim();
+      final errCode = (rawCode != null && rawCode.isNotEmpty) ? rawCode : null;
+      final errMsg =
+          (data['error'] ?? data['detail'] ?? '登录已过期，请重新登录').toString();
+      await _handleForcedUnauth(
+        loggedOut: false,
+        invalidReasonCode: errCode,
+        invalidReasonMessage: errMsg,
+      );
       throw AuthApiException(
-        (data['error'] ?? data['detail'] ?? '登录已过期，请重新登录').toString(),
+        errMsg,
         statusCode: 401,
+        code: errCode,
       );
     }
 
@@ -566,6 +688,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> refreshMe({bool redirectOnUnauth = false}) async {
+    final wasAuthenticated = _user != null;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final data = await _request(
@@ -584,6 +707,7 @@ class AuthController extends ChangeNotifier {
           }
           _user = nextUser;
           _status = AuthStatus.authenticated;
+          _lastSessionVerifyAt = DateTime.now();
           unawaited(_persistCachedUser(nextUser));
           _safeNotify();
           unawaited(_prefetchAvatarBytes(nextUser.avatarUrl));
@@ -592,14 +716,26 @@ class AuthController extends ChangeNotifier {
         break;
       } on AuthApiException catch (e) {
         if (e.statusCode == 401) {
-          await _persistNativeToken(null);
-          unawaited(_persistCachedUser(null));
-          _clearAvatarCache();
-          _user = null;
-          _status = AuthStatus.unauthenticated;
-          _sessionGeneration++;
-          _safeNotify();
-          if (redirectOnUnauth) redirectToLogin();
+          final isRevoked =
+              e.code != null && e.code!.startsWith('session_revoked_');
+          if (wasAuthenticated || isRevoked) {
+            await _handleForcedUnauth(
+              loggedOut: false,
+              invalidReasonCode: e.code,
+              invalidReasonMessage: e.message,
+              redirect: redirectOnUnauth || (wasAuthenticated && isHostedWebApp),
+            );
+          } else {
+            await _persistNativeToken(null);
+            unawaited(_persistCachedUser(null));
+            _clearAvatarCache();
+            _user = null;
+            _status = AuthStatus.unauthenticated;
+            _lastSessionVerifyAt = null;
+            _sessionGeneration++;
+            _safeNotify();
+            if (redirectOnUnauth) redirectToLogin();
+          }
           return false;
         }
         // Transient server restart (5xx) or offline (0): preserve session!
@@ -1008,6 +1144,10 @@ class AuthController extends ChangeNotifier {
       },
       authFailureLogsOut: false,
     );
+    broadcastAuthEvent('password_reset');
+    if (_user != null || (_nativeToken != null && _nativeToken!.isNotEmpty)) {
+      await _handleForcedUnauth(loggedOut: true);
+    }
   }
 
   Future<UserAccount> bindEmail({

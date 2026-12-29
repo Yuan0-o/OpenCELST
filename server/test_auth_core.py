@@ -206,7 +206,85 @@ class AuthCoreTests(unittest.TestCase):
             email="bob@example.com", code=r_code, new_password="password4", current_ts=t0 + 8 * 86400 + 5
         )
         self.assertIsNone(self.store.get_user_by_session(tok, current_ts=t0 + 8 * 86400 + 10))
+        self.assertEqual(
+            self.store.get_session_revocation(tok, current_ts=t0 + 8 * 86400 + 10),
+            ac.SESSION_REVOKED_REASON_PASSWORD_RESET,
+        )
+        self.assertFalse(self.store.refresh_session_if_needed(tok, current_ts=t0 + 8 * 86400 + 10))
         self.assertEqual(self.store.verify_login("Bob", "password4")["user_id"], u["user_id"])
+
+    def test_session_revocation_on_reset_change_cap_and_defense_in_depth(self) -> None:
+        t0 = 1_760_100_000
+        code = self.store.create_email_code(email="rev@example.com", purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="RevUser", password="password1", email="rev@example.com", email_code=code, current_ts=t0
+        )
+        other = self.store.register_user(username="RevOther", password="password9", current_ts=t0)
+        tok_other = self.store.create_session(other["user_id"], current_ts=t0)
+
+        # 1. Fill up to SESSION_MAX_PER_USER, reset password -> tombstones don't consume active cap
+        old_toks = [
+            self.store.create_session(u["user_id"], ua=f"Device-{i}", current_ts=t0 + i)
+            for i in range(ac.SESSION_MAX_PER_USER)
+        ]
+        r_code = self.store.create_email_code(
+            email="rev@example.com", purpose="reset_password", user_id=u["user_id"], current_ts=t0 + 20
+        )
+        self.store.reset_password_with_email(
+            email="rev@example.com", code=r_code, new_password="password2", current_ts=t0 + 25
+        )
+        for ot in old_toks:
+            self.assertIsNone(self.store.get_user_by_session(ot, current_ts=t0 + 30))
+            self.assertEqual(
+                self.store.get_session_revocation(ot, current_ts=t0 + 30),
+                ac.SESSION_REVOKED_REASON_PASSWORD_RESET,
+            )
+            self.assertFalse(self.store.refresh_session_if_needed(ot, current_ts=t0 + 30))
+        self.assertEqual(self.store.get_user_by_session(tok_other, current_ts=t0 + 30)["user_id"], other["user_id"])
+
+        new_toks = [
+            self.store.create_session(u["user_id"], ua=f"NewDev-{i}", current_ts=t0 + 40 + i)
+            for i in range(ac.SESSION_MAX_PER_USER)
+        ]
+        for nt in new_toks:
+            self.assertEqual(self.store.get_user_by_session(nt, current_ts=t0 + 60)["user_id"], u["user_id"])
+
+        # 2. Multi-device change_password revokes other devices with password_change; current device gets fresh session
+        tok_a = new_toks[0]
+        tok_b = new_toks[1]
+        tok_c = new_toks[2]
+        self.store.change_password(
+            user_id=u["user_id"], current_password="password2", new_password="password3", current_ts=t0 + 100
+        )
+        tok_a_new = self.store.create_session(u["user_id"], revoke_token=tok_a, current_ts=t0 + 100)
+        self.assertEqual(self.store.get_user_by_session(tok_a_new, current_ts=t0 + 105)["user_id"], u["user_id"])
+        self.assertIsNone(self.store.get_session_revocation(tok_a_new, current_ts=t0 + 105))
+        self.assertIsNone(self.store.get_user_by_session(tok_a, current_ts=t0 + 105))
+        for other_dev_tok in (tok_b, tok_c):
+            self.assertIsNone(self.store.get_user_by_session(other_dev_tok, current_ts=t0 + 105))
+            self.assertEqual(
+                self.store.get_session_revocation(other_dev_tok, current_ts=t0 + 105),
+                ac.SESSION_REVOKED_REASON_PASSWORD_CHANGE,
+            )
+            self.assertFalse(self.store.refresh_session_if_needed(other_dev_tok, current_ts=t0 + 105))
+        self.assertEqual(self.store.get_user_by_session(tok_other, current_ts=t0 + 105)["user_id"], other["user_id"])
+
+        # 3. Defense-in-depth: session created_at < password_changed_at is rejected even if revoked_at is NULL
+        stale_tok = "stale-pre-pw-change-token"
+        with self.store._lock:
+            self.store._conn.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_hash, ua, revoked_at, revoked_reason)
+                VALUES (?, ?, ?, ?, '', 'legacy', NULL, NULL)
+                """,
+                (ac.hash_token(stale_tok), u["user_id"], t0 + 90, t0 + 86400),
+            )
+            self.store._conn.commit()
+        self.assertIsNone(self.store.get_user_by_session(stale_tok, current_ts=t0 + 105))
+        self.assertEqual(
+            self.store.get_session_revocation(stale_tok, current_ts=t0 + 105),
+            ac.SESSION_REVOKED_REASON_PASSWORD_RESET,
+        )
 
     def test_pow_challenge_and_replay_protection(self) -> None:
         guard = ac.ChallengeReplayGuard()
@@ -986,6 +1064,12 @@ class AuthCoreTests(unittest.TestCase):
                 # Child rows survive migration intact (no ON DELETE CASCADE wipe)
                 with migrated._lock:
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
+                    session_cols = {
+                        str(r["name"])
+                        for r in migrated._conn.execute("PRAGMA table_info(sessions)").fetchall()
+                    }
+                    self.assertIn("revoked_at", session_cols)
+                    self.assertIn("revoked_reason", session_cols)
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM exam_records").fetchone()[0], 1)
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM ai_paper_generations").fetchone()[0], 1)
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM exam_attempts").fetchone()[0], 1)
@@ -2251,6 +2335,107 @@ class AuthCoreTests(unittest.TestCase):
                     )
                 self.assertEqual(resp2.status_code, 200)
                 sched_mock2.assert_not_called()
+        finally:
+            sys.modules.pop("server.auth", None)
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+
+    def test_auth_me_and_require_current_user_report_revoked_session(self) -> None:
+        import asyncio
+        import importlib
+        import json
+        import types
+        from unittest.mock import patch
+
+        class _StubJSONResponse:
+            def __init__(self, content, status_code=200, headers=None):
+                self.content = content
+                self.status_code = status_code
+                self.headers = headers or {}
+                self.deleted_cookies = []
+                self.cookies = {}
+
+            def set_cookie(self, key, value, **_kw):
+                self.cookies[key] = value
+
+            def delete_cookie(self, key, **_kw):
+                self.deleted_cookies.append(key)
+
+        class _StubRouter:
+            def __init__(self, *_a, **_kw):
+                pass
+
+            def get(self, *_a, **_kw):
+                return lambda fn: fn
+
+            def post(self, *_a, **_kw):
+                return lambda fn: fn
+
+            def delete(self, *_a, **_kw):
+                return lambda fn: fn
+
+        class _StubRequest:
+            def __init__(self, token="", headers=None, cookies=None):
+                self.headers = dict(headers or {})
+                if token:
+                    self.headers["authorization"] = f"Bearer {token}"
+                self.cookies = dict(cookies or {})
+                self.url = types.SimpleNamespace(scheme="https")
+
+        stubs = {}
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        t0 = 1_760_200_000
+        code = self.store.create_email_code(email="ep@example.com", purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="EpUser", password="password1", email="ep@example.com", email_code=code, current_ts=t0
+        )
+        tok_reset = self.store.create_session(u["user_id"], current_ts=t0 + 1)
+        r_code = self.store.create_email_code(
+            email="ep@example.com", purpose="reset_password", user_id=u["user_id"], current_ts=t0 + 5
+        )
+        self.store.reset_password_with_email(
+            email="ep@example.com", code=r_code, new_password="password2", current_ts=t0 + 10
+        )
+        tok_change_other = self.store.create_session(u["user_id"], current_ts=t0 + 20)
+        self.store.change_password(
+            user_id=u["user_id"], current_password="password2", new_password="password3", current_ts=t0 + 30
+        )
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+                with patch.object(auth_mod, "get_store", return_value=self.store):
+                    resp = asyncio.run(
+                        auth_mod.auth_me(
+                            _StubRequest(token=tok_reset, cookies={"oc_session": tok_reset})
+                        )
+                    )
+                    self.assertEqual(resp.status_code, 401)
+                    body = resp.content if hasattr(resp, "content") else json.loads(resp.body.decode("utf-8"))
+                    self.assertEqual(body.get("code"), "session_revoked_password_reset")
+                    self.assertTrue(body.get("session_invalidated"))
+
+                    with self.assertRaises(auth_mod.SessionInvalidatedError) as ctx:
+                        auth_mod.require_current_user(_StubRequest(token=tok_change_other))
+                    self.assertEqual(ctx.exception.status_code, 401)
+                    self.assertEqual(ctx.exception.code, "session_revoked_password_change")
         finally:
             sys.modules.pop("server.auth", None)
             if prev_auth is not None:

@@ -421,6 +421,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         if (!mounted || !_draftAttachments.contains(draft)) return;
         setState(() => draft.progress = prog);
       },
+      onUnauthorized: ({message, code}) => unawaited(
+        auth.handleUnauthorizedResponse(message: message, code: code),
+      ),
     );
     draft.cancelFn = handle.cancel;
     unawaited(

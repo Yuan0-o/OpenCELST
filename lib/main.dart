@@ -151,6 +151,27 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _updateCheckStarted = false;
   bool _updateDialogShowing = false;
   bool _pendingUpdatePrompt = false;
+  Timer? _sessionWatchdogTimer;
+
+  void _startSessionWatchdog() {
+    if (_sessionWatchdogTimer != null) return;
+    _sessionWatchdogTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (!mounted || !_authController.isAuthenticated) return;
+        unawaited(
+          _authController.verifySessionIfNeeded(
+            minInterval: const Duration(seconds: 25),
+          ),
+        );
+      },
+    );
+  }
+
+  void _stopSessionWatchdog() {
+    _sessionWatchdogTimer?.cancel();
+    _sessionWatchdogTimer = null;
+  }
 
   @override
   void initState() {
@@ -158,6 +179,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     WidgetsBinding.instance.addObserver(this);
     GlyphGuard.scheduleIdlePreload();
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
+    _aiPaperService.setUnauthorizedHandler(
+      _authController.handleUnauthorizedResponse,
+    );
     _authController.addListener(_onAuthChanged);
     setLocalNotificationTapHandler(_handleNotificationPayload);
     unawaited(
@@ -207,6 +231,13 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (_authController.isAuthenticated) {
+        unawaited(
+          _authController.verifySessionIfNeeded(
+            minInterval: const Duration(seconds: 3),
+          ),
+        );
+      }
       if (_authController.user != null) {
         unawaited(_backgroundJobManager.syncNow());
       }
@@ -430,6 +461,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       if (uid != null && uid.isNotEmpty) {
         unawaited(_historyStore.bindUser(uid, syncRemote: true));
         _backgroundJobManager.startWatching();
+        _startSessionWatchdog();
         if (!_micPermissionTriggered) {
           _micPermissionTriggered = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -452,6 +484,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         }
       } else {
         _activeAssistantConversation = null;
+        _stopSessionWatchdog();
         _backgroundJobManager.stopAndClear();
         _historyStore.clearInMemory();
       }
@@ -464,6 +497,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stopSessionWatchdog();
     setLocalNotificationTapHandler(null);
     _notificationPayloadNotifier.dispose();
     _authController.removeListener(_onAuthChanged);

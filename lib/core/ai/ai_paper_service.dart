@@ -487,8 +487,32 @@ class AiPaperService {
     String? Function()? authTokenProvider,
   }) : _authTokenProvider = authTokenProvider;
 
+  Future<void> Function({String? message, String? code})? _onUnauthorized;
+
   void setAuthTokenProvider(String? Function()? provider) {
     _authTokenProvider = provider;
+  }
+
+  void setUnauthorizedHandler(
+    Future<void> Function({String? message, String? code})? handler,
+  ) {
+    _onUnauthorized = handler;
+  }
+
+  void _notifyIfUnauthorized(http.Response resp) {
+    if (resp.statusCode != 401 || _onUnauthorized == null) return;
+    String? msg;
+    String? code;
+    try {
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
+      if (decoded is Map) {
+        final rawErr = (decoded['error'] ?? decoded['detail'] ?? '').toString().trim();
+        if (rawErr.isNotEmpty) msg = rawErr;
+        final rawCode = (decoded['code'] ?? '').toString().trim();
+        if (rawCode.isNotEmpty) code = rawCode;
+      }
+    } catch (_) {}
+    unawaited(_onUnauthorized!(message: msg, code: code));
   }
 
   String? get _activeAuthToken {
@@ -561,6 +585,10 @@ class AiPaperService {
       final resp = await client
           .get(Uri.parse('$base/api/generate-paper/jobs'), headers: headers)
           .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 401) {
+        _notifyIfUnauthorized(resp);
+        return const [];
+      }
       if (resp.statusCode != 200) return const [];
       final obj = jsonDecode(utf8.decode(resp.bodyBytes));
       if (obj is! Map) return const [];
@@ -623,6 +651,10 @@ class AiPaperService {
             final resp = await (c.withAuth ? client : plainClient)
                 .get(c.uri, headers: c.withAuth ? headers : null)
                 .timeout(const Duration(seconds: 60));
+            if (c.withAuth && resp.statusCode == 401) {
+              _notifyIfUnauthorized(resp);
+              return null;
+            }
             if (resp.statusCode == 200 &&
                 resp.bodyBytes.length > 4 &&
                 resp.bodyBytes[0] == 0x50 &&
@@ -1413,6 +1445,9 @@ class AiPaperService {
   }
 
   Never _throwProOrAuthException(http.Response resp) {
+    if (resp.statusCode == 401) {
+      _notifyIfUnauthorized(resp);
+    }
     final raw = utf8.decode(resp.bodyBytes, allowMalformed: true);
     String message = resp.statusCode == 401
         ? '请先登录后再使用 AI 生成模拟卷'

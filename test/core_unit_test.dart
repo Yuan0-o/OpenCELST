@@ -4541,5 +4541,167 @@ Welcome to CELST.
       expect(summary.invitedCount, 1);
       expect(summary.codes[1].usedByUsername, 'Bob');
     });
+
+    test('AuthController handles revoked session 401 on verifySessionIfNeeded and exposes notice', () async {
+      SharedPreferences.setMockInitialValues({});
+      var returnRevoked = false;
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'token': 'tok-device-a',
+              'user': {
+                'user_id': '10008801',
+                'username': 'Alice',
+                'email': 'alice@example.com',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/me' && returnRevoked) {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录',
+              'code': 'session_revoked_password_reset',
+              'session_invalidated': true,
+            }),
+            401,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      await auth.login('Alice', 'password1');
+      expect(auth.isAuthenticated, isTrue);
+      expect(auth.activeToken, 'tok-device-a');
+      final genBefore = auth.sessionGeneration;
+
+      returnRevoked = true;
+      final ok = await auth.verifySessionIfNeeded(minInterval: Duration.zero);
+      expect(ok, isFalse);
+      expect(auth.isAuthenticated, isFalse);
+      expect(auth.activeToken, isNull);
+      expect(auth.sessionGeneration, genBefore + 1);
+
+      final notice = auth.consumePendingSessionInvalidNotice();
+      expect(notice.code, 'session_revoked_password_reset');
+      expect(notice.message, contains('账号密码已重置'));
+      expect(auth.consumePendingSessionInvalidNotice().message, isNull);
+    });
+
+    test('AiPaperService.listUserJobs 401 invokes unauthorized handler and logs out AuthController', () async {
+      SharedPreferences.setMockInitialValues({});
+      final authClient = MockClient((req) async {
+        if (req.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'token': 'tok-old',
+              'user': {'user_id': '10008802', 'username': 'Bob'},
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: authClient,
+      );
+      addTearDown(auth.dispose);
+      await auth.login('Bob', 'password1');
+      expect(auth.isAuthenticated, isTrue);
+
+      final aiClient = MockClient((req) async {
+        if (req.url.path == '/api/generate-paper/jobs') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录',
+              'code': 'session_revoked_password_reset',
+            }),
+            401,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('unexpected', 500);
+      });
+      final svc = AiPaperService(XfKeyPool(), httpClient: aiClient);
+      await svc.saveConfig(const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'));
+      svc.setAuthTokenProvider(() => auth.activeToken);
+      svc.setUnauthorizedHandler(auth.handleUnauthorizedResponse);
+
+      final jobs = await svc.listUserJobs();
+      await Future<void>.delayed(Duration.zero);
+      expect(jobs, isEmpty);
+      expect(auth.isAuthenticated, isFalse);
+      expect(
+        auth.consumePendingSessionInvalidNotice().code,
+        'session_revoked_password_reset',
+      );
+    });
+
+    test('AuthController.resetPassword while authenticated clears local session without /logout', () async {
+      SharedPreferences.setMockInitialValues({});
+      var logoutCalls = 0;
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/login') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'token': 'tok-active',
+              'user': {
+                'user_id': '10008803',
+                'username': 'Carol',
+                'email': 'carol@example.com',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/password-reset') {
+          return http.Response(
+            jsonEncode({'ok': true, 'sessions_revoked': true}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/auth/logout') {
+          logoutCalls++;
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        return http.Response('{"ok":false}', 404);
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      await auth.login('Carol', 'oldpw123');
+      expect(auth.isAuthenticated, isTrue);
+
+      await auth.resetPassword(
+        email: 'carol@example.com',
+        code: '123456',
+        newPassword: 'newpw456',
+      );
+      expect(auth.isAuthenticated, isFalse);
+      expect(auth.activeToken, isNull);
+      expect(logoutCalls, 0);
+      expect(auth.consumePendingSessionInvalidNotice().message, isNull);
+    });
   });
 }

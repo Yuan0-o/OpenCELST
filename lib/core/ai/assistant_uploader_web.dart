@@ -14,6 +14,7 @@ AssistantUploadHandle uploadAssistantAttachment({
   required Uint8List bytes,
   required String? authToken,
   required void Function(double progress) onProgress,
+  void Function({String? message, String? code})? onUnauthorized,
 }) {
   final completer = Completer<AssistantAttachment>();
   final xhr = web.XMLHttpRequest();
@@ -64,8 +65,18 @@ AssistantUploadHandle uploadAssistantAttachment({
           }
         }
         final err = (obj is Map ? (obj['error'] ?? obj['detail']) : null)?.toString();
+        if (xhr.status == 401) {
+          final code = (obj is Map ? obj['code'] : null)?.toString().trim();
+          onUnauthorized?.call(
+            message: err,
+            code: (code != null && code.isNotEmpty) ? code : null,
+          );
+        }
         completer.completeError(StateError(err ?? '上传失败（HTTP ${xhr.status}）'));
       } catch (_) {
+        if (xhr.status == 401) {
+          onUnauthorized?.call();
+        }
         completer.completeError(StateError('上传响应解析失败（HTTP ${xhr.status}）'));
       }
     }).toJS,

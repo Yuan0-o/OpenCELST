@@ -9,6 +9,7 @@ AssistantUploadHandle uploadAssistantAttachment({
   required Uint8List bytes,
   required String? authToken,
   required void Function(double progress) onProgress,
+  void Function({String? message, String? code})? onUnauthorized,
 }) {
   return AssistantUploadHandle(
     future: Future<AssistantAttachment>.error(StateError('当前环境不支持附件上传')),

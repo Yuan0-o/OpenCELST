@@ -11,6 +11,7 @@ AssistantUploadHandle uploadAssistantAttachment({
   required Uint8List bytes,
   required String? authToken,
   required void Function(double progress) onProgress,
+  void Function({String? message, String? code})? onUnauthorized,
 }) {
   HttpClient? client;
   HttpClientRequest? req;
@@ -65,6 +66,13 @@ AssistantUploadHandle uploadAssistantAttachment({
         }
       }
       final err = (obj is Map ? (obj['error'] ?? obj['detail']) : null)?.toString();
+      if (resp.statusCode == 401) {
+        final code = (obj is Map ? obj['code'] : null)?.toString().trim();
+        onUnauthorized?.call(
+          message: err,
+          code: (code != null && code.isNotEmpty) ? code : null,
+        );
+      }
       throw StateError(err ?? '上传失败（HTTP ${resp.statusCode}）');
     } finally {
       try {

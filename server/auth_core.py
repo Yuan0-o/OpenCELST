@@ -43,6 +43,11 @@ MAX_INVITE_CODE_USES = 5
 INVITE_REWARD_DAYS = 7
 SESSION_DEFAULT_TTL_SEC = 90 * 86400  # 90 天（滑动续期）
 SESSION_MAX_PER_USER = 10
+SESSION_REVOKED_REASON_PASSWORD_RESET = "password_reset"
+SESSION_REVOKED_REASON_PASSWORD_CHANGE = "password_change"
+SESSION_REVOKED_RETENTION_SEC = 7 * 86400
+SESSION_REVOKED_PASSWORD_RESET_MSG = "账号密码已重置，当前设备的旧登录态已自动失效，请使用新密码重新登录"
+SESSION_REVOKED_PASSWORD_CHANGE_MSG = "账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录"
 CHALLENGE_TTL_SEC = 300  # 5 分钟
 CHALLENGE_DEFAULT_DIFFICULTY = 16
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -3067,6 +3072,8 @@ class AccountStore:
                     expires_at INTEGER NOT NULL,
                     ip_hash TEXT,
                     ua TEXT,
+                    revoked_at INTEGER,
+                    revoked_reason TEXT,
                     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
@@ -3168,6 +3175,14 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak INTEGER NOT NULL DEFAULT 0")
             if "password_change_streak_at" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN password_change_streak_at INTEGER")
+            session_cols = {
+                str(r["name"])
+                for r in self._conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "revoked_at" not in session_cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN revoked_at INTEGER")
+            if "revoked_reason" not in session_cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN revoked_reason TEXT")
             # 回填历史 invite_redemptions（幂等）
             self._conn.execute(
                 """
@@ -4039,11 +4054,14 @@ class AccountStore:
         token = secrets.token_urlsafe(32)
         tok_h = hash_token(token)
         with self._lock:
-            self._conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (ts,))
+            self._conn.execute(
+                "DELETE FROM sessions WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)",
+                (ts, ts - SESSION_REVOKED_RETENTION_SEC),
+            )
             if revoke_token:
                 self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(revoke_token),))
             existing_rows = self._conn.execute(
-                "SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC",
+                "SELECT token_hash FROM sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
                 (str(user_id),),
             ).fetchall()
             if len(existing_rows) >= SESSION_MAX_PER_USER:
@@ -4077,7 +4095,7 @@ class AccountStore:
         threshold = ts + int(ttl_sec * 2 / 3)
         with self._lock:
             cur = self._conn.execute(
-                "SELECT expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                "SELECT expires_at FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
                 (tok_h, ts),
             ).fetchone()
             if not cur:
@@ -4098,10 +4116,78 @@ class AccountStore:
             self._conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
             self._conn.commit()
 
-    def revoke_user_sessions(self, user_id: str) -> None:
+    def revoke_user_sessions(
+        self,
+        user_id: str,
+        *,
+        reason: Optional[str] = None,
+        exclude_token: Optional[str] = None,
+        current_ts: Optional[int] = None,
+    ) -> int:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        excl_h = hash_token(exclude_token) if exclude_token else None
         with self._lock:
-            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (str(user_id),))
+            if reason is not None:
+                if excl_h:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE sessions
+                        SET revoked_at = ?, revoked_reason = ?
+                        WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?
+                        """,
+                        (ts, str(reason), str(user_id), excl_h),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        """
+                        UPDATE sessions
+                        SET revoked_at = ?, revoked_reason = ?
+                        WHERE user_id = ? AND revoked_at IS NULL
+                        """,
+                        (ts, str(reason), str(user_id)),
+                    )
+            else:
+                if excl_h:
+                    cur = self._conn.execute(
+                        "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                        (str(user_id), excl_h),
+                    )
+                else:
+                    cur = self._conn.execute(
+                        "DELETE FROM sessions WHERE user_id = ?",
+                        (str(user_id),),
+                    )
             self._conn.commit()
+            return int(cur.rowcount or 0)
+
+    def get_session_revocation(
+        self,
+        token: Optional[str],
+        *,
+        current_ts: Optional[int] = None,
+    ) -> Optional[str]:
+        if not token:
+            return None
+        _ = current_ts
+        tok_h = hash_token(token)
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT s.revoked_at, s.revoked_reason, s.created_at, s.expires_at, u.password_changed_at
+                FROM sessions s
+                LEFT JOIN users u ON u.user_id = s.user_id
+                WHERE s.token_hash = ?
+                """,
+                (tok_h,),
+            ).fetchone()
+            if not row:
+                return None
+            if row["revoked_at"] is not None:
+                return str(row["revoked_reason"] or "revoked")
+            pw_changed = row["password_changed_at"]
+            if pw_changed is not None and int(row["created_at"]) < int(pw_changed):
+                return SESSION_REVOKED_REASON_PASSWORD_RESET
+            return None
 
     def get_user_by_session(self, token: Optional[str], *, current_ts: Optional[int] = None) -> Optional[sqlite3.Row]:
         if not token:
@@ -4113,7 +4199,10 @@ class AccountStore:
                 """
                 SELECT u.* FROM sessions s
                 JOIN users u ON u.user_id = s.user_id
-                WHERE s.token_hash = ? AND s.expires_at > ?
+                WHERE s.token_hash = ?
+                  AND s.revoked_at IS NULL
+                  AND s.expires_at > ?
+                  AND (u.password_changed_at IS NULL OR s.created_at >= u.password_changed_at)
                 """,
                 (tok_h, ts),
             ).fetchone()
@@ -4437,6 +4526,10 @@ class AccountStore:
                 """,
                 (new_hash, ts, next_streak, ts, ts, str(user_id)),
             )
+            self._conn.execute(
+                "UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
+                (ts, SESSION_REVOKED_REASON_PASSWORD_CHANGE, str(user_id)),
+            )
             self._conn.commit()
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             assert updated is not None
@@ -4471,7 +4564,10 @@ class AccountStore:
                 "UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE user_id = ?",
                 (new_hash, ts, ts, str(user["user_id"])),
             )
-            self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (str(user["user_id"]),))
+            self._conn.execute(
+                "UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
+                (ts, SESSION_REVOKED_REASON_PASSWORD_RESET, str(user["user_id"])),
+            )
             self._conn.commit()
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user["user_id"]),)).fetchone()
             assert updated is not None
