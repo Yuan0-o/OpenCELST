@@ -2,8 +2,10 @@
 """Unit tests for tools/build_cjk_fonts.py."""
 from __future__ import annotations
 
+import importlib.util
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +14,34 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import build_cjk_fonts as bcf  # noqa: E402
+_added_ft_stubs: list[str] = []
+if importlib.util.find_spec("fontTools") is None:
+    # build_cjk_fonts imports fontTools at module top-level, though these unit tests
+    # only exercise pure-Python helpers; provide temporary stubs on minimal CI runners.
+    _ft_mod = types.ModuleType("fontTools")
+    _ft_merge = types.ModuleType("fontTools.merge")
+    _ft_merge.Merger = object  # type: ignore[attr-defined]
+    _ft_subset = types.ModuleType("fontTools.subset")
+    _ft_subset.Options = object  # type: ignore[attr-defined]
+    _ft_subset.Subsetter = object  # type: ignore[attr-defined]
+    _ft_ttlib = types.ModuleType("fontTools.ttLib")
+    _ft_ttlib.TTCollection = object  # type: ignore[attr-defined]
+    _ft_ttlib.TTFont = object  # type: ignore[attr-defined]
+    for _name, _mod in (
+        ("fontTools", _ft_mod),
+        ("fontTools.merge", _ft_merge),
+        ("fontTools.subset", _ft_subset),
+        ("fontTools.ttLib", _ft_ttlib),
+    ):
+        if _name not in sys.modules:
+            sys.modules[_name] = _mod
+            _added_ft_stubs.append(_name)
+
+try:
+    import build_cjk_fonts as bcf  # noqa: E402
+finally:
+    for _name in _added_ft_stubs:
+        sys.modules.pop(_name, None)
 import check_font_coverage as cfc  # noqa: E402
 
 
