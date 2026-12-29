@@ -2472,20 +2472,6 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                       textAlign: TextAlign.center,
                       style: IosText.title2(color: p.label),
                     ),
-                    const SizedBox(height: IosSpacing.s8),
-                    Center(
-                      child: CelstPillBadge(
-                        label: '必应引擎 · 无广告纯净模式',
-                        color: p.secondaryLabel,
-                        backgroundColor: p.tertiaryFill,
-                        borderColor: p.borderSubtle,
-                        borderWidth: 0.6,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                      ),
-                    ),
                     const SizedBox(height: IosSpacing.s24),
                     // Hero Liquid Glass search bar
                     GlassSurface(

@@ -925,6 +925,9 @@ void main() {
       await settleBounded(tester);
       expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
       expect(find.byKey(const Key('browser-home-search-input')), findsOneWidget);
+      expect(find.text('纯净搜索'), findsOneWidget);
+      expect(find.textContaining('必应引擎'), findsNothing);
+      expect(find.textContaining('无广告纯净模式'), findsNothing);
       // Zero network requests to Bing's bloated homepage HTML!
       expect(hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0, 0);
 
