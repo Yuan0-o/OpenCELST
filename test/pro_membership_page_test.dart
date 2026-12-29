@@ -14,11 +14,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 Future<AuthController> _buildAuth({
   required Map<String, dynamic> userJson,
-  VoidCallback? onRefreshMe,
 }) async {
   final mockClient = MockClient((req) async {
     if (req.url.path == '/api/auth/me') {
-      onRefreshMe?.call();
       return http.Response(
         jsonEncode({'ok': true, 'user': userJson}),
         200,
@@ -62,7 +60,6 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      var refreshCount = 0;
       var startedPractice = false;
       final auth = await _buildAuth(
         userJson: {
@@ -74,7 +71,6 @@ void main() {
           'pro_status': 'permanent',
           'created_at': 1797336000, // 2026-12-15 12:00:00 UTC -> 2026.12
         },
-        onRefreshMe: () => refreshCount++,
       );
       final theme = spec.isDark ? CelstColors.darkTheme() : CelstColors.theme();
       final palette = theme.extension<CelstPalette>()!;
@@ -168,26 +164,18 @@ void main() {
       expect(find.text('不限次数完整模拟人机对话全流程并保存记录'), findsOneWidget);
       expect(find.text('已解锁'), findsNWidgets(3));
 
-      // 5. Bottom closing CTA & footer links
+      // 5. Bottom closing CTA & footer link (only contact developer)
       expect(find.text('开始今日模考'), findsOneWidget);
-      expect(find.text('永久买断权益'), findsOneWidget);
-      expect(find.text('恢复购买'), findsOneWidget);
       expect(find.text('联系开发者'), findsOneWidget);
+      expect(find.text('永久买断权益'), findsNothing);
+      expect(find.text('续费兑换码'), findsNothing);
+      expect(find.text('恢复购买'), findsNothing);
+      expect(find.text('·'), findsNothing);
 
       await tester.ensureVisible(find.text('开始今日模考'));
       await tester.tap(find.text('开始今日模考'));
       await tester.pumpAndSettle();
       expect(startedPractice, isTrue);
-
-      // Restore purchase triggers /api/auth/me and shows synced toast
-      final beforeRefresh = refreshCount;
-      await tester.ensureVisible(find.text('恢复购买'));
-      await tester.tap(find.text('恢复购买'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(refreshCount, beforeRefresh + 1);
-      expect(find.text('已同步最新 Premium 权益状态'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 4));
 
       // Contact developer opens bottom sheet with support email
       await tester.ensureVisible(find.text('联系开发者'));
@@ -233,10 +221,20 @@ void main() {
     expect(find.textContaining('剩余'), findsOneWidget);
     expect(find.textContaining('有效期至'), findsOneWidget);
     expect(find.text('守护者 #0042'), findsOneWidget);
+    expect(find.text('开始今日模考'), findsOneWidget);
     expect(find.text('使用兑换码续费 Premium'), findsOneWidget);
-    expect(find.text('续费兑换码'), findsOneWidget);
+    expect(find.text('联系开发者'), findsOneWidget);
+    expect(find.text('续费兑换码'), findsNothing);
     expect(find.text('永久买断权益'), findsNothing);
+    expect(find.text('恢复购买'), findsNothing);
+    expect(find.text('·'), findsNothing);
     expect(find.text('已解锁'), findsNWidgets(3));
+
+    await tester.ensureVisible(find.text('联系开发者'));
+    await tester.tap(find.text('联系开发者'));
+    await tester.pumpAndSettle();
+    expect(find.text('support@opencelst.cv'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('ProMembershipPage non-Pro shows pitch, contacts, and redeem button',

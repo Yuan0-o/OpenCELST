@@ -754,8 +754,6 @@ class ProMembershipPage extends StatefulWidget {
 }
 
 class _ProMembershipPageState extends State<ProMembershipPage> {
-  bool _restoring = false;
-
   Future<void> _copyContact(
     BuildContext context,
     String label,
@@ -764,18 +762,6 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     await Clipboard.setData(ClipboardData(text: value));
     if (!context.mounted) return;
     CelstToast.show(context, '已复制$label：$value');
-  }
-
-  Future<void> _handleRestorePurchase() async {
-    if (_restoring) return;
-    setState(() => _restoring = true);
-    final ok = await widget.authController.refreshMe();
-    if (!mounted) return;
-    setState(() => _restoring = false);
-    CelstToast.show(
-      context,
-      ok ? '已同步最新 Premium 权益状态' : '同步失败，请检查网络连接',
-    );
   }
 
   void _handleStartPractice() {
@@ -1027,24 +1013,17 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
   Widget _buildFooterLink(
     String text, {
     required Color color,
-    required VoidCallback? onTap,
+    required VoidCallback onTap,
   }) {
-    final textWidget = Text(
-      text,
-      style: IosText.caption2(color: color),
-    );
-    if (onTap == null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: textWidget,
-      );
-    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-        child: textWidget,
+        child: Text(
+          text,
+          style: IosText.caption2(color: color),
+        ),
       ),
     );
   }
@@ -1058,9 +1037,6 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     final tertiaryText = isDark
         ? IosColors.premiumTertiaryTextDark
         : IosColors.premiumTertiaryTextLight;
-    final dotStyle = IosText.caption2(
-      color: tertiaryText.withValues(alpha: isDark ? 0.65 : 0.70),
-    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1111,40 +1087,12 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
           ),
         ],
         const SizedBox(height: 14),
-        Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          runSpacing: 2,
-          children: [
-            if (isPermanent)
-              _buildFooterLink(
-                '永久买断权益',
-                color: tertiaryText,
-                onTap: null,
-              )
-            else
-              _buildFooterLink(
-                '续费兑换码',
-                color: tertiaryText,
-                onTap: () => showProRedeemDialog(
-                  context,
-                  widget.authController,
-                ),
-              ),
-            Text('·', style: dotStyle),
-            _buildFooterLink(
-              _restoring ? '正在同步' : '恢复购买',
-              color: tertiaryText,
-              onTap: _restoring ? null : _handleRestorePurchase,
-            ),
-            Text('·', style: dotStyle),
-            _buildFooterLink(
-              '联系开发者',
-              color: tertiaryText,
-              onTap: () => _showContactSheet(context, p),
-            ),
-          ],
+        Center(
+          child: _buildFooterLink(
+            '联系开发者',
+            color: tertiaryText,
+            onTap: () => _showContactSheet(context, p),
+          ),
         ),
       ],
     );
