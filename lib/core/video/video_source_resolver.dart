@@ -194,6 +194,27 @@ class VideoSourceResolver {
     );
   }
 
+  static String clipCacheKey(VideoClipSegment clip) {
+    final uri = clip.url.trim();
+    return 'clip_${clip.provider}_${clip.assetId ?? uri.hashCode}';
+  }
+
+  /// Sequentially warms native cache for Part A `clipPlaylist` clips so startup never splits bandwidth.
+  static Future<void> prefetchPartAClips(PartAVideoSource source) async {
+    if (kIsWeb || source.mode != VideoPlaybackMode.clipPlaylist) return;
+    for (final clip in source.clips) {
+      if (clip.isImage) continue;
+      final uri = clip.url.trim();
+      if (!uri.startsWith('http')) continue;
+      try {
+        await ClientVideoCache.cacheRemoteStream(
+          cacheKey: clipCacheKey(clip),
+          url: uri,
+        );
+      } catch (_) {}
+    }
+  }
+
   Future<ResolvedVideoStream> _resolveClipPlaylist(
     PartAVideoSource source,
   ) async {
@@ -203,18 +224,10 @@ class VideoSourceResolver {
       var uri = clip.url.trim();
       var isLocal = false;
       if (!kIsWeb && !clip.isImage && uri.startsWith('http')) {
-        final key = 'clip_${clip.provider}_${clip.assetId ?? uri.hashCode}';
-        final cached = await ClientVideoCache.getCachedPath(key);
+        final cached = await ClientVideoCache.getCachedPath(clipCacheKey(clip));
         if (cached != null) {
           uri = cached;
           isLocal = true;
-        } else {
-          unawaited(
-            ClientVideoCache.cacheRemoteStream(
-              cacheKey: key,
-              url: uri,
-            ),
-          );
         }
       }
       resolvedClips.add(

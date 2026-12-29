@@ -486,7 +486,7 @@ def _build_user_prompt(topic: str, paper_id: str, difficulty: str, prefetched: O
             "\n\n【Part A 随机抓取的真实视频素材描述】\n"
             f"{_format_clip_descriptions(prefetched)}\n"
             "硬性要求：partA.text 必须紧紧围绕以上视频素材画面编写旁白字幕，"
-            "总词数严格控制在 95~110 词（建议 98~106 词，共 6~8 句），严禁超出范围！"
+            "总词数严格控制在 95~110 词（建议 98~106 词，共 7~9 句简洁短句，每句约 10~17 词，避免超长复合句以保证单句字幕不超过两行），严禁超出范围！"
         )
     return (
         f"Part B/C 随机主题：{topic}\n"
@@ -819,7 +819,7 @@ async def _adjust_part_a_text_length(
             direction = f"当前 {cur_wc} 词（偏长，必须删减约 {delta} 个英文单词，使总词数落在 100~108 词之间）"
         prompt = (
             f"请将下面基于视频素材的英语朗读短文改写为严格 100~108 个英文单词（绝对不能少于 94 词或多于 115 词），"
-            f"保留视频画面信息，严禁出现任何括号或方括号。只输出 JSON：{{\"text\": \"...\"}}。\n\n"
+            f"写成 7~9 句简洁短句（每句约 10~17 词，避免超长复合句），保留视频画面信息，严禁出现任何括号或方括号。只输出 JSON：{{\"text\": \"...\"}}。\n\n"
             f"第 {attempt + 1} 次改写要求：{direction}\n视频素材：\n{clip_desc}\n\n原稿：{current}"
         )
         try:
@@ -1593,11 +1593,8 @@ def _build_fallback_part_a_meta(
             "gap_sec": slot_gap / 1000.0,
             "slot_sec": (end_ms - cursor_ms + slot_gap) / 1000.0,
         })
-        subtitles.append({
-            "startMs": cursor_ms,
-            "endMs": end_ms,
-            "text": sent,
-        })
+        segs = part_a_video.split_subtitle_segments(sent)
+        subtitles.extend(part_a_video.align_sub_cues(segs, cursor_ms, end_ms))
         cursor_ms = min(total_ms, end_ms + slot_gap)
 
     video_source_obj = part_a_video.assemble_clip_playlist_source(
@@ -1805,7 +1802,7 @@ _SECTION_SYSTEM_PROMPTS = {
         "只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：\n"
         '{"partA":{"title":"Part A Reading Aloud（模仿朗读）","fullScore":20,'
         '"modelAudio":"media/partA/audio.mp3",'
-        '"text":"95~110词（6~8句）科普/自然/人文纪录片旁白短文，紧扣视频画面，严禁括号或方括号",'
+        '"text":"95~110词（7~9句简洁纪录片旁白短句，每句约10~17词，避免超长复合句以保证单句字幕不超过两行），紧扣视频画面，严禁括号或方括号",'
         '"highlightSentence":"从text原样截取一句代表性长句",'
         '"speakerHint":"British English · 约 135 词/分钟","prepareSec":60,"recordSec":58}}'
     ),
@@ -2045,7 +2042,7 @@ async def _run_section_generation(
                 prompt_text = (
                     f"主题：{topic}\n难度要求（{label}）：{guidance}\n"
                     f"【Part A 真实视频素材描述】\n{_format_clip_descriptions(prefetched)}\n"
-                    "请紧紧围绕上述视频素材画面编写 95~110 词（6~8 句）朗读短文，严禁括号。只输出 JSON。"
+                    "请紧紧围绕上述视频素材画面编写 95~110 词（7~9 句简洁短句，每句约 10~17 词，避免超长复合句）朗读短文，严禁括号。只输出 JSON。"
                 )
             else:
                 prompt_text = (

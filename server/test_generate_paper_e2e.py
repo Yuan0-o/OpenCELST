@@ -575,7 +575,13 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                 loaded = json.loads(zchk.read("manifest.json").decode("utf-8"))
                 self.assertEqual(loaded["partA"]["videoSource"]["mode"], "clip_playlist")
                 self.assertGreater(len(loaded["partA"]["videoSource"]["clips"]), 0)
-                self.assertEqual(len(loaded["partA"]["subtitles"]), len(part_a_video.split_sentences(manifest["partA"]["text"])))
+                expected_chunks = part_a_video.build_subtitle_chunks(manifest["partA"]["text"])
+                subs = loaded["partA"]["subtitles"]
+                self.assertEqual([c["text"] for c in subs], expected_chunks)
+                self.assertTrue(all(len(c["text"]) <= part_a_video.PARTA_SUBTITLE_MAX_CHARS for c in subs))
+                self.assertEqual(" ".join(c["text"] for c in subs), manifest["partA"]["text"])
+                for a, b in zip(subs, subs[1:]):
+                    self.assertLessEqual(a["endMs"], b["startMs"])
                 self.assertIn("audio/partA.mp3", zchk.namelist())
                 self.assertNotIn("video/partA.mp4", zchk.namelist())
 

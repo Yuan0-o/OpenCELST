@@ -471,6 +471,229 @@ class SubtitleCue {
     }
     return null;
   }
+
+  static const int defaultMaxChars = 76;
+  static const int _minChunkChars = 18;
+  static const String _dotPlaceholder = '\u0000';
+  static final RegExp _decimalRe = RegExp(r'(?<=\d)\.(?=\d)');
+  static final RegExp _abbrevMultiRe = RegExp(
+    r'\b(?:e\.g|i\.e|U\.S|U\.K)\.',
+    caseSensitive: false,
+  );
+  static final RegExp _abbrevTimeRe = RegExp(
+    r'\b(a\.m|p\.m|etc)\.(?!\s+[A-Z])',
+    caseSensitive: false,
+  );
+  static final RegExp _abbrevTimeInternalRe = RegExp(
+    r'\b(a|p)\.(m)\.',
+    caseSensitive: false,
+  );
+  static final RegExp _abbrevSingleRe = RegExp(
+    r'\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs)\.',
+    caseSensitive: false,
+  );
+  static final RegExp _sentenceSplitRe = RegExp(
+    r'(?<=[.!?])(?:["”' "'" r'’)\]]*)(?=\s+|$)',
+  );
+  static final RegExp _p1SplitRe = RegExp(r'(?:[;:—]|\s-\s)\s*');
+  static final RegExp _p2SplitRe = RegExp(r',\s+');
+  static final RegExp _clauseWordRe = RegExp(
+    r'\s+(?=(?:and|but|or|so|while|when|where|which|that|because|although|though|since|before|after|until|as|with|for|making|allowing|creating|bringing|showing|turning|leaving|helping)\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _spaceRe = RegExp(r'\s+');
+
+  static List<String> _splitSentences(String text) {
+    final cleaned = text.replaceAll(_spaceRe, ' ').trim();
+    if (cleaned.isEmpty) return const [];
+    var protected = cleaned.replaceAll(_decimalRe, _dotPlaceholder);
+    protected = protected.replaceAllMapped(
+      _abbrevMultiRe,
+      (m) => m.group(0)!.replaceAll('.', _dotPlaceholder),
+    );
+    protected = protected.replaceAllMapped(
+      _abbrevTimeRe,
+      (m) => m.group(0)!.replaceAll('.', _dotPlaceholder),
+    );
+    protected = protected.replaceAllMapped(
+      _abbrevTimeInternalRe,
+      (m) => '${m.group(1)}$_dotPlaceholder${m.group(2)}.',
+    );
+    protected = protected.replaceAllMapped(
+      _abbrevSingleRe,
+      (m) => '${m.group(1)}$_dotPlaceholder',
+    );
+    final raw = protected
+        .split(_sentenceSplitRe)
+        .map((s) => s.replaceAll(_dotPlaceholder, '.').trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return raw.isEmpty ? [cleaned] : raw;
+  }
+
+  static int _pickSplitIndex(String s, int maxChars, double target) {
+    final length = s.length;
+    final minChunk = _minChunkChars < (length ~/ 4)
+        ? _minChunkChars
+        : ((length ~/ 4) < 8 ? 8 : (length ~/ 4));
+    var lo = minChunk > (length - maxChars) ? minChunk : (length - maxChars);
+    var hi = maxChars < (length - minChunk) ? maxChars : (length - minChunk);
+    if (hi < lo) {
+      lo = 1;
+      hi = maxChars < (length - 1) ? maxChars : (length - 1);
+    }
+
+    int? best(Iterable<int> positions) {
+      int? chosen;
+      var bestDist = double.infinity;
+      for (final pos in positions) {
+        if (pos < lo || pos > hi) continue;
+        final d = (pos - target).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = pos;
+        }
+      }
+      return chosen;
+    }
+
+    final p1 = _p1SplitRe
+        .allMatches(s)
+        .map((m) => m.end)
+        .where((e) => e < length);
+    final b1 = best(p1);
+    if (b1 != null) return b1;
+
+    final p2 = _p2SplitRe
+        .allMatches(s)
+        .map((m) => m.end)
+        .where((e) => e < length);
+    final b2 = best(p2);
+    if (b2 != null) return b2;
+
+    final p3 = _clauseWordRe
+        .allMatches(s)
+        .map((m) => m.end)
+        .where((e) => e > 0 && e < length);
+    final b3 = best(p3);
+    if (b3 != null) return b3;
+
+    final p4 = _spaceRe
+        .allMatches(s)
+        .map((m) => m.end)
+        .where((e) => e > 0 && e < length);
+    final b4 = best(p4);
+    if (b4 != null) return b4;
+
+    var lastSpace = -1;
+    for (final m in _spaceRe.allMatches(s)) {
+      if (m.end > 0 && m.end <= maxChars) {
+        lastSpace = m.end;
+      }
+    }
+    if (lastSpace > 0) return lastSpace;
+    return maxChars < length ? maxChars : length;
+  }
+
+  static List<String> _splitSubtitleSegments(String sentence, int maxChars) {
+    final cleaned = sentence.replaceAll(_spaceRe, ' ').trim();
+    if (cleaned.isEmpty) return const [];
+    final limit = maxChars < 20 ? 20 : maxChars;
+    if (cleaned.length <= limit) return [cleaned];
+
+    var pieces = (cleaned.length + limit - 1) ~/ limit;
+    if (pieces < 2) pieces = 2;
+    final out = <String>[];
+    var remaining = cleaned;
+    while (remaining.length > limit && pieces > 1) {
+      final target = remaining.length / pieces;
+      final splitAt = _pickSplitIndex(remaining, limit, target);
+      final left = remaining.substring(0, splitAt).trim();
+      final right = remaining.substring(splitAt).trim();
+      if (left.isEmpty || right.isEmpty) break;
+      out.add(left);
+      remaining = right;
+      pieces = (remaining.length + limit - 1) ~/ limit;
+      if (pieces < 1) pieces = 1;
+    }
+    while (remaining.length > limit) {
+      final splitAt = _pickSplitIndex(remaining, limit, limit * 0.85);
+      final left = remaining.substring(0, splitAt).trim();
+      final right = remaining.substring(splitAt).trim();
+      if (left.isEmpty || right.isEmpty) {
+        out.add(remaining.substring(0, limit).trim());
+        remaining = remaining.substring(limit).trim();
+        break;
+      }
+      out.add(left);
+      remaining = right;
+    }
+    if (remaining.isNotEmpty) {
+      out.add(remaining);
+    }
+    return out;
+  }
+
+  /// Normalizes cues so every displayed subtitle contains at most 1 sentence and <= [maxChars] chars.
+  static List<SubtitleCue> normalizeForDisplay(
+    List<SubtitleCue> cues, {
+    int maxChars = defaultMaxChars,
+  }) {
+    if (cues.isEmpty) return const [];
+    final out = <SubtitleCue>[];
+    for (final cue in cues) {
+      final raw = cue.text.replaceAll(_spaceRe, ' ').trim();
+      if (raw.isEmpty) continue;
+      final chunks = <String>[];
+      for (final sent in _splitSentences(raw)) {
+        chunks.addAll(_splitSubtitleSegments(sent, maxChars));
+      }
+      if (chunks.isEmpty) continue;
+      if (chunks.length == 1 && chunks.first == cue.text.trim()) {
+        out.add(cue);
+        continue;
+      }
+      if (chunks.length == 1) {
+        out.add(SubtitleCue(
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+          text: chunks.first,
+        ));
+        continue;
+      }
+      final minSpan = chunks.length * 250;
+      final rawSpan = cue.endMs - cue.startMs;
+      final spanMs = rawSpan > minSpan ? rawSpan : minSpan;
+      final endMs = cue.startMs + spanMs;
+      final weights = chunks.map((seg) {
+        final commas = ','.allMatches(seg).length;
+        final semis = ';'.allMatches(seg).length;
+        final w = seg.length + 4.0 * commas + 5.0 * semis;
+        return w > 1.0 ? w : 1.0;
+      }).toList();
+      final totalW = weights.fold<double>(0.0, (a, b) => a + b);
+      var cursor = cue.startMs;
+      for (var i = 0; i < chunks.length; i++) {
+        final int nextMs;
+        if (i == chunks.length - 1) {
+          nextMs = endMs;
+        } else {
+          final rem = chunks.length - 1 - i;
+          var dur = (spanMs * (weights[i] / (totalW > 0 ? totalW : chunks.length))).round();
+          if (dur < 250) dur = 250;
+          final cap = endMs - rem * 250;
+          nextMs = (cursor + dur) < cap ? (cursor + dur) : cap;
+        }
+        out.add(SubtitleCue(
+          startMs: cursor,
+          endMs: nextMs,
+          text: chunks[i],
+        ));
+        cursor = nextMs;
+      }
+    }
+    return out;
+  }
 }
 
 class PartAVideoTimeline {

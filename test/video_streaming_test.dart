@@ -254,6 +254,120 @@ void main() {
       expect(SubtitleCue.activeTextAt(cues, 229500 - recStartMs), isNull);
       expect(SubtitleCue.activeTextAt(cues, 232000 - recStartMs), 'Line two.');
     });
+
+    test('SubtitleCue.normalizeForDisplay splits multi-sentence and long cues cleanly', () {
+      const legacy = [
+        SubtitleCue(startMs: 0, endMs: 2000, text: 'Short single sentence.'),
+        SubtitleCue(
+          startMs: 2500,
+          endMs: 10500,
+          text:
+              'Hi there. Its wide, bright windows overlook the lively highway, where cars slowly pass by through the open road and the calm scenery creates peace.',
+        ),
+      ];
+      final normalized = SubtitleCue.normalizeForDisplay(legacy);
+      expect(normalized.first.text, 'Short single sentence.');
+      expect(normalized.first.startMs, 0);
+      expect(normalized.first.endMs, 2000);
+      expect(normalized.length, greaterThanOrEqualTo(4));
+      for (final cue in normalized) {
+        expect(cue.text.length, lessThanOrEqualTo(SubtitleCue.defaultMaxChars));
+        expect(cue.endMs, greaterThan(cue.startMs));
+      }
+      for (var i = 0; i + 1 < normalized.length; i++) {
+        expect(normalized[i].endMs, lessThanOrEqualTo(normalized[i + 1].startMs));
+      }
+      expect(normalized.first.startMs, 0);
+      expect(normalized.last.endMs, 10500);
+
+      // Protects abbreviations & decimals
+      final abbrev = SubtitleCue.normalizeForDisplay(const [
+        SubtitleCue(
+          startMs: 0,
+          endMs: 5000,
+          text: 'Dr. Smith measured 3.5 meters in the U.S. park. Birds sang nearby.',
+        ),
+      ]);
+      expect(abbrev.length, 2);
+      expect(abbrev[0].text, 'Dr. Smith measured 3.5 meters in the U.S. park.');
+      expect(abbrev[1].text, 'Birds sang nearby.');
+    });
+  });
+
+  group('PartAVideoPlayer subtitle fitter & lightweight preference', () {
+    test('shouldPreferLightweightStream handles degraded network and Wikimedia 1080p webm', () {
+      const coverr = ResolvedVideoClip(
+        uri: 'https://cdn.coverr.co/videos/demo/1080p.mp4',
+        fallbackUri: 'https://cdn.coverr.co/videos/demo/360p.mp4',
+        startMs: 0,
+        endMs: 20000,
+      );
+      expect(
+        PartAVideoPlayer.shouldPreferLightweightStream(
+          coverr,
+          isWeb: true,
+          networkDegraded: false,
+        ),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.shouldPreferLightweightStream(
+          coverr,
+          isWeb: true,
+          networkDegraded: true,
+        ),
+        isTrue,
+      );
+
+      const wikiWebm = ResolvedVideoClip(
+        uri: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b8/Sunset_Lovers.webm/Sunset_Lovers.webm.1080p.vp9.webm',
+        fallbackUri: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b8/Sunset_Lovers.webm/Sunset_Lovers.webm.480p.vp9.webm',
+        startMs: 0,
+        endMs: 55000,
+      );
+      expect(
+        PartAVideoPlayer.shouldPreferLightweightStream(
+          wikiWebm,
+          isWeb: true,
+          networkDegraded: false,
+        ),
+        isTrue,
+      );
+      expect(
+        PartAVideoPlayer.shouldPreferLightweightStream(
+          wikiWebm,
+          isWeb: false,
+          networkDegraded: false,
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('fitSubtitleFontSize stays within 2 lines on compact and desktop widths', (tester) async {
+      const line76 =
+          'Sunlight slowly rises above the distant hills, turning the calm sea silver.';
+      const line140 =
+          'Every evening the warm sun slowly sinks behind the distant hills, painting the quiet sky in soft shades of bright orange and gentle pink light.';
+      final compactSize = PartAVideoPlayer.fitSubtitleFontSize(
+        text: line76,
+        maxWidth: 300,
+        baseFontSize: 13.0,
+      );
+      final compactLong = PartAVideoPlayer.fitSubtitleFontSize(
+        text: line140,
+        maxWidth: 300,
+        baseFontSize: 13.0,
+      );
+      final desktopSize = PartAVideoPlayer.fitSubtitleFontSize(
+        text: line76,
+        maxWidth: 680,
+        baseFontSize: 17.5,
+      );
+      expect(compactSize, inInclusiveRange(9.5, 13.0));
+      expect(compactLong, inInclusiveRange(9.5, 13.0));
+      expect(compactLong, lessThanOrEqualTo(compactSize));
+      expect(desktopSize, inInclusiveRange(9.5, 17.5));
+    });
   });
 
   group('PartAVideoPlayer.preferredClipUris & AiPaperService preservation', () {

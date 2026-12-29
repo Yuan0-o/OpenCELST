@@ -10,6 +10,7 @@ import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/navigation/web_focus_guard.dart';
+import '../../core/video/video_source_resolver.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -293,6 +294,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _recorder.recordVolume = widget.config.recordVolume;
     _startedAt = DateTime.now();
     _beepWav = generateBeepWav();
+    final partASrc = paper.effectivePartAVideoSource;
+    if (partASrc != null && partASrc.mode == VideoPlaybackMode.clipPlaylist) {
+      unawaited(VideoSourceResolver.prefetchPartAClips(partASrc));
+    }
     _lifecycleListener = AppLifecycleListener(
       onStateChange: _handleAppLifecycleStateChanged,
     );
@@ -1021,6 +1026,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       // Part A
       case _Stage.aIntro:
         _partAVideoFallback = false;
+        final partASrc = paper.effectivePartAVideoSource;
+        if (partASrc != null && partASrc.mode == VideoPlaybackMode.clipPlaylist) {
+          unawaited(VideoSourceResolver.prefetchPartAClips(partASrc));
+        }
         unawaited(_playSystemPrompt('partA_intro', 'assets/audio/partA_intro.mp3', epoch, fallbackMs: 12253));
       case _Stage.aListen:
         final segMs = paper.resolvedPartAListenSec * 1000;
@@ -2451,7 +2460,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   /// 16:9 subtitle-synced stage used when remote Part A video is offline/blocked or unavailable.
   Widget _buildSubtitleTimelineStage(bool desktop, {required bool muted}) {
-    final cues = paper.partA.subtitles;
+    final cues = SubtitleCue.normalizeForDisplay(paper.partA.subtitles);
     final activeCue = SubtitleCue.activeTextAt(cues, _subtitleElapsedMs.round());
     final totalMs = cues.isNotEmpty
         ? cues.last.endMs
@@ -2483,92 +2492,112 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 colors: [p.indigo, p.accent, p.teal],
               ),
             ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (bvid != null && bvid.isNotEmpty)
-                  Positioned(
-                    top: 10,
-                    left: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        'B站参考 $bvid${page != null ? ' P$page' : ''}',
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    ),
-                  ),
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: muted
-                          ? CelstColors.red.withValues(alpha: 0.85)
-                          : Colors.black.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          muted ? Icons.volume_off_rounded : Icons.subtitles_rounded,
-                          size: 13,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          muted ? '消音跟读' : '字幕同步播放',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final hPad = desktop ? 36.0 : 16.0;
+                final availWidth = (constraints.maxWidth - hPad * 2).clamp(120.0, 1200.0);
+                final baseSize = desktop ? 21.0 : 14.5;
+                final displayText =
+                    activeCue ?? (muted ? '请跟随字幕自然朗读...' : '准备朗读中...');
+                final fittedSize = activeCue != null
+                    ? PartAVideoPlayer.fitSubtitleFontSize(
+                        text: activeCue,
+                        maxWidth: availWidth,
+                        baseFontSize: baseSize,
+                        height: 1.38,
+                      )
+                    : baseSize;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (bvid != null && bvid.isNotEmpty)
+                      Positioned(
+                        top: 10,
+                        left: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'B站参考 $bvid${page != null ? ' P$page' : ''}',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-                Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: desktop ? 36 : 16),
-                    child: Text(
-                      activeCue ?? (muted ? '请跟随字幕自然朗读...' : '准备朗读中...'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: activeCue != null ? Colors.white : Colors.white60,
-                        fontSize: desktop ? 21 : 14.5,
-                        fontWeight: activeCue != null ? FontWeight.w700 : FontWeight.w500,
-                        height: 1.45,
-                        fontFamily: 'NotoSansSC',
-                        fontFamilyFallback: CelstColors.fontFallback,
+                      ),
+                    Positioned(
+                      top: 10,
+                      right: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: muted
+                              ? CelstColors.red.withValues(alpha: 0.85)
+                              : Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              muted ? Icons.volume_off_rounded : Icons.subtitles_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              muted ? '消音跟读' : '字幕同步播放',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 4,
-                    backgroundColor: Colors.white24,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      muted ? p.red : p.accent,
+                    Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: hPad),
+                        child: Text(
+                          displayText,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          softWrap: true,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: activeCue != null ? Colors.white : Colors.white60,
+                            fontSize: fittedSize,
+                            fontWeight: activeCue != null ? FontWeight.w700 : FontWeight.w500,
+                            height: 1.38,
+                            fontFamily: 'NotoSansSC',
+                            fontFamilyFallback: CelstColors.fontFallback,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 4,
+                        backgroundColor: Colors.white24,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          muted ? p.red : p.accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),

@@ -2,8 +2,13 @@
 """Unit tests for server/part_a_video.py pure helpers, ranking, playlist assembly, and rotator."""
 from __future__ import annotations
 
+import asyncio
 import os
+import sys
+import tempfile
+import types
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -222,6 +227,86 @@ class PartAVideoUnitTests(unittest.TestCase):
         self.assertEqual(rot.ordered_keys(["k1", "k2"], now=105.0), ["k2"])
         rot.reset()
         self.assertFalse(rot.is_cooling_down("k1", now=105.0))
+
+    def test_assemble_clip_playlist_splices_48s_and_25s_and_allows_6_clips(self) -> None:
+        two = pav.assemble_clip_playlist_source(
+            [],
+            [
+                {"source": "pexels", "asset_id": "a1", "kind": "video", "url": "https://v/a1.mp4", "duration_sec": 48.0},
+                {"source": "pexels", "asset_id": "a2", "kind": "video", "url": "https://v/a2.mp4", "duration_sec": 25.0},
+            ],
+            60.0,
+        )
+        self.assertEqual(len(two["clips"]), 2)
+        self.assertEqual(two["clips"][0]["startMs"], 0)
+        self.assertEqual(two["clips"][0]["endMs"], two["clips"][1]["startMs"])
+        self.assertEqual(two["clips"][1]["endMs"], 60000)
+
+        six_in = [
+            {"source": "coverr", "asset_id": f"c{i}", "kind": "video", "url": f"https://v/{i}.mp4", "duration_sec": 11.0}
+            for i in range(6)
+        ]
+        six = pav.assemble_clip_playlist_source([], six_in, 60.0)
+        self.assertEqual(len(six["clips"]), 6)
+        self.assertEqual(six["clips"][0]["startMs"], 0)
+        self.assertEqual(six["clips"][-1]["endMs"], 60000)
+        for a, b in zip(six["clips"], six["clips"][1:]):
+            self.assertEqual(a["endMs"], b["startMs"])
+
+    def test_prefetch_coverage_fill_reaches_target_duration(self) -> None:
+        calls = {"n": 0}
+
+        async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=300.0):
+            calls["n"] += 1
+            idx = calls["n"]
+            return [
+                {
+                    "url": f"https://cdn.coverr.co/videos/fill-{idx}/1080p.mp4",
+                    "fallback_url": f"https://cdn.coverr.co/videos/fill-{idx}/360p.mp4",
+                    "kind": "video",
+                    "source": "coverr",
+                    "asset_id": f"fill-{idx}",
+                    "title": f"Clip {idx}",
+                    "duration_sec": 24.0,
+                    "width": 1920,
+                    "height": 1080,
+                }
+            ]
+
+        with (
+            mock.patch.dict(os.environ, {"COVERR_API_KEY": "c-test"}, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=[])),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
+        ):
+            res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+
+        self.assertGreaterEqual(len(res["clips"]), 3)
+        total_dur = sum(float(c.get("duration_sec") or 0.0) for c in res["clips"])
+        self.assertGreaterEqual(total_dur, 60.0)
+
+    def test_synth_edge_tts_stream_collects_word_boundaries(self) -> None:
+        class _StreamCommunicate:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            async def stream(self):
+                yield {"type": "WordBoundary", "offset": 1000000, "duration": 2500000, "text": "Hello"}
+                yield {"type": "audio", "data": b"ID3"}
+                yield {"type": "WordBoundary", "offset": 4000000, "duration": 3000000, "text": "world"}
+                yield {"type": "audio", "data": b"DATA"}
+
+        with (
+            mock.patch.dict(sys.modules, {"edge_tts": types.SimpleNamespace(Communicate=_StreamCommunicate)}),
+            tempfile.TemporaryDirectory() as td,
+        ):
+            out_mp3 = Path(td) / "wb.mp3"
+            asyncio.run(pav._synth_edge_tts("Hello world.", out_mp3, "en-US-AndrewNeural", timeout=5.0))
+            self.assertEqual(out_mp3.read_bytes(), b"ID3DATA")
+            wb = pav._LAST_WORD_BOUNDARIES.pop(str(out_mp3), [])
+            self.assertEqual(len(wb), 2)
+            self.assertEqual(wb[0]["offset_ms"], 100)
+            self.assertEqual(wb[1]["text"], "world")
 
 
 if __name__ == "__main__":

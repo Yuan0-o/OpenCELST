@@ -15,13 +15,67 @@ class TextTest(unittest.TestCase):
             self.assertEqual(pv.split_sentences(raw), [])
         self.assertEqual(pv.split_sentences("no punctuation"), ["no punctuation"])
 
-    def test_split_merges_short_fragments(self):
-        self.assertEqual(len(pv.split_sentences("Hi. This is a much longer sentence.")), 1)
+    def test_split_keeps_each_sentence_separate(self):
+        self.assertEqual(
+            pv.split_sentences("Hi. This is a much longer sentence."),
+            ["Hi.", "This is a much longer sentence."],
+        )
 
-    @unittest.expectedFailure  # merged[:10] 静默丢弃第 11 句起的文本，旁白会缺句
     def test_split_keeps_all_text(self):
         text = " ".join(f"This is long sentence number {i}." for i in range(12))
-        self.assertEqual(" ".join(pv.split_sentences(text)), text)
+        sents = pv.split_sentences(text)
+        self.assertEqual(len(sents), 12)
+        self.assertEqual(" ".join(sents), text)
+
+    def test_split_protects_abbreviations_and_decimals(self):
+        text = "Dr. Smith visited the U.S. park at 7 a.m. It was calm."
+        self.assertEqual(
+            pv.split_sentences(text),
+            ["Dr. Smith visited the U.S. park at 7 a.m.", "It was calm."],
+        )
+        dec = "The lake is 3.5 meters deep. Fish swim below."
+        self.assertEqual(
+            pv.split_sentences(dec),
+            ["The lake is 3.5 meters deep.", "Fish swim below."],
+        )
+
+    def test_split_subtitle_segments_balanced_and_faithful(self):
+        short = "A kind seller picks ripe onions into a basket."
+        self.assertEqual(pv.split_subtitle_segments(short), [short])
+
+        long_sent = (
+            "Its wide, bright windows overlook the lively highway, where cars slowly pass by "
+            "through the open road and the calm road scenery creates a peaceful feeling."
+        )
+        segs = pv.split_subtitle_segments(long_sent)
+        self.assertGreaterEqual(len(segs), 2)
+        self.assertTrue(all(len(s) <= pv.PARTA_SUBTITLE_MAX_CHARS for s in segs))
+        self.assertEqual(" ".join(segs), long_sent)
+
+        two_sent = "Life is calm. Workers pour fresh ingredients into glass jars with slow and careful motions today."
+        chunks = pv.build_subtitle_chunks(two_sent)
+        self.assertEqual(chunks[0], "Life is calm.")
+        self.assertTrue(all(len(c) <= pv.PARTA_SUBTITLE_MAX_CHARS for c in chunks))
+        self.assertEqual(" ".join(chunks), two_sent)
+
+    def test_align_sub_cues_word_boundary_and_fallback(self):
+        segs = ["When people walk along the shore,", "gentle waves roll over smooth stones."]
+        wb = [
+            {"offset_ms": i * 300, "duration_ms": 250, "text": f"w{i}"}
+            for i in range(12)
+        ]
+        cues = pv.align_sub_cues(segs, 1000, 4600, word_boundaries=wb, speed=1.0)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0]["startMs"], 1000)
+        self.assertEqual(cues[0]["endMs"], cues[1]["startMs"])
+        self.assertEqual(cues[-1]["endMs"], 4600)
+        self.assertEqual(cues[0]["text"], segs[0])
+
+        fb = pv.align_sub_cues(segs, 500, 4100, word_boundaries=None)
+        self.assertEqual(len(fb), 2)
+        self.assertEqual(fb[0]["startMs"], 500)
+        self.assertEqual(fb[0]["endMs"], fb[1]["startMs"])
+        self.assertEqual(fb[-1]["endMs"], 4100)
 
     def test_scene_query(self):
         self.assertEqual(pv.extract_scene_query(""), "nature park")

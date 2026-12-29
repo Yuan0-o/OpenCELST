@@ -45,10 +45,15 @@ PARTA_MIN_LONG_CLIP_SEC = 45.0
 PARTA_RELAXED_MIN_CLIP_SEC = 20.0
 PARTA_FLOOR_MIN_CLIP_SEC = 4.0
 PARTA_MAX_CLIP_SEC = 300.0
+PARTA_MAX_PLAYLIST_CLIPS = 6
+PARTA_SUBTITLE_MAX_CHARS = 76
+PARTA_SUBTITLE_MIN_CHUNK_CHARS = 18
 PARTA_MIN_HD_WIDTH = 1280
 PARTA_MIN_HD_HEIGHT = 720
 PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
 DEFAULT_STOCK_PROVIDER_ORDER = ("pexels", "pixabay", "coverr", "vimeo", "europeana")
+
+_LAST_WORD_BOUNDARIES: dict[str, list[dict[str, Any]]] = {}
 
 _COVERR_RATE_LIMIT_PATTERNS = (
     "rate limit",
@@ -680,7 +685,7 @@ def _select_cover_clips(
     candidates: Sequence[dict],
     *,
     target_sec: float = PARTA_TARGET_CLIP_SEC,
-    max_clips: int = 4,
+    max_clips: int = PARTA_MAX_PLAYLIST_CLIPS,
 ) -> list[dict]:
     """Pick the fewest longest unique HD video clips whose durations sum to >= target_sec."""
     unique: list[dict] = []
@@ -740,22 +745,252 @@ def active_video_source() -> str:
     return " -> ".join(sources)
 
 
+_DOT_PLACEHOLDER = "\u0000"
+_ABBREV_SINGLE_RE = re.compile(
+    r"\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs)\.",
+    flags=re.IGNORECASE,
+)
+_ABBREV_MULTI_RE = re.compile(
+    r"\b(?:e\.g|i\.e|U\.S|U\.K)\.",
+    flags=re.IGNORECASE,
+)
+_ABBREV_TIME_RE = re.compile(
+    r"\b(a\.m|p\.m|etc)\.(?!\s+[A-Z])",
+    flags=re.IGNORECASE,
+)
+_ABBREV_TIME_INTERNAL_RE = re.compile(
+    r"\b(a|p)\.(m)\.",
+    flags=re.IGNORECASE,
+)
+_DECIMAL_RE = re.compile(r"(?<=\d)\.(?=\d)")
+_SENTENCE_SPLIT_RE = re.compile(r'(?<=[.!?])(?:["”\'’)\]]*)(?=\s+|$)')
+_WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
+_CLAUSE_WORDS = (
+    "and", "but", "or", "so", "while", "when", "where", "which", "that",
+    "because", "although", "though", "since", "before", "after", "until",
+    "as", "with", "for", "making", "allowing", "creating", "bringing",
+    "showing", "turning", "leaving", "helping",
+)
+_CLAUSE_WORD_RE = re.compile(
+    r"\s+(?=(?:" + "|".join(_CLAUSE_WORDS) + r")\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _protect_dots(text: str) -> str:
+    protected = _DECIMAL_RE.sub(_DOT_PLACEHOLDER, text)
+    protected = _ABBREV_MULTI_RE.sub(
+        lambda m: m.group(0).replace(".", _DOT_PLACEHOLDER),
+        protected,
+    )
+    protected = _ABBREV_TIME_RE.sub(
+        lambda m: m.group(0).replace(".", _DOT_PLACEHOLDER),
+        protected,
+    )
+    protected = _ABBREV_TIME_INTERNAL_RE.sub(
+        lambda m: f"{m.group(1)}{_DOT_PLACEHOLDER}{m.group(2)}.",
+        protected,
+    )
+    protected = _ABBREV_SINGLE_RE.sub(
+        lambda m: f"{m.group(1)}{_DOT_PLACEHOLDER}",
+        protected,
+    )
+    return protected
+
+
 def split_sentences(text: str) -> list[str]:
+    """Split English narration into individual sentences without merging or truncating."""
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
     if not cleaned:
         return []
-    raw = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
-    if not raw:
+    protected = _protect_dots(cleaned)
+    raw = [
+        s.replace(_DOT_PLACEHOLDER, ".").strip()
+        for s in _SENTENCE_SPLIT_RE.split(protected)
+        if s.strip()
+    ]
+    return raw if raw else [cleaned]
+
+
+def _pick_split_index(s: str, max_chars: int, target: float) -> int:
+    length = len(s)
+    min_chunk = min(PARTA_SUBTITLE_MIN_CHUNK_CHARS, max(8, length // 4))
+    lo = max(min_chunk, length - max_chars)
+    hi = min(max_chars, length - min_chunk)
+    if hi < lo:
+        lo = 1
+        hi = min(max_chars, length - 1)
+
+    def _best(positions: Sequence[int]) -> Optional[int]:
+        valid = [pos for pos in positions if lo <= pos <= hi]
+        if not valid:
+            return None
+        return min(valid, key=lambda pos: abs(pos - target))
+
+    # Priority 1: after ; : — or " - "
+    p1: list[int] = []
+    for m in re.finditer(r"(?:[;:—]|\s-\s)\s*", s):
+        if m.end() < length:
+            p1.append(m.end())
+    best = _best(p1)
+    if best is not None:
+        return best
+
+    # Priority 2: after comma
+    p2 = [m.end() for m in re.finditer(r",\s+", s) if m.end() < length]
+    best = _best(p2)
+    if best is not None:
+        return best
+
+    # Priority 3: before natural clause/conjunction/participle boundary word
+    p3 = [m.end() for m in _CLAUSE_WORD_RE.finditer(s) if 0 < m.end() < length]
+    best = _best(p3)
+    if best is not None:
+        return best
+
+    # Priority 4: any space boundary closest to target
+    p4 = [m.end() for m in re.finditer(r"\s+", s) if 0 < m.end() < length]
+    best = _best(p4)
+    if best is not None:
+        return best
+
+    # Priority 4b: allow breaking at any space <= max_chars when sentence cannot satisfy lo
+    fallback_spaces = [m.end() for m in re.finditer(r"\s+", s) if 0 < m.end() <= max_chars]
+    if fallback_spaces:
+        return max(fallback_spaces)
+
+    return min(max_chars, length)
+
+
+def split_subtitle_segments(
+    sentence: str,
+    max_chars: int = PARTA_SUBTITLE_MAX_CHARS,
+) -> list[str]:
+    """Split a single sentence into balanced 1-2 line subtitle segments <= max_chars."""
+    cleaned = re.sub(r"\s+", " ", (sentence or "").strip())
+    if not cleaned:
+        return []
+    limit = max(20, int(max_chars))
+    if len(cleaned) <= limit:
         return [cleaned]
-    merged: list[str] = []
-    for seg in raw:
-        if merged and len(seg) < 18:
-            merged[-1] = f"{merged[-1]} {seg}"
-        elif merged and len(merged[-1]) < 18:
-            merged[-1] = f"{merged[-1]} {seg}"
+
+    pieces = max(2, int((len(cleaned) + limit - 1) // limit))
+    result: list[str] = []
+    remaining = cleaned
+    while len(remaining) > limit and pieces > 1:
+        target = len(remaining) / float(pieces)
+        split_at = _pick_split_index(remaining, limit, target)
+        left = remaining[:split_at].strip()
+        right = remaining[split_at:].strip()
+        if not left or not right:
+            break
+        result.append(left)
+        remaining = right
+        pieces = max(1, int((len(remaining) + limit - 1) // limit))
+    while len(remaining) > limit:
+        split_at = _pick_split_index(remaining, limit, limit * 0.85)
+        left = remaining[:split_at].strip()
+        right = remaining[split_at:].strip()
+        if not left or not right:
+            result.append(remaining[:limit].strip())
+            remaining = remaining[limit:].strip()
+            break
+        result.append(left)
+        remaining = right
+    if remaining:
+        result.append(remaining)
+    return result
+
+
+def build_subtitle_chunks(
+    text: str,
+    max_chars: int = PARTA_SUBTITLE_MAX_CHARS,
+) -> list[str]:
+    """Return all display subtitle cues for a passage: max 1 sentence and <= max_chars each."""
+    chunks: list[str] = []
+    for sent in split_sentences(text):
+        chunks.extend(split_subtitle_segments(sent, max_chars=max_chars))
+    return chunks
+
+
+def align_sub_cues(
+    segments: Sequence[str],
+    start_ms: int,
+    end_ms: int,
+    word_boundaries: Optional[Sequence[Mapping[str, Any]]] = None,
+    speed: float = 1.0,
+) -> list[dict]:
+    """Align subtitle segments of one sentence across [start_ms, end_ms] using word boundaries or weighted length."""
+    segs = [str(s).strip() for s in (segments or []) if str(s).strip()]
+    if not segs:
+        return []
+    s_ms = int(start_ms)
+    if len(segs) == 1:
+        return [{"startMs": s_ms, "endMs": int(end_ms), "text": segs[0]}]
+
+    span_ms = max(len(segs) * 250, int(end_ms) - s_ms)
+    e_ms = s_ms + span_ms
+    eff_speed = max(0.5, float(speed or 1.0))
+
+    # Try exact WordBoundary alignment first.
+    if word_boundaries:
+        wb_offsets = [
+            float(wb.get("offset_ms", 0.0)) / eff_speed
+            for wb in word_boundaries
+            if isinstance(wb, Mapping)
+        ]
+        wb_ends = [
+            (float(wb.get("offset_ms", 0.0)) + float(wb.get("duration_ms", 0.0))) / eff_speed
+            for wb in word_boundaries
+            if isinstance(wb, Mapping)
+        ]
+        counts = [len(_WORD_TOKEN_RE.findall(seg)) for seg in segs]
+        total_words = sum(counts)
+        if (
+            len(wb_offsets) >= max(1, sum(counts[:-1]) + 1)
+            and abs(len(wb_offsets) - total_words) <= 2
+            and wb_ends
+        ):
+            raw_end = max(wb_ends[-1], wb_offsets[-1], 1.0)
+            scale = span_ms / raw_end
+            cuts: list[int] = [s_ms]
+            cum = 0
+            valid = True
+            for cnt in counts[:-1]:
+                cum += cnt
+                if cum >= len(wb_offsets):
+                    valid = False
+                    break
+                cut_ms = s_ms + int(round(wb_offsets[cum] * scale))
+                if cut_ms - cuts[-1] < 300:
+                    valid = False
+                    break
+                cuts.append(cut_ms)
+            if valid and (e_ms - cuts[-1] >= 300):
+                cuts.append(e_ms)
+                return [
+                    {"startMs": cuts[i], "endMs": cuts[i + 1], "text": segs[i]}
+                    for i in range(len(segs))
+                ]
+
+    # Fallback: weighted character length allocation (strictly contiguous & monotonic).
+    weights = [
+        max(1.0, float(len(seg)) + 4.0 * seg.count(",") + 5.0 * seg.count(";"))
+        for seg in segs
+    ]
+    total_w = sum(weights) or float(len(segs))
+    cues: list[dict] = []
+    cursor = s_ms
+    for i, (seg, w) in enumerate(zip(segs, weights)):
+        if i == len(segs) - 1:
+            next_ms = e_ms
         else:
-            merged.append(seg)
-    return merged[:10]
+            rem = len(segs) - 1 - i
+            dur_ms = max(250, int(round(span_ms * (w / total_w))))
+            next_ms = min(e_ms - rem * 250, cursor + dur_ms)
+        cues.append({"startMs": cursor, "endMs": next_ms, "text": seg})
+        cursor = next_ms
+    return cues
 
 
 def extract_scene_query(sentence: str, fallback: str = "nature park") -> str:
@@ -991,18 +1226,48 @@ async def _synth_edge_tts(
     proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
     attempts = _EDGE_VOICE_FALLBACKS.get(voice, (voice, voice, voice))
     last_err: Optional[Exception] = None
+    out_key = str(out_mp3)
     for idx, candidate_voice in enumerate(attempts):
+        _LAST_WORD_BOUNDARIES.pop(out_key, None)
         try:
-            await asyncio.wait_for(
-                edge_tts.Communicate(
-                    sentence, candidate_voice, rate=PARTA_VOICE_RATE, proxy=proxy
-                ).save(str(out_mp3)),
-                timeout=timeout,
+            comm = edge_tts.Communicate(
+                sentence, candidate_voice, rate=PARTA_VOICE_RATE, proxy=proxy
             )
+            stream_fn = getattr(comm, "stream", None)
+            if callable(stream_fn):
+                audio_buf = bytearray()
+                boundaries: list[dict[str, Any]] = []
+
+                async def _consume() -> None:
+                    async for chunk in stream_fn():
+                        if not isinstance(chunk, Mapping):
+                            continue
+                        ctype = str(chunk.get("type") or "")
+                        if ctype == "audio":
+                            data = chunk.get("data")
+                            if data:
+                                audio_buf.extend(data)
+                        elif ctype == "WordBoundary":
+                            boundaries.append({
+                                "offset_ms": int(round(float(chunk.get("offset") or 0) / 10000.0)),
+                                "duration_ms": int(round(float(chunk.get("duration") or 0) / 10000.0)),
+                                "text": str(chunk.get("text") or ""),
+                            })
+
+                await asyncio.wait_for(_consume(), timeout=timeout)
+                if not audio_buf:
+                    raise RuntimeError("edge-tts produced empty audio")
+                with open(out_mp3, "wb") as fp:
+                    fp.write(audio_buf)
+                if boundaries:
+                    _LAST_WORD_BOUNDARIES[out_key] = boundaries
+            else:
+                await asyncio.wait_for(comm.save(out_key), timeout=timeout)
             if not out_mp3.is_file() or out_mp3.stat().st_size <= 0:
                 raise RuntimeError("edge-tts produced empty audio")
             return
         except Exception as exc:
+            _LAST_WORD_BOUNDARIES.pop(out_key, None)
             last_err = exc
             if idx < len(attempts) - 1:
                 delay = _EDGE_RETRY_BACKOFFS[min(idx, len(_EDGE_RETRY_BACKOFFS) - 1)]
@@ -1965,10 +2230,112 @@ async def prefetch_random_part_a_clips(
                 "keyframes_b64": [],
             }
 
+    # Tier 1c: Bounded coverage fill when collected stock clips do not yet sum to target_duration_sec.
+    def _covered_duration(items: Sequence[dict]) -> float:
+        chosen_cov = _select_cover_clips(
+            items,
+            target_sec=target_duration_sec,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
+        return sum(max(0.0, _safe_float(c.get("duration_sec"), 0.0)) for c in chosen_cov)
+
+    if configured_providers and _covered_duration(collected_hd) < target_duration_sec:
+        extra_queries: list[str] = []
+        for t_name, t_qs in themes[2:5]:
+            if t_qs:
+                extra_queries.append(random.choice(t_qs))
+            else:
+                extra_queries.append(t_name)
+        broad_queries = ["nature", "ocean", "forest", "mountain", "sunset", "city"]
+        random.shuffle(broad_queries)
+        seen_q: set[str] = set()
+        fill_queries: list[str] = []
+        for q_item in extra_queries + broad_queries:
+            qk = q_item.strip().lower()
+            if qk and qk not in seen_q:
+                seen_q.add(qk)
+                fill_queries.append(q_item)
+            if len(fill_queries) >= 4:
+                break
+        for q_fill in fill_queries:
+            if _covered_duration(collected_hd) >= target_duration_sec:
+                break
+            for provider in configured_providers:
+                cands = await _collect_provider_candidates(
+                    provider,
+                    q_fill,
+                    used,
+                    coverr_headers_by_asset,
+                    min_duration=0.0,
+                    max_duration=PARTA_MAX_CLIP_SEC,
+                )
+                valid_hd = [
+                    c for c in cands
+                    if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_FLOOR_MIN_CLIP_SEC
+                    or _safe_float(c.get("duration_sec"), 0.0) == 0.0
+                ]
+                if not valid_hd:
+                    continue
+                collected_hd.extend(valid_hd)
+                long_ranked = _rank_long_candidates(
+                    valid_hd,
+                    target_sec=target_duration_sec,
+                    min_duration=min_long_sec,
+                    max_duration=PARTA_MAX_CLIP_SEC,
+                )
+                if long_ranked:
+                    chosen = long_ranked[0]
+                    await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
+                    used.add(f"{chosen['source']}:{chosen.get('asset_id')}" if chosen.get("asset_id") else chosen["url"])
+                    used.add(chosen["url"])
+                    _report_picked_meta([chosen], primary_theme, on_progress)
+                    return {
+                        "theme": primary_theme,
+                        "clips": [chosen],
+                        "video_source": chosen["source"],
+                        "keyframes_b64": [],
+                    }
+                if _covered_duration(collected_hd) >= target_duration_sec:
+                    break
+
     # Tier 2: Minimal set of longest HD video clips summing to >= target_duration_sec.
     if collected_hd:
-        picked = _select_cover_clips(collected_hd, target_sec=target_duration_sec, max_clips=4)
+        picked = _select_cover_clips(
+            collected_hd,
+            target_sec=target_duration_sec,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
         if picked:
+            picked_dur = sum(max(0.0, _safe_float(c.get("duration_sec"), 0.0)) for c in picked)
+            # Supplement from Wikimedia only when stock clips cover < 90% of target duration.
+            if picked_dur < target_duration_sec * 0.90 and len(picked) < PARTA_MAX_PLAYLIST_CLIPS:
+                wiki_sup_keywords = ["ocean", "mountain", "forest", "river", "sunset", "birds"]
+                random.shuffle(wiki_sup_keywords)
+                wiki_extra: list[dict] = []
+                for kw in wiki_sup_keywords[:2]:
+                    w_cands = await _fetch_wikimedia_video_candidates(
+                        kw,
+                        used,
+                        min_duration=PARTA_RELAXED_MIN_CLIP_SEC,
+                        max_duration=PARTA_MAX_CLIP_SEC,
+                    )
+                    if w_cands:
+                        wiki_extra.extend(w_cands)
+                        merged_cov = _select_cover_clips(
+                            picked + wiki_extra,
+                            target_sec=target_duration_sec,
+                            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+                        )
+                        if sum(max(0.0, _safe_float(c.get("duration_sec"), 0.0)) for c in merged_cov) >= target_duration_sec:
+                            picked = merged_cov
+                            break
+                else:
+                    if wiki_extra:
+                        picked = _select_cover_clips(
+                            picked + wiki_extra,
+                            target_sec=target_duration_sec,
+                            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+                        )
             await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
             sources_used = sorted({str(c.get("source") or "stock") for c in picked})
             _report_picked_meta(picked, primary_theme, on_progress)
@@ -2012,7 +2379,11 @@ async def prefetch_random_part_a_clips(
             }
 
     if wiki_collected:
-        picked_wiki = _select_cover_clips(wiki_collected, target_sec=target_duration_sec, max_clips=4)
+        picked_wiki = _select_cover_clips(
+            wiki_collected,
+            target_sec=target_duration_sec,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
         if picked_wiki:
             _report_picked_meta(picked_wiki, primary_theme, on_progress)
             return {
@@ -2098,9 +2469,10 @@ def assemble_clip_playlist_source(slots: list[dict], clips: list[dict], total_se
     eff_total_sec = total_ms / 1000.0
     first_dur = _safe_float(valid_clips[0].get("duration_sec"), 0.0)
     single_threshold = min(PARTA_MIN_LONG_CLIP_SEC, max(eff_total_sec * 0.75, 1.0))
+    single_cover_threshold = max(single_threshold, eff_total_sec * 0.90)
 
     # Single long HD video covers the entire ~1 minute Part A without chopping.
-    if len(valid_clips) == 1 or first_dur >= single_threshold:
+    if len(valid_clips) == 1 or first_dur >= single_cover_threshold:
         chosen = valid_clips[0]
         provider = str(chosen.get("source") or "pexels")
         return {
@@ -2111,14 +2483,14 @@ def assemble_clip_playlist_source(slots: list[dict], clips: list[dict], total_se
             "clips": [_build_playlist_clip_entry(chosen, 0, total_ms)],
         }
 
-    # Multi-clip contiguous coverage (minimal prefix up to 4 HD videos, strictly gapless).
+    # Multi-clip contiguous coverage (minimal prefix up to PARTA_MAX_PLAYLIST_CLIPS HD videos, strictly gapless).
     picked: list[dict] = []
     acc_dur = 0.0
     has_any_dur = any(_safe_float(c.get("duration_sec"), 0.0) > 0 for c in valid_clips)
     for c in valid_clips:
         picked.append(c)
         acc_dur += max(0.0, _safe_float(c.get("duration_sec"), 0.0))
-        if len(picked) >= 4 or (has_any_dur and acc_dur >= eff_total_sec):
+        if len(picked) >= PARTA_MAX_PLAYLIST_CLIPS or (has_any_dur and acc_dur >= eff_total_sec):
             break
 
     weights = [
@@ -2193,6 +2565,10 @@ async def build_part_a_audio_and_playlist(
         await asyncio.gather(
             *[_synth_indexed(sent, sp) for sent, sp in zip(sentences, sent_mp3s)]
         )
+        sentence_boundaries = [
+            _LAST_WORD_BOUNDARIES.pop(str(sp), [])
+            for sp in sent_mp3s
+        ]
         raw_durations: list[float] = [
             await _probe_duration_async(sp) for sp in sent_mp3s
         ]
@@ -2203,14 +2579,18 @@ async def build_part_a_audio_and_playlist(
         speed = plan["speed"]
         slots = plan["slots"]
         total_sec = plan["total_sec"]
-        subtitles = [
-            {
-                "startMs": slot["speech_start_ms"],
-                "endMs": slot["speech_end_ms"],
-                "text": sentences[i],
-            }
-            for i, slot in enumerate(slots)
-        ]
+        subtitles: list[dict] = []
+        for i, slot in enumerate(slots):
+            segs = split_subtitle_segments(sentences[i])
+            subtitles.extend(
+                align_sub_cues(
+                    segs,
+                    int(slot["speech_start_ms"]),
+                    int(slot["speech_end_ms"]),
+                    word_boundaries=sentence_boundaries[i],
+                    speed=speed,
+                )
+            )
 
         async def _run_ffmpeg_checked(cmd: list[str]) -> None:
             rc, _out, err = await _run_subprocess_async(

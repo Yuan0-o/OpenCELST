@@ -9,6 +9,7 @@ import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/video_source_helper.dart';
 import '../../core/audio/volume_curve.dart';
 import '../../core/models/celst_paper.dart';
+import '../../core/video/video_cache.dart';
 import '../../core/video/video_source_resolver.dart';
 import '../theme/celst_theme.dart';
 import 'youtube_embed_view.dart';
@@ -108,6 +109,59 @@ class PartAVideoPlayer extends StatefulWidget {
     return deduped;
   }
 
+  /// Returns true when the lower-resolution fallback stream should be preferred
+  /// to avoid stalling (e.g. degraded network or very large Wikimedia 1080p WebM on Web).
+  static bool shouldPreferLightweightStream(
+    ResolvedVideoClip clip, {
+    required bool isWeb,
+    required bool networkDegraded,
+  }) {
+    final fallback = (clip.fallbackUri ?? '').trim();
+    if (fallback.isEmpty) return false;
+    if (networkDegraded) return true;
+    final lower = clip.uri.trim().toLowerCase();
+    return isWeb &&
+        lower.contains('upload.wikimedia.org') &&
+        lower.contains('1080p') &&
+        lower.endsWith('.webm');
+  }
+
+  /// Steps down font size so English subtitle text always fits within at most 2 lines.
+  static double fitSubtitleFontSize({
+    required String text,
+    required double maxWidth,
+    required double baseFontSize,
+    double minFontSize = 9.5,
+    double height = 1.28,
+    FontWeight fontWeight = FontWeight.w700,
+    String fontFamily = 'NotoSansSC',
+  }) {
+    final clean = text.trim();
+    if (clean.isEmpty || maxWidth <= 0) return baseFontSize;
+    final safeMin = minFontSize < baseFontSize ? minFontSize : baseFontSize;
+    var size = baseFontSize;
+    while (size >= safeMin) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: clean,
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: fontWeight,
+            height: height,
+            fontFamily: fontFamily,
+          ),
+        ),
+        maxLines: 2,
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
+      if (!tp.didExceedMaxLines) {
+        return size;
+      }
+      size -= 0.5;
+    }
+    return safeMin;
+  }
+
   @override
   State<PartAVideoPlayer> createState() => _PartAVideoPlayerState();
 }
@@ -115,6 +169,26 @@ class PartAVideoPlayer extends StatefulWidget {
 class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   Player? _player;
   VideoController? _controller;
+  final List<Player?> _clipPlayers = [null, null];
+  final List<VideoController?> _clipControllers = [null, null];
+  final List<StreamSubscription<Duration>?> _clipPosSubs = [null, null];
+  final List<StreamSubscription<bool>?> _clipBufSubs = [null, null];
+  final List<StreamSubscription<int?>?> _clipWidthSubs = [null, null];
+  final List<StreamSubscription<String>?> _clipErrSubs = [null, null];
+  final List<int> _slotClipIdx = [-1, -1];
+  final List<int> _slotUriAttempt = [0, 0];
+  final List<String?> _slotUri = [null, null];
+  final List<bool> _slotHasFrame = [false, false];
+  final List<bool> _slotBuffering = [false, false];
+  final List<bool> _slotPlaying = [false, false];
+  int _activeSlot = 0;
+  bool _preferLightweightClips = false;
+  int _pendingTargetClipIdx = -1;
+  DateTime? _activeBufferingSince;
+  Timer? _startupGateTimer;
+  Timer? _startupFallbackTimer;
+  bool _playlistClockStarted = false;
+
   PreparedVideoSource? _source;
   VideoSourceResolver? _ownedResolver;
   ResolvedVideoStream? _resolved;
@@ -130,13 +204,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   double _playlistElapsedMs = 0;
   DateTime? _lastPlaylistTickAt;
 
+  List<SubtitleCue>? _rawSubtitlesRef;
+  List<SubtitleCue> _normalizedSubtitles = const [];
+
   int _positionMs = 0;
   int _knownTotalVideoMs = 0;
   int _activeBackupIdx = -1;
   int _activeClipIdx = -1;
-  int _clipUriAttemptIdx = 0;
   int _playlistRunToken = 0;
-  String? _openedClipUri;
   final Set<int> _failedClipIndices = {};
   bool _extAudioStarted = false;
   bool _durationReported = false;
@@ -425,17 +500,112 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     );
   }
 
-  Future<void> _initClipPlaylist(ResolvedVideoStream resolved) async {
-    _ensureMediaKit();
-    final player = _player!;
-    await player.setVolume(0.0);
-    await player.setPlaylistMode(PlaylistMode.single);
-    await _errSub?.cancel();
-    _errSub = player.stream.error.listen((msg) {
-      if (!mounted || !_isClipPlaylist || msg.trim().isEmpty) return;
-      _handleClipPlaybackError();
+  void _ensureClipSlot(int slot) {
+    if (_clipPlayers[slot] != null) return;
+    final player = Player();
+    _clipPlayers[slot] = player;
+    _clipControllers[slot] = VideoController(player);
+    _attachClipSlotListeners(slot, player);
+  }
+
+  void _attachClipSlotListeners(int slot, Player player) {
+    _clipPosSubs[slot]?.cancel();
+    _clipBufSubs[slot]?.cancel();
+    _clipWidthSubs[slot]?.cancel();
+    _clipErrSubs[slot]?.cancel();
+
+    _clipPosSubs[slot] = player.stream.position.listen((d) {
+      if (!mounted || !_isClipPlaylist) return;
+      if (d.inMilliseconds > 0 && !_slotHasFrame[slot]) {
+        _markClipSlotReady(slot);
+      }
     });
 
+    _clipWidthSubs[slot] = player.stream.width.listen((w) {
+      if (!mounted || !_isClipPlaylist) return;
+      if ((w ?? 0) > 0 && !_slotBuffering[slot] && !_slotHasFrame[slot]) {
+        _markClipSlotReady(slot);
+      }
+    });
+
+    _clipBufSubs[slot] = player.stream.buffering.listen((isBuf) {
+      if (!mounted || !_isClipPlaylist) return;
+      _slotBuffering[slot] = isBuf;
+      if (slot == _activeSlot) {
+        if (isBuf && widget.playing) {
+          _activeBufferingSince ??= DateTime.now();
+        } else {
+          _activeBufferingSince = null;
+        }
+      }
+      if (!isBuf && (player.state.width ?? 0) > 0 && !_slotHasFrame[slot]) {
+        _markClipSlotReady(slot);
+      }
+    });
+
+    _clipErrSubs[slot] = player.stream.error.listen((msg) {
+      if (!mounted || !_isClipPlaylist || msg.trim().isEmpty) return;
+      _handleClipSlotError(slot);
+    });
+  }
+
+  void _markClipSlotReady(int slot) {
+    if (_slotClipIdx[slot] < 0) return;
+    _slotHasFrame[slot] = true;
+    final clipIdx = _slotClipIdx[slot];
+
+    // Startup gate: Clip 0 just decoded its first frame -> start audio + clock in lockstep.
+    if (!_playlistClockStarted && slot == _activeSlot && clipIdx == 0) {
+      _activateClipPlaylistClock(_playlistRunToken);
+      return;
+    }
+
+    // Atomic seamless swap when standby slot finishes preloading the pending target clip.
+    if (slot != _activeSlot && clipIdx == _pendingTargetClipIdx) {
+      _swapToStandbySlot(slot, clipIdx);
+      return;
+    }
+
+    // If an error/recovery loaded a fallback stream for the currently active clip into standby.
+    if (slot != _activeSlot && clipIdx == _activeClipIdx && _pendingTargetClipIdx == _activeClipIdx) {
+      _swapToStandbySlot(slot, clipIdx);
+      return;
+    }
+
+    if (mounted) setState(() {});
+  }
+
+  void _swapToStandbySlot(int standby, int targetClipIdx) {
+    final prevSlot = _activeSlot;
+    final standbyPlayer = _clipPlayers[standby];
+    final prevPlayer = _clipPlayers[prevSlot];
+    if (standbyPlayer == null) return;
+
+    _activeSlot = standby;
+    _activeClipIdx = targetClipIdx;
+    _pendingTargetClipIdx = -1;
+    _activeBufferingSince = null;
+
+    standbyPlayer.setVolume(0.0);
+    standbyPlayer.setRate(widget.playbackRate);
+    if (widget.playing) {
+      _slotPlaying[standby] = true;
+      standbyPlayer.play();
+    } else {
+      _slotPlaying[standby] = false;
+      standbyPlayer.pause();
+    }
+
+    if (prevPlayer != null && prevSlot != standby) {
+      _slotPlaying[prevSlot] = false;
+      prevPlayer.pause();
+    }
+
+    if (mounted) setState(() {});
+    _preloadNextClipIntoStandby(targetClipIdx);
+  }
+
+  Future<void> _initClipPlaylist(ResolvedVideoStream resolved) async {
     final durMs = resolved.durationMs ??
         (resolved.clips.isNotEmpty ? resolved.clips.last.endMs : 0);
     if (durMs >= 1000 && !_durationReported) {
@@ -444,61 +614,166 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       widget.onDurationSeconds?.call((durMs / 1000.0).ceil());
     }
 
-    if (mounted) {
-      setState(() {
-        _loading = false;
-        _hasProgressed = true;
-      });
+    if (resolved.clips.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _hasProgressed = true;
+        });
+      }
+      await _restartClipPlaylistClock();
+      return;
     }
-    if (!_readyReported) {
-      _readyReported = true;
-      widget.onPlaybackReady?.call();
+
+    _ensureClipSlot(0);
+    if (resolved.clips.length > 1) {
+      _ensureClipSlot(1);
     }
     await _restartClipPlaylistClock();
   }
 
-  void _handleClipPlaybackError() {
-    final clips = _resolved?.clips ?? const [];
-    if (_activeClipIdx < 0 || _activeClipIdx >= clips.length) return;
-    final clip = clips[_activeClipIdx];
-    if (clip.isImage) return;
-    final uris = PartAVideoPlayer.preferredClipUris(
+  List<String> _orderedUrisForClip(ResolvedVideoClip clip) {
+    final preferLight = PartAVideoPlayer.shouldPreferLightweightStream(
       clip,
-      preferLightweight: false,
+      isWeb: kIsWeb,
+      networkDegraded: _preferLightweightClips,
     );
-    final nextIdx = _clipUriAttemptIdx + 1;
-    if (nextIdx < uris.length) {
-      _clipUriAttemptIdx = nextIdx;
-      _openClipVideoUri(uris[nextIdx], _activeClipIdx);
-      return;
-    }
-    if (_failedClipIndices.add(_activeClipIdx) && mounted) {
-      _openedClipUri = null;
-      _player?.pause();
-      setState(() {});
-    }
+    return PartAVideoPlayer.preferredClipUris(
+      clip,
+      preferLightweight: preferLight,
+    );
   }
 
-  void _openClipVideoUri(String uri, int clipIdx) {
-    final player = _player;
-    if (player == null || uri.trim().isEmpty) return;
-    if (_openedClipUri == uri && _activeClipIdx == clipIdx) return;
-    _openedClipUri = uri;
+  void _openClipInSlot(
+    int slot,
+    int clipIdx, {
+    required bool play,
+    int attemptIdx = 0,
+  }) {
+    final clips = _resolved?.clips ?? const [];
+    if (clipIdx < 0 || clipIdx >= clips.length) return;
+    final clip = clips[clipIdx];
+    if (clip.isImage || _failedClipIndices.contains(clipIdx)) {
+      _slotClipIdx[slot] = clipIdx;
+      _slotUri[slot] = null;
+      _slotHasFrame[slot] = false;
+      _slotPlaying[slot] = false;
+      _clipPlayers[slot]?.pause();
+      if (slot == _activeSlot && mounted) {
+        setState(() => _kenBurnsZoomed = false);
+        Future.microtask(() {
+          if (mounted) setState(() => _kenBurnsZoomed = true);
+        });
+      }
+      return;
+    }
+
+    final uris = _orderedUrisForClip(clip);
+    if (attemptIdx >= uris.length) {
+      _failedClipIndices.add(clipIdx);
+      if (slot == _activeSlot && !_playlistClockStarted) {
+        _activateClipPlaylistClock(_playlistRunToken);
+      } else if (mounted) {
+        setState(() {});
+      }
+      return;
+    }
+
+    final uri = uris[attemptIdx];
+    if (_slotClipIdx[slot] == clipIdx && _slotUri[slot] == uri) {
+      if (play && !_slotPlaying[slot]) {
+        _slotPlaying[slot] = true;
+        _clipPlayers[slot]?.play();
+      }
+      return;
+    }
+
+    _ensureClipSlot(slot);
+    final player = _clipPlayers[slot]!;
+    _slotClipIdx[slot] = clipIdx;
+    _slotUriAttempt[slot] = attemptIdx;
+    _slotUri[slot] = uri;
+    _slotHasFrame[slot] = false;
+    _slotBuffering[slot] = true;
+    _slotPlaying[slot] = play;
+
     player.setVolume(0.0);
+    player.setPlaylistMode(PlaylistMode.single);
     player
-        .open(Media(uri), play: widget.playing)
+        .open(Media(uri), play: play)
         .then((_) async {
-          if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
+          if (!mounted || !_isClipPlaylist) return;
+          if (_slotClipIdx[slot] != clipIdx || _slotUri[slot] != uri) return;
           await player.setVolume(0.0);
           await player.setRate(widget.playbackRate);
-          if (!widget.playing) {
+          if (slot == _activeSlot && !widget.playing) {
+            _slotPlaying[slot] = false;
+            await player.pause();
+          } else if (slot != _activeSlot && _pendingTargetClipIdx != clipIdx) {
+            _slotPlaying[slot] = false;
             await player.pause();
           }
         })
         .catchError((Object _) {
-          if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
-          _handleClipPlaybackError();
+          if (!mounted || !_isClipPlaylist) return;
+          if (_slotClipIdx[slot] != clipIdx || _slotUri[slot] != uri) return;
+          _handleClipSlotError(slot);
         });
+  }
+
+  void _handleClipSlotError(int slot) {
+    final clips = _resolved?.clips ?? const [];
+    final clipIdx = _slotClipIdx[slot];
+    if (clipIdx < 0 || clipIdx >= clips.length) return;
+    final clip = clips[clipIdx];
+    if (clip.isImage) return;
+    final uris = _orderedUrisForClip(clip);
+    final nextIdx = _slotUriAttempt[slot] + 1;
+    if (nextIdx < uris.length) {
+      _openClipInSlot(
+        slot,
+        clipIdx,
+        play: slot == _activeSlot ? widget.playing : false,
+        attemptIdx: nextIdx,
+      );
+      return;
+    }
+    if (_failedClipIndices.add(clipIdx)) {
+      _slotUri[slot] = null;
+      _slotHasFrame[slot] = false;
+      _slotPlaying[slot] = false;
+      _clipPlayers[slot]?.pause();
+      if (slot == _activeSlot && !_playlistClockStarted) {
+        _activateClipPlaylistClock(_playlistRunToken);
+      } else if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  void _preloadNextClipIntoStandby(int currentClipIdx) {
+    final clips = _resolved?.clips ?? const [];
+    if (clips.length <= 1) return;
+    final nextIdx = currentClipIdx + 1;
+    if (nextIdx >= clips.length) return;
+    final standby = 1 - _activeSlot;
+    if (_slotClipIdx[standby] == nextIdx && _slotUri[standby] != null) return;
+    final nextClip = clips[nextIdx];
+    if (nextClip.isImage) return;
+
+    if (!kIsWeb && !nextClip.isLocalCache && nextClip.uri.startsWith('http')) {
+      final sourceClips = _effectiveSource?.clips ?? const [];
+      if (nextIdx < sourceClips.length) {
+        final key = VideoSourceResolver.clipCacheKey(sourceClips[nextIdx]);
+        unawaited(
+          ClientVideoCache.cacheRemoteStream(
+            cacheKey: key,
+            url: nextClip.uri,
+          ),
+        );
+      }
+    }
+    _openClipInSlot(standby, nextIdx, play: false);
   }
 
   Future<void> _startExternalAudioForClipPlaylist(int token) async {
@@ -543,37 +818,38 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
   }
 
-  Future<void> _restartClipPlaylistClock() async {
-    _playlistClockTimer?.cancel();
-    final token = ++_playlistRunToken;
-    _completedReported = false;
-    _activeClipIdx = -1;
-    _clipUriAttemptIdx = 0;
-    _openedClipUri = null;
-    _failedClipIndices.clear();
-    _extAudioStarted = false;
-    _positionMs = 0;
-    _playlistElapsedMs = 0;
-    _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
+  void _activateClipPlaylistClock(int token) {
+    if (!mounted || !_isClipPlaylist || token != _playlistRunToken) return;
+    if (_playlistClockStarted) return;
+    _playlistClockStarted = true;
+    _startupGateTimer?.cancel();
+    _startupFallbackTimer?.cancel();
+    _startupGateTimer = null;
+    _startupFallbackTimer = null;
 
-    final audioBytes = widget.externalAudioBytes;
-    unawaited(_extAudio?.stop());
-    final hasExternalAudio =
-        !widget.muted && audioBytes != null && audioBytes.isNotEmpty;
-
-    if (!mounted || !_isClipPlaylist) return;
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _hasProgressed = true;
+      });
+    }
     if (!_readyReported) {
       _readyReported = true;
       widget.onPlaybackReady?.call();
     }
-    _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
 
-    // Start video clip switching immediately so audio decoding/resume can never block video.
-    _switchClipForTime(0);
+    final audioBytes = widget.externalAudioBytes;
+    final hasExternalAudio =
+        !widget.muted && audioBytes != null && audioBytes.isNotEmpty;
+    _lastPlaylistTickAt = widget.playing ? DateTime.now() : null;
     if (hasExternalAudio && widget.playing) {
       unawaited(_startExternalAudioForClipPlaylist(token));
     }
+    if (_activeClipIdx >= 0) {
+      _preloadNextClipIntoStandby(_activeClipIdx);
+    }
 
+    _playlistClockTimer?.cancel();
     _playlistClockTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (!mounted || !_isClipPlaylist || token != _playlistRunToken) return;
       if (!widget.playing) {
@@ -586,6 +862,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       _playlistElapsedMs += now.difference(prev).inMilliseconds * widget.playbackRate;
       final elapsed = _playlistElapsedMs.round();
       _switchClipForTime(elapsed);
+      _checkMidPlaybackStall(now);
 
       final endMs = _endMs ?? _resolved?.durationMs;
       if (endMs != null && endMs > 0 && !_completedReported) {
@@ -593,7 +870,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         if (elapsed >= cutoffMs) {
           _completedReported = true;
           _lastPlaylistTickAt = null;
-          _player?.pause();
+          _clipPlayers[_activeSlot]?.pause();
           _extAudio?.stop();
           widget.onCompleted?.call();
           return;
@@ -603,6 +880,104 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         setState(() => _positionMs = elapsed);
         widget.onPositionMs?.call(elapsed);
       }
+    });
+  }
+
+  void _checkMidPlaybackStall(DateTime now) {
+    final bufSince = _activeBufferingSince;
+    if (bufSince == null || _preferLightweightClips) return;
+    if (now.difference(bufSince).inMilliseconds < 2500) return;
+    final clips = _resolved?.clips ?? const [];
+    if (_activeClipIdx < 0 || _activeClipIdx >= clips.length) return;
+    final clip = clips[_activeClipIdx];
+    if (clip.isImage || (clip.fallbackUri ?? '').trim().isEmpty) return;
+
+    _preferLightweightClips = true;
+    _activeBufferingSince = null;
+    if (clips.length > 1) {
+      final standby = 1 - _activeSlot;
+      _pendingTargetClipIdx = _activeClipIdx;
+      _openClipInSlot(standby, _activeClipIdx, play: false);
+    } else {
+      final uris = _orderedUrisForClip(clip);
+      if (uris.isNotEmpty) {
+        _openClipInSlot(_activeSlot, _activeClipIdx, play: widget.playing, attemptIdx: 0);
+      }
+    }
+  }
+
+  Future<void> _restartClipPlaylistClock() async {
+    _playlistClockTimer?.cancel();
+    _startupGateTimer?.cancel();
+    _startupFallbackTimer?.cancel();
+    final token = ++_playlistRunToken;
+    _playlistClockStarted = false;
+    _completedReported = false;
+    _pendingTargetClipIdx = -1;
+    _activeBufferingSince = null;
+    _failedClipIndices.clear();
+    _extAudioStarted = false;
+    _positionMs = 0;
+    _playlistElapsedMs = 0;
+    _lastPlaylistTickAt = null;
+    unawaited(_extAudio?.stop());
+
+    final clips = _resolved?.clips ?? const [];
+    if (!mounted || !_isClipPlaylist) return;
+    if (clips.isEmpty) {
+      _activeClipIdx = -1;
+      _activateClipPlaylistClock(token);
+      return;
+    }
+
+    // Instant replay path when Clip 0 is already decoded in the active slot (e.g. aListen -> aRecord).
+    if (clips.length == 1 &&
+        _slotClipIdx[_activeSlot] == 0 &&
+        _slotHasFrame[_activeSlot] &&
+        _clipPlayers[_activeSlot] != null) {
+      final p = _clipPlayers[_activeSlot]!;
+      _activeClipIdx = 0;
+      await p.setVolume(0.0);
+      await p.setRate(widget.playbackRate);
+      await p.seek(Duration.zero);
+      if (widget.playing) {
+        _slotPlaying[_activeSlot] = true;
+        await p.play();
+      } else {
+        _slotPlaying[_activeSlot] = false;
+        await p.pause();
+      }
+      _activateClipPlaylistClock(token);
+      return;
+    }
+
+    // Cold start: keep loading overlay over poster/gradient until Clip 0 decodes frame 0 (max 3.5s).
+    _activeClipIdx = 0;
+    if (mounted) {
+      setState(() => _loading = true);
+    }
+    _openClipInSlot(_activeSlot, 0, play: widget.playing);
+
+    if (clips[0].isImage || _slotHasFrame[_activeSlot]) {
+      _activateClipPlaylistClock(token);
+      return;
+    }
+
+    _startupFallbackTimer = Timer(const Duration(milliseconds: 2000), () {
+      if (!mounted || token != _playlistRunToken || _playlistClockStarted) return;
+      if (_slotHasFrame[_activeSlot]) {
+        _activateClipPlaylistClock(token);
+        return;
+      }
+      if (!_preferLightweightClips && (clips[0].fallbackUri ?? '').trim().isNotEmpty) {
+        _preferLightweightClips = true;
+        _openClipInSlot(_activeSlot, 0, play: widget.playing, attemptIdx: 0);
+      }
+    });
+
+    _startupGateTimer = Timer(const Duration(milliseconds: 3500), () {
+      if (!mounted || token != _playlistRunToken || _playlistClockStarted) return;
+      _activateClipPlaylistClock(token);
     });
   }
 
@@ -620,12 +995,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (positionMs < clips.first.startMs) idx = 0;
     if (idx == _activeClipIdx) return;
 
-    _activeClipIdx = idx;
-    _clipUriAttemptIdx = 0;
     final clip = clips[idx];
     if (clip.isImage || _failedClipIndices.contains(idx)) {
-      _openedClipUri = null;
-      _player?.pause();
+      _activeClipIdx = idx;
+      _pendingTargetClipIdx = -1;
+      _clipPlayers[_activeSlot]?.pause();
       if (mounted) {
         setState(() => _kenBurnsZoomed = false);
         Future.microtask(() {
@@ -635,17 +1009,23 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       return;
     }
 
-    final uris = PartAVideoPlayer.preferredClipUris(
-      clip,
-      preferLightweight: false,
-    );
-    if (uris.isEmpty) {
-      _failedClipIndices.add(idx);
-      if (mounted) setState(() {});
+    if (clips.length == 1) {
+      _activeClipIdx = idx;
+      _openClipInSlot(_activeSlot, idx, play: widget.playing);
       return;
     }
-    _openClipVideoUri(uris.first, idx);
-    if (mounted) setState(() {});
+
+    _pendingTargetClipIdx = idx;
+    final standby = 1 - _activeSlot;
+    if (_slotClipIdx[standby] == idx && _slotHasFrame[standby]) {
+      _swapToStandbySlot(standby, idx);
+      return;
+    }
+
+    // Keep the active slot playing smoothly while standby prepares the target clip.
+    if (_slotClipIdx[standby] != idx || _slotUri[standby] == null) {
+      _openClipInSlot(standby, idx, play: false);
+    }
   }
 
   @override
@@ -667,14 +1047,17 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         _extAudio?.setVolume(widget.volume);
       }
       if (oldWidget.playbackRate != widget.playbackRate) {
-        _player?.setRate(widget.playbackRate);
+        _clipPlayers[_activeSlot]?.setRate(widget.playbackRate);
         _extAudio?.setPlaybackRate(widget.playbackRate);
       }
       if (oldWidget.playing != widget.playing) {
         if (widget.playing) {
-          _lastPlaylistTickAt = DateTime.now();
-          _player?.play();
-          if (!widget.muted) {
+          if (_playlistClockStarted) {
+            _lastPlaylistTickAt = DateTime.now();
+          }
+          _slotPlaying[_activeSlot] = true;
+          _clipPlayers[_activeSlot]?.play();
+          if (_playlistClockStarted && !widget.muted) {
             if (_extAudioStarted) {
               _extAudio?.resume();
             } else {
@@ -683,7 +1066,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           }
         } else {
           _lastPlaylistTickAt = null;
-          _player?.pause();
+          _activeBufferingSince = null;
+          _slotPlaying[_activeSlot] = false;
+          _clipPlayers[_activeSlot]?.pause();
           _extAudio?.pause();
         }
       }
@@ -749,11 +1134,29 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   void dispose() {
     _watchdogTimer?.cancel();
     _playlistClockTimer?.cancel();
+    _startupGateTimer?.cancel();
+    _startupFallbackTimer?.cancel();
     _lastPlaylistTickAt = null;
     _errSub?.cancel();
     _posSub?.cancel();
     _durSub?.cancel();
     _doneSub?.cancel();
+    for (var s = 0; s < 2; s++) {
+      _clipPosSubs[s]?.cancel();
+      _clipBufSubs[s]?.cancel();
+      _clipWidthSubs[s]?.cancel();
+      _clipErrSubs[s]?.cancel();
+      _clipPosSubs[s] = null;
+      _clipBufSubs[s] = null;
+      _clipWidthSubs[s] = null;
+      _clipErrSubs[s] = null;
+      final cp = _clipPlayers[s];
+      _clipPlayers[s] = null;
+      _clipControllers[s] = null;
+      if (cp != null) {
+        cp.dispose();
+      }
+    }
     _extAudioDoneSub?.cancel();
     _extAudio?.dispose();
     final player = _player;
@@ -818,57 +1221,77 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     if (_isClipPlaylist) {
       final clips = _resolved?.clips ?? const [];
-      if (clips.isNotEmpty && _activeClipIdx >= 0 && _activeClipIdx < clips.length) {
-        final clip = clips[_activeClipIdx];
-        final posterUrl = (clip.posterUrl ?? '').trim();
-        if (clip.isImage || (_failedClipIndices.contains(_activeClipIdx) && posterUrl.isNotEmpty)) {
-          final imgUrl = clip.isImage ? clip.uri : posterUrl;
-          return AnimatedScale(
-            scale: _kenBurnsZoomed ? 1.08 : 1.0,
-            duration: Duration(
-              milliseconds: (clip.endMs - clip.startMs).clamp(3000, 15000),
-            ),
-            curve: Curves.easeOut,
-            child: Image.network(
-              imgUrl,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const Center(
-                child: Icon(Icons.landscape_rounded, size: 48, color: Colors.white38),
-              ),
-            ),
-          );
-        }
-        if (_controller != null && posterUrl.isNotEmpty) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.network(
-                posterUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
-              ),
-              Video(
-                controller: _controller!,
-                controls: NoVideoControls,
-                fill: Colors.transparent,
-              ),
-            ],
-          );
-        }
-      } else if (clips.isEmpty) {
-        return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                CelstColors.of(context).indigo,
-                CelstColors.of(context).accent,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+      final palette = CelstColors.of(context);
+      final gradientBackdrop = DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [palette.indigo, palette.accent],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+      );
+      if (clips.isEmpty) {
+        return gradientBackdrop;
+      }
+      final safeIdx = _activeClipIdx.clamp(0, clips.length - 1);
+      final clip = clips[safeIdx];
+      final posterUrl = (clip.posterUrl ?? '').trim();
+      if (clip.isImage || (_failedClipIndices.contains(safeIdx) && posterUrl.isNotEmpty)) {
+        final imgUrl = clip.isImage ? clip.uri : posterUrl;
+        return AnimatedScale(
+          scale: _kenBurnsZoomed ? 1.08 : 1.0,
+          duration: Duration(
+            milliseconds: (clip.endMs - clip.startMs).clamp(3000, 15000),
+          ),
+          curve: Curves.easeOut,
+          child: Image.network(
+            imgUrl,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => gradientBackdrop,
           ),
         );
       }
+
+      final activeCtrl = _clipControllers[_activeSlot];
+      final standbySlot = 1 - _activeSlot;
+      final standbyCtrl = _clipControllers[standbySlot];
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (posterUrl.isNotEmpty)
+            Image.network(
+              posterUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => gradientBackdrop,
+            )
+          else
+            gradientBackdrop,
+          if (standbyCtrl != null)
+            IgnorePointer(
+              child: Opacity(
+                opacity: 0.001,
+                child: Video(
+                  key: ValueKey('clip_slot_$standbySlot'),
+                  controller: standbyCtrl,
+                  controls: NoVideoControls,
+                  fill: Colors.transparent,
+                ),
+              ),
+            ),
+          if (activeCtrl != null)
+            AnimatedOpacity(
+              opacity: _slotHasFrame[_activeSlot] ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 160),
+              child: Video(
+                key: ValueKey('clip_slot_$_activeSlot'),
+                controller: activeCtrl,
+                controls: NoVideoControls,
+                fill: Colors.transparent,
+              ),
+            ),
+        ],
+      );
     }
 
     if (_controller != null) {
@@ -889,11 +1312,15 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (!identical(_rawSubtitlesRef, widget.subtitles)) {
+      _rawSubtitlesRef = widget.subtitles;
+      _normalizedSubtitles = SubtitleCue.normalizeForDisplay(widget.subtitles);
+    }
     final relativeMs = _isClipPlaylist
         ? _positionMs
         : (_positionMs - _startMs).clamp(0, _positionMs);
     final activeCue = widget.showSubtitleOverlay
-        ? SubtitleCue.activeTextAt(widget.subtitles, relativeMs)
+        ? SubtitleCue.activeTextAt(_normalizedSubtitles, relativeMs)
         : null;
     final bvid = widget.sourceBvid ?? widget.videoSource?.bvid;
     final page = widget.sourcePage ?? widget.videoSource?.page;
@@ -904,95 +1331,115 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         aspectRatio: 16 / 9,
         child: Container(
           color: Colors.black,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _buildVideoSurface(),
-              if (_loading && !_initFailed)
-                const Center(
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: Colors.white70,
-                  ),
-                ),
-              if (bvid != null && bvid.isNotEmpty)
-                Positioned(
-                  top: 10,
-                  left: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      'B站参考 $bvid${page != null ? ' P$page' : ''}',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final frameWidth = constraints.maxWidth;
+              final hInset = widget.compact ? 10.0 : 20.0;
+              final boxPadH = widget.compact ? 10.0 : 14.0;
+              final availWidth = (frameWidth - hInset * 2 - boxPadH * 2)
+                  .clamp(120.0, 1200.0);
+              final baseFontSize = (frameWidth * 0.0285).clamp(11.5, 17.5);
+              final fittedFontSize = activeCue != null
+                  ? PartAVideoPlayer.fitSubtitleFontSize(
+                      text: activeCue,
+                      maxWidth: availWidth,
+                      baseFontSize: baseFontSize,
+                    )
+                  : baseFontSize;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  _buildVideoSurface(),
+                  if (_loading && !_initFailed)
+                    const Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
                         color: Colors.white70,
                       ),
                     ),
-                  ),
-                ),
-              if (widget.muted)
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.volume_off_rounded, size: 13, color: Colors.white),
-                        SizedBox(width: 4),
-                        Text(
-                          '消音跟读',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                  if (bvid != null && bvid.isNotEmpty)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'B站参考 $bvid${page != null ? ' P$page' : ''}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white70,
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              if (activeCue != null)
-                Positioned(
-                  left: widget.compact ? 10 : 20,
-                  right: widget.compact ? 10 : 20,
-                  bottom: widget.compact ? 10 : 18,
-                  child: Center(
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: widget.compact ? 10 : 16,
-                        vertical: widget.compact ? 5 : 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.8),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        activeCue,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: widget.compact ? 13 : 17.5,
-                          fontWeight: FontWeight.w700,
-                          height: 1.3,
-                          fontFamily: 'NotoSansSC',
-                          fontFamilyFallback: CelstColors.fontFallback,
+                  if (widget.muted)
+                    Positioned(
+                      top: 10,
+                      right: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.volume_off_rounded, size: 13, color: Colors.white),
+                            SizedBox(width: 4),
+                            Text(
+                              '消音跟读',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                  if (activeCue != null)
+                    Positioned(
+                      left: hInset,
+                      right: hInset,
+                      bottom: widget.compact ? 10 : 18,
+                      child: Center(
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: boxPadH,
+                            vertical: widget.compact ? 5 : 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            activeCue,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            softWrap: true,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: fittedFontSize,
+                              fontWeight: FontWeight.w700,
+                              height: 1.28,
+                              fontFamily: 'NotoSansSC',
+                              fontFamilyFallback: CelstColors.fontFallback,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
