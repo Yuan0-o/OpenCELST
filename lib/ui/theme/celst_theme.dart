@@ -1067,6 +1067,12 @@ String formatMmSs(int seconds) {
   return '${m.toString().padLeft(2, '0')}:${r.toString().padLeft(2, '0')}';
 }
 
+/// Overlapping cross-fade curves for top-level app route switches so outgoing
+/// and incoming screens never dip to zero opacity simultaneously.
+const Duration kCelstRouteSwitchDuration = Duration(milliseconds: 200);
+const Curve kCelstRouteSwitchInCurve = Curves.easeOutCubic;
+const Curve kCelstRouteSwitchOutCurve = Curves.easeInCubic;
+
 /// Lightweight iOS-style slide + parallax page transition compatible with
 /// Flutter 3.50+ without importing deprecated/split Cupertino transition classes.
 class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
@@ -1083,34 +1089,104 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
       return child;
     }
-    final primaryCurve = CurvedAnimation(
-      parent: animation,
+    return _CelstIosPageTransition(
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      child: child,
+    );
+  }
+}
+
+class _CelstIosPageTransition extends StatefulWidget {
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  const _CelstIosPageTransition({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  @override
+  State<_CelstIosPageTransition> createState() =>
+      _CelstIosPageTransitionState();
+}
+
+class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
+  static final Animatable<Offset> _primaryTween = Tween<Offset>(
+    begin: const Offset(1.0, 0.0),
+    end: Offset.zero,
+  );
+  static final Animatable<Offset> _secondaryTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.28, 0.0),
+  );
+
+  late CurvedAnimation _primaryCurve;
+  late CurvedAnimation _secondaryCurve;
+  late Animation<Offset> _primaryPosition;
+  late Animation<Offset> _secondaryPosition;
+
+  void _attachPrimary() {
+    _primaryCurve = CurvedAnimation(
+      parent: widget.animation,
       curve: Curves.linearToEaseOut,
       reverseCurve: Curves.easeInToLinear,
     );
-    final secondaryCurve = CurvedAnimation(
-      parent: secondaryAnimation,
+    _primaryPosition = _primaryTween.animate(_primaryCurve);
+  }
+
+  void _attachSecondary() {
+    _secondaryCurve = CurvedAnimation(
+      parent: widget.secondaryAnimation,
       curve: Curves.linearToEaseOut,
       reverseCurve: Curves.easeInToLinear,
     );
+    _secondaryPosition = _secondaryTween.animate(_secondaryCurve);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _attachPrimary();
+    _attachSecondary();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CelstIosPageTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _primaryCurve.dispose();
+      _attachPrimary();
+    }
+    if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      _secondaryCurve.dispose();
+      _attachSecondary();
+    }
+  }
+
+  @override
+  void dispose() {
+    _primaryCurve.dispose();
+    _secondaryCurve.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final sliding = SlideTransition(
-      position: Tween<Offset>(
-        begin: Offset.zero,
-        end: const Offset(-0.28, 0.0),
-      ).animate(secondaryCurve),
+      position: _secondaryPosition,
       child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(1.0, 0.0),
-          end: Offset.zero,
-        ).animate(primaryCurve),
-        child: child,
+        position: _primaryPosition,
+        child: widget.child,
       ),
     );
     return AnimatedBuilder(
-      animation: secondaryCurve,
+      animation: _secondaryCurve,
       child: sliding,
       builder: (ctx, c) {
-        final progress = secondaryCurve.value.clamp(0.0, 1.0);
+        final progress = _secondaryCurve.value.clamp(0.0, 1.0);
         if (progress <= 0.0) {
           return c!;
         }

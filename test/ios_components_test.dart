@@ -529,14 +529,24 @@ void main() {
       (tester) async {
     for (final spec in [
       (
+        theme: CelstColors.theme(),
+        canvasBg: CelstPalette.light.canvasBg,
+        label: 'normal-light',
+      ),
+      (
+        theme: CelstColors.darkTheme(),
+        canvasBg: CelstPalette.dark.canvasBg,
+        label: 'normal-dark',
+      ),
+      (
         theme: CelstColors.theme(featuredTheme: FeaturedThemeConfig.newYear2027),
         canvasBg: FeaturedThemeConfig.newYear2027.light.canvasBg,
-        label: 'light',
+        label: 'featured-light',
       ),
       (
         theme: CelstColors.darkTheme(featuredTheme: FeaturedThemeConfig.newYear2027),
         canvasBg: FeaturedThemeConfig.newYear2027.dark.canvasBg,
-        label: 'dark',
+        label: 'featured-dark',
       ),
     ]) {
       final navKey = GlobalKey<NavigatorState>();
@@ -547,6 +557,12 @@ void main() {
               final d = w.decoration;
               return d is BoxDecoration && d.color == spec.canvasBg;
             }),
+          );
+      Finder opaqueCanvasMaterials() => find.descendant(
+            of: find.byType(Navigator),
+            matching: find.byWidgetPredicate(
+              (w) => w is Material && w.color == spec.canvasBg,
+            ),
           );
       Finder transitionSplitClips() => find.descendant(
             of: find.byType(Navigator),
@@ -565,7 +581,6 @@ void main() {
             child: child ?? const SizedBox.shrink(),
           ),
           home: const Scaffold(
-            backgroundColor: Colors.transparent,
             body: Center(child: Text('Root Home')),
           ),
         ),
@@ -576,6 +591,11 @@ void main() {
         opaqueCanvasBoxes(),
         findsNothing,
         reason: '${spec.label}: root route must not cover CelstAmbientBackground',
+      );
+      expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: root route Material must stay transparent',
       );
       expect(transitionSplitClips(), findsNothing, reason: '${spec.label}: settled root');
 
@@ -595,6 +615,11 @@ void main() {
         reason: '${spec.label}: pushing route must keep root ambient background transparent',
       );
       expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: pushing route Material must stay transparent',
+      );
+      expect(
         transitionSplitClips(),
         findsWidgets,
         reason: '${spec.label}: pushing route must split-clip outgoing route cleanly',
@@ -607,6 +632,11 @@ void main() {
         findsNothing,
         reason: '${spec.label}: settled pushed route must stay transparent',
       );
+      expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: settled pushed route Material must stay transparent',
+      );
 
       navKey.currentState!.pop();
       await tester.pump();
@@ -615,6 +645,11 @@ void main() {
         opaqueCanvasBoxes(),
         findsNothing,
         reason: '${spec.label}: popping route must keep root ambient background transparent',
+      );
+      expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: popping route Material must stay transparent',
       );
       expect(
         transitionSplitClips(),
@@ -629,9 +664,108 @@ void main() {
         findsNothing,
         reason: '${spec.label}: settled root route after pop must stay transparent',
       );
+      expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: settled root route Material after pop must stay transparent',
+      );
       expect(transitionSplitClips(), findsNothing, reason: '${spec.label}: settled after pop');
+
+      // Mid-flight interrupted push -> pop must stay transparent and dispose cleanly.
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(child: Text('Interrupted Detail')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: interrupted push->pop must keep ambient background transparent',
+      );
+      expect(
+        opaqueCanvasMaterials(),
+        findsNothing,
+        reason: '${spec.label}: interrupted push->pop Material must stay transparent',
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(transitionSplitClips(), findsNothing, reason: '${spec.label}: settled after interrupt');
       expect(tester.takeException(), isNull, reason: spec.label);
     }
+  });
+
+  testWidgets(
+      'Top-level route switch curves overlap without a blank zero-opacity gap',
+      (tester) async {
+    for (var i = 0; i <= 20; i++) {
+      final t = i / 20.0;
+      final inOpacity = kCelstRouteSwitchInCurve.transform(t);
+      final outOpacity = 1.0 - kCelstRouteSwitchOutCurve.transform(t);
+      final maxOpacity = inOpacity > outOpacity ? inOpacity : outOpacity;
+      expect(
+        maxOpacity,
+        greaterThanOrEqualTo(0.5),
+        reason: 'Route switch gap at t=$t (in=$inOpacity, out=$outOpacity)',
+      );
+    }
+
+    final routeKey = ValueNotifier<String>('home');
+    addTearDown(routeKey.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: CelstAmbientBackground(
+          animate: false,
+          child: ValueListenableBuilder<String>(
+            valueListenable: routeKey,
+            builder: (context, value, _) => AnimatedSwitcher(
+              duration: kCelstRouteSwitchDuration,
+              switchInCurve: kCelstRouteSwitchInCurve,
+              switchOutCurve: kCelstRouteSwitchOutCurve,
+              transitionBuilder: (child, anim) =>
+                  FadeTransition(opacity: anim, child: child),
+              child: KeyedSubtree(
+                key: ValueKey(value),
+                child: Scaffold(
+                  body: Center(child: Text(value)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    routeKey.value = 'exam';
+    await tester.pump();
+    await tester.pump(kCelstRouteSwitchDuration ~/ 2);
+
+    final fades = tester.widgetList<FadeTransition>(find.byType(FadeTransition));
+    expect(fades.length, greaterThanOrEqualTo(2));
+    var maxFade = 0.0;
+    for (final fade in fades) {
+      if (fade.opacity.value > maxFade) {
+        maxFade = fade.opacity.value;
+      }
+    }
+    expect(
+      maxFade,
+      greaterThanOrEqualTo(0.5),
+      reason: 'Midpoint FadeTransition opacities must not dip to blank zero',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('exam'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('resolveAmbientFireworksEnabled defaults on for featured fireworks and honors explicit disable', () {

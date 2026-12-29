@@ -674,9 +674,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     return KeyedSubtree(
       key: ValueKey('session-${user.userId}-${_authController.sessionGeneration}'),
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
-        switchOutCurve: const Interval(0.0, 0.45, curve: Curves.easeOutCubic),
+        duration: kCelstRouteSwitchDuration,
+        switchInCurve: kCelstRouteSwitchInCurve,
+        switchOutCurve: kCelstRouteSwitchOutCurve,
         transitionBuilder: (child, anim) {
           return FadeTransition(opacity: anim, child: child);
         },
