@@ -175,7 +175,6 @@ class _IssueScreenState extends State<IssueScreen> {
       };
 
   Future<void> _exportAllIssues() async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final threads = await widget.authController.exportIssues();
       if (threads.isEmpty) {
@@ -229,7 +228,6 @@ class _IssueScreenState extends State<IssueScreen> {
       },
     );
     if (ok != true || !mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await widget.authController.deleteIssue(item.ticket);
       await _loadList();
@@ -278,7 +276,6 @@ class _IssueScreenState extends State<IssueScreen> {
       },
     );
     if (ok != true || !mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final deleted = await widget.authController.clearIssues();
       await _loadList();
@@ -737,7 +734,6 @@ class _IssueThreadScreenState extends State<_IssueThreadScreen> {
                   },
                 );
                 if (ok != true || !context.mounted) return;
-                final messenger = ScaffoldMessenger.maybeOf(context);
                 try {
                   await widget.authController.deleteIssue(widget.ticket);
                   if (!context.mounted) return;

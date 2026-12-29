@@ -1870,6 +1870,9 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       case BrowserDownloadStatus.downloading:
         icon = Icons.downloading_rounded;
         iconColor = p.accent;
+      case BrowserDownloadStatus.paused:
+        icon = Icons.pause_circle_outline_rounded;
+        iconColor = p.orange;
       case BrowserDownloadStatus.handedOff:
         icon = Icons.download_rounded;
         iconColor = p.accent;

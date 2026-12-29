@@ -349,19 +349,15 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   Future<void> _pickFilesViaFilePicker({required FileType type}) async {
-    final res = await FilePicker.pickFiles(
-      type: type,
-      allowMultiple: true,
-      withData: true,
-    );
-    if (res == null || res.files.isEmpty || !mounted) return;
+    final files = await FilePicker.pickFiles(type: type);
+    if (files.isEmpty || !mounted) return;
     final room = kMaxAssistantAttachments - _draftAttachments.length;
-    for (final f in res.files.take(room)) {
-      final bytes = f.bytes;
-      if (bytes == null || bytes.isEmpty) continue;
+    for (final f in files.take(room)) {
+      final bytes = await f.readAsBytes();
+      if (bytes.isEmpty) continue;
       _enqueueDraftAttachment(f.name, _guessMime(f.name), bytes);
     }
-    if (res.files.length > room) {
+    if (files.length > room) {
       CelstToast.show(context, '每次最多只能添加 $kMaxAssistantAttachments 个附件');
     }
   }

@@ -99,6 +99,7 @@ class CelstGroupedRow extends StatelessWidget {
   final Color? iconBg;
   final Widget? leading;
   final String title;
+  final Color? titleColor;
   final String? subtitle;
   final int? subtitleMaxLines;
   final Widget? trailing;
@@ -112,6 +113,7 @@ class CelstGroupedRow extends StatelessWidget {
     this.iconBg,
     this.leading,
     required this.title,
+    this.titleColor,
     this.subtitle,
     this.subtitleMaxLines,
     this.trailing,
@@ -173,7 +175,7 @@ class CelstGroupedRow extends StatelessWidget {
                               applyHeightToLastDescent: false,
                               leadingDistribution: TextLeadingDistribution.even,
                             ),
-                            style: IosText.subheadline(color: p.label).copyWith(
+                            style: IosText.subheadline(color: titleColor ?? p.label).copyWith(
                               fontWeight: FontWeight.w600,
                               height: 1.1,
                               leadingDistribution: TextLeadingDistribution.even,
@@ -182,7 +184,7 @@ class CelstGroupedRow extends StatelessWidget {
                         )
                       : Text(
                           title,
-                          style: IosText.subheadline(color: p.label)
+                          style: IosText.subheadline(color: titleColor ?? p.label)
                               .copyWith(fontWeight: FontWeight.w600),
                         ),
                   if (subtitle != null && subtitle!.isNotEmpty) ...[

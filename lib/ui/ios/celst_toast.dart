@@ -205,7 +205,7 @@ class _CelstToastOverlayState extends State<_CelstToastOverlay> {
                             widget.stack[widget.stack.length - 2].message,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: IosText.footnote.copyWith(color: p.textSecondary),
+                            style: IosText.footnote(color: p.secondaryLabel),
                           ),
                         ),
                       ),
@@ -241,13 +241,7 @@ class _CelstToastOverlayState extends State<_CelstToastOverlay> {
                             horizontal: IosSpacing.s16,
                             vertical: IosSpacing.s12,
                           ),
-                          shadows: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: p.isDark ? 0.42 : 0.14),
-                              blurRadius: 20,
-                              offset: const Offset(0, 8),
-                            ),
-                          ],
+                          elevated: true,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -264,8 +258,7 @@ class _CelstToastOverlayState extends State<_CelstToastOverlay> {
                                   top.message,
                                   maxLines: 3,
                                   overflow: TextOverflow.ellipsis,
-                                  style: IosText.subheadline.copyWith(
-                                    color: p.textPrimary,
+                                  style: IosText.subheadline(color: p.label).copyWith(
                                     fontWeight: FontWeight.w500,
                                     height: 1.35,
                                   ),
@@ -279,15 +272,14 @@ class _CelstToastOverlayState extends State<_CelstToastOverlay> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: p.accentSoft,
+                                    color: p.accent.withValues(alpha: 0.14),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
                                     '+${widget.stack.length - 1}',
-                                    style: IosText.caption2.copyWith(
-                                      color: p.accent,
+                                    style: IosText.caption2(color: p.accent).copyWith(
                                       fontWeight: FontWeight.w700,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                      fontFeatures: IosText.tabular,
                                     ),
                                   ),
                                 ),

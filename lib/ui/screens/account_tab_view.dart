@@ -14,6 +14,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/auth_verification_widgets.dart';
 import '../widgets/tab_hero_card.dart';
 import '../widgets/verification_code_button.dart';
 import 'about_screen.dart';
@@ -677,7 +678,7 @@ class AccountSecurityPage extends StatelessWidget {
                             CelstToast.show(context, '密码已修改');
                           }
                         } on AuthApiException catch (e) {
-                          if (e.isHumanVerificationRequired && ctx.mounted) {
+                          if (e.requireHumanVerify && ctx.mounted) {
                             final token = await showHumanVerifyDialog(
                               ctx,
                               authController: authController,
@@ -827,7 +828,7 @@ class AccountSecurityPage extends StatelessWidget {
                           }
                           await authController.logout();
                         } on AuthApiException catch (e) {
-                          if (e.isHumanVerificationRequired && ctx.mounted) {
+                          if (e.requireHumanVerify && ctx.mounted) {
                             final token = await showHumanVerifyDialog(
                               ctx,
                               authController: authController,
@@ -1413,7 +1414,6 @@ class _DeleteAccountVerifyDialogState
 
   Future<void> _submit() async {
     if (!_canSubmit) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() {
       _submitting = true;
       _err = null;

@@ -65,7 +65,6 @@ class _AboutScreenState extends State<AboutScreen> {
   Future<void> _openOrCopyUrl(String url, {String? title}) async {
     final opener = widget.urlOpener;
     if (opener != null) {
-      final messenger = ScaffoldMessenger.maybeOf(context);
       var opened = false;
       try {
         opened = await opener(url);
@@ -84,7 +83,6 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _copyUrl(String url) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: url));
       CelstToast.show(context, '已复制下载链接');
@@ -172,7 +170,6 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _checkForUpdates() async {
     if (_checking || _isWeb) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() {
       _checking = true;
       _errorMessage = null;
