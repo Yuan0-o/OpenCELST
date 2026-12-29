@@ -7,7 +7,7 @@
   * support@opencelst.cv  — 仅用于用户反馈与回复（同时作为系统/公告邮件的 Reply-To）
 
 子命令：
-  * setup-cloudflare   — 复制 support@opencelst.cv 的 Cloudflare Email Routing 转发动作到 noreply@ 与 hello@
+  * setup-cloudflare   — 校验仅 support@opencelst.cv 收信转发，并将 noreply@、hello@ 与 Catch-All 设为拒收（drop）不转发
   * setup-providers    — 校验 Resend 域名验证状态，在 Brevo 幂等注册发件人，并检查/添加/验证 SMTP2GO 域名
   * setup-smtp2go-dns  — 通过 Cloudflare DNS API 配置 SMTP2GO DKIM/Return-Path/Tracking CNAME 并合并重复 SPF 记录
   * save-smtp2go-key   — 无回显保存 SMTP2GO_API_KEY 到 VPS secrets.env/.env（同时设置默认优先级顺序 Brevo→Resend→SMTP2GO）
@@ -44,7 +44,9 @@ from server import mail_router  # noqa: E402
 from server import secret_vault  # noqa: E402
 
 SOURCE_EMAIL = "support@opencelst.cv"
-TARGET_EMAILS: tuple[str, ...] = ("noreply@opencelst.cv", "hello@opencelst.cv")
+DROP_EMAILS: tuple[str, ...] = ("noreply@opencelst.cv", "hello@opencelst.cv")
+DROP_ACTIONS: list[dict[str, Any]] = [{"type": "drop"}]
+TARGET_EMAILS: tuple[str, ...] = DROP_EMAILS
 TARGET_DOMAIN = "opencelst.cv"
 DEFAULT_SENDER_NAME = "OpenCELST"
 DEFAULT_ENV_PATHS: tuple[Path, ...] = (
@@ -128,16 +130,28 @@ def _normalize_actions(actions: Any) -> list[dict[str, Any]]:
     for item in actions:
         if not isinstance(item, dict):
             continue
-        atype = str(item.get("type") or "").strip()
+        atype = str(item.get("type") or "").strip().lower()
         vals = item.get("value")
         norm_item: dict[str, Any] = {"type": atype}
-        if isinstance(vals, list):
+        if atype == "drop" and (vals is None or (isinstance(vals, list) and len(vals) == 0)):
+            pass
+        elif isinstance(vals, list):
             norm_item["value"] = sorted(str(v).strip() for v in vals)
         elif vals is not None:
             norm_item["value"] = vals
         normalized.append(norm_item)
     normalized.sort(key=lambda d: (d.get("type", ""), json.dumps(d.get("value", ""), sort_keys=True)))
     return normalized
+
+
+def _is_forwarding_actions(actions: Any) -> bool:
+    if not isinstance(actions, list) or not actions:
+        return False
+    return any(
+        isinstance(item, dict)
+        and str(item.get("type") or "").strip().lower() in ("forward", "worker")
+        for item in actions
+    )
 
 
 def setup_cloudflare_routing(
@@ -175,40 +189,46 @@ def setup_cloudflare_routing(
             "error": f"source rule for {SOURCE_EMAIL} not found in Cloudflare Email Routing",
             "results": {},
         }
-    src_actions = src_rule.get("actions")
-    if not isinstance(src_actions, list) or not src_actions:
+    if not bool(src_rule.get("enabled", True)):
         return {
             "ok": False,
-            "error": f"source rule for {SOURCE_EMAIL} has no actions to clone",
+            "error": f"source rule for {SOURCE_EMAIL} is disabled; only {SOURCE_EMAIL} should forward",
             "results": {},
         }
-    src_actions_norm = _normalize_actions(src_actions)
+    src_actions = src_rule.get("actions")
+    if not _is_forwarding_actions(src_actions):
+        return {
+            "ok": False,
+            "error": f"source rule for {SOURCE_EMAIL} does not have a forward/worker action",
+            "results": {},
+        }
 
+    drop_norm = _normalize_actions(DROP_ACTIONS)
     results: dict[str, str] = {}
     all_ok = True
-    for target in TARGET_EMAILS:
+    for target in DROP_EMAILS:
         existing = _find_literal_to_rule(rules, target)
         desired_body = {
-            "name": f"Forward {target} (same as {SOURCE_EMAIL})",
+            "name": f"Drop {target} (no forwarding)",
             "enabled": True,
             "matchers": [{"type": "literal", "field": "to", "value": target}],
-            "actions": src_actions,
+            "actions": [{"type": "drop"}],
         }
         if existing is None:
             if dry_run:
-                results[target] = "would_create"
+                results[target] = "would_create_drop"
                 continue
             post_status, post_data = http_fn("POST", base_url, headers=headers, body=desired_body)
             if 200 <= post_status < 300 and isinstance(post_data, dict) and post_data.get("success", True):
-                results[target] = "created"
+                results[target] = "created_drop"
             else:
                 results[target] = f"error_create_http_{post_status}"
                 all_ok = False
         else:
             existing_norm = _normalize_actions(existing.get("actions"))
             is_enabled = bool(existing.get("enabled", True))
-            if existing_norm == src_actions_norm and is_enabled:
-                results[target] = "unchanged"
+            if existing_norm == drop_norm and is_enabled:
+                results[target] = "unchanged_drop"
                 continue
             rule_id = str(existing.get("id") or existing.get("tag") or "").strip()
             if not rule_id:
@@ -216,18 +236,82 @@ def setup_cloudflare_routing(
                 all_ok = False
                 continue
             if dry_run:
-                results[target] = "would_update"
+                results[target] = "would_update_drop"
                 continue
             put_status, put_data = http_fn(
                 "PUT", f"{base_url}/{rule_id}", headers=headers, body=desired_body
             )
             if 200 <= put_status < 300 and isinstance(put_data, dict) and put_data.get("success", True):
-                results[target] = "updated"
+                results[target] = "updated_drop"
             else:
                 results[target] = f"error_update_http_{put_status}"
                 all_ok = False
 
-    return {"ok": all_ok, "source": SOURCE_EMAIL, "results": results}
+    # Enforce Catch-All drop so only support@opencelst.cv receives & forwards mail.
+    catch_all_url = f"{base_url}/catch_all"
+    ca_status, ca_data = http_fn("GET", catch_all_url, headers=headers)
+    if (
+        not (200 <= ca_status < 300)
+        or not isinstance(ca_data, dict)
+        or not ca_data.get("success", True)
+        or not isinstance(ca_data.get("result"), dict)
+    ):
+        catch_all_status = f"error_get_http_{ca_status}"
+        all_ok = False
+    else:
+        ca_rule = ca_data["result"]
+        if _normalize_actions(ca_rule.get("actions")) == drop_norm and bool(ca_rule.get("enabled", True)):
+            catch_all_status = "unchanged_drop"
+        elif dry_run:
+            catch_all_status = "would_update_drop"
+        else:
+            ca_body = {
+                "name": "Catch-all drop (only support@ forwards)",
+                "enabled": True,
+                "matchers": [{"type": "all"}],
+                "actions": [{"type": "drop"}],
+            }
+            put_status, put_data = http_fn("PUT", catch_all_url, headers=headers, body=ca_body)
+            if 200 <= put_status < 300 and isinstance(put_data, dict) and put_data.get("success", True):
+                catch_all_status = "updated_drop"
+            else:
+                catch_all_status = f"error_update_http_{put_status}"
+                all_ok = False
+
+    # Audit any other enabled literal forwarding rules besides support@.
+    allowed_set = {SOURCE_EMAIL.lower(), *(e.lower() for e in DROP_EMAILS)}
+    unexpected_set: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, dict) or not bool(rule.get("enabled", True)):
+            continue
+        if not _is_forwarding_actions(rule.get("actions")):
+            continue
+        matchers = rule.get("matchers")
+        if not isinstance(matchers, list):
+            continue
+        for m in matchers:
+            if not isinstance(m, dict):
+                continue
+            if (
+                str(m.get("type") or "").lower() == "literal"
+                and str(m.get("field") or "").lower() == "to"
+            ):
+                addr = str(m.get("value") or "").strip().lower()
+                if addr and addr not in allowed_set:
+                    unexpected_set.add(addr)
+    unexpected_forwarding = sorted(unexpected_set)
+    if unexpected_forwarding:
+        all_ok = False
+
+    return {
+        "ok": all_ok,
+        "source": SOURCE_EMAIL,
+        "forward_only": SOURCE_EMAIL,
+        "support_actions": _normalize_actions(src_actions),
+        "results": results,
+        "catch_all": catch_all_status,
+        "unexpected_forwarding": unexpected_forwarding,
+    }
 
 
 def _strip_bearer(value: str) -> str:
@@ -874,7 +958,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_cf = sub.add_parser("setup-cloudflare", help="Clone support@ Email Routing rule to noreply@ & hello@")
+    p_cf = sub.add_parser("setup-cloudflare", help="Ensure only support@ forwards; set noreply@, hello@ & catch-all to drop")
     p_cf.add_argument("--dry-run", action="store_true")
 
     p_pv = sub.add_parser("setup-providers", help="Verify Resend/SMTP2GO domains & register Brevo senders")
