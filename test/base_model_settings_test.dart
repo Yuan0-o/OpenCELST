@@ -276,9 +276,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('底层模型'), findsOneWidget);
-    expect(find.textContaining('生卷模型'), findsWidgets);
-    expect(find.textContaining('评分模型（开放题评分）'), findsWidgets);
-    expect(find.textContaining('Aure'), findsWidgets);
+    expect(find.text('生卷模型 · 单选'), findsOneWidget);
+    expect(find.text('评分模型（开放题评分） · 可多选'), findsOneWidget);
+    expect(find.text('助手底层模型 · 单选'), findsOneWidget);
+    expect(find.text('Aure 自定义大模型接口'), findsOneWidget);
+    expect(find.textContaining('AURE'), findsNothing);
+    expect(find.textContaining('为生卷、开放题评分'), findsNothing);
+    expect(find.textContaining('AI 生成模拟卷与板块特训'), findsNothing);
+    expect(find.textContaining('用于 Part B'), findsNothing);
+    expect(find.textContaining('Aure 对话时使用'), findsNothing);
+    expect(find.textContaining('已开启下方自定义 API'), findsNothing);
     expect(find.text('Spark-X2.6-4B'), findsNWidgets(3));
     expect(find.text('Spark Lite'), findsNothing);
     expect(find.text('接口规范说明'), findsNothing);

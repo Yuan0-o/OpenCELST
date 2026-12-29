@@ -41,7 +41,7 @@ class CelstGroupedList extends StatelessWidget {
                 IosSpacing.s8,
               ),
               child: Text(
-                header!.toUpperCase(),
+                header!,
                 style: IosText.footnote(color: p.secondaryLabel)
                     .copyWith(letterSpacing: 0.4),
               ),

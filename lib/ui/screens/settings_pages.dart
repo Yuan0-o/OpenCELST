@@ -637,7 +637,6 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   Widget _buildSingleSelectSection({
     required CelstPalette p,
     required String header,
-    required String footer,
     required List<BaseModelInfo> models,
     required String selectedId,
     required Key Function(String id) rowKeyBuilder,
@@ -645,7 +644,6 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   }) {
     return CelstGroupedList(
       header: header,
-      footer: footer,
       children: [
         for (var i = 0; i < models.length; i++)
           CelstGroupedRow(
@@ -815,18 +813,6 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                   ),
               ],
             ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            IosSpacing.s16,
-            IosSpacing.s8,
-            IosSpacing.s16,
-            0,
-          ),
-          child: Text(
-            '用于 Part B（三问/五答）与 Part C（故事复述）开放题评分；勾选多个模型后可手动拖动滑块调节评分占比（总计 100%）。',
-            style: IosText.footnote(color: p.secondaryLabel),
           ),
         ),
       ],
@@ -1079,29 +1065,17 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                 IosSpacing.s4,
                                 IosSpacing.s12,
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              child: Row(
                                 children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        Icons.layers_rounded,
-                                        size: 20,
-                                        color: p.accent,
-                                      ),
-                                      const SizedBox(width: IosSpacing.s8),
-                                      Text(
-                                        '底层模型',
-                                        style: IosText.headline(color: p.label),
-                                      ),
-                                    ],
+                                  Icon(
+                                    Icons.layers_rounded,
+                                    size: 20,
+                                    color: p.accent,
                                   ),
-                                  const SizedBox(height: IosSpacing.s4),
+                                  const SizedBox(width: IosSpacing.s8),
                                   Text(
-                                    '为生卷、开放题评分与 Aure 分别配置底层大模型。',
-                                    style: IosText.footnote(
-                                      color: p.secondaryLabel,
-                                    ),
+                                    '底层模型',
+                                    style: IosText.headline(color: p.label),
                                   ),
                                 ],
                               ),
@@ -1109,7 +1083,6 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                             _buildSingleSelectSection(
                               p: p,
                               header: '生卷模型 · 单选',
-                              footer: 'AI 生成模拟卷与板块特训时仅使用当前选中的底层模型。',
                               models: paperModels,
                               selectedId: _baseModels.paperModelId,
                               rowKeyBuilder:
@@ -1122,9 +1095,6 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                             _buildSingleSelectSection(
                               p: p,
                               header: '助手底层模型 · 单选',
-                              footer: _useCustom
-                                  ? '已开启下方自定义 API，Aure 将优先使用所选模型。'
-                                  : 'Aure 对话时使用当前选中的内置模型。',
                               models: assistantModels,
                               selectedId: _baseModels.assistantModelId,
                               rowKeyBuilder:
