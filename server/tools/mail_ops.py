@@ -2,12 +2,12 @@
 """OpenCELST 三邮箱运维与实测 CLI（纯标准库）。
 
 职责分工：
-  * noreply@opencelst.cv  — 系统自动邮件（验证码 / 欢迎 / 注销 / 换绑 / 解绑 / Premium 感谢 / 邀请奖励）
-  * hello@opencelst.cv    — 官方公告邮件
-  * support@opencelst.cv  — 仅用于用户反馈与回复（同时作为系统/公告邮件的 Reply-To）
+  * noreply@opencelst.cv  — 系统自动邮件（验证码 / 欢迎 / 注销 / 换绑 / 解绑 / Premium 感谢 / 邀请奖励）；Cloudflare 入站拒收不转发（默认 drop，可选 --noreply-action reject）
+  * hello@opencelst.cv    — 官方公告邮件；Cloudflare 入站转发至 yuan47578+yilec8529+polesmini1
+  * support@opencelst.cv  — 仅用于用户反馈与回复（同时作为系统/公告邮件的 Reply-To）；Cloudflare 入站转发至 yuan47578+yilec8529+polesmini1
 
 子命令：
-  * setup-cloudflare   — 复制 support@opencelst.cv 的 Cloudflare Email Routing 转发动作到 noreply@ 与 hello@
+  * setup-cloudflare   — 将 noreply@opencelst.cv 设为拒收不转发（默认 drop，可选 --noreply-action reject），并将 support@opencelst.cv 与 hello@opencelst.cv 转发至三邮箱（通过 Cloudflare Email Worker 扇出）
   * setup-providers    — 校验 Resend 域名验证状态，在 Brevo 幂等注册发件人，并检查/添加/验证 SMTP2GO 域名
   * setup-smtp2go-dns  — 通过 Cloudflare DNS API 配置 SMTP2GO DKIM/Return-Path/Tracking CNAME 并合并重复 SPF 记录
   * save-smtp2go-key   — 无回显保存 SMTP2GO_API_KEY 到 VPS secrets.env/.env（同时设置默认优先级顺序 Brevo→Resend→SMTP2GO）
@@ -44,11 +44,16 @@ from server import mail_router  # noqa: E402
 from server import secret_vault  # noqa: E402
 
 SOURCE_EMAIL = "support@opencelst.cv"
-TARGET_EMAILS: tuple[str, ...] = ("noreply@opencelst.cv", "hello@opencelst.cv")
+NOREPLY_EMAIL = "noreply@opencelst.cv"
+HELLO_EMAIL = "hello@opencelst.cv"
+TARGET_EMAILS: tuple[str, ...] = (NOREPLY_EMAIL, HELLO_EMAIL)
+DROP_MAILBOXES: tuple[str, ...] = (NOREPLY_EMAIL,)
+DROP_ACTIONS: list[dict[str, Any]] = [{"type": "drop"}]
+FORWARD_MAILBOXES: tuple[str, ...] = (SOURCE_EMAIL, HELLO_EMAIL)
 ALL_MAILBOXES: tuple[str, ...] = (
-    "support@opencelst.cv",
-    "noreply@opencelst.cv",
-    "hello@opencelst.cv",
+    SOURCE_EMAIL,
+    NOREPLY_EMAIL,
+    HELLO_EMAIL,
 )
 SENDER_DISPLAY_NAMES: dict[str, str] = {
     "support@opencelst.cv": "OpenCELST Support",
@@ -121,28 +126,36 @@ def parse_forward_targets(
     raw: Optional[str | Sequence[str]],
     env: Optional[Mapping[str, str]] = None,
 ) -> list[str]:
-    """Parse forwarding destination emails, falling back to MAIL_FORWARD_TO then defaults."""
-    items: list[str] = []
+    """Parse forwarding destination emails, falling back to MAIL_FORWARD_TO then defaults.
+
+    Supports '+' shorthand (e.g. 'yuan47578+yilec8529+polesmini1') when a token
+    does not contain '@', while keeping Gmail '+tag@gmail.com' addresses intact.
+    """
+    raw_entries: list[str] = []
     if raw is None:
         env_raw = (env or {}).get("MAIL_FORWARD_TO", "").strip() if env is not None else ""
         if env_raw:
-            for part in env_raw.replace(";", ",").split(","):
-                addr = part.strip()
-                if addr:
-                    items.append(addr)
+            raw_entries = [env_raw]
         else:
-            items = list(DEFAULT_FORWARD_TARGETS)
+            raw_entries = list(DEFAULT_FORWARD_TARGETS)
     elif isinstance(raw, str):
-        for part in raw.replace(";", ",").split(","):
-            addr = part.strip()
-            if addr:
-                items.append(addr)
+        raw_entries = [raw]
     else:
-        for entry in raw:
-            for part in str(entry).replace(";", ",").split(","):
-                addr = part.strip()
-                if addr:
-                    items.append(addr)
+        raw_entries = [str(entry) for entry in raw]
+
+    items: list[str] = []
+    for entry in raw_entries:
+        for part in entry.replace(";", ",").split(","):
+            token = part.strip()
+            if not token:
+                continue
+            if "@" not in token and "+" in token:
+                for sub in token.split("+"):
+                    addr = sub.strip()
+                    if addr:
+                        items.append(addr)
+            else:
+                items.append(token)
     if not items:
         items = list(DEFAULT_FORWARD_TARGETS)
     deduped: list[str] = []
@@ -155,15 +168,40 @@ def parse_forward_targets(
     return deduped
 
 
-def build_email_forwarder_worker_js(recipients: Sequence[str]) -> str:
-    """Return ES-module Cloudflare Email Worker JS forwarding to all recipients."""
+def build_email_forwarder_worker_js(
+    recipients: Sequence[str],
+    *,
+    reject_mailboxes: Sequence[str] = DROP_MAILBOXES,
+    forward_mailboxes: Sequence[str] = FORWARD_MAILBOXES,
+) -> str:
+    """Return ES-module Cloudflare Email Worker JS that rejects noreply@ and forwards support@/hello@."""
     clean_recipients = [str(r).strip() for r in recipients if str(r).strip()]
+    clean_reject = [str(m).strip().lower() for m in reject_mailboxes if str(m).strip()]
+    clean_forward = [str(m).strip().lower() for m in forward_mailboxes if str(m).strip()]
     recipients_json = json.dumps(clean_recipients, ensure_ascii=False)
+    reject_json = json.dumps(clean_reject, ensure_ascii=False)
+    forward_json = json.dumps(clean_forward, ensure_ascii=False)
     return (
         "// Managed by OpenCELST server/tools/mail_ops.py\n"
         f"const RECIPIENTS = {recipients_json};\n"
+        f"const REJECT_MAILBOXES = {reject_json};\n"
+        f"const FORWARD_MAILBOXES = {forward_json};\n"
+        "function extractAddress(raw) {\n"
+        '  const text = String(raw || "").trim();\n'
+        "  const match = text.match(/<([^>]+)>/);\n"
+        "  return (match ? match[1] : text).trim().toLowerCase();\n"
+        "}\n"
         "export default {\n"
         "  async email(message, env, ctx) {\n"
+        "    const to = extractAddress(message.to);\n"
+        "    if (REJECT_MAILBOXES.includes(to)) {\n"
+        '      message.setReject("noreply@opencelst.cv does not accept incoming email. Please contact support@opencelst.cv.");\n'
+        "      return;\n"
+        "    }\n"
+        "    if (FORWARD_MAILBOXES.length > 0 && !FORWARD_MAILBOXES.includes(to)) {\n"
+        '      message.setReject("Recipient address is not enabled for forwarding.");\n'
+        "      return;\n"
+        "    }\n"
         "    const results = await Promise.allSettled(\n"
         "      RECIPIENTS.map((addr) => message.forward(addr))\n"
         "    );\n"
@@ -259,10 +297,20 @@ def _reconcile_cf_destinations(
     base_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/email/routing/addresses"
     st, data = http_fn("GET", f"{base_url}?per_page=100", headers=headers)
     if not (200 <= st < 300) or not isinstance(data, dict) or not data.get("success", True):
-        return list(targets), {t: f"lookup_http_{st}" for t in targets}
+        fallback_targets = [
+            t.strip() if "@" in t else f"{t.strip()}@gmail.com"
+            for t in targets
+            if t.strip()
+        ]
+        return fallback_targets, {t: f"lookup_http_{st}" for t in fallback_targets}
     raw_items = data.get("result")
     if not isinstance(raw_items, list):
-        return list(targets), {t: "unexpected_payload" for t in targets}
+        fallback_targets = [
+            t.strip() if "@" in t else f"{t.strip()}@gmail.com"
+            for t in targets
+            if t.strip()
+        ]
+        return fallback_targets, {t: "unexpected_payload" for t in fallback_targets}
 
     by_email: dict[str, dict[str, Any]] = {}
     by_local: dict[str, list[dict[str, Any]]] = {}
@@ -304,17 +352,18 @@ def _reconcile_cf_destinations(
                 seen_resolved.add(actual_email.lower())
             continue
 
+        create_email = t_clean if "@" in t_clean else f"{t_clean}@gmail.com"
         if dry_run:
-            statuses[t_clean] = "would_create"
+            statuses[create_email] = "would_create"
         else:
-            pst, pdata = http_fn("POST", base_url, headers=headers, body={"email": t_clean})
+            pst, pdata = http_fn("POST", base_url, headers=headers, body={"email": create_email})
             if 200 <= pst < 300 and isinstance(pdata, dict) and pdata.get("success", True):
-                statuses[t_clean] = "created_pending_verification"
+                statuses[create_email] = "created_pending_verification"
             else:
-                statuses[t_clean] = f"error_create_http_{pst}"
-        if t_clean.lower() not in seen_resolved:
-            resolved.append(t_clean)
-            seen_resolved.add(t_clean.lower())
+                statuses[create_email] = f"error_create_http_{pst}"
+        if create_email.lower() not in seen_resolved:
+            resolved.append(create_email)
+            seen_resolved.add(create_email.lower())
 
     return resolved, statuses
 
@@ -346,16 +395,64 @@ def _normalize_actions(actions: Any) -> list[dict[str, Any]]:
     for item in actions:
         if not isinstance(item, dict):
             continue
-        atype = str(item.get("type") or "").strip()
+        atype = str(item.get("type") or "").strip().lower()
         vals = item.get("value")
         norm_item: dict[str, Any] = {"type": atype}
-        if isinstance(vals, list):
+        if atype == "drop" and (vals is None or (isinstance(vals, list) and len(vals) == 0)):
+            pass
+        elif isinstance(vals, list):
             norm_item["value"] = sorted(str(v).strip() for v in vals)
         elif vals is not None:
             norm_item["value"] = vals
         normalized.append(norm_item)
     normalized.sort(key=lambda d: (d.get("type", ""), json.dumps(d.get("value", ""), sort_keys=True)))
     return normalized
+
+
+def _upsert_routing_rule(
+    base_url: str,
+    headers: Mapping[str, str],
+    rules: list[dict[str, Any]],
+    *,
+    mailbox: str,
+    name: str,
+    desired_actions: list[dict[str, Any]],
+    dry_run: bool,
+    http_fn: Callable[..., tuple[int, Any]],
+    status_suffix: str = "",
+) -> tuple[str, bool]:
+    desired_actions_norm = _normalize_actions(desired_actions)
+    existing = _find_literal_to_rule(rules, mailbox)
+    desired_body = {
+        "name": name,
+        "enabled": True,
+        "matchers": [{"type": "literal", "field": "to", "value": mailbox}],
+        "actions": desired_actions,
+    }
+    if existing is None:
+        if dry_run:
+            return f"would_create{status_suffix}", True
+        post_status, post_data = http_fn("POST", base_url, headers=headers, body=desired_body)
+        if 200 <= post_status < 300 and isinstance(post_data, dict) and post_data.get("success", True):
+            return f"created{status_suffix}", True
+        return f"error_create_http_{post_status}", False
+
+    existing_norm = _normalize_actions(existing.get("actions"))
+    is_enabled = bool(existing.get("enabled", True))
+    if existing_norm == desired_actions_norm and is_enabled:
+        return f"unchanged{status_suffix}", True
+
+    rule_id = str(existing.get("id") or existing.get("tag") or "").strip()
+    if not rule_id:
+        return "error_missing_rule_id", False
+    if dry_run:
+        return f"would_update{status_suffix}", True
+    put_status, put_data = http_fn(
+        "PUT", f"{base_url}/{rule_id}", headers=headers, body=desired_body
+    )
+    if 200 <= put_status < 300 and isinstance(put_data, dict) and put_data.get("success", True):
+        return f"updated{status_suffix}", True
+    return f"error_update_http_{put_status}", False
 
 
 def setup_cloudflare_routing(
@@ -366,7 +463,16 @@ def setup_cloudflare_routing(
     upload_fn: Callable[..., tuple[int, Any]] = _http_multipart_put,
     forward_to: Optional[str | Sequence[str]] = None,
     worker_name: str = DEFAULT_EMAIL_WORKER_NAME,
+    noreply_action: str = "drop",
 ) -> dict[str, Any]:
+    action_mode = (noreply_action or "drop").strip().lower()
+    if action_mode not in ("drop", "reject"):
+        return {
+            "ok": False,
+            "error": f"invalid noreply_action: {action_mode}",
+            "results": {},
+        }
+
     token = (env.get("CF_API_TOKEN") or env.get("CI_CF_API_TOKEN") or "").strip()
     zone_id = (env.get("CF_ZONE_ID") or env.get("CI_CF_ZONE_ID") or "").strip()
     if not token or not zone_id:
@@ -390,13 +496,17 @@ def setup_cloudflare_routing(
         return {"ok": False, "error": "unexpected Cloudflare rules payload", "results": {}}
 
     targets = parse_forward_targets(forward_to, env=env)
-    resolved_targets = list(targets)
+    resolved_targets = [t if "@" in t else f"{t}@gmail.com" for t in targets]
     dest_statuses: dict[str, str] = {}
     worker_status = "not_needed"
+    worker_deployed = False
     multi_forward_ready = True
     warning = ""
+    forward_actions: list[dict[str, Any]] = []
+    forward_sync_mailboxes: tuple[str, ...] = FORWARD_MAILBOXES
+    fallback_error = ""
 
-    if len(targets) > 1:
+    if len(targets) > 1 or action_mode == "reject":
         account_id = _resolve_cf_account_id(env, zone_id, headers, http_fn=http_fn)
         if account_id:
             resolved_targets, dest_statuses = _reconcile_cf_destinations(
@@ -408,11 +518,16 @@ def setup_cloudflare_routing(
             )
             if dry_run:
                 worker_status = "would_deploy"
-                desired_actions: list[dict[str, Any]] = [{"type": "worker", "value": [worker_name]}]
-                mailboxes_to_sync: tuple[str, ...] = ALL_MAILBOXES
+                worker_deployed = True
+                forward_actions = [{"type": "worker", "value": [worker_name]}]
+                forward_sync_mailboxes = FORWARD_MAILBOXES
                 multi_forward_ready = True
             else:
-                worker_js = build_email_forwarder_worker_js(resolved_targets)
+                worker_js = build_email_forwarder_worker_js(
+                    resolved_targets,
+                    reject_mailboxes=DROP_MAILBOXES,
+                    forward_mailboxes=FORWARD_MAILBOXES,
+                )
                 metadata_json = json.dumps(
                     {
                         "main_module": "worker.mjs",
@@ -430,101 +545,108 @@ def setup_cloudflare_routing(
                 )
                 if 200 <= w_status < 300 and isinstance(w_data, dict) and w_data.get("success", True):
                     worker_status = "deployed"
-                    desired_actions = [{"type": "worker", "value": [worker_name]}]
-                    mailboxes_to_sync = ALL_MAILBOXES
+                    worker_deployed = True
+                    forward_actions = [{"type": "worker", "value": [worker_name]}]
+                    forward_sync_mailboxes = FORWARD_MAILBOXES
                     multi_forward_ready = True
                 else:
                     src_rule = _find_literal_to_rule(rules, SOURCE_EMAIL)
                     src_actions = src_rule.get("actions") if src_rule is not None else None
                     if not isinstance(src_actions, list) or not src_actions:
-                        return {
-                            "ok": False,
-                            "error": (
-                                f"failed to deploy Email Worker {worker_name} (http={w_status}) "
-                                f"and source rule for {SOURCE_EMAIL} has no actions to clone"
-                            ),
-                            "results": {},
-                        }
-                    desired_actions = src_actions
-                    mailboxes_to_sync = TARGET_EMAILS
-                    multi_forward_ready = False
-                    worker_status = f"fallback_cloned_from_support (worker_http={w_status})"
-                    warning = (
-                        f"Cloudflare Email Worker upload returned HTTP {w_status}; "
-                        "grant CF_API_TOKEN 'Workers Scripts: Edit' to auto-deploy 3-recipient forwarding."
-                    )
+                        fallback_error = (
+                            f"failed to deploy Email Worker {worker_name} (http={w_status}) "
+                            f"and source rule for {SOURCE_EMAIL} has no actions to clone"
+                        )
+                    else:
+                        forward_actions = src_actions
+                        forward_sync_mailboxes = (HELLO_EMAIL,)
+                        multi_forward_ready = False
+                        worker_status = f"fallback_cloned_from_support (worker_http={w_status})"
+                        warning = (
+                            f"Cloudflare Email Worker upload returned HTTP {w_status}; "
+                            "grant CF_API_TOKEN 'Workers Scripts: Edit' to auto-deploy 3-recipient forwarding."
+                        )
         else:
             src_rule = _find_literal_to_rule(rules, SOURCE_EMAIL)
             src_actions = src_rule.get("actions") if src_rule is not None else None
             if not isinstance(src_actions, list) or not src_actions:
-                return {
-                    "ok": False,
-                    "error": (
-                        "missing CF_ACCOUNT_ID/CI_CF_ACCOUNT_ID and could not resolve account id from zone; "
-                        f"source rule for {SOURCE_EMAIL} also missing"
-                    ),
-                    "results": {},
-                }
-            desired_actions = src_actions
-            mailboxes_to_sync = TARGET_EMAILS
-            multi_forward_ready = False
-            worker_status = "fallback_cloned_no_account_id"
-            warning = (
-                "Could not resolve Cloudflare account ID for Email Worker deploy; "
-                "set CF_ACCOUNT_ID and grant 'Workers Scripts: Edit' for 3-recipient forwarding."
-            )
+                fallback_error = (
+                    "missing CF_ACCOUNT_ID/CI_CF_ACCOUNT_ID and could not resolve account id from zone; "
+                    f"source rule for {SOURCE_EMAIL} also missing"
+                )
+            else:
+                forward_actions = src_actions
+                forward_sync_mailboxes = (HELLO_EMAIL,)
+                multi_forward_ready = False
+                worker_status = "fallback_cloned_no_account_id"
+                warning = (
+                    "Could not resolve Cloudflare account ID for Email Worker deploy; "
+                    "set CF_ACCOUNT_ID and grant 'Workers Scripts: Edit' for 3-recipient forwarding."
+                )
     else:
-        desired_actions = [{"type": "forward", "value": [targets[0]]}]
-        mailboxes_to_sync = ALL_MAILBOXES
-
-    desired_actions_norm = _normalize_actions(desired_actions)
+        forward_actions = [{"type": "forward", "value": [resolved_targets[0]]}]
+        forward_sync_mailboxes = FORWARD_MAILBOXES
 
     results: dict[str, str] = {}
     all_ok = True
-    for mailbox in mailboxes_to_sync:
-        existing = _find_literal_to_rule(rules, mailbox)
-        desired_body = {
-            "name": f"Forward {mailbox} via OpenCELST",
-            "enabled": True,
-            "matchers": [{"type": "literal", "field": "to", "value": mailbox}],
-            "actions": desired_actions,
+
+    # Always enforce noreply@ never forwards (default: drop; optional: Worker SMTP 550 reject).
+    if action_mode == "reject" and worker_deployed:
+        nr_status, nr_ok = _upsert_routing_rule(
+            base_url,
+            headers,
+            rules,
+            mailbox=NOREPLY_EMAIL,
+            name=f"Reject {NOREPLY_EMAIL} via OpenCELST Worker (no forwarding)",
+            desired_actions=[{"type": "worker", "value": [worker_name]}],
+            dry_run=dry_run,
+            http_fn=http_fn,
+            status_suffix="_reject",
+        )
+    else:
+        nr_status, nr_ok = _upsert_routing_rule(
+            base_url,
+            headers,
+            rules,
+            mailbox=NOREPLY_EMAIL,
+            name=f"Drop {NOREPLY_EMAIL} (no forwarding)",
+            desired_actions=DROP_ACTIONS,
+            dry_run=dry_run,
+            http_fn=http_fn,
+            status_suffix="_drop",
+        )
+    results[NOREPLY_EMAIL] = nr_status
+    if not nr_ok:
+        all_ok = False
+
+    if fallback_error:
+        return {
+            "ok": False,
+            "error": fallback_error,
+            "results": results,
         }
-        if existing is None:
-            if dry_run:
-                results[mailbox] = "would_create"
-                continue
-            post_status, post_data = http_fn("POST", base_url, headers=headers, body=desired_body)
-            if 200 <= post_status < 300 and isinstance(post_data, dict) and post_data.get("success", True):
-                results[mailbox] = "created"
-            else:
-                results[mailbox] = f"error_create_http_{post_status}"
-                all_ok = False
-        else:
-            existing_norm = _normalize_actions(existing.get("actions"))
-            is_enabled = bool(existing.get("enabled", True))
-            if existing_norm == desired_actions_norm and is_enabled:
-                results[mailbox] = "unchanged"
-                continue
-            rule_id = str(existing.get("id") or existing.get("tag") or "").strip()
-            if not rule_id:
-                results[mailbox] = "error_missing_rule_id"
-                all_ok = False
-                continue
-            if dry_run:
-                results[mailbox] = "would_update"
-                continue
-            put_status, put_data = http_fn(
-                "PUT", f"{base_url}/{rule_id}", headers=headers, body=desired_body
-            )
-            if 200 <= put_status < 300 and isinstance(put_data, dict) and put_data.get("success", True):
-                results[mailbox] = "updated"
-            else:
-                results[mailbox] = f"error_update_http_{put_status}"
-                all_ok = False
+
+    for mailbox in forward_sync_mailboxes:
+        mb_status, mb_ok = _upsert_routing_rule(
+            base_url,
+            headers,
+            rules,
+            mailbox=mailbox,
+            name=f"Forward {mailbox} via OpenCELST",
+            desired_actions=forward_actions,
+            dry_run=dry_run,
+            http_fn=http_fn,
+        )
+        results[mailbox] = mb_status
+        if not mb_ok:
+            all_ok = False
 
     payload: dict[str, Any] = {
         "ok": all_ok,
         "mailboxes": list(ALL_MAILBOXES),
+        "drop_mailboxes": list(DROP_MAILBOXES),
+        "forward_mailboxes": list(FORWARD_MAILBOXES),
+        "noreply_action": action_mode,
         "forward_targets": resolved_targets,
         "destinations": dest_statuses,
         "worker": {
@@ -1186,9 +1308,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_cf = sub.add_parser("setup-cloudflare", help="Configure Cloudflare Email Routing for support@, noreply@, hello@")
+    p_cf = sub.add_parser("setup-cloudflare", help="Set noreply@ to drop (no forward); forward support@ & hello@ to multi-recipient targets")
     p_cf.add_argument("--dry-run", action="store_true")
     p_cf.add_argument("--forward-to", default=None, help="Comma-separated destination emails (defaults to MAIL_FORWARD_TO or 3 built-in recipients)")
+    p_cf.add_argument("--noreply-action", choices=["drop", "reject"], default="drop", help="Action for noreply@opencelst.cv (default: drop; reject uses Worker SMTP 550 reject)")
 
     p_pv = sub.add_parser("setup-providers", help="Verify Resend/SMTP2GO domains & register Brevo senders")
     p_pv.add_argument("--dry-run", action="store_true")
@@ -1221,6 +1344,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_all.add_argument("--provider", choices=["auto", "brevo", "resend", "smtp2go", "mailjet"], default="auto")
     p_all.add_argument("--dry-run", action="store_true", help="Dry-run Cloudflare/provider mutations (skips smoke-test)")
     p_all.add_argument("--forward-to", default=None, help="Comma-separated destination emails (defaults to MAIL_FORWARD_TO or 3 built-in recipients)")
+    p_all.add_argument("--noreply-action", choices=["drop", "reject"], default="drop", help="Action for noreply@opencelst.cv (default: drop; reject uses Worker SMTP 550 reject)")
 
     return parser
 
@@ -1231,7 +1355,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     env = load_env(args.env_file)
 
     if args.command == "setup-cloudflare":
-        res = setup_cloudflare_routing(env, dry_run=bool(args.dry_run), forward_to=args.forward_to)
+        res = setup_cloudflare_routing(
+            env,
+            dry_run=bool(args.dry_run),
+            forward_to=args.forward_to,
+            noreply_action=args.noreply_action,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 
@@ -1285,7 +1414,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0 if res.get("ok") else 1
 
     if args.command == "all":
-        cf_res = setup_cloudflare_routing(env, dry_run=bool(args.dry_run), forward_to=args.forward_to)
+        cf_res = setup_cloudflare_routing(
+            env,
+            dry_run=bool(args.dry_run),
+            forward_to=args.forward_to,
+            noreply_action=args.noreply_action,
+        )
         pv_res = setup_providers(env, dry_run=bool(args.dry_run))
         if args.dry_run:
             summary: dict[str, Any] = {

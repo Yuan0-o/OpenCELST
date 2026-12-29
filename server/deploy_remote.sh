@@ -732,7 +732,7 @@ from server.tools import mail_ops
 
 env = dict(os.environ)
 
-# 1. Cloudflare Email Routing (3 mailboxes -> 3 recipients via Worker when permitted)
+# 1. Cloudflare Email Routing (noreply@ -> drop; support@/hello@ -> 3 recipients via Worker when permitted)
 try:
     cf_res = mail_ops.setup_cloudflare_routing(env)
     print("[mail-ops cloudflare] " + json.dumps(cf_res, ensure_ascii=False), flush=True)
