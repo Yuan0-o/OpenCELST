@@ -166,9 +166,9 @@ void main() {
       expect(find.text('不限次数完整模拟人机对话全流程并保存记录'), findsOneWidget);
       expect(find.text('已解锁'), findsNWidgets(3));
 
-      // 5. Bottom closing CTA & footer link (only contact developer)
+      // 5. Bottom closing CTA (no footer annotations)
       expect(find.text('开始今日模考'), findsOneWidget);
-      expect(find.text('联系开发者'), findsOneWidget);
+      expect(find.text('联系开发者'), findsNothing);
       expect(find.text('永久买断权益'), findsNothing);
       expect(find.text('续费兑换码'), findsNothing);
       expect(find.text('恢复购买'), findsNothing);
@@ -178,12 +178,6 @@ void main() {
       await tester.tap(find.text('开始今日模考'));
       await tester.pumpAndSettle();
       expect(startedPractice, isTrue);
-
-      // Contact developer opens bottom sheet with support email
-      await tester.ensureVisible(find.text('联系开发者'));
-      await tester.tap(find.text('联系开发者'));
-      await tester.pumpAndSettle();
-      expect(find.text('support@opencelst.cv'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -225,17 +219,12 @@ void main() {
     expect(find.text('守护者 #0042'), findsOneWidget);
     expect(find.text('开始今日模考'), findsOneWidget);
     expect(find.text('使用兑换码续费 Premium'), findsOneWidget);
-    expect(find.text('联系开发者'), findsOneWidget);
+    expect(find.text('联系开发者'), findsNothing);
     expect(find.text('续费兑换码'), findsNothing);
     expect(find.text('永久买断权益'), findsNothing);
     expect(find.text('恢复购买'), findsNothing);
     expect(find.text('·'), findsNothing);
     expect(find.text('已解锁'), findsNWidgets(3));
-
-    await tester.ensureVisible(find.text('联系开发者'));
-    await tester.tap(find.text('联系开发者'));
-    await tester.pumpAndSettle();
-    expect(find.text('support@opencelst.cv'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
