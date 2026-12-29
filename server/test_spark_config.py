@@ -130,7 +130,7 @@ class SparkConfigTests(unittest.TestCase):
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src)
         )
         self.assertEqual(build_count, 7)
-        for allowed in ("AI_API_BASE_URL", "AI_API_TOKEN", "XF_KEY_POOL_B64"):
+        for allowed in ("AI_API_BASE_URL", "AI_API_TOKEN"):
             matches = re.findall(
                 rf"--dart-define={allowed}=\"\$\{{\{{\s*secrets\.{allowed}\s*\}}\}}\"",
                 wf_src,
@@ -141,6 +141,13 @@ class SparkConfigTests(unittest.TestCase):
                 f"Expected {allowed} in all 7 flutter build commands, got {len(matches)}",
             )
         for forbidden in (
+            "XF_KEY_POOL_B64",
+            "XF_APP_ID",
+            "XF_APPID",
+            "XF_API_KEY",
+            "XF_APIKEY",
+            "XF_API_SECRET",
+            "XF_APISECRET",
             "SPARK_API_KEY",
             "SPARK_BASE_URL",
             "SPARK_MODEL",
@@ -164,6 +171,11 @@ class SparkConfigTests(unittest.TestCase):
             )
         self.assertIsNone(re.search(r"ak-[A-Za-z0-9]{12,}", wf_src))
         self.assertIsNone(re.search(r"AIza[A-Za-z0-9_-]{20,}", wf_src))
+        self.assertNotIn("verify_xf_direct_live.dart", wf_src)
+        self.assertFalse(
+            (ROOT_DIR / "tools" / "verify_xf_direct_live.dart").exists(),
+            "verify_xf_direct_live.dart must be removed",
+        )
 
         for removed_wf in ("generate_paper.yml", "smoke_generate_paper.yml"):
             self.assertFalse(
@@ -229,15 +241,15 @@ class SparkConfigTests(unittest.TestCase):
         pa_end = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(", pa_start)
         pa_body = eval_src[pa_start:pa_end]
         self.assertLess(
-            pa_body.index("_evaluatePartADirect("),
             pa_body.index("_evaluatePartAViaBackend("),
+            pa_body.index("_evaluatePartADirect("),
         )
         open_start = eval_src.index("Future<OpenQuestionResult> evaluateOpenQuestion(")
         open_end = eval_src.index("PartAResult _failedPartA(", open_start)
         open_body = eval_src[open_start:open_end]
         self.assertLess(
-            open_body.index("_transcribeDirect("),
             open_body.index("_transcribeViaBackend("),
+            open_body.index("_transcribeDirect("),
         )
         fn_start = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(")
         fn_end = eval_src.index("String _sanitizeGradeError(", fn_start)
@@ -262,6 +274,9 @@ class SparkConfigTests(unittest.TestCase):
         self.assertIn('"assistant_strategy"', app_src)
         self.assertIn('@app.post("/api/xf/ise")', app_src)
         self.assertIn('@app.post("/api/xf/iat")', app_src)
+        self.assertIn("XF_LIMITER", app_src)
+        self.assertIn("GRADE_OPEN_LIMITER", app_src)
+        self.assertNotIn("/api/xf/sign", app_src)
         self.assertNotIn("prefer_spark=True", grade_body)
         self.assertNotIn("prefer_spark=True", gen_body)
 

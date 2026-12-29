@@ -545,6 +545,232 @@ class XfProxyUnitTests(unittest.TestCase):
         self.assertEqual(res, expected_xml)
         self.assertEqual(seen_api_keys, ["keyA", "secB"])
 
+    def test_bounded_concurrency_limiter_limits_queue_caller_and_cancel_safety(self) -> None:
+        async def _run() -> None:
+            limiter = xp.BoundedConcurrencyLimiter(
+                name="test_xf",
+                max_concurrent=2,
+                max_queue=1,
+                queue_wait_sec=0.15,
+                per_caller_max_inflight=1,
+                retry_after_sec=4,
+            )
+            order: list[str] = []
+            max_seen_active = 0
+            cur_active = 0
+            gate1 = asyncio.Event()
+            gate2 = asyncio.Event()
+
+            async def worker(tag: str, gate: asyncio.Event, caller: str | None) -> None:
+                nonlocal cur_active, max_seen_active
+                async with limiter.acquire(caller_key=caller):
+                    cur_active += 1
+                    max_seen_active = max(max_seen_active, cur_active)
+                    order.append(f"enter:{tag}")
+                    try:
+                        await gate.wait()
+                    finally:
+                        cur_active -= 1
+                        order.append(f"exit:{tag}")
+
+            # 1) Fill both active slots (user:1 and None)
+            t1 = asyncio.create_task(worker("1", gate1, "user:1"))
+            t2 = asyncio.create_task(worker("2", gate2, None))
+            await asyncio.sleep(0.02)
+            self.assertEqual(limiter.snapshot()["active"], 2)
+
+            # 2) Same caller user:1 rejected immediately with caller_limit
+            with self.assertRaises(xp.ConcurrencyLimitError) as ctx_caller:
+                async with limiter.acquire(caller_key="user:1"):
+                    pass
+            self.assertEqual(ctx_caller.exception.reason, "caller_limit")
+            self.assertEqual(ctx_caller.exception.retry_after, 4)
+
+            # 3) Different caller user:2 queues (max_queue=1); anonymous caller hits queue_full
+            gate3 = asyncio.Event()
+            t3 = asyncio.create_task(worker("3", gate3, "user:2"))
+            await asyncio.sleep(0.02)
+            self.assertEqual(limiter.snapshot()["queued"], 1)
+
+            with self.assertRaises(xp.ConcurrencyLimitError) as ctx_full:
+                async with limiter.acquire(caller_key=None):
+                    pass
+            self.assertEqual(ctx_full.exception.reason, "queue_full")
+
+            # 4) Release slot 1 -> waiter t3 enters seamlessly (FIFO handoff, max active stays 2)
+            gate1.set()
+            await t1
+            await asyncio.sleep(0.02)
+            self.assertIn("enter:3", order)
+            self.assertEqual(max_seen_active, 2)
+            self.assertEqual(limiter.snapshot()["active"], 2)
+            self.assertEqual(limiter.snapshot()["queued"], 0)
+
+            # 5) Queue timeout rejects without leaking slot
+            t_timeout = asyncio.create_task(worker("timeout", asyncio.Event(), "user:3"))
+            with self.assertRaises(xp.ConcurrencyLimitError) as ctx_to:
+                await t_timeout
+            self.assertEqual(ctx_to.exception.reason, "queue_timeout")
+
+            # 6) Cancelled waiter leaves no leaked slot
+            t_cancel = asyncio.create_task(worker("cancel", asyncio.Event(), "user:4"))
+            await asyncio.sleep(0.02)
+            t_cancel.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await t_cancel
+
+            gate2.set()
+            gate3.set()
+            await asyncio.gather(t2, t3)
+            snap = limiter.snapshot()
+            self.assertEqual(snap["active"], 0)
+            self.assertEqual(snap["queued"], 0)
+            self.assertEqual(snap["total_accepted"], 3)
+            self.assertEqual(snap["total_rejected"], 3)
+
+        asyncio.run(_run())
+
+    def test_evaluate_ise_pcm_28676_read_sentence_fallback_and_both_reject(self) -> None:
+        env = {"XF_APP_ID": "appFB", "XF_API_KEY": "kFB", "XF_API_SECRET": "sFB"}
+        rejected_xml = (
+            '<xml_result><read_chapter accuracy_score="100" fluency_score="100" '
+            'integrity_score="100" total_score="100" is_rejected="true" '
+            'except_info="28676" reject_type="128"/></xml_result>'
+        )
+        ok_sentence_xml = (
+            '<xml_result><read_sentence><rec_paper><read_chapter '
+            'accuracy_score="95" fluency_score="93" integrity_score="100" '
+            'total_score="95" is_rejected="false" except_info="0" reject_type="0"/>'
+            '</rec_paper></read_sentence></xml_result>'
+        )
+
+        # Case 1: read_chapter 28676 -> read_sentence succeeds
+        seen_cats_1: list[str] = []
+
+        def make_ws(responses: list[str], seen_cats: list[str]):
+            idx_box = {"i": 0}
+
+            class _CatWS:
+                def __init__(self, xml_payload: str) -> None:
+                    self._b64 = base64.b64encode(xml_payload.encode("utf-8")).decode("ascii")
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_):
+                    return False
+
+                async def send(self, message: str) -> None:
+                    obj = json.loads(message)
+                    biz = obj.get("business") or {}
+                    if biz.get("cmd") == "ssb":
+                        seen_cats.append(str(biz.get("category") or ""))
+
+                def __aiter__(self):
+                    self._emitted = False
+                    return self
+
+                async def __anext__(self) -> str:
+                    if self._emitted:
+                        raise StopAsyncIteration
+                    self._emitted = True
+                    await asyncio.sleep(0.08)
+                    return json.dumps({"code": 0, "data": {"status": 2, "data": self._b64}})
+
+            def connect(url, **kwargs):
+                i = idx_box["i"]
+                idx_box["i"] += 1
+                return _CatWS(responses[i])
+
+            return types.SimpleNamespace(connect=connect)
+
+        fake_ws_ok = make_ws([rejected_xml, ok_sentence_xml], seen_cats_1)
+        with mock.patch.dict(sys.modules, {"websockets": fake_ws_ok}):
+            out_ok = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 1000,
+                    text="Good morning.",
+                    category="read_chapter",
+                    env=env,
+                    rotator=xp.XfKeyPoolRotator(),
+                )
+            )
+        self.assertEqual(seen_cats_1, ["read_chapter", "read_sentence"])
+        self.assertEqual(out_ok, ok_sentence_xml)
+
+        # Case 2: both reject -> preserve original read_chapter rejection XML
+        seen_cats_2: list[str] = []
+        fake_ws_rej = make_ws([rejected_xml, rejected_xml], seen_cats_2)
+        with mock.patch.dict(sys.modules, {"websockets": fake_ws_rej}):
+            out_rej = asyncio.run(
+                xp.evaluate_ise_pcm(
+                    b"\x01\x00" * 1000,
+                    text="Good morning.",
+                    category="read_chapter",
+                    env=env,
+                    rotator=xp.XfKeyPoolRotator(),
+                )
+            )
+        self.assertEqual(seen_cats_2, ["read_chapter", "read_sentence"])
+        self.assertEqual(out_rej, rejected_xml)
+
+    def test_transcribe_iat_pcm_1280_framing_and_partial_timeout_recovery(self) -> None:
+        env = {"XF_APP_ID": "appIAT", "XF_API_KEY": "kIAT", "XF_API_SECRET": "sIAT"}
+        sent_frames: list[dict] = []
+
+        class _PartialTimeoutWS:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def send(self, message: str) -> None:
+                sent_frames.append(json.loads(message))
+
+            def __aiter__(self):
+                self._step = 0
+                return self
+
+            async def __anext__(self) -> str:
+                if self._step == 0:
+                    self._step = 1
+                    await asyncio.sleep(0.05)
+                    return json.dumps({
+                        "code": 0,
+                        "data": {
+                            "status": 1,
+                            "result": {"ws": [{"cw": [{"w": "Partial transcript"}]}]},
+                        },
+                    })
+                # Hang forever to trigger wait_for timeout
+                await asyncio.sleep(5.0)
+                return ""
+
+        fake_ws = types.SimpleNamespace(connect=lambda url, **kwargs: _PartialTimeoutWS())
+        # Stub wait_for timeout via short timeout + mock BYTES_PER_SEC math by passing small timeout
+        with mock.patch.dict(sys.modules, {"websockets": fake_ws}), mock.patch.object(
+            xp, "_get_rust", return_value=None
+        ):
+            orig_wait_for = asyncio.wait_for
+
+            async def _fast_wait_for(coro, timeout):
+                return await orig_wait_for(coro, timeout=0.15)
+
+            with mock.patch.object(asyncio, "wait_for", side_effect=_fast_wait_for):
+                text = asyncio.run(
+                    xp.transcribe_iat_pcm(
+                        b"\x01\x00" * 1500,  # 3000 bytes -> 1280, 1280, 440 + final empty frame
+                        env=env,
+                        rotator=xp.XfKeyPoolRotator(),
+                    )
+                )
+
+        self.assertEqual(text, "Partial transcript")
+        self.assertEqual(sent_frames[0]["business"]["vad_eos"], 5000)
+        chunk_lens = [len(base64.b64decode(f["data"]["audio"])) for f in sent_frames]
+        self.assertEqual(chunk_lens, [1280, 1280, 440, 0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -298,7 +298,32 @@ MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS
 MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "2")))
 JOB_CLIENT_STALE_SEC = max(60.0, float(os.environ.get("JOB_CLIENT_STALE_SEC", "120")))
 GEN_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_PAPER_JOBS)
-XF_SEMAPHORE = asyncio.Semaphore(4)
+XF_MAX_CONCURRENT = max(1, int(os.environ.get("XF_MAX_CONCURRENT", "2")))
+XF_MAX_QUEUE = max(0, int(os.environ.get("XF_MAX_QUEUE", "6")))
+XF_QUEUE_WAIT_SEC = max(1.0, float(os.environ.get("XF_QUEUE_WAIT_SEC", "25")))
+XF_USER_MAX_CONCURRENT = max(1, int(os.environ.get("XF_USER_MAX_CONCURRENT", "2")))
+XF_LIMITER = xf_proxy.BoundedConcurrencyLimiter(
+    name="xf_speech",
+    max_concurrent=XF_MAX_CONCURRENT,
+    max_queue=XF_MAX_QUEUE,
+    queue_wait_sec=XF_QUEUE_WAIT_SEC,
+    per_caller_max_inflight=XF_USER_MAX_CONCURRENT,
+    retry_after_sec=3,
+    busy_message="语音评测队列繁忙，请稍后重试",
+)
+GRADE_OPEN_MAX_CONCURRENT = max(1, int(os.environ.get("GRADE_OPEN_MAX_CONCURRENT", "3")))
+GRADE_OPEN_MAX_QUEUE = max(0, int(os.environ.get("GRADE_OPEN_MAX_QUEUE", "12")))
+GRADE_OPEN_QUEUE_WAIT_SEC = max(1.0, float(os.environ.get("GRADE_OPEN_QUEUE_WAIT_SEC", "25")))
+GRADE_OPEN_USER_MAX_CONCURRENT = max(1, int(os.environ.get("GRADE_OPEN_USER_MAX_CONCURRENT", "2")))
+GRADE_OPEN_LIMITER = xf_proxy.BoundedConcurrencyLimiter(
+    name="grade_open",
+    max_concurrent=GRADE_OPEN_MAX_CONCURRENT,
+    max_queue=GRADE_OPEN_MAX_QUEUE,
+    queue_wait_sec=GRADE_OPEN_QUEUE_WAIT_SEC,
+    per_caller_max_inflight=GRADE_OPEN_USER_MAX_CONCURRENT,
+    retry_after_sec=2,
+    busy_message="开放题判分队列繁忙，请稍后重试",
+)
 PAPER_JOBS_FILE = Path(os.environ.get("PAPER_JOBS_FILE", str(Path(__file__).resolve().parent / "data" / "paper_jobs.json")))
 PAPER_JOBS = paper_job_store.PaperJobStore(persist_path=PAPER_JOBS_FILE)
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
@@ -1055,6 +1080,8 @@ async def health():
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
+        "xf_concurrency": XF_LIMITER.snapshot(),
+        "grade_open_concurrency": GRADE_OPEN_LIMITER.snapshot(),
         "rust_native": rust_accel.rust_health_info(),
         "generate_paper_jobs": True,
         "generate_paper_job_cancel": True,
@@ -1480,6 +1507,33 @@ def _decode_xf_pcm(pcm_b64: str) -> bytes:
     return pcm
 
 
+def _scoring_caller_key(request: Request) -> Optional[str]:
+    user = auth.get_optional_user(request)
+    uid = str((user or {}).get("user_id") or "").strip()
+    return f"user:{uid}" if uid else None
+
+
+def _scoring_busy_response(exc: xf_proxy.ConcurrencyLimitError) -> JSONResponse:
+    headers = dict(_NO_CACHE_HEADERS)
+    headers["Retry-After"] = str(exc.retry_after)
+    return JSONResponse(
+        {
+            "detail": str(exc),
+            "error": str(exc),
+            "reason": exc.reason,
+            "retry_after": exc.retry_after,
+        },
+        status_code=429,
+        headers=headers,
+    )
+
+
+def _check_xf_pcm_b64_bounds(pcm_b64: str) -> None:
+    max_encoded_len = (MAX_XF_PCM_BYTES * 4 // 3) + 65536
+    if len(pcm_b64 or "") > max_encoded_len:
+        raise HTTPException(status_code=400, detail="音频体积超出上限（最大 12 MB）")
+
+
 @app.post("/api/xf/ise")
 async def xf_ise_proxy(
     req: XfIseRequest,
@@ -1490,20 +1544,29 @@ async def xf_ise_proxy(
     category = (req.category or "read_chapter").strip() or "read_chapter"
     if category not in ("read_chapter", "read_sentence", "read_word"):
         raise HTTPException(status_code=400, detail=f"不支持的评测题型: {category}")
-    pcm_bytes = _decode_xf_pcm(req.pcm_b64)
-    if not pcm_bytes:
+    if not (req.pcm_b64 or "").strip():
         raise HTTPException(status_code=400, detail="pcm_b64 不能为空")
-    async with XF_SEMAPHORE:
-        try:
-            xml_str = await xf_proxy.evaluate_ise_pcm(
-                pcm_bytes,
-                text=req.text,
-                category=category,
-            )
-        except xf_proxy.NoXfCredentialsError as e:
-            raise HTTPException(status_code=503, detail=str(e))
-        except xf_proxy.XfUpstreamError as e:
-            raise HTTPException(status_code=503, detail=str(e))
+    _check_xf_pcm_b64_bounds(req.pcm_b64)
+    try:
+        async with XF_LIMITER.acquire(caller_key=_scoring_caller_key(request)):
+            pcm_bytes: Optional[bytes] = None
+            try:
+                pcm_bytes = _decode_xf_pcm(req.pcm_b64)
+                if not pcm_bytes:
+                    raise HTTPException(status_code=400, detail="pcm_b64 不能为空")
+                xml_str = await xf_proxy.evaluate_ise_pcm(
+                    pcm_bytes,
+                    text=req.text,
+                    category=category,
+                )
+            except xf_proxy.NoXfCredentialsError as e:
+                raise HTTPException(status_code=503, detail=str(e))
+            except xf_proxy.XfUpstreamError as e:
+                raise HTTPException(status_code=503, detail=str(e))
+            finally:
+                del pcm_bytes
+    except xf_proxy.ConcurrencyLimitError as e:
+        return _scoring_busy_response(e)
     return JSONResponse({"xml": xml_str})
 
 
@@ -1514,16 +1577,25 @@ async def xf_iat_proxy(
     x_access_token: Optional[str] = Header(default=None),
 ):
     _check_token(x_access_token, request=request)
-    pcm_bytes = _decode_xf_pcm(req.pcm_b64)
-    if not pcm_bytes:
+    if not (req.pcm_b64 or "").strip():
         return JSONResponse({"transcript": ""})
-    async with XF_SEMAPHORE:
-        try:
-            transcript = await xf_proxy.transcribe_iat_pcm(pcm_bytes)
-        except xf_proxy.NoXfCredentialsError as e:
-            raise HTTPException(status_code=503, detail=str(e))
-        except xf_proxy.XfUpstreamError as e:
-            raise HTTPException(status_code=503, detail=str(e))
+    _check_xf_pcm_b64_bounds(req.pcm_b64)
+    try:
+        async with XF_LIMITER.acquire(caller_key=_scoring_caller_key(request)):
+            pcm_bytes: Optional[bytes] = None
+            try:
+                pcm_bytes = _decode_xf_pcm(req.pcm_b64)
+                if not pcm_bytes:
+                    return JSONResponse({"transcript": ""})
+                transcript = await xf_proxy.transcribe_iat_pcm(pcm_bytes)
+            except xf_proxy.NoXfCredentialsError as e:
+                raise HTTPException(status_code=503, detail=str(e))
+            except xf_proxy.XfUpstreamError as e:
+                raise HTTPException(status_code=503, detail=str(e))
+            finally:
+                del pcm_bytes
+    except xf_proxy.ConcurrencyLimitError as e:
+        return _scoring_busy_response(e)
     return JSONResponse({"transcript": transcript})
 
 
@@ -1544,14 +1616,17 @@ async def grade_open(
         })
 
     try:
-        weighted = await llm_failover.grade_open_weighted(
-            prompt_text=_build_open_grade_prompt(req),
-            system_text="你是广东高考英语听说考试（CELST）阅卷老师。只输出一个合法 JSON 对象，不要包含 Markdown 代码块或多余说明。",
-            parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
-            full_score=req.full_score,
-            key_points=req.key_points,
-            model_weights=req.grading_weights,
-        )
+        async with GRADE_OPEN_LIMITER.acquire(caller_key=_scoring_caller_key(request)):
+            weighted = await llm_failover.grade_open_weighted(
+                prompt_text=_build_open_grade_prompt(req),
+                system_text="你是广东高考英语听说考试（CELST）阅卷老师。只输出一个合法 JSON 对象，不要包含 Markdown 代码块或多余说明。",
+                parse_fn=lambda raw: _parse_grade_payload(raw, req.full_score, req.key_points),
+                full_score=req.full_score,
+                key_points=req.key_points,
+                model_weights=req.grading_weights,
+            )
+    except xf_proxy.ConcurrencyLimitError as e:
+        return _scoring_busy_response(e)
     except llm_failover.NoProvidersConfiguredError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except llm_failover.AllProvidersFailedError as e:

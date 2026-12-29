@@ -114,105 +114,6 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test --timeout=60s
-      - name: Live verify iFlytek client-direct ISE & IAT scoring
-        env:
-          XF_KEY_POOL_B64: ${{ secrets.XF_KEY_POOL_B64 }}
-        run: |
-          set -euo pipefail
-          if [ -z "${XF_KEY_POOL_B64:-}" ]; then
-            echo "ERROR: XF_KEY_POOL_B64 secret is empty; cannot verify live client-direct scoring." >&2
-            exit 1
-          fi
-          python3 -c "import edge_tts" 2>/dev/null || python3 -m pip install --quiet --break-system-packages edge-tts || python3 -m pip install --quiet edge-tts
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          fi
-          python3 - <<'PY'
-          import asyncio, subprocess, urllib.request
-          from pathlib import Path
-          import edge_tts
-
-          ref_text = (
-              "Good morning, everyone. Today is a bright and sunny day, and I really enjoy "
-              "reading English stories in the quiet library. Practicing aloud every morning "
-              "helps us speak clearly, smoothly, and with great confidence."
-          )
-
-          def download_and_extract(label, url, mp_path, pcm_path, duration_sec):
-              try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI/1.0"})
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      mp_path.write_bytes(resp.read())
-                  subprocess.run(
-                      [
-                          "ffmpeg", "-y", "-loglevel", "error",
-                          "-i", str(mp_path),
-                          "-ss", "0", "-t", str(duration_sec),
-                          "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le",
-                          str(pcm_path),
-                      ],
-                      check=True,
-                  )
-                  size = pcm_path.stat().st_size if pcm_path.is_file() else 0
-                  if size >= 32000:
-                      print(f"[media OK] {label} pcm_bytes={size}")
-                      return
-                  print(f"[media skip] {label} too short ({size} bytes)")
-              except Exception as exc:
-                  print(f"[media skip] {label} unavailable: {exc}")
-
-          async def synth_one(voice, rate, mp3_path):
-              last_exc = None
-              for _ in range(3):
-                  try:
-                      comm = edge_tts.Communicate(ref_text, voice, rate=rate)
-                      await asyncio.wait_for(comm.save(str(mp3_path)), timeout=25.0)
-                      if mp3_path.is_file() and mp3_path.stat().st_size > 1000:
-                          return
-                  except Exception as exc:
-                      last_exc = exc
-              raise RuntimeError(f"edge_tts failed for {voice}: {last_exc}")
-
-          async def main():
-              download_and_extract(
-                  "2026-A Part A",
-                  "https://api.opencelst.cv/media/papers/2026-A/partA.mp4",
-                  Path("/tmp/xf-live-real-parta.mp4"),
-                  Path("/tmp/xf-live-real-parta.pcm"),
-                  68.58,
-              )
-              download_and_extract(
-                  "2026-A Part C",
-                  "https://api.opencelst.cv/media/papers/2026-A/partC.m4a",
-                  Path("/tmp/xf-live-real-partc.m4a"),
-                  Path("/tmp/xf-live-real-partc.pcm"),
-                  109.02,
-              )
-              mp3_path = Path("/tmp/xf-live-tts.mp3")
-              pcm_path = Path("/tmp/xf-live-tts.pcm")
-              await synth_one("en-US-JennyNeural", "-10%", mp3_path)
-              subprocess.run(
-                  [
-                      "ffmpeg", "-y", "-loglevel", "error",
-                      "-i", str(mp3_path),
-                      "-af", "adelay=300|300,apad=pad_dur=0.3",
-                      "-ac", "1", "-ar", "16000", "-f", "s16le",
-                      str(pcm_path),
-                  ],
-                  check=True,
-              )
-              assert pcm_path.stat().st_size >= 32000, f"short PCM: {pcm_path}"
-              print(f"[synth OK] voice=en-US-JennyNeural pcm_bytes={pcm_path.stat().st_size}")
-
-          asyncio.run(main())
-          PY
-          flutter test --timeout=150s \
-            --dart-define=XF_KEY_POOL_B64="$XF_KEY_POOL_B64" \
-            --dart-define=XF_LIVE_REAL_PARTA_PCM_PATH="/tmp/xf-live-real-parta.pcm" \
-            --dart-define=XF_LIVE_REAL_PARTC_PCM_PATH="/tmp/xf-live-real-partc.pcm" \
-            --dart-define=XF_LIVE_PCM_PATH="/tmp/xf-live-tts.pcm" \
-            tools/verify_xf_direct_live.dart
-          rm -f /tmp/xf-live-*
 
   build-web-and-deploy:
     name: 2. Build Web & Deploy GitHub Pages
@@ -273,8 +174,7 @@ jobs:
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           grep -q '<base href="/">' build/web/index.html
           python3 tools/stamp_web_bundle.py \
             --web-dir build/web \
@@ -490,8 +390,7 @@ jobs:
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
           python3 tools/stamp_web_bundle.py \
             --web-dir build/web \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
@@ -808,8 +707,7 @@ jobs:
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Verify APK package name, release certificate & overwrite upgrade
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -886,8 +784,7 @@ jobs:
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" `
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" `
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Build single-file Windows installer (Inno Setup)
         shell: pwsh
         run: |
@@ -1163,8 +1060,7 @@ jobs:
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
         timeout-minutes: 5
         run: |
@@ -1274,8 +1170,7 @@ jobs:
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-iOS-unsigned.ipa
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1328,8 +1223,7 @@ jobs:
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
-            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}" \
-            --dart-define=XF_KEY_POOL_B64="${{ secrets.XF_KEY_POOL_B64 }}"
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-MacOS-Universal.dmg (with overwrite upgrade)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1871,11 +1871,13 @@ Woman：Got it, thanks.
       expect(sparkCalled, isFalse);
     });
 
-    test('CelstEvaluator calls direct ISE and IAT before VPS proxy when keys are present', () async {
+    test('CelstEvaluator prioritizes VPS proxy before direct ISE and IAT even when keys are present', () async {
       final prevOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
+      var wsHitCount = 0;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final serverSub = server.listen((req) async {
+        wsHitCount += 1;
         final ws = await WebSocketTransformer.upgrade(req);
         if (req.uri.path == '/v2/open-ise') {
           ws.listen((msg) {
@@ -1911,7 +1913,7 @@ Woman：Got it, thanks.
                     'ws': [
                       {
                         'cw': [
-                          {'w': 'Direct speech works.'}
+                          {'w': 'Direct fallback works.'}
                         ]
                       }
                     ],
@@ -1925,15 +1927,41 @@ Woman：Got it, thanks.
 
       try {
         final seenHttpPaths = <String>[];
+        var failProxy = false;
         final proxyClient = MockClient((req) async {
           seenHttpPaths.add(req.url.path);
+          if (failProxy) {
+            return http.Response('upstream down', 503);
+          }
+          if (req.url.path == '/api/xf/ise') {
+            return http.Response(
+              jsonEncode({
+                'xml': '''
+<xml_result>
+  <read_chapter accuracy_score="90" fluency_score="88" integrity_score="100"
+                total_score="91" is_rejected="false" except_info="0">
+    <word content="hello" total_score="90" dp_message="0" beg_pos="5" end_pos="25"/>
+  </read_chapter>
+</xml_result>'''
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.url.path == '/api/xf/iat') {
+            return http.Response(
+              jsonEncode({'transcript': 'Proxy speech works.'}),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
           if (req.url.path == '/api/grade-open') {
             return http.Response(
               jsonEncode({
                 'score': 2.0,
-                'hit': ['direct'],
+                'hit': ['proxy'],
                 'missed': [],
-                'feedback': '直连听写+代理判分通过',
+                'feedback': '代理优先通过',
                 'provider': 'spark:spark-x2.6-4b',
               }),
               200,
@@ -1965,6 +1993,7 @@ Woman：Got it, thanks.
           backendBaseUrlProvider: () => 'https://api.opencelst.cv',
           backendTokenProvider: () => 'proxy-tok',
           httpClient: proxyClient,
+          retryDelayProvider: (_, __) => Duration.zero,
           iseClient: XfIseClient(channelFactory: loopbackFactory),
           iatClient: XfIatClient(channelFactory: loopbackFactory),
         );
@@ -1981,6 +2010,7 @@ Woman：Got it, thanks.
           durationMs: 1000,
         );
 
+        // 1) Normal case: VPS proxy is called FIRST; local direct WS is never touched.
         final pa = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
         expect(pa.hasError, isFalse);
         expect(pa.score20, greaterThan(15));
@@ -1989,20 +2019,142 @@ Woman：Got it, thanks.
           label: '五答 第 1 题',
           taskType: '角色扮演-盲听回答',
           prompt: 'How did it go?',
-          keyPoints: const ['direct'],
+          keyPoints: const ['proxy'],
           fullScore: 2.0,
-          referenceAnswer: 'Direct speech works.',
+          referenceAnswer: 'Proxy speech works.',
           audio: audio,
         );
         expect(pb.hasError, isFalse);
-        expect(pb.transcript, 'Direct speech works.');
+        expect(pb.transcript, 'Proxy speech works.');
         expect(pb.score, 2.0);
-        expect(seenHttpPaths, ['/api/grade-open']);
+        expect(seenHttpPaths, ['/api/xf/ise', '/api/xf/iat', '/api/grade-open']);
+        expect(wsHitCount, 0);
+
+        // 2) Fallback case: when VPS proxy fails and local keys exist, direct WS recovers.
+        failProxy = true;
+        final paFb = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
+        expect(paFb.hasError, isFalse);
+        expect(paFb.score20, greaterThan(15));
+        expect(wsHitCount, 1);
       } finally {
         await serverSub.cancel();
         await server.close(force: true);
         HttpOverrides.global = prevOverrides;
       }
+    });
+
+    test('CelstEvaluator retries HTTP 429 honoring Retry-After and fails cleanly when exhausted', () async {
+      final attempts = <String, int>{};
+      final recordedSuggested = <Duration>[];
+      var always429 = false;
+
+      final client = MockClient((req) async {
+        final path = req.url.path;
+        final count = (attempts[path] ?? 0) + 1;
+        attempts[path] = count;
+        if (always429 || count == 1) {
+          return http.Response(
+            jsonEncode({'detail': '队列繁忙'}),
+            429,
+            headers: const {
+              'content-type': 'application/json; charset=utf-8',
+              'retry-after': '3',
+            },
+          );
+        }
+        if (path == '/api/xf/ise') {
+          return http.Response(
+            jsonEncode({
+              'xml': '''
+<xml_result>
+  <read_chapter accuracy_score="90" fluency_score="90" integrity_score="100"
+                total_score="91" is_rejected="false" except_info="0">
+    <word content="hello" total_score="90" dp_message="0" beg_pos="1" end_pos="20"/>
+  </read_chapter>
+</xml_result>'''
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/xf/iat') {
+          return http.Response(
+            jsonEncode({'transcript': 'Retry succeeded.'}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (path == '/api/grade-open') {
+          return http.Response(
+            jsonEncode({
+              'score': 2.0,
+              'hit': ['retry'],
+              'missed': [],
+              'feedback': '重试后评分成功',
+              'provider': 'spark:spark-x2.6-4b',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final evaluator = CelstEvaluator(
+        XfKeyPool(overrideEnvB64: ''),
+        backendBaseUrlProvider: () => 'https://api.opencelst.cv',
+        backendTokenProvider: () => 'tok',
+        httpClient: client,
+        retryDelayProvider: (_, suggested) {
+          recordedSuggested.add(suggested);
+          return Duration.zero;
+        },
+      );
+
+      final speechPcm = Uint8List(32000);
+      final sbd = ByteData.sublistView(speechPcm);
+      for (var i = 0; i < 8000; i++) {
+        final s = (sin(2 * pi * 440 * i / 16000) * 5000).round();
+        sbd.setInt16(i * 2, s, Endian.little);
+      }
+      final audio = RecordedAudio(
+        pcmBytes: speechPcm,
+        wavBytes: wrapPcm16kMonoAsWav(speechPcm),
+        durationMs: 1000,
+      );
+
+      final pa = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
+      expect(pa.hasError, isFalse);
+      expect(pa.score20, greaterThan(15));
+
+      final pb = await evaluator.evaluateOpenQuestion(
+        label: '五答 第 1 题',
+        taskType: '角色扮演-盲听回答',
+        prompt: 'Status?',
+        keyPoints: const ['retry'],
+        fullScore: 2.0,
+        referenceAnswer: 'Retry succeeded.',
+        audio: audio,
+      );
+      expect(pb.hasError, isFalse);
+      expect(pb.transcript, 'Retry succeeded.');
+      expect(pb.score, 2.0);
+      expect(attempts['/api/xf/ise'], 2);
+      expect(attempts['/api/xf/iat'], 2);
+      expect(attempts['/api/grade-open'], 2);
+      expect(recordedSuggested, [
+        const Duration(seconds: 3),
+        const Duration(seconds: 3),
+        const Duration(seconds: 3),
+      ]);
+
+      // Exhausted 429s fail cleanly after 4 attempts
+      attempts.clear();
+      always429 = true;
+      final exhausted = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
+      expect(exhausted.hasError, isTrue);
+      expect(exhausted.statusNote, contains('429'));
+      expect(attempts['/api/xf/ise'], 4);
     });
 
     test('XfKeyPool normalizes swapped keys, demotes malformed 32-char pairs, isolates slots, and fails over on 401', () async {

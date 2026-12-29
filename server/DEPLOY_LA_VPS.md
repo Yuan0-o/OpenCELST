@@ -42,9 +42,9 @@ nano server/.env
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
 - **阶段性最终规则**：
   - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（已下线 Spark Lite）。
-  - 语音评测/听写：客户端优先直连讯飞 ISE/IAT（构建时注入 `XF_KEY_POOL_B64`，内置 401 键/密自动互换、时钟偏移校准与密钥池容灾），VPS `/api/xf/ise` 与 `/api/xf/iat` 保留为服务端备用代理。
+  - 语音评测/听写：全部通过 VPS `/api/xf/ise` 与 `/api/xf/iat` 服务端代理调用讯飞（带全局与单账号有界并发/队列限流，超限返回 HTTP `429` + `Retry-After`），客户端绝不下发任何讯飞密钥。
 - 主链路 HTTP 配置：`SPARK_API_KEY=ak-...`（默认 `SPARK_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2`、`SPARK_MODEL=spark-x2.6-4b`；密钥仅留 VPS secrets / `.env`，严禁明文提交）
-- `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，供客户端直连构建注入与服务端 `/api/xf/ise`、`/api/xf/iat` 备用代理使用）
+- `XF_KEY_POOL_B64=...`（讯飞 ISE/IAT 密钥池 Base64 JSON，仅存放于 VPS `server/.env` 供服务端 `/api/xf/ise` 与 `/api/xf/iat` 代理使用，严禁注入客户端构建）
 - （可选，未来扩展多供应商）`LLM_BASE_URL` + `LLM_API_KEY` + `LLM_MODEL`、`LLM_EXTRA_PROVIDERS=deepseek,qwen` + 对应 `<ID>_BASE_URL` / `<ID>_API_KEY` / `<ID>_MODEL`（支持 `<ID>_CAPABILITIES` 与 `<ID>_WEIGHT`），或 `LLM_PROVIDERS_JSON=[...]`；可通过 `LLM_GENERATION_ORDER`（单 AI 出卷）、`LLM_GRADING_ORDER` + `LLM_GRADING_ENSEMBLE=true` + `LLM_GRADING_WEIGHTS`（多 AI 加权评分）、`LLM_ASSISTANT_ORDER`（预留 AI 助手）独立配置，并用 `GET /api/llm/probe?live_ping=true`（需 `X-Access-Token`）在线探测。
 - （可选）`PARTA_VOICE=male`（默认微软 Neural 男声 `en-US-AndrewNeural`，最接近参考视频；设为 `female` 可切换备选女声 `en-US-AriaNeural`，也可填完整音色名）
 - （可选）`COVERR_API_KEY=...`、`COVERR_API_KEY_2=...`（**首选**，免费 Demo 档 50 次/小时；支持多 Key 轮询及 `COVERR_API_KEYS`，遇限流/鉴权/请求失败自动切下一个并回传 `stats/downloads`）

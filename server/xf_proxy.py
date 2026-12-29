@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import deque
+from contextlib import asynccontextmanager
 import datetime
 import email.utils
 import hashlib
@@ -21,8 +23,9 @@ import os
 import re
 import struct
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Optional, Sequence
 from urllib.parse import urlencode
 
 try:
@@ -40,7 +43,163 @@ def _get_rust():
     return None
 
 BYTES_PER_SEC_16K_MONO = 32000  # 16000 Hz * 2 bytes/sample * 1 channel
-FRAME_CHUNK_BYTES = 3840  # 120ms @ 16kHz/16-bit/mono
+FRAME_CHUNK_BYTES = 3840  # 120ms @ 16kHz/16-bit/mono (ISE)
+IAT_FRAME_CHUNK_BYTES = 1280  # 40ms @ 16kHz/16-bit/mono (official IAT recommendation)
+
+
+class ConcurrencyLimitError(RuntimeError):
+    """Raised when a VPS scoring concurrency or queue limit is exceeded."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after: int = 3,
+        reason: str = "queue_full",
+    ) -> None:
+        super().__init__(message)
+        self.retry_after = max(1, int(retry_after))
+        self.reason = str(reason or "queue_full")
+
+
+class BoundedConcurrencyLimiter:
+    """Pure-stdlib, FIFO, event-loop-safe bounded concurrency + queue limiter.
+
+    Uses per-waiter Futures created on the running loop instead of a module-level
+    asyncio.Semaphore so repeated asyncio.run() calls in tests never hit loop mismatch.
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        max_concurrent: int,
+        max_queue: int,
+        queue_wait_sec: float,
+        per_caller_max_inflight: int = 0,
+        retry_after_sec: int = 3,
+        busy_message: str = "评分服务繁忙，请稍后重试",
+    ) -> None:
+        self.name = str(name)
+        self.max_concurrent = max(1, int(max_concurrent))
+        self.max_queue = max(0, int(max_queue))
+        self.queue_wait_sec = max(0.05, float(queue_wait_sec))
+        self.per_caller_max_inflight = max(0, int(per_caller_max_inflight))
+        self.retry_after_sec = max(1, int(retry_after_sec))
+        self.busy_message = str(busy_message)
+        self._active = 0
+        self._waiters: deque[asyncio.Future[bool]] = deque()
+        self._caller_inflight: dict[str, int] = {}
+        self._total_accepted = 0
+        self._total_rejected = 0
+
+    def _prune_waiters(self) -> None:
+        while self._waiters and self._waiters[0].done():
+            self._waiters.popleft()
+
+    def _live_waiter_count(self) -> int:
+        self._prune_waiters()
+        return sum(1 for w in self._waiters if not w.done())
+
+    def _inc_caller(self, caller_key: str) -> None:
+        if caller_key:
+            self._caller_inflight[caller_key] = self._caller_inflight.get(caller_key, 0) + 1
+
+    def _dec_caller(self, caller_key: str) -> None:
+        if not caller_key:
+            return
+        cur = self._caller_inflight.get(caller_key, 0) - 1
+        if cur <= 0:
+            self._caller_inflight.pop(caller_key, None)
+        else:
+            self._caller_inflight[caller_key] = cur
+
+    def _release_one(self) -> None:
+        while self._waiters:
+            waiter = self._waiters.popleft()
+            if not waiter.done():
+                waiter.set_result(True)
+                return
+        self._active = max(0, self._active - 1)
+
+    @asynccontextmanager
+    async def acquire(self, caller_key: Optional[str] = None) -> AsyncIterator[None]:
+        ck = (caller_key or "").strip()
+        if (
+            ck
+            and self.per_caller_max_inflight > 0
+            and self._caller_inflight.get(ck, 0) >= self.per_caller_max_inflight
+        ):
+            self._total_rejected += 1
+            raise ConcurrencyLimitError(
+                "当前账号有正在进行的评分请求，请稍候重试",
+                retry_after=self.retry_after_sec,
+                reason="caller_limit",
+            )
+
+        self._prune_waiters()
+        if self._active < self.max_concurrent and not self._waiters:
+            self._active += 1
+            self._inc_caller(ck)
+            self._total_accepted += 1
+        else:
+            if self._live_waiter_count() >= self.max_queue:
+                self._total_rejected += 1
+                raise ConcurrencyLimitError(
+                    self.busy_message,
+                    retry_after=self.retry_after_sec,
+                    reason="queue_full",
+                )
+            self._inc_caller(ck)
+            fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            self._waiters.append(fut)
+            try:
+                await asyncio.wait_for(fut, timeout=self.queue_wait_sec)
+            except asyncio.TimeoutError:
+                try:
+                    self._waiters.remove(fut)
+                except ValueError:
+                    pass
+                handed_off = fut.done() and not fut.cancelled()
+                if handed_off:
+                    self._release_one()
+                self._dec_caller(ck)
+                self._total_rejected += 1
+                raise ConcurrencyLimitError(
+                    self.busy_message,
+                    retry_after=self.retry_after_sec,
+                    reason="queue_timeout",
+                )
+            except asyncio.CancelledError:
+                try:
+                    self._waiters.remove(fut)
+                except ValueError:
+                    pass
+                handed_off = fut.done() and not fut.cancelled()
+                if handed_off:
+                    self._release_one()
+                self._dec_caller(ck)
+                raise
+            self._total_accepted += 1
+
+        try:
+            yield
+        finally:
+            self._dec_caller(ck)
+            self._release_one()
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "max_concurrent": self.max_concurrent,
+            "max_queue": self.max_queue,
+            "queue_wait_sec": self.queue_wait_sec,
+            "per_caller_max_inflight": self.per_caller_max_inflight,
+            "active": self._active,
+            "queued": self._live_waiter_count(),
+            "total_accepted": self._total_accepted,
+            "total_rejected": self._total_rejected,
+        }
 
 
 @dataclass(frozen=True)
@@ -645,6 +804,44 @@ async def _ise_single_call(
         ) from exc
 
 
+def _extract_ise_xml_status(xml_str: str) -> tuple[bool, int, float]:
+    """Return (is_rejected, except_info, total_score) from an iFlytek ISE XML payload."""
+    raw = (xml_str or "").strip()
+    if not raw:
+        return False, 0, 0.0
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return False, 0, 0.0
+    eval_node = None
+    for root_cand in list(root.iter("rec_paper")) + [root]:
+        for tag_name in ("read_chapter", "read_sentence", "read_word"):
+            for el in root_cand.iter(tag_name):
+                if (
+                    el.get("total_score") is not None
+                    or el.get("accuracy_score") is not None
+                    or el.get("is_rejected") is not None
+                ):
+                    eval_node = el
+                    break
+            if eval_node is not None:
+                break
+        if eval_node is not None:
+            break
+    if eval_node is None:
+        return False, 0, 0.0
+    is_rejected = str(eval_node.get("is_rejected") or "").strip().lower() == "true"
+    try:
+        except_info = int(str(eval_node.get("except_info") or "0").strip() or "0")
+    except ValueError:
+        except_info = 0
+    try:
+        total_score = float(str(eval_node.get("total_score") or "0").strip() or "0")
+    except ValueError:
+        total_score = 0.0
+    return is_rejected, except_info, total_score
+
+
 async def evaluate_ise_pcm(
     pcm_bytes: bytes,
     *,
@@ -654,13 +851,33 @@ async def evaluate_ise_pcm(
     env: Optional[Mapping[str, str]] = None,
     rotator: Optional[XfKeyPoolRotator] = None,
 ) -> str:
-    """Evaluate 16kHz/16-bit mono PCM against reference text via iFlytek ISE."""
+    """Evaluate 16kHz/16-bit mono PCM against reference text via iFlytek ISE.
+
+    When read_chapter triggers iFlytek false-rejection code 28676, retries once
+    with read_sentence inside the same VPS request.
+    """
     creds = resolve_xf_credentials(env)
     active_rotator = _DEFAULT_XF_ROTATOR if rotator is None else rotator
-    return await active_rotator.run_with_failover(
+    xml_str = await active_rotator.run_with_failover(
         creds,
         lambda cred: _ise_single_call(cred, creds, pcm_bytes, text, category, timeout),
     )
+    if category == "read_chapter":
+        is_rejected, except_info, _ = _extract_ise_xml_status(xml_str)
+        if is_rejected and except_info == 28676:
+            try:
+                fallback_xml = await active_rotator.run_with_failover(
+                    creds,
+                    lambda cred: _ise_single_call(
+                        cred, creds, pcm_bytes, text, "read_sentence", timeout
+                    ),
+                )
+            except Exception:
+                return xml_str
+            fb_rejected, fb_except, fb_score = _extract_ise_xml_status(fallback_xml)
+            if not fb_rejected and fb_except == 0 and fb_score > 0.0:
+                return fallback_xml
+    return xml_str
 
 
 async def _iat_single_segment(
@@ -671,17 +888,21 @@ async def _iat_single_segment(
 ) -> str:
     import websockets  # lazy import
 
+    effective_timeout = max(float(timeout), (len(pcm_bytes) / BYTES_PER_SEC_16K_MONO) + 25.0)
+
     async def _attempt(api_key: str, api_secret: str) -> str:
         url = build_xf_signed_url("iat-api.xfyun.cn", "/v2/iat", api_key, api_secret)
         async with websockets.connect(url, open_timeout=10, close_timeout=5, max_size=4 * 1024 * 1024) as ws:
+            parts: list[str] = []
+
             async def _send_all() -> None:
                 rs = _get_rust()
                 if rs is not None:
-                    for frame in rs.build_iat_audio_frames(cred.app_id, pcm_bytes, FRAME_CHUNK_BYTES):
+                    for frame in rs.build_iat_audio_frames(cred.app_id, pcm_bytes, IAT_FRAME_CHUNK_BYTES):
                         await ws.send(frame)
-                        await asyncio.sleep(0.02)
+                        await asyncio.sleep(0.025)
                     return
-                frames = _chunk_pcm(pcm_bytes) or [b""]
+                frames = _chunk_pcm(pcm_bytes, chunk_size=IAT_FRAME_CHUNK_BYTES) or [b""]
                 for idx, chunk in enumerate(frames):
                     is_first = idx == 0
                     frame: dict[str, Any] = {
@@ -697,11 +918,11 @@ async def _iat_single_segment(
                         frame["business"] = {
                             "language": "en_us",
                             "domain": "iat",
-                            "vad_eos": 10000,
+                            "vad_eos": 5000,
                             "ptt": 1,
                         }
                     await ws.send(json.dumps(frame))
-                    await asyncio.sleep(0.02)
+                    await asyncio.sleep(0.025)
                 await ws.send(
                     json.dumps(
                         {
@@ -716,7 +937,6 @@ async def _iat_single_segment(
                 )
 
             async def _recv_text() -> str:
-                parts: list[str] = []
                 async for message in ws:
                     payload = json.loads(message)
                     code = int(payload.get("code") or 0)
@@ -744,7 +964,13 @@ async def _iat_single_segment(
 
             send_task = asyncio.create_task(_send_all())
             try:
-                return await asyncio.wait_for(_recv_text(), timeout=timeout)
+                try:
+                    return await asyncio.wait_for(_recv_text(), timeout=effective_timeout)
+                except asyncio.TimeoutError:
+                    partial = "".join(parts).strip()
+                    if partial:
+                        return partial
+                    raise
             finally:
                 if not send_task.done():
                     send_task.cancel()

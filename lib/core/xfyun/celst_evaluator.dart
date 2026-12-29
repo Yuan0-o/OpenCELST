@@ -38,6 +38,7 @@ class CelstEvaluator {
   final String Function()? backendTokenProvider;
   final String? Function()? authTokenProvider;
   final http.Client? httpClient;
+  final Duration Function(int attempt, Duration suggested)? retryDelayProvider;
   final XfIseClient _ise;
   final XfIatClient _iat;
   final XfSparkGrader _spark = XfSparkGrader();
@@ -52,6 +53,7 @@ class CelstEvaluator {
     this.backendTokenProvider,
     this.authTokenProvider,
     this.httpClient,
+    this.retryDelayProvider,
     XfIseClient? iseClient,
     XfIatClient? iatClient,
   })  : _ise = iseClient ?? const XfIseClient(),
@@ -181,6 +183,22 @@ class CelstEvaluator {
     return (tok != null && tok.isNotEmpty) ? tok : null;
   }
 
+  Duration _parseRetryAfterDelay(String? headerValue, int attempt) {
+    final defaults = const [
+      Duration(seconds: 2),
+      Duration(seconds: 3),
+      Duration(seconds: 5),
+    ];
+    var suggested =
+        defaults[(attempt - 1).clamp(0, defaults.length - 1)];
+    final raw = (headerValue ?? '').trim();
+    final secs = int.tryParse(raw);
+    if (secs != null && secs > 0) {
+      suggested = Duration(seconds: secs.clamp(1, 8));
+    }
+    return retryDelayProvider?.call(attempt, suggested) ?? suggested;
+  }
+
   Future<Map<String, dynamic>> _postBackendJson(
     String path,
     Map<String, dynamic> body, {
@@ -192,27 +210,44 @@ class CelstEvaluator {
     final uri = Uri.parse('$base$path');
     final ownedClient = httpClient == null;
     final client = httpClient ?? createAuthHttpClient();
+    const maxAttempts = 4;
     try {
-      final resp = await client
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              if (token.isNotEmpty) 'X-Access-Token': token,
-              if (authTok != null) 'Authorization': 'Bearer $authTok',
-            },
-            body: jsonEncode(body),
-          )
-          .timeout(timeout);
-      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
-      if (resp.statusCode != 200) {
-        throw StateError('HTTP ${resp.statusCode}: $bodyText');
+      for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+        final resp = await client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                if (token.isNotEmpty) 'X-Access-Token': token,
+                if (authTok != null) 'Authorization': 'Bearer $authTok',
+              },
+              body: jsonEncode(body),
+            )
+            .timeout(timeout);
+        if (resp.statusCode == 429) {
+          if (attempt < maxAttempts) {
+            final delay = _parseRetryAfterDelay(
+              resp.headers['retry-after'],
+              attempt,
+            );
+            if (delay > Duration.zero) {
+              await Future<void>.delayed(delay);
+            }
+            continue;
+          }
+          throw StateError('HTTP 429: 评分队列繁忙，请稍后重试');
+        }
+        final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        if (resp.statusCode != 200) {
+          throw StateError('HTTP ${resp.statusCode}: $bodyText');
+        }
+        final decoded = jsonDecode(bodyText);
+        if (decoded is! Map<String, dynamic>) {
+          throw StateError('后端返回格式异常');
+        }
+        return decoded;
       }
-      final decoded = jsonDecode(bodyText);
-      if (decoded is! Map<String, dynamic>) {
-        throw StateError('后端返回格式异常');
-      }
-      return decoded;
+      throw StateError('HTTP 429: 评分队列繁忙，请稍后重试');
     } finally {
       if (ownedClient) {
         client.close();
@@ -510,31 +545,30 @@ class CelstEvaluator {
       );
     }
 
-    // 1) Client-direct iFlytek ISE FIRST (lowest latency, automatic 401 swap + clock calibration)
-    Object? directErr;
-    if (keyPool.hasKeys) {
+    // 1) VPS proxy FIRST (keeps all iFlytek keys strictly on VPS with bounded concurrency)
+    Object? backendErr;
+    if (_backendBaseUrl.isNotEmpty) {
       try {
-        return await _evaluatePartADirect(partA: partA, audio: audio);
+        return await _evaluatePartAViaBackend(partA: partA, audio: audio);
       } catch (e) {
-        directErr = e;
-        if (_backendBaseUrl.isEmpty) {
+        backendErr = _sanitizeGradeError(e, _backendToken);
+        if (!keyPool.hasKeys) {
           return _failedPartA(
             audio,
-            note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
+            note: '语音评测代理失败（$backendErr），已暂存本地录音，可点击「重新上传评分」重试',
           );
         }
       }
     }
 
-    // 2) VPS proxy fallback (/api/xf/ise)
-    if (_backendBaseUrl.isNotEmpty) {
+    // 2) Local direct fallback ONLY when self-hosted keyPool is provided
+    if (keyPool.hasKeys) {
       try {
-        return await _evaluatePartAViaBackend(partA: partA, audio: audio);
+        return await _evaluatePartADirect(partA: partA, audio: audio);
       } catch (e) {
-        final backendErr = _sanitizeGradeError(e, _backendToken);
-        final detail = directErr != null
-            ? '讯飞直连失败（$directErr），备用代理也失败（$backendErr）'
-            : '语音评测代理失败（$backendErr）';
+        final detail = backendErr != null
+            ? '语音评测代理失败（$backendErr），本地直连备用也失败（$e）'
+            : '讯飞评测失败（$e）';
         return _failedPartA(
           audio,
           note: '$detail，已暂存本地录音，可点击「重新上传评分」重试',
@@ -544,7 +578,7 @@ class CelstEvaluator {
 
     return _failedPartA(
       audio,
-      note: '讯飞评测失败（$directErr），已暂存本地录音，可点击「重新上传评分」重试',
+      note: '语音评测代理失败（$backendErr），已暂存本地录音，可点击「重新上传评分」重试',
     );
   }
 
@@ -576,47 +610,27 @@ class CelstEvaluator {
     final backendBase = _backendBaseUrl;
     if (backendBase.isNotEmpty) {
       final token = _backendToken;
-      final authTok = _activeAuthToken;
       final modelSettings = await BaseModelSettings.load();
       try {
-        final uri = Uri.parse('$backendBase/api/grade-open');
-        final ownedClient = httpClient == null;
-        final client = httpClient ?? createAuthHttpClient();
-        try {
-          final resp = await client
-              .post(
-                uri,
-                headers: {
-                  'Content-Type': 'application/json',
-                  if (token.isNotEmpty) 'X-Access-Token': token,
-                  if (authTok != null) 'Authorization': 'Bearer $authTok',
-                },
-                body: jsonEncode({
-                  'task_type': taskType,
-                  'prompt': prompt,
-                  'student_transcript': studentTranscript,
-                  'key_points': keyPoints,
-                  'full_score': fullScore,
-                  'reference_answer': referenceAnswer,
-                  'grading_weights': modelSettings.normalizedGradingWeights,
-                }),
-              )
-              .timeout(const Duration(seconds: 50));
-          final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
-          if (resp.statusCode != 200) {
-            throw StateError('HTTP ${resp.statusCode}: $bodyText');
-          }
-          grade = parseSparkGradeJson(
-            bodyText,
-            fullScore: fullScore,
-            keyPoints: keyPoints,
-            throwOnInvalid: true,
-          );
-        } finally {
-          if (ownedClient) {
-            client.close();
-          }
-        }
+        final decoded = await _postBackendJson(
+          '/api/grade-open',
+          {
+            'task_type': taskType,
+            'prompt': prompt,
+            'student_transcript': studentTranscript,
+            'key_points': keyPoints,
+            'full_score': fullScore,
+            'reference_answer': referenceAnswer,
+            'grading_weights': modelSettings.normalizedGradingWeights,
+          },
+          timeout: const Duration(seconds: 50),
+        );
+        grade = parseSparkGradeJson(
+          jsonEncode(decoded),
+          fullScore: fullScore,
+          keyPoints: keyPoints,
+          throwOnInvalid: true,
+        );
       } catch (e) {
         gradeErrors.add('判分后端: ${_sanitizeGradeError(e, token)}');
       }
@@ -767,15 +781,15 @@ class CelstEvaluator {
     }
 
     String? transcript;
-    Object? directIatErr;
+    Object? backendIatErr;
 
-    // 1) Client-direct iFlytek IAT FIRST
-    if (keyPool.hasKeys) {
+    // 1) VPS proxy FIRST (keeps all iFlytek keys strictly on VPS with bounded concurrency)
+    if (_backendBaseUrl.isNotEmpty) {
       try {
-        transcript = await _transcribeDirect(audio.pcmBytes);
+        transcript = await _transcribeViaBackend(audio.pcmBytes);
       } catch (e) {
-        directIatErr = e;
-        if (_backendBaseUrl.isEmpty) {
+        backendIatErr = _sanitizeGradeError(e, _backendToken);
+        if (!keyPool.hasKeys) {
           return _failedOpen(
             label: label,
             prompt: prompt,
@@ -783,21 +797,20 @@ class CelstEvaluator {
             fullScore: fullScore,
             referenceAnswer: referenceAnswer,
             audio: audio,
-            note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
+            note: '语音听写代理失败（$backendIatErr），录音已保留，可点击「重新上传评分」重试',
           );
         }
       }
     }
 
-    // 2) VPS proxy fallback (/api/xf/iat)
-    if (transcript == null && _backendBaseUrl.isNotEmpty) {
+    // 2) Local direct fallback ONLY when self-hosted keyPool is provided
+    if (transcript == null && keyPool.hasKeys) {
       try {
-        transcript = await _transcribeViaBackend(audio.pcmBytes);
+        transcript = await _transcribeDirect(audio.pcmBytes);
       } catch (e) {
-        final backendErr = _sanitizeGradeError(e, _backendToken);
-        final detail = directIatErr != null
-            ? '讯飞直连失败（$directIatErr），备用代理也失败（$backendErr）'
-            : '语音听写代理失败（$backendErr）';
+        final detail = backendIatErr != null
+            ? '语音听写代理失败（$backendIatErr），本地直连备用也失败（$e）'
+            : '上传评分失败（$e）';
         return _failedOpen(
           label: label,
           prompt: prompt,
@@ -818,7 +831,7 @@ class CelstEvaluator {
         fullScore: fullScore,
         referenceAnswer: referenceAnswer,
         audio: audio,
-        note: '上传评分失败（$directIatErr），录音已保留，可点击「重新上传评分」重试',
+        note: '语音听写代理失败（$backendIatErr），录音已保留，可点击「重新上传评分」重试',
       );
     }
 
