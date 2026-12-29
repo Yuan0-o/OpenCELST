@@ -257,8 +257,8 @@ Future<String> downloadUpdatePackage({
       throw const UpdateDownloadCancelledException();
     }
 
-    await sink.flush();
-    await sink.close();
+    await sink?.flush();
+    await sink?.close();
     sink = null;
     cleanedUp = true;
 

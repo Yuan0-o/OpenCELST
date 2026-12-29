@@ -264,18 +264,16 @@ class _PhysicalCardSurfacePainter extends CustomPainter {
 /// Top-left bright, bottom-right dim gradient hairline border for the physical card.
 class _PhysicalCardRimPainter extends CustomPainter {
   final bool isDark;
-  final double radius;
 
   const _PhysicalCardRimPainter({
     required this.isDark,
-    this.radius = IosRadius.lg,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 1 || size.height <= 1) return;
     final rect = (Offset.zero & size).deflate(0.5);
-    final path = CelstShape.squircle(radius).getOuterPath(rect);
+    final path = CelstShape.squircle(IosRadius.lg).getOuterPath(rect);
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0
@@ -300,7 +298,7 @@ class _PhysicalCardRimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PhysicalCardRimPainter oldDelegate) {
-    return oldDelegate.isDark != isDark || oldDelegate.radius != radius;
+    return oldDelegate.isDark != isDark;
   }
 }
 
