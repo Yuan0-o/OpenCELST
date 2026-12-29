@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 import '../ai/ai_provider_channel.dart';
 import '../ai/base_model_settings.dart';
@@ -37,9 +38,10 @@ class CelstEvaluator {
   final String Function()? backendTokenProvider;
   final String? Function()? authTokenProvider;
   final http.Client? httpClient;
-  final XfIseClient _ise = XfIseClient();
-  final XfIatClient _iat = XfIatClient();
+  final XfIseClient _ise;
+  final XfIatClient _iat;
   final XfSparkGrader _spark = XfSparkGrader();
+  Duration _clockOffset = Duration.zero;
 
   CelstEvaluator(
     this.keyPool, {
@@ -50,7 +52,10 @@ class CelstEvaluator {
     this.backendTokenProvider,
     this.authTokenProvider,
     this.httpClient,
-  });
+    XfIseClient? iseClient,
+    XfIatClient? iatClient,
+  })  : _ise = iseClient ?? const XfIseClient(),
+        _iat = iatClient ?? const XfIatClient();
 
   /// Batch uploads and evaluates ALL recordings collected during one full CELST exam sitting
   /// or a single-section training session.
@@ -305,6 +310,128 @@ class CelstEvaluator {
     return transcript;
   }
 
+  Future<Duration?> _calibrateClockOffsetFromBackend() async {
+    final base = _backendBaseUrl;
+    if (base.isEmpty) return null;
+    final ownedClient = httpClient == null;
+    final client = httpClient ?? createAuthHttpClient();
+    try {
+      final resp = await client
+          .get(Uri.parse('$base/health'))
+          .timeout(const Duration(seconds: 5));
+      DateTime? serverUtc;
+      try {
+        final decoded =
+            jsonDecode(utf8.decode(resp.bodyBytes, allowMalformed: true));
+        if (decoded is Map<String, dynamic>) {
+          final ts = decoded['server_utc_ts'];
+          if (ts is num && ts > 0) {
+            serverUtc = DateTime.fromMillisecondsSinceEpoch(
+              (ts * 1000).round(),
+              isUtc: true,
+            );
+          }
+        }
+      } catch (_) {}
+      if (serverUtc == null) {
+        final dateHdr = resp.headers['date'];
+        if (dateHdr != null && dateHdr.trim().isNotEmpty) {
+          serverUtc = parseHttpDate(dateHdr.trim()).toUtc();
+        }
+      }
+      if (serverUtc == null) return null;
+      _clockOffset = serverUtc.difference(DateTime.now().toUtc());
+      return _clockOffset;
+    } catch (_) {
+      return null;
+    } finally {
+      if (ownedClient) {
+        client.close();
+      }
+    }
+  }
+
+  Future<PartAResult> _evaluatePartADirect({
+    required PartAData partA,
+    required RecordedAudio audio,
+  }) async {
+    var res = await keyPool.runWithFailover(
+      (cred) => _ise.evaluateReadAloud(
+        cred: cred,
+        category: 'read_chapter',
+        text: partA.text,
+        pcmBytes: audio.pcmBytes,
+        fullScore: partA.fullScore,
+        recordingWav: audio.wavBytes,
+        trimSilence: false,
+        frameOffset: 0,
+        clockOffset: _clockOffset,
+        onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
+      ),
+    );
+    if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
+        computePcmPeak(audio.pcmBytes) >= 400) {
+      final boosted = normalizePcmWithOffset(
+        audio.pcmBytes,
+        targetPeak: 26000,
+        maxBoost: 6.0,
+        trimSilence: true,
+      );
+      try {
+        final retried = await keyPool.runWithFailover(
+          (cred) => _ise.evaluateReadAloud(
+            cred: cred,
+            category: 'read_chapter',
+            text: partA.text,
+            pcmBytes: boosted.bytes,
+            fullScore: partA.fullScore,
+            recordingWav: audio.wavBytes,
+            trimSilence: false,
+            frameOffset: boosted.leadingTrimFrames,
+            clockOffset: _clockOffset,
+            onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
+          ),
+        );
+        if (retried.score20 > res.score20 ||
+            (retried.exceptInfo == 0 && res.exceptInfo != 0)) {
+          res = retried;
+        }
+      } catch (_) {}
+    }
+    return res;
+  }
+
+  Future<String> _transcribeDirect(Uint8List pcmBytes) async {
+    var localTranscript = await keyPool.runWithFailover(
+      (cred) => _iat.transcribeLongEnglish(
+        cred: cred,
+        pcmBytes: pcmBytes,
+        clockOffset: _clockOffset,
+        onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
+      ),
+    );
+    if (!hasMeaningfulTranscript(localTranscript) &&
+        computePcmPeak(pcmBytes) >= 400) {
+      final boostedPcm = normalizePcmForSpeechEval(
+        pcmBytes,
+        targetPeak: 26000,
+        maxBoost: 6.0,
+        trimSilence: true,
+      );
+      try {
+        localTranscript = await keyPool.runWithFailover(
+          (cred) => _iat.transcribeLongEnglish(
+            cred: cred,
+            pcmBytes: boostedPcm,
+            clockOffset: _clockOffset,
+            onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
+          ),
+        );
+      } catch (_) {}
+    }
+    return localTranscript;
+  }
+
   Future<PartAResult> evaluatePartA({
     required PartAData partA,
     required RecordedAudio audio,
@@ -326,74 +453,49 @@ class CelstEvaluator {
       );
     }
 
-    Object? backendErr;
-    if (_backendBaseUrl.isNotEmpty) {
-      try {
-        return await _evaluatePartAViaBackend(partA: partA, audio: audio);
-      } catch (e) {
-        backendErr = _sanitizeGradeError(e, _backendToken);
-        if (!keyPool.hasKeys) {
-          return _failedPartA(
-            audio,
-            note: '语音评测代理失败（$backendErr），已暂存本地录音，可点击「重新上传评分」重试',
-          );
-        }
-      }
-    }
-
-    if (!keyPool.hasKeys) {
+    if (!keyPool.hasKeys && _backendBaseUrl.isEmpty) {
       return _failedPartA(
         audio,
         note: '未连接到语音评测服务，录音已暂存本地，请检查网络或评测服务配置后点击「重新上传评分」',
       );
     }
-    try {
-      var res = await keyPool.runWithFailover(
-        (cred) => _ise.evaluateReadAloud(
-          cred: cred,
-          category: 'read_chapter',
-          text: partA.text,
-          pcmBytes: audio.pcmBytes,
-          fullScore: partA.fullScore,
-          recordingWav: audio.wavBytes,
-          trimSilence: false,
-          frameOffset: 0,
-        ),
-      );
-      if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
-          computePcmPeak(audio.pcmBytes) >= 400) {
-        final boosted = normalizePcmWithOffset(
-          audio.pcmBytes,
-          targetPeak: 26000,
-          maxBoost: 6.0,
-          trimSilence: true,
-        );
-        try {
-          final retried = await keyPool.runWithFailover(
-            (cred) => _ise.evaluateReadAloud(
-              cred: cred,
-              category: 'read_chapter',
-              text: partA.text,
-              pcmBytes: boosted.bytes,
-              fullScore: partA.fullScore,
-              recordingWav: audio.wavBytes,
-              trimSilence: false,
-              frameOffset: boosted.leadingTrimFrames,
-            ),
+
+    // 1) Client-direct iFlytek ISE FIRST (lowest latency, automatic 401 swap + clock calibration)
+    Object? directErr;
+    if (keyPool.hasKeys) {
+      try {
+        return await _evaluatePartADirect(partA: partA, audio: audio);
+      } catch (e) {
+        directErr = e;
+        if (_backendBaseUrl.isEmpty) {
+          return _failedPartA(
+            audio,
+            note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
           );
-          if (retried.score20 > res.score20 ||
-              (retried.exceptInfo == 0 && res.exceptInfo != 0)) {
-            res = retried;
-          }
-        } catch (_) {}
+        }
       }
-      return res;
-    } catch (e) {
-      return _failedPartA(
-        audio,
-        note: '讯飞评测失败（$e），已暂存本地录音，可点击「重新上传评分」重试',
-      );
     }
+
+    // 2) VPS proxy fallback (/api/xf/ise)
+    if (_backendBaseUrl.isNotEmpty) {
+      try {
+        return await _evaluatePartAViaBackend(partA: partA, audio: audio);
+      } catch (e) {
+        final backendErr = _sanitizeGradeError(e, _backendToken);
+        final detail = directErr != null
+            ? '讯飞直连失败（$directErr），备用代理也失败（$backendErr）'
+            : '语音评测代理失败（$backendErr）';
+        return _failedPartA(
+          audio,
+          note: '$detail，已暂存本地录音，可点击「重新上传评分」重试',
+        );
+      }
+    }
+
+    return _failedPartA(
+      audio,
+      note: '讯飞评测失败（$directErr），已暂存本地录音，可点击「重新上传评分」重试',
+    );
   }
 
   /// Grades an open-ended transcript with strict production proxy-first priority:
@@ -615,14 +717,15 @@ class CelstEvaluator {
     }
 
     String? transcript;
-    Object? lastIatErr;
+    Object? directIatErr;
 
-    if (_backendBaseUrl.isNotEmpty) {
+    // 1) Client-direct iFlytek IAT FIRST
+    if (keyPool.hasKeys) {
       try {
-        transcript = await _transcribeViaBackend(audio.pcmBytes);
+        transcript = await _transcribeDirect(audio.pcmBytes);
       } catch (e) {
-        lastIatErr = _sanitizeGradeError(e, _backendToken);
-        if (!keyPool.hasKeys) {
+        directIatErr = e;
+        if (_backendBaseUrl.isEmpty) {
           return _failedOpen(
             label: label,
             prompt: prompt,
@@ -630,32 +733,21 @@ class CelstEvaluator {
             fullScore: fullScore,
             referenceAnswer: referenceAnswer,
             audio: audio,
-            note: '语音听写代理失败（$lastIatErr），录音已保留，可点击「重新上传评分」重试',
+            note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
           );
         }
       }
     }
 
-    if (transcript == null) {
+    // 2) VPS proxy fallback (/api/xf/iat)
+    if (transcript == null && _backendBaseUrl.isNotEmpty) {
       try {
-        var localTranscript = await keyPool.runWithFailover(
-          (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: audio.pcmBytes),
-        );
-        if (!hasMeaningfulTranscript(localTranscript) && computePcmPeak(audio.pcmBytes) >= 400) {
-          final boostedPcm = normalizePcmForSpeechEval(
-            audio.pcmBytes,
-            targetPeak: 26000,
-            maxBoost: 6.0,
-            trimSilence: true,
-          );
-          try {
-            localTranscript = await keyPool.runWithFailover(
-              (cred) => _iat.transcribeLongEnglish(cred: cred, pcmBytes: boostedPcm),
-            );
-          } catch (_) {}
-        }
-        transcript = localTranscript;
+        transcript = await _transcribeViaBackend(audio.pcmBytes);
       } catch (e) {
+        final backendErr = _sanitizeGradeError(e, _backendToken);
+        final detail = directIatErr != null
+            ? '讯飞直连失败（$directIatErr），备用代理也失败（$backendErr）'
+            : '语音听写代理失败（$backendErr）';
         return _failedOpen(
           label: label,
           prompt: prompt,
@@ -663,9 +755,21 @@ class CelstEvaluator {
           fullScore: fullScore,
           referenceAnswer: referenceAnswer,
           audio: audio,
-          note: '上传评分失败（$e），录音已保留，可点击「重新上传评分」重试',
+          note: '$detail，录音已保留，可点击「重新上传评分」重试',
         );
       }
+    }
+
+    if (transcript == null) {
+      return _failedOpen(
+        label: label,
+        prompt: prompt,
+        keyPoints: keyPoints,
+        fullScore: fullScore,
+        referenceAnswer: referenceAnswer,
+        audio: audio,
+        note: '上传评分失败（$directIatErr），录音已保留，可点击「重新上传评分」重试',
+      );
     }
 
     final finalTranscript = transcript;

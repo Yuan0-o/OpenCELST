@@ -1042,6 +1042,7 @@ async def health():
     count = len(_read_generated_index())
     return {
         "status": "ok",
+        "server_utc_ts": int(datetime.datetime.now(datetime.timezone.utc).timestamp()),
         "version": app.version,
         "difficulties": list(DIFFICULTY_GUIDANCE.keys()),
         "providers": _active_providers(),

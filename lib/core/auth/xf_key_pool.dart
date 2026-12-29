@@ -1,7 +1,57 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+final RegExp _xfHex32LowerRe = RegExp(r'^[0-9a-f]{32}$');
+final RegExp _xfB6432Re = RegExp(r'^[A-Za-z0-9+/=]{32}$');
+
+/// Trims whitespace and strips a single matching pair of surrounding quotes.
+String cleanXfSecretField(String raw) {
+  var s = raw.trim();
+  if (s.length >= 2) {
+    final first = s[0];
+    final last = s[s.length - 1];
+    if ((first == '"' && last == '"') || (first == "'" && last == "'")) {
+      s = s.substring(1, s.length - 1).trim();
+    }
+  }
+  return s;
+}
+
+/// Detects real iFlytek APIKey (32-char lowercase hex) / APISecret (32-char Base64) pasted swapped.
+bool looksLikeSwappedXfKeyPair(String apiKey, String apiSecret) {
+  final k = cleanXfSecretField(apiKey);
+  final s = cleanXfSecretField(apiSecret);
+  if (k.length != 32 || s.length != 32) return false;
+  return _xfHex32LowerRe.hasMatch(s) &&
+      !_xfHex32LowerRe.hasMatch(k) &&
+      _xfB6432Re.hasMatch(k);
+}
+
+/// Cleans and auto-swaps swapped (apiKey, apiSecret) pairs.
+({String apiKey, String apiSecret, bool wasSwapped}) normalizeXfKeyPair(
+  String apiKey,
+  String apiSecret,
+) {
+  final k = cleanXfSecretField(apiKey);
+  final s = cleanXfSecretField(apiSecret);
+  if (looksLikeSwappedXfKeyPair(k, s)) {
+    return (apiKey: s, apiSecret: k, wasSwapped: true);
+  }
+  return (apiKey: k, apiSecret: s, wasSwapped: false);
+}
+
+/// Detects 32-char iFlytek key/secret pairs that cannot be a valid (hex32 APIKey, b64 APISecret) pair.
+/// Short mock strings (length != 32) return false so unit-test ordering is preserved.
+bool looksLikeMalformed32XfPair(XfCredential cred) {
+  final k = cred.apiKey.trim();
+  final s = cred.apiSecret.trim();
+  if (k.length != 32 || s.length != 32) return false;
+  if (k == s) return true;
+  return !_xfHex32LowerRe.hasMatch(k);
+}
 
 class XfCredential {
   final String name;
@@ -19,22 +69,26 @@ class XfCredential {
   });
 
   factory XfCredential.fromJson(Map<String, dynamic> j,
-          {bool isLocal = false}) {
+      {bool isLocal = false}) {
     String pick(List<String> keys) {
       for (final k in keys) {
         final v = j[k];
         if (v != null && v.toString().trim().isNotEmpty) {
-          return v.toString().trim();
+          return cleanXfSecretField(v.toString());
         }
       }
       return '';
     }
 
+    final norm = normalizeXfKeyPair(
+      pick(const ['apiKey', 'apikey', 'api_key']),
+      pick(const ['apiSecret', 'apisecret', 'api_secret']),
+    );
     return XfCredential(
       name: (j['name'] as String? ?? 'Key').trim(),
       appId: pick(const ['appId', 'appid', 'app_id']),
-      apiKey: pick(const ['apiKey', 'apikey', 'api_key']),
-      apiSecret: pick(const ['apiSecret', 'apisecret', 'api_secret']),
+      apiKey: norm.apiKey,
+      apiSecret: norm.apiSecret,
       isLocal: isLocal,
     );
   }
@@ -45,6 +99,12 @@ class XfCredential {
         'apiKey': apiKey,
         'apiSecret': apiSecret,
       };
+
+  String get slotKey {
+    final digest =
+        sha256.convert(utf8.encode('$apiKey\x00$apiSecret')).toString();
+    return '$appId:${digest.substring(0, 16)}';
+  }
 
   bool get isValid =>
       appId.isNotEmpty && apiKey.isNotEmpty && apiSecret.isNotEmpty;
@@ -86,18 +146,62 @@ class XfKeyPool {
         for (final item in list) {
           if (item is! Map<String, dynamic>) continue;
           final cred = XfCredential.fromJson(item, isLocal: false);
-          if (cred.isValid) _keys.add(cred);
+          _normalizeAndAdd(cred);
         }
       } catch (_) {
         // Ignore malformed build-time secret so demo mode still boots.
       }
     }
     for (final k in extraKeys) {
-      if (k.isValid) _keys.add(k);
+      _normalizeAndAdd(k);
     }
-    if (randomizeStart && _keys.length > 1) {
-      _cursor = Random().nextInt(_keys.length);
+    final healthyCount = _partitionHealthyFirst();
+    if (randomizeStart) {
+      if (healthyCount > 1) {
+        _cursor = Random().nextInt(healthyCount);
+      } else if (_keys.length > 1) {
+        _cursor = Random().nextInt(_keys.length);
+      }
     }
+  }
+
+  void _normalizeAndAdd(XfCredential cred) {
+    final cleanAppId = cleanXfSecretField(cred.appId);
+    final norm = normalizeXfKeyPair(cred.apiKey, cred.apiSecret);
+    final normalized = XfCredential(
+      name: cred.name.trim().isEmpty ? 'Key' : cred.name.trim(),
+      appId: cleanAppId,
+      apiKey: norm.apiKey,
+      apiSecret: norm.apiSecret,
+      isLocal: cred.isLocal,
+    );
+    if (!normalized.isValid) return;
+    final duplicate = _keys.any(
+      (k) =>
+          k.appId == normalized.appId &&
+          k.apiKey == normalized.apiKey &&
+          k.apiSecret == normalized.apiSecret,
+    );
+    if (!duplicate) {
+      _keys.add(normalized);
+    }
+  }
+
+  int _partitionHealthyFirst() {
+    final healthy = <XfCredential>[];
+    final malformed = <XfCredential>[];
+    for (final c in _keys) {
+      if (looksLikeMalformed32XfPair(c)) {
+        malformed.add(c);
+      } else {
+        healthy.add(c);
+      }
+    }
+    _keys
+      ..clear()
+      ..addAll(healthy)
+      ..addAll(malformed);
+    return healthy.length;
   }
 
   bool get hasKeys => _keys.isNotEmpty;
@@ -107,13 +211,13 @@ class XfKeyPool {
   int get activeKeyCount {
     final now = DateTime.now();
     return _keys.where((k) {
-      final until = _cooldownUntil[k.appId];
+      final until = _cooldownUntil[k.slotKey];
       return until == null || now.isAfter(until);
     }).length;
   }
 
   bool isCoolingDown(XfCredential cred) {
-    final until = _cooldownUntil[cred.appId];
+    final until = _cooldownUntil[cred.slotKey];
     return until != null && DateTime.now().isBefore(until);
   }
 
@@ -124,20 +228,28 @@ class XfKeyPool {
       if (localJson != null && localJson.isNotEmpty) {
         final list = jsonDecode(localJson) as List<dynamic>;
         for (final item in list) {
-          final cred =
-              XfCredential.fromJson(item as Map<String, dynamic>, isLocal: true);
-          if (cred.isValid && !_keys.any((k) => k.appId == cred.appId)) {
-            _keys.add(cred);
-          }
+          if (item is! Map<String, dynamic>) continue;
+          final cred = XfCredential.fromJson(item, isLocal: true);
+          _normalizeAndAdd(cred);
         }
+        _partitionHealthyFirst();
       }
       final cdJson = prefs.getString(_prefsCooldowns);
       if (cdJson != null && cdJson.isNotEmpty) {
         final map = jsonDecode(cdJson) as Map<String, dynamic>;
-        map.forEach((appId, iso) {
+        final now = DateTime.now();
+        map.forEach((rawKey, iso) {
           final dt = DateTime.tryParse(iso.toString());
-          if (dt != null && dt.isAfter(DateTime.now())) {
-            _cooldownUntil[appId] = dt;
+          if (dt == null || !dt.isAfter(now)) return;
+          if (rawKey.contains(':')) {
+            _cooldownUntil[rawKey] = dt;
+          } else {
+            // Map legacy appId cooldown entries onto slotKey.
+            for (final k in _keys) {
+              if (k.appId == rawKey) {
+                _cooldownUntil[k.slotKey] = dt;
+              }
+            }
           }
         });
       }
@@ -147,22 +259,32 @@ class XfKeyPool {
   }
 
   Future<void> addLocalKey(XfCredential cred) async {
-    if (!cred.isValid) return;
-    _keys.removeWhere((k) => k.appId == cred.appId && k.isLocal);
-    _keys.add(XfCredential(
-      name: cred.name,
-      appId: cred.appId,
-      apiKey: cred.apiKey,
-      apiSecret: cred.apiSecret,
+    final cleanAppId = cleanXfSecretField(cred.appId);
+    final norm = normalizeXfKeyPair(cred.apiKey, cred.apiSecret);
+    final normalized = XfCredential(
+      name: cred.name.trim().isEmpty ? 'Key' : cred.name.trim(),
+      appId: cleanAppId,
+      apiKey: norm.apiKey,
+      apiSecret: norm.apiSecret,
       isLocal: true,
-    ));
-    _cooldownUntil.remove(cred.appId);
+    );
+    if (!normalized.isValid) return;
+    _keys.removeWhere((k) => k.slotKey == normalized.slotKey && k.isLocal);
+    _keys.add(normalized);
+    _partitionHealthyFirst();
+    _cooldownUntil.remove(normalized.slotKey);
     await _saveLocalKeys();
   }
 
   Future<void> removeLocalKey(String appId) async {
-    _keys.removeWhere((k) => k.appId == appId && k.isLocal);
-    _cooldownUntil.remove(appId);
+    final removedSlots = _keys
+        .where((k) => (k.appId == appId || k.slotKey == appId) && k.isLocal)
+        .map((k) => k.slotKey)
+        .toSet();
+    _keys.removeWhere((k) => removedSlots.contains(k.slotKey) && k.isLocal);
+    for (final slot in removedSlots) {
+      _cooldownUntil.remove(slot);
+    }
     await _saveLocalKeys();
   }
 
@@ -190,28 +312,46 @@ class XfKeyPool {
     } catch (_) {}
   }
 
+  XfCredential _pickFromCandidates(
+    List<XfCredential> candidates, {
+    DateTime? nowOverride,
+  }) {
+    final now = nowOverride ?? DateTime.now();
+    final available = candidates.where((cred) {
+      final until = _cooldownUntil[cred.slotKey];
+      return until == null || now.isAfter(until);
+    }).toList();
+    if (available.isEmpty) {
+      // All keys are cooling down; fall back to the one expiring earliest.
+      final sorted = candidates.toList()
+        ..sort((a, b) => (_cooldownUntil[a.slotKey] ?? now)
+            .compareTo(_cooldownUntil[b.slotKey] ?? now));
+      return sorted.first;
+    }
+    final healthyAvailable =
+        available.where((c) => !looksLikeMalformed32XfPair(c)).toList();
+    final pool = healthyAvailable.isNotEmpty ? healthyAvailable : available;
+    final poolSlots = pool.map((c) => c.slotKey).toSet();
+    final n = _keys.length;
+    for (var offset = 0; offset < n; offset++) {
+      final idx = (_cursor + offset) % n;
+      final cred = _keys[idx];
+      if (poolSlots.contains(cred.slotKey)) {
+        _cursor = (idx + 1) % n;
+        return cred;
+      }
+    }
+    return pool.first;
+  }
+
   XfCredential nextAvailable({DateTime? nowOverride}) {
     if (_keys.isEmpty) {
       throw StateError('未配置任何讯飞密钥，请通过 XF_KEY_POOL_B64 注入或在页面手动添加');
     }
-    final now = nowOverride ?? DateTime.now();
-    for (var i = 0; i < _keys.length; i++) {
-      final idx = (_cursor + i) % _keys.length;
-      final cred = _keys[idx];
-      final until = _cooldownUntil[cred.appId];
-      if (until == null || now.isAfter(until)) {
-        _cursor = (idx + 1) % _keys.length;
-        return cred;
-      }
-    }
-    // All keys are cooling down; fall back to the one expiring earliest.
-    final sorted = _keys.toList()
-      ..sort((a, b) => (_cooldownUntil[a.appId] ?? now)
-          .compareTo(_cooldownUntil[b.appId] ?? now));
-    return sorted.first;
+    return _pickFromCandidates(_keys, nowOverride: nowOverride);
   }
 
-  /// Marks failing credential based on iFlytek error code.
+  /// Marks failing credential based on iFlytek / HTTP error code.
   /// Returns true when caller should immediately fail over to next key.
   bool reportErrorAndShouldFailover(
     XfCredential cred,
@@ -220,39 +360,59 @@ class XfKeyPool {
     bool persist = true,
   }) {
     final now = nowOverride ?? DateTime.now();
+    final slot = cred.slotKey;
     bool marked = false;
+    bool retryable = false;
     if (code == 11200) {
       // Total quota exhausted / unauthorized
-      _cooldownUntil[cred.appId] = now.add(const Duration(days: 365));
+      _cooldownUntil[slot] = now.add(const Duration(days: 365));
       marked = true;
+      retryable = true;
     } else if (code == 11201) {
       // Daily limit exhausted -> cool down until tomorrow 00:05
-      _cooldownUntil[cred.appId] = DateTime(now.year, now.month, now.day + 1, 0, 5);
+      _cooldownUntil[slot] = DateTime(now.year, now.month, now.day + 1, 0, 5);
       marked = true;
-    } else if (code == 10114 || code == 11202 || code == 11203) {
+      retryable = true;
+    } else if (code == 401 || code == 403 || code == 10105 || code == 10313) {
+      // Auth / signature / whitelist failure -> cool down 1h
+      _cooldownUntil[slot] = now.add(const Duration(hours: 1));
+      marked = true;
+      retryable = true;
+    } else if (code == 429 || code == 10114 || code == 11202 || code == 11203) {
       // Concurrency or QPS exceeded -> cool down 20s
-      _cooldownUntil[cred.appId] = now.add(const Duration(seconds: 20));
+      _cooldownUntil[slot] = now.add(const Duration(seconds: 20));
       marked = true;
+      retryable = true;
+    } else if (code == 500 || code == 502 || code == 503 || code == 504) {
+      // Transient upstream error -> fail over without long cooldown
+      retryable = true;
     }
     if (marked && persist) {
       _saveCooldowns();
     }
-    return marked && _keys.length > 1;
+    return retryable && _keys.length > 1;
   }
 
   Future<T> runWithFailover<T>(
     Future<T> Function(XfCredential cred) task,
   ) async {
-    final maxAttempts = max(1, _keys.length);
+    if (_keys.isEmpty) {
+      throw StateError('未配置任何讯飞密钥，请通过 XF_KEY_POOL_B64 注入或在页面手动添加');
+    }
+    final triedSlots = <String>{};
     Object? lastError;
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
-      final cred = nextAvailable();
+    while (triedSlots.length < _keys.length) {
+      final remaining =
+          _keys.where((c) => !triedSlots.contains(c.slotKey)).toList();
+      if (remaining.isEmpty) break;
+      final cred = _pickFromCandidates(remaining);
+      triedSlots.add(cred.slotKey);
       try {
         return await task(cred);
       } on XfApiException catch (e) {
         lastError = e;
         final canRetry = reportErrorAndShouldFailover(cred, e.code);
-        if (!canRetry) rethrow;
+        if (!canRetry || triedSlots.length >= _keys.length) rethrow;
       }
     }
     throw lastError ?? StateError('密钥池执行失败');

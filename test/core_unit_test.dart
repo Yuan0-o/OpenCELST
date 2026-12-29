@@ -10,7 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:http_parser/http_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/ai/azure_tts_client.dart';
 import 'package:opencelst/core/ai/ai_provider_channel.dart';
@@ -30,6 +32,7 @@ import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/update/update_channel_store.dart';
 import 'package:opencelst/core/video/video_source_resolver.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
+import 'package:opencelst/core/xfyun/xf_iat_client.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/core/xfyun/xf_spark_grader.dart';
 import 'package:opencelst/ui/theme/featured_theme.dart';
@@ -1775,7 +1778,7 @@ Woman：Got it, thanks.
       expect(parsed.score20, 17.5);
     });
 
-    test('CelstEvaluator routes ISE, IAT, and open grading through backend proxy first', () async {
+    test('CelstEvaluator falls back to backend proxy when keyPool is empty', () async {
       final seenPaths = <String>[];
       var sparkCalled = false;
       final proxyClient = MockClient((req) async {
@@ -1820,7 +1823,7 @@ Woman：Got it, thanks.
       });
 
       final evaluator = CelstEvaluator(
-        XfKeyPool(),
+        XfKeyPool(overrideEnvB64: ''),
         backendBaseUrlProvider: () => 'https://api.opencelst.cv/',
         backendTokenProvider: () => 'proxy-tok',
         sparkGraderProvider: () => XfSparkGrader(
@@ -1866,6 +1869,329 @@ Woman：Got it, thanks.
 
       expect(seenPaths, ['/api/xf/ise', '/api/xf/iat', '/api/grade-open']);
       expect(sparkCalled, isFalse);
+    });
+
+    test('CelstEvaluator calls direct ISE and IAT before VPS proxy when keys are present', () async {
+      final prevOverrides = HttpOverrides.global;
+      HttpOverrides.global = null;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serverSub = server.listen((req) async {
+        final ws = await WebSocketTransformer.upgrade(req);
+        if (req.uri.path == '/v2/open-ise') {
+          ws.listen((msg) {
+            final obj = jsonDecode(msg.toString()) as Map<String, dynamic>;
+            final data = obj['data'] as Map<String, dynamic>?;
+            if (data != null && data['status'] == 2) {
+              const xml = '''
+<xml_result>
+  <read_chapter accuracy_score="92" fluency_score="90" integrity_score="100"
+                total_score="93" is_rejected="false" except_info="0">
+    <word content="hello" total_score="92" dp_message="0" beg_pos="5" end_pos="25"/>
+  </read_chapter>
+</xml_result>''';
+              ws.add(jsonEncode({
+                'code': 0,
+                'data': {
+                  'status': 2,
+                  'data': base64.encode(utf8.encode(xml)),
+                },
+              }));
+            }
+          });
+        } else {
+          ws.listen((msg) {
+            final obj = jsonDecode(msg.toString()) as Map<String, dynamic>;
+            final data = obj['data'] as Map<String, dynamic>?;
+            if (data != null && data['status'] == 2) {
+              ws.add(jsonEncode({
+                'code': 0,
+                'data': {
+                  'status': 2,
+                  'result': {
+                    'ws': [
+                      {
+                        'cw': [
+                          {'w': 'Direct speech works.'}
+                        ]
+                      }
+                    ],
+                  },
+                },
+              }));
+            }
+          });
+        }
+      });
+
+      try {
+        final seenHttpPaths = <String>[];
+        final proxyClient = MockClient((req) async {
+          seenHttpPaths.add(req.url.path);
+          if (req.url.path == '/api/grade-open') {
+            return http.Response(
+              jsonEncode({
+                'score': 2.0,
+                'hit': ['direct'],
+                'missed': [],
+                'feedback': '直连听写+代理判分通过',
+                'provider': 'spark:spark-x2.6-4b',
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('unexpected proxy call', 500);
+        });
+
+        final pool = XfKeyPool(
+          overrideEnvB64: '',
+          randomizeStart: false,
+          extraKeys: const [
+            XfCredential(
+              name: 'direct1',
+              appId: '12345678',
+              apiKey: '0123456789abcdef0123456789abcdef',
+              apiSecret: 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4',
+            ),
+          ],
+        );
+
+        WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+            );
+
+        final evaluator = CelstEvaluator(
+          pool,
+          backendBaseUrlProvider: () => 'https://api.opencelst.cv',
+          backendTokenProvider: () => 'proxy-tok',
+          httpClient: proxyClient,
+          iseClient: XfIseClient(channelFactory: loopbackFactory),
+          iatClient: XfIatClient(channelFactory: loopbackFactory),
+        );
+
+        final speechPcm = Uint8List(32000);
+        final sbd = ByteData.sublistView(speechPcm);
+        for (var i = 0; i < 8000; i++) {
+          final s = (sin(2 * pi * 440 * i / 16000) * 5000).round();
+          sbd.setInt16(i * 2, s, Endian.little);
+        }
+        final audio = RecordedAudio(
+          pcmBytes: speechPcm,
+          wavBytes: wrapPcm16kMonoAsWav(speechPcm),
+          durationMs: 1000,
+        );
+
+        final pa = await evaluator.evaluatePartA(partA: buildTestPaper().partA, audio: audio);
+        expect(pa.hasError, isFalse);
+        expect(pa.score20, greaterThan(15));
+
+        final pb = await evaluator.evaluateOpenQuestion(
+          label: '五答 第 1 题',
+          taskType: '角色扮演-盲听回答',
+          prompt: 'How did it go?',
+          keyPoints: const ['direct'],
+          fullScore: 2.0,
+          referenceAnswer: 'Direct speech works.',
+          audio: audio,
+        );
+        expect(pb.hasError, isFalse);
+        expect(pb.transcript, 'Direct speech works.');
+        expect(pb.score, 2.0);
+        expect(seenHttpPaths, ['/api/grade-open']);
+      } finally {
+        await serverSub.cancel();
+        await server.close(force: true);
+        HttpOverrides.global = prevOverrides;
+      }
+    });
+
+    test('XfKeyPool normalizes swapped keys, demotes malformed 32-char pairs, isolates slots, and fails over on 401', () async {
+      const hexKey = '0123456789abcdef0123456789abcdef';
+      const b64Secret = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4';
+      const dup32 = 'ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ';
+
+      final norm = normalizeXfKeyPair(' "$b64Secret" ', " '$hexKey' ");
+      expect(norm.wasSwapped, isTrue);
+      expect(norm.apiKey, hexKey);
+      expect(norm.apiSecret, b64Secret);
+
+      final pool = XfKeyPool(
+        overrideEnvB64: '',
+        randomizeStart: false,
+        extraKeys: const [
+          XfCredential(name: 'bad', appId: 'sameapp', apiKey: dup32, apiSecret: dup32),
+          XfCredential(name: 'good', appId: 'sameapp', apiKey: b64Secret, apiSecret: hexKey),
+        ],
+      );
+      expect(pool.keyCount, 2);
+      expect(pool.allKeys.first.name, 'good');
+      expect(pool.allKeys.first.apiKey, hexKey);
+      expect(pool.allKeys.first.apiSecret, b64Secret);
+      expect(pool.allKeys[0].slotKey, isNot(pool.allKeys[1].slotKey));
+
+      final attempts = <String>[];
+      final res = await pool.runWithFailover((cred) async {
+        attempts.add(cred.name);
+        if (cred.name == 'good') {
+          throw XfApiException(401, 'unauthorized', cred.name);
+        }
+        return 'ok-${cred.name}';
+      });
+      expect(res, 'ok-bad');
+      expect(attempts, ['good', 'bad']);
+      expect(pool.isCoolingDown(pool.allKeys[0]), isTrue);
+      expect(pool.isCoolingDown(pool.allKeys[1]), isFalse);
+    });
+
+    test('XfIseClient and XfIatClient auto-retry swapped pair and clock skew on HTTP 401 and redact secrets', () async {
+      final prevOverrides = HttpOverrides.global;
+      HttpOverrides.global = null;
+      const realKey = '0123456789abcdef0123456789abcdef';
+      const realSecret = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4';
+      const shiftedHours = 2;
+
+      bool requireCalibratedClock = false;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serverSub = server.listen((req) async {
+        final authB64 = req.uri.queryParameters['authorization'] ?? '';
+        final authDecoded = utf8.decode(base64.decode(authB64));
+        final dateStr = req.uri.queryParameters['date'] ?? '';
+        final reqDate = parseHttpDate(dateStr).toUtc();
+        final nowUtc = DateTime.now().toUtc();
+        final clockDiff = reqDate.difference(nowUtc).abs();
+        final keyOk = authDecoded.contains('api_key="$realKey"');
+        final clockOk = !requireCalibratedClock ||
+            (clockDiff - const Duration(hours: shiftedHours)).abs() < const Duration(minutes: 2);
+
+        if (!keyOk || !clockOk) {
+          req.response.statusCode = 401;
+          req.response.write('invalid signature $realSecret');
+          await req.response.close();
+          return;
+        }
+        final ws = await WebSocketTransformer.upgrade(req);
+        if (req.uri.path == '/v2/open-ise') {
+          ws.listen((msg) {
+            final obj = jsonDecode(msg.toString()) as Map<String, dynamic>;
+            final data = obj['data'] as Map<String, dynamic>?;
+            if (data != null && data['status'] == 2) {
+              const xml = '''
+<xml_result>
+  <read_chapter accuracy_score="95" fluency_score="92" integrity_score="100"
+                total_score="95" is_rejected="false" except_info="0">
+    <word content="test" total_score="95" dp_message="0" beg_pos="1" end_pos="20"/>
+  </read_chapter>
+</xml_result>''';
+              ws.add(jsonEncode({
+                'code': 0,
+                'data': {'status': 2, 'data': base64.encode(utf8.encode(xml))},
+              }));
+            }
+          });
+        } else {
+          ws.listen((msg) {
+            final obj = jsonDecode(msg.toString()) as Map<String, dynamic>;
+            final data = obj['data'] as Map<String, dynamic>?;
+            if (data != null && data['status'] == 2) {
+              ws.add(jsonEncode({
+                'code': 0,
+                'data': {
+                  'status': 2,
+                  'result': {
+                    'ws': [
+                      {
+                        'cw': [
+                          {'w': 'Recovered OK.'}
+                        ]
+                      }
+                    ],
+                  },
+                },
+              }));
+            }
+          });
+        }
+      });
+
+      try {
+        WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+            );
+        final ise = XfIseClient(channelFactory: loopbackFactory);
+        final iat = XfIatClient(channelFactory: loopbackFactory);
+        final pcm = Uint8List(6400);
+
+        // 1) Swapped key/secret recovers automatically without throwing
+        const swappedCred = XfCredential(
+          name: 'swapped',
+          appId: '12345678',
+          apiKey: realSecret,
+          apiSecret: realKey,
+        );
+        final iseSwapped = await ise.evaluateReadAloud(
+          cred: swappedCred,
+          category: 'read_chapter',
+          text: 'test',
+          pcmBytes: pcm,
+        );
+        expect(iseSwapped.hasError, isFalse);
+        expect(iseSwapped.score20, greaterThan(15));
+
+        final iatSwapped = await iat.transcribeLongEnglish(
+          cred: swappedCred,
+          pcmBytes: pcm,
+        );
+        expect(iatSwapped, 'Recovered OK.');
+
+        // 2) Clock skew recovers via onClockCalibrationNeeded
+        requireCalibratedClock = true;
+        const validCred = XfCredential(
+          name: 'skewed',
+          appId: '12345678',
+          apiKey: realKey,
+          apiSecret: realSecret,
+        );
+        final iseSkewed = await ise.evaluateReadAloud(
+          cred: validCred,
+          category: 'read_chapter',
+          text: 'test',
+          pcmBytes: pcm,
+          onClockCalibrationNeeded: () async => const Duration(hours: shiftedHours),
+        );
+        expect(iseSkewed.score20, greaterThan(15));
+
+        final iatSkewed = await iat.transcribeLongEnglish(
+          cred: validCred,
+          pcmBytes: pcm,
+          onClockCalibrationNeeded: () async => const Duration(hours: shiftedHours),
+        );
+        expect(iatSkewed, 'Recovered OK.');
+
+        // 3) Exhausted auth failure throws XfApiException(401) with secret redacted
+        const badCred = XfCredential(
+          name: 'bad',
+          appId: '99999999',
+          apiKey: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          apiSecret: realSecret,
+        );
+        await expectLater(
+          () => ise.evaluateReadAloud(
+            cred: badCred,
+            category: 'read_chapter',
+            text: 'test',
+            pcmBytes: pcm,
+          ),
+          throwsA(
+            isA<XfApiException>()
+                .having((e) => e.code, 'code', 401)
+                .having((e) => e.message.contains(realSecret), 'leaksSecret', isFalse),
+          ),
+        );
+      } finally {
+        await serverSub.cancel();
+        await server.close(force: true);
+        HttpOverrides.global = prevOverrides;
+      }
     });
 
     test('AiPaperService polls /api/generate-paper/jobs end-to-end and downloads valid zip', () async {

@@ -294,35 +294,48 @@ PartAResult parseIseXmlResult(
 }
 
 class XfIseClient {
-  Future<PartAResult> evaluateReadAloud({
+  final WebSocketChannel Function(Uri uri)? channelFactory;
+
+  const XfIseClient({this.channelFactory});
+
+  Future<String> _attemptOnce({
     required XfCredential cred,
+    required String apiKey,
+    required String apiSecret,
+    required Duration clockOffset,
     required String category,
     required String text,
-    required Uint8List pcmBytes,
-    double fullScore = 20,
-    Uint8List? recordingWav,
-    bool trimSilence = false,
-    int frameOffset = 0,
+    required Uint8List preparedBytes,
+    required void Function() onServerMessage,
   }) async {
     final uri = buildXfSignedUri(
       host: 'ise-api.xfyun.cn',
       path: '/v2/open-ise',
-      apiKey: cred.apiKey,
-      apiSecret: cred.apiSecret,
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+      clockOffset: clockOffset,
     );
-    final channel = WebSocketChannel.connect(uri);
-    await channel.ready;
-
+    final channel = (channelFactory ?? WebSocketChannel.connect)(uri);
     final completer = Completer<String>();
+    // Prevent unhandled error if channel.ready throws before completer.future is awaited.
+    completer.future.ignore();
     final sub = channel.stream.listen(
       (event) {
+        onServerMessage();
         try {
           final json = jsonDecode(event.toString()) as Map<String, dynamic>;
           final code = (json['code'] as num?)?.toInt() ?? 0;
           if (code != 0) {
             if (!completer.isCompleted) {
               completer.completeError(
-                XfApiException(code, json['message']?.toString() ?? 'ISE error', cred.name),
+                XfApiException(
+                  code,
+                  sanitizeXfErrorText(
+                    json['message']?.toString() ?? 'ISE error',
+                    cred: cred,
+                  ),
+                  cred.name,
+                ),
               );
             }
             return;
@@ -350,6 +363,7 @@ class XfIseClient {
     );
 
     try {
+      await channel.ready;
       channel.sink.add(buildIseStartFrame(
         appId: cred.appId,
         category: category,
@@ -357,12 +371,8 @@ class XfIseClient {
       ));
       await Future.delayed(const Duration(milliseconds: 20));
 
-      final prepared = isPcmEffectivelySilent(pcmBytes)
-          ? TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0)
-          : normalizePcmWithOffset(pcmBytes, trimSilence: trimSilence);
-
       final framer = PcmChunkFramer(chunkBytes: 3840);
-      final frames = <Uint8List>[...framer.push(prepared.bytes)];
+      final frames = <Uint8List>[...framer.push(preparedBytes)];
       final tail = framer.flushRemainder();
       if (tail.isNotEmpty) frames.add(tail);
 
@@ -383,16 +393,124 @@ class XfIseClient {
         }
       }
 
-      final xml = await completer.future.timeout(const Duration(seconds: 35));
-      return parseIseXmlResult(
-        xml,
-        fullScore: fullScore,
-        recordingWav: recordingWav ?? wrapPcm16kMonoAsWav(pcmBytes),
-        frameOffset: frameOffset + prepared.leadingTrimFrames,
-      );
+      return await completer.future.timeout(const Duration(seconds: 35));
     } finally {
-      await sub.cancel();
-      await channel.sink.close(1000);
+      try {
+        await sub.cancel();
+      } catch (_) {}
+      try {
+        await channel.sink.close(1000);
+      } catch (_) {}
     }
+  }
+
+  Future<PartAResult> evaluateReadAloud({
+    required XfCredential cred,
+    required String category,
+    required String text,
+    required Uint8List pcmBytes,
+    double fullScore = 20,
+    Uint8List? recordingWav,
+    bool trimSilence = false,
+    int frameOffset = 0,
+    Duration clockOffset = Duration.zero,
+    Future<Duration?> Function()? onClockCalibrationNeeded,
+  }) async {
+    final prepared = isPcmEffectivelySilent(pcmBytes)
+        ? TrimmedPcmResult(bytes: pcmBytes, leadingTrimFrames: 0)
+        : normalizePcmWithOffset(pcmBytes, trimSilence: trimSilence);
+
+    Future<String> runAttempt(
+      String apiKey,
+      String apiSecret,
+      Duration activeOffset,
+    ) =>
+        _attemptOnce(
+          cred: cred,
+          apiKey: apiKey,
+          apiSecret: apiSecret,
+          clockOffset: activeOffset,
+          category: category,
+          text: text,
+          preparedBytes: prepared.bytes,
+          onServerMessage: () {},
+        );
+
+    String xml;
+    bool receivedServerMessage = false;
+    try {
+      xml = await _attemptOnce(
+        cred: cred,
+        apiKey: cred.apiKey,
+        apiSecret: cred.apiSecret,
+        clockOffset: clockOffset,
+        category: category,
+        text: text,
+        preparedBytes: prepared.bytes,
+        onServerMessage: () => receivedServerMessage = true,
+      );
+    } on XfApiException {
+      rethrow;
+    } catch (exc) {
+      final httpStatus = extractWsHttpStatus(exc);
+      final isAuthOrHandshake = httpStatus == 401 ||
+          (!receivedServerMessage && exc is WebSocketChannelException);
+      String? recovered;
+      Object? lastErr = exc;
+      if (isAuthOrHandshake) {
+        if (cred.apiKey != cred.apiSecret) {
+          try {
+            recovered = await runAttempt(cred.apiSecret, cred.apiKey, clockOffset);
+          } on XfApiException {
+            rethrow;
+          } catch (exc2) {
+            lastErr = exc2;
+          }
+        }
+        if (recovered == null && onClockCalibrationNeeded != null) {
+          Duration? calibrated;
+          try {
+            calibrated = await onClockCalibrationNeeded();
+          } catch (_) {}
+          if (calibrated != null &&
+              (calibrated - clockOffset).abs() >= const Duration(seconds: 60)) {
+            try {
+              recovered =
+                  await runAttempt(cred.apiKey, cred.apiSecret, calibrated);
+            } on XfApiException {
+              rethrow;
+            } catch (exc3) {
+              lastErr = exc3;
+            }
+            if (recovered == null && cred.apiKey != cred.apiSecret) {
+              try {
+                recovered =
+                    await runAttempt(cred.apiSecret, cred.apiKey, calibrated);
+              } on XfApiException {
+                rethrow;
+              } catch (exc4) {
+                lastErr = exc4;
+              }
+            }
+          }
+        }
+      }
+      if (recovered == null) {
+        final finalStatus = extractWsHttpStatus(lastErr) ?? httpStatus;
+        throw XfApiException(
+          finalStatus ?? (isAuthOrHandshake ? 401 : 0),
+          '讯飞 ISE 连接失败: ${sanitizeXfErrorText(exc, cred: cred)}',
+          cred.name,
+        );
+      }
+      xml = recovered;
+    }
+
+    return parseIseXmlResult(
+      xml,
+      fullScore: fullScore,
+      recordingWav: recordingWav ?? wrapPcm16kMonoAsWav(pcmBytes),
+      frameOffset: frameOffset + prepared.leadingTrimFrames,
+    );
   }
 }

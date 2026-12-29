@@ -130,7 +130,7 @@ class SparkConfigTests(unittest.TestCase):
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src)
         )
         self.assertEqual(build_count, 7)
-        for allowed in ("AI_API_BASE_URL", "AI_API_TOKEN"):
+        for allowed in ("AI_API_BASE_URL", "AI_API_TOKEN", "XF_KEY_POOL_B64"):
             matches = re.findall(
                 rf"--dart-define={allowed}=\"\$\{{\{{\s*secrets\.{allowed}\s*\}}\}}\"",
                 wf_src,
@@ -141,7 +141,6 @@ class SparkConfigTests(unittest.TestCase):
                 f"Expected {allowed} in all 7 flutter build commands, got {len(matches)}",
             )
         for forbidden in (
-            "XF_KEY_POOL_B64",
             "SPARK_API_KEY",
             "SPARK_BASE_URL",
             "SPARK_MODEL",
@@ -225,6 +224,20 @@ class SparkConfigTests(unittest.TestCase):
 
         eval_src = (ROOT_DIR / "lib" / "core" / "xfyun" / "celst_evaluator.dart").read_text(
             encoding="utf-8"
+        )
+        pa_start = eval_src.index("Future<PartAResult> evaluatePartA(")
+        pa_end = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(", pa_start)
+        pa_body = eval_src[pa_start:pa_end]
+        self.assertLess(
+            pa_body.index("_evaluatePartADirect("),
+            pa_body.index("_evaluatePartAViaBackend("),
+        )
+        open_start = eval_src.index("Future<OpenQuestionResult> evaluateOpenQuestion(")
+        open_end = eval_src.index("PartAResult _failedPartA(", open_start)
+        open_body = eval_src[open_start:open_end]
+        self.assertLess(
+            open_body.index("_transcribeDirect("),
+            open_body.index("_transcribeViaBackend("),
         )
         fn_start = eval_src.index("Future<SparkGradeResult> gradeOpenTranscript(")
         fn_end = eval_src.index("String _sanitizeGradeError(", fn_start)
