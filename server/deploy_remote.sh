@@ -1177,58 +1177,125 @@ try:
         "reading English stories in the quiet library. Practicing aloud every morning "
         "helps us speak clearly, smoothly, and with great confidence."
     )
-    voice_candidates = [("en-US-JennyNeural", "-10%"), ("en-US-GuyNeural", "-10%")]
+    paper_2026a_path = repo_dir / "assets" / "papers" / "2026-A.json"
+    parta_text = ""
+    partc_text = ""
+    if paper_2026a_path.is_file():
+        _p26 = json.loads(paper_2026a_path.read_text(encoding="utf-8"))
+        parta_text = str((_p26.get("partA") or {}).get("text") or "").strip()
+        partc_text = str((_p26.get("partC") or {}).get("storyTranscript") or "").strip()
+
+    def _prepare_media_pcm(local_path: Path, remote_url: str, dest_pcm: Path, duration_sec: float) -> bool:
+        src = local_path if local_path.is_file() else None
+        if src is None:
+            tmp_src = dest_pcm.with_suffix(".media")
+            try:
+                _req = urllib.request.Request(remote_url, headers={"User-Agent": "OpenCELST-VPS-Verify/1.0"})
+                with urllib.request.urlopen(_req, timeout=30) as _resp:
+                    tmp_src.write_bytes(_resp.read())
+                src = tmp_src
+            except Exception as _exc:
+                print(f"[xf-ise skip] media fetch failed ({remote_url}): {_exc}", flush=True)
+                return False
+        _subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(src),
+                "-ss", "0", "-t", str(duration_sec),
+                "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le",
+                str(dest_pcm),
+            ],
+            check=True,
+        )
+        return dest_pcm.is_file() and dest_pcm.stat().st_size >= 32000
+
     pcm_b64 = ""
+    iat_pcm_b64 = ""
+    grade_prompt = ""
+    grade_key_points = []
+    grade_ref_answer = ""
     passed_ise = False
     last_ise_err = ""
     with tempfile.TemporaryDirectory(prefix="ci-xf-verify-") as xf_td:
-        for voice_name, voice_rate in voice_candidates:
-            mp3_path = Path(xf_td) / f"sample-{voice_name}.mp3"
-            pcm_path = Path(xf_td) / f"sample-{voice_name}.pcm"
+        xf_dir = Path(xf_td)
+        ise_candidates = []
+        if parta_text:
+            ise_candidates.append({
+                "label": "2026-A Part A",
+                "kind": "media",
+                "category": "read_chapter",
+                "text": parta_text,
+                "local": Path("/var/www/opencelst-media/papers/2026-A/partA.mp4"),
+                "url": "https://api.opencelst.cv/media/papers/2026-A/partA.mp4",
+                "duration": 68.58,
+                "prompt": "What was Mars like billions of years ago and where does water still exist there today?",
+                "key_points": ["warmer with a watery surface", "polar ice caps"],
+            })
+        if partc_text:
+            ise_candidates.append({
+                "label": "2026-A Part C",
+                "kind": "media",
+                "category": "read_chapter",
+                "text": partc_text,
+                "local": Path("/var/www/opencelst-media/papers/2026-A/partC.m4a"),
+                "url": "https://api.opencelst.cv/media/papers/2026-A/partC.m4a",
+                "duration": 109.02,
+                "prompt": "What did Tom enjoy doing in his spare time and how did he become famous?",
+                "key_points": ["writing songs", "Mary sang his song and won a contest"],
+            })
+        ise_candidates.append({
+            "label": "TTS en-US-JennyNeural (read_sentence)",
+            "kind": "tts",
+            "category": "read_sentence",
+            "text": ref_text,
+            "voice": "en-US-JennyNeural",
+            "rate": "-10%",
+            "prompt": "How is the weather today and what do you enjoy doing?",
+            "key_points": ["bright and sunny day", "reading English stories"],
+        })
 
-            async def _synth_sample(_v=voice_name, _r=voice_rate, _mp3=mp3_path) -> None:
-                last_exc = None
-                for _ in range(3):
-                    try:
-                        comm = _edge_tts.Communicate(ref_text, _v, rate=_r)
-                        await _asyncio.wait_for(comm.save(str(_mp3)), timeout=20.0)
-                        if _mp3.is_file() and _mp3.stat().st_size > 1000:
-                            return
-                    except Exception as exc:
-                        last_exc = exc
-                raise RuntimeError(f"edge_tts sample synthesis failed ({_v}): {last_exc}")
+        for cand in ise_candidates:
+            pcm_path = xf_dir / f"sample-{len(ise_candidates)}-{cand['category']}-{cand['kind']}.pcm"
+            if cand["kind"] == "media":
+                if not _prepare_media_pcm(cand["local"], cand["url"], pcm_path, cand["duration"]):
+                    continue
+            else:
+                mp3_path = xf_dir / "sample-tts.mp3"
 
-            _asyncio.run(_synth_sample())
-            _subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loglevel",
-                    "error",
-                    "-i",
-                    str(mp3_path),
-                    "-af",
-                    "adelay=300|300,apad=pad_dur=0.3",
-                    "-ac",
-                    "1",
-                    "-ar",
-                    "16000",
-                    "-f",
-                    "s16le",
-                    str(pcm_path),
-                ],
-                check=True,
-            )
+                async def _synth_sample(_v=cand["voice"], _r=cand["rate"], _mp3=mp3_path) -> None:
+                    last_exc = None
+                    for _ in range(3):
+                        try:
+                            comm = _edge_tts.Communicate(ref_text, _v, rate=_r)
+                            await _asyncio.wait_for(comm.save(str(_mp3)), timeout=20.0)
+                            if _mp3.is_file() and _mp3.stat().st_size > 1000:
+                                return
+                        except Exception as exc:
+                            last_exc = exc
+                    raise RuntimeError(f"edge_tts sample synthesis failed ({_v}): {last_exc}")
+
+                _asyncio.run(_synth_sample())
+                _subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-loglevel", "error",
+                        "-i", str(mp3_path),
+                        "-af", "adelay=300|300,apad=pad_dur=0.3",
+                        "-ac", "1", "-ar", "16000", "-f", "s16le",
+                        str(pcm_path),
+                    ],
+                    check=True,
+                )
+
             pcm_bytes = pcm_path.read_bytes()
-            assert len(pcm_bytes) >= 32000, f"sample PCM too short ({voice_name}): {len(pcm_bytes)} bytes"
+            assert len(pcm_bytes) >= 32000, f"sample PCM too short ({cand['label']}): {len(pcm_bytes)} bytes"
             cand_b64 = _base64.b64encode(pcm_bytes).decode("ascii")
 
             st_ise, ise_res = _req_json(
                 "POST",
                 f"{base_url}/api/xf/ise",
                 token,
-                payload={"text": ref_text, "category": "read_chapter", "pcm_b64": cand_b64},
-                timeout=45.0,
+                payload={"text": cand["text"], "category": cand["category"], "pcm_b64": cand_b64},
+                timeout=65.0,
             )
             assert st_ise == 200, f"xf-ise expected 200, got {st_ise}: {ise_res}"
             xml_str = str(ise_res.get("xml") or "").strip()
@@ -1236,17 +1303,20 @@ try:
             xml_root = _ET.fromstring(xml_str)
             eval_node = None
             for root_cand in list(xml_root.iter("rec_paper")) + [xml_root]:
-                for el in root_cand.iter("read_chapter"):
-                    if (
-                        el.get("total_score") is not None
-                        or el.get("accuracy_score") is not None
-                        or el.get("is_rejected") is not None
-                    ):
-                        eval_node = el
+                for tag_name in ("read_chapter", "read_sentence"):
+                    for el in root_cand.iter(tag_name):
+                        if (
+                            el.get("total_score") is not None
+                            or el.get("accuracy_score") is not None
+                            or el.get("is_rejected") is not None
+                        ):
+                            eval_node = el
+                            break
+                    if eval_node is not None:
                         break
                 if eval_node is not None:
                     break
-            assert eval_node is not None, f"xf-ise XML missing scored read_chapter node: {xml_str[:600]}"
+            assert eval_node is not None, f"xf-ise XML missing scored node: {xml_str[:800]}"
             is_rejected = str(eval_node.get("is_rejected") or "").strip().lower()
             except_info = str(eval_node.get("except_info") or "").strip()
             total_score = float(eval_node.get("total_score") or 0.0)
@@ -1255,27 +1325,31 @@ try:
             integrity_score = float(eval_node.get("integrity_score") or 0.0)
             if is_rejected == "true" or except_info not in ("", "0") or total_score <= 0.0:
                 last_ise_err = (
-                    f"voice={voice_name} is_rejected={is_rejected} except_info={except_info} "
-                    f"total_score={total_score} xml={xml_str[:600]}"
+                    f"label={cand['label']} is_rejected={is_rejected} except_info={except_info} "
+                    f"total_score={total_score} xml={xml_str[:2500]}"
                 )
-                print(f"[xf-ise warn] {last_ise_err}; trying fallback voice", flush=True)
+                print(f"[xf-ise warn] {last_ise_err}; trying next candidate", flush=True)
                 continue
             pcm_b64 = cand_b64
+            iat_pcm_b64 = _base64.b64encode(pcm_bytes[: 45 * 32000]).decode("ascii")
+            grade_prompt = cand["prompt"]
+            grade_key_points = cand["key_points"]
+            grade_ref_answer = cand["text"]
             passed_ise = True
             print(
-                f"[xf-ise verify OK] voice={voice_name} total_score={total_score} accuracy={accuracy_score} "
+                f"[xf-ise verify OK] label={cand['label']} total_score={total_score} accuracy={accuracy_score} "
                 f"fluency={fluency_score} integrity={integrity_score} xml_len={len(xml_str)}",
                 flush=True,
             )
             break
-    assert passed_ise, f"xf-ise rejected sample on all voices: {last_ise_err}"
+    assert passed_ise, f"xf-ise rejected sample on all candidates: {last_ise_err}"
 
     st_iat, iat_res = _req_json(
         "POST",
         f"{base_url}/api/xf/iat",
         token,
-        payload={"pcm_b64": pcm_b64},
-        timeout=45.0,
+        payload={"pcm_b64": iat_pcm_b64 or pcm_b64},
+        timeout=65.0,
     )
     assert st_iat == 200, f"xf-iat expected 200, got {st_iat}: {iat_res}"
     transcript = str(iat_res.get("transcript") or "").strip()
@@ -1288,11 +1362,11 @@ try:
         token,
         payload={
             "task_type": "Part B 回答",
-            "prompt": "How is the weather today and what do you enjoy doing?",
+            "prompt": grade_prompt,
             "student_transcript": transcript,
-            "key_points": ["bright and sunny day", "reading English stories"],
+            "key_points": grade_key_points,
             "full_score": 2.0,
-            "reference_answer": ref_text,
+            "reference_answer": grade_ref_answer,
         },
         timeout=45.0,
     )
