@@ -559,9 +559,56 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   Completer<void>? _onlineBankMinSpinCompleter;
   String _selectedYear = 'all';
   String? _selectedPaperId;
+  static const Duration _kFailureNoticeDuration = Duration(seconds: 3);
   bool _loadingPaper = false;
   bool _generating = false;
   String? _statusMessage;
+  Timer? _statusMessageTimer;
+  int _statusMessageToken = 0;
+
+  void _clearStatusMessageTimer() {
+    _statusMessageTimer?.cancel();
+    _statusMessageTimer = null;
+  }
+
+  void _setStatusMessage(
+    String? message, {
+    Duration? autoClearAfter,
+  }) {
+    _clearStatusMessageTimer();
+    final token = ++_statusMessageToken;
+    _statusMessage = message;
+    if (message != null && autoClearAfter != null) {
+      _statusMessageTimer = Timer(autoClearAfter, () {
+        _statusMessageTimer = null;
+        if (!mounted || _statusMessageToken != token) return;
+        setState(() => _statusMessage = null);
+      });
+    }
+  }
+
+  void _showFailureNotice({
+    required String statusMessage,
+    String? toastMessage,
+    VoidCallback? extraState,
+  }) {
+    if (!mounted) return;
+    final p = CelstColors.of(context);
+    setState(() {
+      extraState?.call();
+      _setStatusMessage(
+        statusMessage,
+        autoClearAfter: _kFailureNoticeDuration,
+      );
+    });
+    CelstToast.show(
+      context,
+      toastMessage ?? statusMessage,
+      icon: Icons.error_outline_rounded,
+      accentColor: p.red,
+      duration: _kFailureNoticeDuration,
+    );
+  }
   AiGenerationProgress? _aiProgress;
   AiGenerationCancelToken? _cancelToken;
   int _genSeq = 0;
@@ -677,6 +724,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     _cancelToken?.cancel();
     _cancelToken = null;
     _cancelOnlineBankMinSpin();
+    _clearStatusMessageTimer();
     super.dispose();
   }
 
@@ -793,7 +841,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     setState(() {
       _loadingPaper = true;
       _selectedPaperId = entry.id;
-      _statusMessage = '正在加载${widget.section.shortLabel}特训内容...';
+      _setStatusMessage('正在加载${widget.section.shortLabel}特训内容...');
     });
 
     try {
@@ -803,7 +851,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         widget.paperCache[entry.id] = paper;
       }
       if (!mounted) return;
-      setState(() => _statusMessage = null);
+      setState(() => _setStatusMessage(null));
       if (widget.onStartTrainingAsync != null) {
         await widget.onStartTrainingAsync!(paper, widget.section);
       } else {
@@ -811,7 +859,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
       }
     } catch (_) {
       if (!mounted) return;
-      setState(() => _statusMessage = '加载题目失败，请稍后重试');
+      _showFailureNotice(statusMessage: '加载题目失败，请稍后重试');
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
@@ -953,7 +1001,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                   setState(() {
                                     _generating = false;
                                     _aiProgress = null;
-                                    _statusMessage = '已转入后台生成';
+                                    _setStatusMessage('已转入后台生成');
                                   });
                                 }
                                 widget.backgroundJobManager!
@@ -1057,7 +1105,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 ];
                                 _selectedPaperId = entry.id;
                                 _selectedYear = 'all';
-                                _statusMessage = '已生成专项：${paper.title}';
+                                _setStatusMessage('已生成专项：${paper.title}');
                               });
                               unawaited(widget.authController?.refreshMe());
                               if (ctx.mounted) Navigator.pop(ctx);
@@ -1090,24 +1138,26 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                         RegExp(r'^Bad state:\s*'),
                                         '',
                                       );
-                              setState(() {
-                                _generating = false;
-                                _aiProgress = (prev ??
-                                        AiGenerationProgress.initial(
-                                          engineLabel:
-                                              svc.config.hasBackendServer
-                                                  ? '云端实时进度'
-                                                  : 'AI 出题',
-                                          section: section,
-                                        ))
-                                    .copyWith(
-                                  failed: true,
-                                  stageLabel: '生成失败',
-                                  errorMessage: errMsg,
-                                  elapsedSec: elapsedSec,
-                                );
-                                _statusMessage = '专项生成失败：$errMsg';
-                              });
+                              _showFailureNotice(
+                                statusMessage: '专项生成失败：$errMsg',
+                                extraState: () {
+                                  _generating = false;
+                                  _aiProgress = (prev ??
+                                          AiGenerationProgress.initial(
+                                            engineLabel:
+                                                svc.config.hasBackendServer
+                                                    ? '云端实时进度'
+                                                    : 'AI 出题',
+                                            section: section,
+                                          ))
+                                      .copyWith(
+                                    failed: true,
+                                    stageLabel: '生成失败',
+                                    errorMessage: errMsg,
+                                    elapsedSec: elapsedSec,
+                                  );
+                                },
+                              );
                               if (ctx.mounted) setDlg(() {});
                             } finally {
                               if (identical(activeToken, token)) {

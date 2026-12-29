@@ -177,9 +177,56 @@ class _HomeScreenState extends State<HomeScreen> {
   ExamHistoryStore get _effectiveHistoryStore =>
       widget.historyStore ??
       (_localHistoryStore ??= ExamHistoryStore(authController: widget.authController));
+  static const Duration _kFailureNoticeDuration = Duration(seconds: 3);
   bool _loadingPaper = false;
   bool _generatingPaper = false;
   String? _statusMessage;
+  Timer? _statusMessageTimer;
+  int _statusMessageToken = 0;
+
+  void _clearStatusMessageTimer() {
+    _statusMessageTimer?.cancel();
+    _statusMessageTimer = null;
+  }
+
+  void _setStatusMessage(
+    String? message, {
+    Duration? autoClearAfter,
+  }) {
+    _clearStatusMessageTimer();
+    final token = ++_statusMessageToken;
+    _statusMessage = message;
+    if (message != null && autoClearAfter != null) {
+      _statusMessageTimer = Timer(autoClearAfter, () {
+        _statusMessageTimer = null;
+        if (!mounted || _statusMessageToken != token) return;
+        setState(() => _statusMessage = null);
+      });
+    }
+  }
+
+  void _showFailureNotice({
+    required String statusMessage,
+    String? toastMessage,
+    VoidCallback? extraState,
+  }) {
+    if (!mounted) return;
+    final p = CelstColors.of(context);
+    setState(() {
+      extraState?.call();
+      _setStatusMessage(
+        statusMessage,
+        autoClearAfter: _kFailureNoticeDuration,
+      );
+    });
+    CelstToast.show(
+      context,
+      toastMessage ?? statusMessage,
+      icon: Icons.error_outline_rounded,
+      accentColor: p.red,
+      duration: _kFailureNoticeDuration,
+    );
+  }
   AiGenerationProgress? _aiProgress;
   AiGenerationCancelToken? _aiCancelToken;
   int _aiGenerationSeq = 0;
@@ -328,7 +375,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _localPaperCache[paper.id] = paper;
     setState(() {
       if (_statusMessage == '已转入后台生成') {
-        _statusMessage = null;
+        _setStatusMessage(null);
       }
       final entry = OnlinePaperEntry(
         id: paper.id,
@@ -398,7 +445,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _activeTab = HomeTab.home;
         _selectedPaper = resolved;
-        _statusMessage = null;
+        _setStatusMessage(null);
       });
       final strictMode = await _askExamModeDialog();
       if (strictMode == null || !mounted) return;
@@ -482,6 +529,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _aiCancelToken?.cancel();
     _aiCancelToken = null;
     _cancelFeedMinSpin();
+    _clearStatusMessageTimer();
     _desktopListCtrl.dispose();
     for (final ctrl in _tabScrollCtrls) {
       ctrl.dispose();
@@ -742,11 +790,11 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _loadingPaper = false;
-        _statusMessage = '加载在线试卷失败';
-      });
-      CelstToast.show(context, '加载在线试卷失败，请稍后重试');
+      _showFailureNotice(
+        statusMessage: '加载在线试卷失败',
+        toastMessage: '加载在线试卷失败，请稍后重试',
+        extraState: () => _loadingPaper = false,
+      );
     }
   }
 
@@ -1005,7 +1053,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedPaper = paper;
       _selectedOnline = entry;
       _selectedYear = 'all';
-      _statusMessage = status;
+      _setStatusMessage(status);
     });
   }
 
@@ -1104,12 +1152,12 @@ class _HomeScreenState extends State<HomeScreen> {
       _addAndSelectLocalPaper(paper, status: '已导入试卷：${paper.title}');
     } on FormatException catch (e) {
       if (!mounted) return;
-      setState(() => _statusMessage = '导入失败：${e.message}');
+      _showFailureNotice(statusMessage: '导入失败：${e.message}');
       await _showImportErrorDialog(e.message);
     } catch (_) {
       if (!mounted) return;
       const msg = '文件无法解析，请确认其为按 OpenCELST 格式包装的 .zip 试卷包';
-      setState(() => _statusMessage = '导入失败：$msg');
+      _showFailureNotice(statusMessage: '导入失败：$msg');
       await _showImportErrorDialog(msg);
     }
   }
@@ -1130,7 +1178,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _selectedPaper = cached;
         _selectedOnline = entry;
-        _statusMessage = null;
+        _setStatusMessage(null);
       });
       return;
     }
@@ -1138,7 +1186,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _loadingPaper = true;
       _selectedOnline = entry;
-      _statusMessage = fromUser ? '正在加载试卷...' : null;
+      _setStatusMessage(fromUser ? '正在加载试卷...' : null);
     });
     try {
       final paper = await widget.paperRepository.downloadOnlinePaper(entry);
@@ -1146,16 +1194,18 @@ class _HomeScreenState extends State<HomeScreen> {
       _localPaperCache[entry.id] = paper;
       setState(() {
         _selectedPaper = paper;
-        _statusMessage = null;
+        _setStatusMessage(null);
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _selectedOnline = prevOnline;
-        if (fromUser) {
-          _statusMessage = '加载失败，请稍后重试';
-        }
-      });
+      if (fromUser) {
+        _showFailureNotice(
+          statusMessage: '加载失败，请稍后重试',
+          extraState: () => _selectedOnline = prevOnline,
+        );
+      } else {
+        setState(() => _selectedOnline = prevOnline);
+      }
     } finally {
       if (mounted) setState(() => _loadingPaper = false);
     }
@@ -1310,7 +1360,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   setState(() {
                                     _generatingPaper = false;
                                     _aiProgress = null;
-                                    _statusMessage = '已转入后台生成';
+                                    _setStatusMessage('已转入后台生成');
                                   });
                                 }
                                 widget.backgroundJobManager!
@@ -1440,23 +1490,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                         RegExp(r'^Bad state:\s*'),
                                         '',
                                       );
-                              setState(() {
-                                _generatingPaper = false;
-                                _aiProgress = (prev ??
-                                        AiGenerationProgress.initial(
-                                          engineLabel:
-                                              svc.config.hasBackendServer
-                                                  ? '云端实时进度'
-                                                  : 'AI 出卷',
-                                        ))
-                                    .copyWith(
-                                  failed: true,
-                                  stageLabel: '生成失败',
-                                  errorMessage: errMsg,
-                                  elapsedSec: elapsedSec,
-                                );
-                                _statusMessage = '生成失败：$errMsg';
-                              });
+                              _showFailureNotice(
+                                statusMessage: '生成失败：$errMsg',
+                                extraState: () {
+                                  _generatingPaper = false;
+                                  _aiProgress = (prev ??
+                                          AiGenerationProgress.initial(
+                                            engineLabel:
+                                                svc.config.hasBackendServer
+                                                    ? '云端实时进度'
+                                                    : 'AI 出卷',
+                                          ))
+                                      .copyWith(
+                                    failed: true,
+                                    stageLabel: '生成失败',
+                                    errorMessage: errMsg,
+                                    elapsedSec: elapsedSec,
+                                  );
+                                },
+                              );
                               if (ctx.mounted) setDlg(() {});
                             } finally {
                               if (identical(activeToken, token)) {

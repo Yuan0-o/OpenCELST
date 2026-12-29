@@ -8,6 +8,7 @@ import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
+import 'package:opencelst/ui/ios/ios_ui.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/section_training_tab_view.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
@@ -17,9 +18,14 @@ class _FakeOnlineBankRepository extends PaperRepository {
   int fetchCount = 0;
   String? lastKind;
   Completer<void>? pendingSecondFetch;
+  final bool failDownload;
   List<OnlinePaperEntry> batch;
 
-  _FakeOnlineBankRepository(this.batch, {this.pendingSecondFetch});
+  _FakeOnlineBankRepository(
+    this.batch, {
+    this.pendingSecondFetch,
+    this.failDownload = false,
+  });
 
   @override
   Future<List<OnlinePaperEntry>> fetchOnlineCatalog() async => const [];
@@ -48,12 +54,22 @@ class _FakeOnlineBankRepository extends PaperRepository {
     String apiBaseUrl,
   ) async =>
       const [];
+
+  @override
+  Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
+    if (failDownload) {
+      throw StateError('mock download failed');
+    }
+    return super.downloadOnlinePaper(entry);
+  }
 }
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+
+  tearDown(CelstToast.clearAll);
 
   testWidgets(
       'HomeScreen shows 16 online bank cards by default and spins refresh icon on 换一批',
@@ -300,5 +316,139 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(ringFinder, findsNothing);
     expect(find.text('Mock Bank Paper 20'), findsOneWidget);
+  });
+
+  testWidgets(
+      'HomeScreen online paper load failure shows inline prompt and bottom popup for 3s then auto-dismisses',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final mockPapers = List<OnlinePaperEntry>.generate(
+      4,
+      (i) => OnlinePaperEntry(
+        id: 'mock-fail-bank-${i + 1}',
+        title: 'Mock Bank Paper ${i + 1}',
+        url:
+            'https://api.opencelst.cv/api/exercises/mock-fail-bank-${i + 1}/download.zip',
+        category: 'online_bank',
+        sourceType: 'online_bank',
+        sourceLabel: 'AI 模拟卷',
+        createdAt: '2026-12-29',
+      ),
+    );
+    final repo = _FakeOnlineBankRepository(mockPapers, failDownload: true);
+    final keyPool = XfKeyPool();
+    final aiSvc = AiPaperService(keyPool);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: keyPool,
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final cardFinder = find.text('Mock Bank Paper 1');
+    await tester.ensureVisible(cardFinder);
+    await tester.tap(cardFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final practiceBtn = find.text('自由练习');
+    expect(practiceBtn, findsOneWidget);
+    await tester.tap(practiceBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('加载在线试卷失败'), findsOneWidget);
+    expect(find.text('加载在线试卷失败，请稍后重试'), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2400));
+    expect(find.text('加载在线试卷失败'), findsOneWidget);
+    expect(find.text('加载在线试卷失败，请稍后重试'), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('加载在线试卷失败'), findsNothing);
+    expect(find.text('加载在线试卷失败，请稍后重试'), findsNothing);
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'SectionTrainingDetailPage online bank load failure shows inline prompt and bottom popup for 3s then auto-dismisses',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final mockPapers = List<OnlinePaperEntry>.generate(
+      4,
+      (i) => OnlinePaperEntry(
+        id: 'mock-fail-part-a-${i + 1}',
+        title: 'Mock Part A ${i + 1}',
+        url:
+            'https://api.opencelst.cv/api/exercises/mock-fail-part-a-${i + 1}/download.zip',
+        category: 'online_bank',
+        sourceType: 'online_bank',
+        sourceLabel: 'AI 模拟卷',
+        createdAt: '2026-12-29',
+      ),
+    );
+    final repo = _FakeOnlineBankRepository(mockPapers, failDownload: true);
+    final keyPool = XfKeyPool();
+    final aiSvc = AiPaperService(keyPool);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: SectionTrainingDetailPage(
+          section: ExamSection.partA,
+          catalogPapers: const [],
+          sectionAiEntries: const [],
+          paperCache: <String, CelstPaper>{},
+          sessionGeneratedAiPaperIds: <String>{},
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          keyPool: keyPool,
+          onStartTraining: (_, __) {},
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final cardFinder = find.text('Mock Part A 1');
+    await tester.ensureVisible(cardFinder);
+    await tester.tap(cardFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final startBtn = find.text('开始练习');
+    expect(startBtn, findsOneWidget);
+    await tester.tap(startBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('加载题目失败，请稍后重试'), findsNWidgets(2));
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 2400));
+    expect(find.text('加载题目失败，请稍后重试'), findsNWidgets(2));
+    expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('加载题目失败，请稍后重试'), findsNothing);
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
   });
 }

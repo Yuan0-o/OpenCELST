@@ -218,6 +218,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=[
+        "Content-Disposition",
         "X-Paper-Id",
         "X-Paper-Title",
         "X-Paper-Section",
