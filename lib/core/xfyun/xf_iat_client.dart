@@ -123,7 +123,7 @@ class XfIatClient {
 
     try {
       await channel.ready;
-      final framer = PcmChunkFramer(chunkBytes: 3840);
+      final framer = PcmChunkFramer(chunkBytes: 1280);
       final frames = <Uint8List>[...framer.push(pcmBytes)];
       final tail = framer.flushRemainder();
       if (tail.isNotEmpty) frames.add(tail);
@@ -139,7 +139,7 @@ class XfIatClient {
             'business': {
               'language': 'en_us',
               'domain': 'iat',
-              'vad_eos': 10000,
+              'vad_eos': 5000,
               'ptt': 1,
             },
           // Note: IAT uses data.audio (whereas ISE uses data.data)
@@ -151,7 +151,9 @@ class XfIatClient {
           },
         };
         channel.sink.add(jsonEncode(payload));
-        await Future.delayed(const Duration(milliseconds: 20));
+        if (!completer.isCompleted) {
+          await Future.delayed(const Duration(milliseconds: 40));
+        }
       }
       if (!completer.isCompleted) {
         channel.sink.add(jsonEncode({
@@ -163,7 +165,13 @@ class XfIatClient {
           },
         }));
       }
-      return await completer.future.timeout(const Duration(seconds: 35));
+      try {
+        return await completer.future.timeout(const Duration(seconds: 35));
+      } on TimeoutException {
+        final partial = sb.toString().trim();
+        if (partial.isNotEmpty) return partial;
+        rethrow;
+      }
     } finally {
       try {
         await sub.cancel();

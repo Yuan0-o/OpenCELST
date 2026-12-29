@@ -247,6 +247,33 @@ class CelstEvaluator {
       recordingWav: audio.wavBytes,
       frameOffset: firstPrepared.leadingTrimFrames,
     );
+    if (res.isRejected && res.exceptInfo == 28676) {
+      try {
+        final fallbackJson = await _postBackendJson(
+          '/api/xf/ise',
+          {
+            'text': partA.text,
+            'category': 'read_sentence',
+            'pcm_b64': base64Encode(firstPrepared.bytes),
+          },
+          timeout: const Duration(seconds: 45),
+        );
+        final fallbackXml = fallbackJson['xml']?.toString() ?? '';
+        if (fallbackXml.trim().isNotEmpty) {
+          final fallbackRes = parseIseXmlResult(
+            fallbackXml,
+            fullScore: partA.fullScore,
+            recordingWav: audio.wavBytes,
+            frameOffset: firstPrepared.leadingTrimFrames,
+          );
+          if (!fallbackRes.isRejected &&
+              fallbackRes.exceptInfo == 0 &&
+              fallbackRes.score20 > 0) {
+            res = fallbackRes;
+          }
+        }
+      } catch (_) {}
+    }
     if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
         computePcmPeak(audio.pcmBytes) >= 400) {
       final boosted = normalizePcmWithOffset(
@@ -369,6 +396,29 @@ class CelstEvaluator {
         onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
       ),
     );
+    if (res.isRejected && res.exceptInfo == 28676) {
+      try {
+        final retried = await keyPool.runWithFailover(
+          (cred) => _ise.evaluateReadAloud(
+            cred: cred,
+            category: 'read_sentence',
+            text: partA.text,
+            pcmBytes: audio.pcmBytes,
+            fullScore: partA.fullScore,
+            recordingWav: audio.wavBytes,
+            trimSilence: false,
+            frameOffset: 0,
+            clockOffset: _clockOffset,
+            onClockCalibrationNeeded: _calibrateClockOffsetFromBackend,
+          ),
+        );
+        if (!retried.isRejected &&
+            retried.exceptInfo == 0 &&
+            retried.score20 > 0) {
+          res = retried;
+        }
+      } catch (_) {}
+    }
     if ((res.exceptInfo == 28689 || res.exceptInfo == 28673) &&
         computePcmPeak(audio.pcmBytes) >= 400) {
       final boosted = normalizePcmWithOffset(

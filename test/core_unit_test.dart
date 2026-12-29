@@ -2194,6 +2194,116 @@ Woman：Got it, thanks.
       }
     });
 
+    test('CelstEvaluator retries read_sentence on 28676 and preserves rejection when both reject', () async {
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      final seenCategories = <String>[];
+      bool rejectSentenceToo = false;
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serverSub = server.listen((req) async {
+        final ws = await WebSocketTransformer.upgrade(req);
+        String activeCategory = '';
+        ws.listen((msg) {
+          final obj = jsonDecode(msg.toString()) as Map<String, dynamic>;
+          final business = obj['business'] as Map<String, dynamic>?;
+          if (business != null && business['cmd'] == 'ssb') {
+            activeCategory = business['category']?.toString() ?? '';
+            seenCategories.add(activeCategory);
+          }
+          final data = obj['data'] as Map<String, dynamic>?;
+          if (data != null && data['status'] == 2) {
+            final shouldReject =
+                activeCategory == 'read_chapter' || rejectSentenceToo;
+            final xml = shouldReject
+                ? '''
+<xml_result>
+  <read_chapter accuracy_score="100" fluency_score="100" integrity_score="100"
+                total_score="100" is_rejected="true" except_info="28676" reject_type="128"/>
+</xml_result>'''
+                : '''
+<xml_result>
+  <read_sentence>
+    <rec_paper>
+      <read_chapter accuracy_score="96" fluency_score="94" integrity_score="100"
+                    total_score="96" is_rejected="false" except_info="0" reject_type="0">
+        <word content="good" total_score="96" dp_message="0" beg_pos="10" end_pos="30"/>
+      </read_chapter>
+    </rec_paper>
+  </read_sentence>
+</xml_result>''';
+            ws.add(jsonEncode({
+              'code': 0,
+              'data': {'status': 2, 'data': base64.encode(utf8.encode(xml))},
+            }));
+          }
+        });
+      });
+
+      try {
+        final pool = XfKeyPool(
+          overrideEnvB64: '',
+          randomizeStart: false,
+          extraKeys: const [
+            XfCredential(
+              name: 'direct1',
+              appId: '12345678',
+              apiKey: '0123456789abcdef0123456789abcdef',
+              apiSecret: 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4',
+            ),
+          ],
+        );
+        final evaluator = CelstEvaluator(
+          pool,
+          iseClient: XfIseClient(
+            channelFactory: (uri) => WebSocketChannel.connect(
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+            ),
+          ),
+        );
+
+        final speechPcm = Uint8List(32000);
+        final sbd = ByteData.sublistView(speechPcm);
+        for (var i = 0; i < 8000; i++) {
+          final s = (sin(2 * pi * 440 * i / 16000) * 5000).round();
+          sbd.setInt16(i * 2, s, Endian.little);
+        }
+        final audio = RecordedAudio(
+          pcmBytes: speechPcm,
+          wavBytes: wrapPcm16kMonoAsWav(speechPcm),
+          durationMs: 1000,
+        );
+
+        // 1) read_chapter 28676 -> read_sentence succeeds
+        final recovered = await evaluator.evaluatePartA(
+          partA: buildTestPaper().partA,
+          audio: audio,
+        );
+        expect(seenCategories, ['read_chapter', 'read_sentence']);
+        expect(recovered.isRejected, isFalse);
+        expect(recovered.exceptInfo, 0);
+        expect(recovered.score20, greaterThan(15));
+        expect(recovered.words.length, 1);
+
+        // 2) Both reject -> stays rejected with 0 score
+        seenCategories.clear();
+        rejectSentenceToo = true;
+        final rejected = await evaluator.evaluatePartA(
+          partA: buildTestPaper().partA,
+          audio: audio,
+        );
+        expect(seenCategories, ['read_chapter', 'read_sentence']);
+        expect(rejected.isRejected, isTrue);
+        expect(rejected.exceptInfo, 28676);
+        expect(rejected.score20, 0.0);
+        expect(rejected.words, isEmpty);
+      } finally {
+        await serverSub.cancel();
+        await server.close(force: true);
+        HttpOverrides.global = prevOverrides;
+      }
+    });
+
     test('AiPaperService polls /api/generate-paper/jobs end-to-end and downloads valid zip', () async {
       final fixturePaper = buildTestPaper();
       final archive = Archive();
