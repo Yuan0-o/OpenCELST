@@ -458,6 +458,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       }
       unawaited(_promptResumeAfterBackgroundPause());
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _promptResumeAfterBackgroundPause() async {

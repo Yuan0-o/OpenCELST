@@ -24,7 +24,44 @@ Future<void> _sendSystemBack(WidgetTester tester) async {
 
 Future<void> _pumpFrames(WidgetTester tester) async {
   await tester.pump();
+  await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// Walks Flutter's legal `AppLifecycleState` transition graph so debug-mode
+/// assertions inside `AppLifecycleListener` are always satisfied.
+void _transitionLifecycle(
+  WidgetTester tester,
+  List<AppLifecycleState> sequence,
+) {
+  for (final state in sequence) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
+void _resetLifecycleToResumed(WidgetTester tester) {
+  switch (tester.binding.lifecycleState) {
+    case null:
+    case AppLifecycleState.resumed:
+      return;
+    case AppLifecycleState.inactive:
+    case AppLifecycleState.detached:
+      _transitionLifecycle(tester, [AppLifecycleState.resumed]);
+    case AppLifecycleState.hidden:
+      _transitionLifecycle(
+        tester,
+        [AppLifecycleState.inactive, AppLifecycleState.resumed],
+      );
+    case AppLifecycleState.paused:
+      _transitionLifecycle(
+        tester,
+        [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ],
+      );
+  }
 }
 
 ExamStartConfig _buildConfig({bool strictExamMode = false}) {
@@ -41,10 +78,11 @@ ExamStartConfig _buildConfig({bool strictExamMode = false}) {
 
 void main() {
   Future<void> setViewport(WidgetTester tester, Size size) async {
+    _resetLifecycleToResumed(tester);
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      _resetLifecycleToResumed(tester);
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
@@ -74,7 +112,7 @@ void main() {
     expect(find.text('00:15'), findsOneWidget);
 
     // Switch away (e.g. desktop Alt+Tab / inactive)
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    _transitionLifecycle(tester, [AppLifecycleState.inactive]);
     await tester.pump();
     expect(find.text('已暂停'), findsWidgets);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
@@ -86,7 +124,7 @@ void main() {
     expect(find.text('已暂停'), findsWidgets);
 
     // Return to exam -> resume confirmation dialog opens
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [AppLifecycleState.resumed]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
@@ -101,11 +139,19 @@ void main() {
     expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
     expect(exitCalls, 0);
 
-    // Second switch (mobile paused -> resumed) and exit
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    // Second switch (mobile inactive -> hidden -> paused -> hidden -> inactive -> resumed) and exit
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
     await tester.pump();
     expect(find.text('已暂停'), findsWidgets);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
@@ -138,13 +184,13 @@ void main() {
     expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
     expect(find.text('已暂停'), findsNothing);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    _transitionLifecycle(tester, [AppLifecycleState.inactive]);
     await tester.pump();
     expect(find.text('已暂停'), findsWidgets);
     expect(find.byIcon(Icons.pause_rounded), findsNothing);
     expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [AppLifecycleState.resumed]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
@@ -155,10 +201,16 @@ void main() {
     expect(find.text('已暂停'), findsNothing);
     expect(exitCalls, 0);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]);
     await tester.pump();
     expect(find.text('已暂停'), findsWidgets);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('退出考试'));
@@ -184,21 +236,34 @@ void main() {
     );
     await tester.pump();
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
     await tester.pump();
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
 
     // Leave again while dialog is already open and come back
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
     await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
@@ -222,9 +287,17 @@ void main() {
     );
     await tester.pump();
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
     await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.text('考试已暂停'), findsOneWidget);
 
@@ -261,10 +334,17 @@ void main() {
     expect(find.text('退出考试？'), findsOneWidget);
     expect(find.byType(AlertDialog), findsOneWidget);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
     await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
 
     expect(find.byType(AlertDialog), findsOneWidget);
