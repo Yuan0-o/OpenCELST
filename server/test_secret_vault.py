@@ -268,15 +268,30 @@ class SecretVaultStorageTests(unittest.TestCase):
                 self.assertTrue(sv._is_denied_output_key(k), f"{k} should be denied in CI vault output")
 
     def test_mail_from_legacy_migration_and_role_env_deny_list(self) -> None:
-        for k in ("MAIL_FROM", "MAIL_FROM_NOREPLY", "MAIL_FROM_HELLO", "MAIL_FROM_SUPPORT", "MAIL_REPLY_TO"):
+        for k in (
+            "MAIL_FROM",
+            "MAIL_FROM_NOREPLY",
+            "MAIL_FROM_HELLO",
+            "MAIL_FROM_SUPPORT",
+            "MAIL_REPLY_TO",
+            "MAIL_FORWARD_TO",
+        ):
             self.assertTrue(sv._is_denied_output_key(k), f"{k} must never be exported via CI vault")
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "secrets.env"
-            target.write_text("MAIL_FROM=OpenCELST Support <support@opencelst.cv>\n", encoding="utf-8")
+            target.write_text(
+                "MAIL_FROM=OpenCELST Support <support@opencelst.cv>\n"
+                "MAIL_FORWARD_TO=yuan47578@gmail.com,yilec8529@gmail.com,polesmini1@gmail.com\n",
+                encoding="utf-8",
+            )
             sv.reorganize_vault_file(target)
             parsed = sv.parse_env_file(target)
             self.assertEqual(parsed.get("MAIL_FROM"), "OpenCELST <noreply@opencelst.cv>")
+            self.assertEqual(
+                parsed.get("MAIL_FORWARD_TO"),
+                "yuan47578@gmail.com,yilec8529@gmail.com,polesmini1@gmail.com",
+            )
 
     def test_mail_provider_order_legacy_migration(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

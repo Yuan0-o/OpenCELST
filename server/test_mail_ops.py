@@ -42,131 +42,130 @@ class AnnouncementEmailTests(unittest.TestCase):
 
 
 class MailOpsTests(unittest.TestCase):
-    def test_setup_cloudflare_drops_noreply_hello_and_catch_all_keeping_support_only(self) -> None:
+    def test_build_email_forwarder_worker_js_contains_all_three_defaults(self) -> None:
+        targets = mail_ops.parse_forward_targets(None)
+        self.assertEqual(
+            targets,
+            ["yuan47578@gmail.com", "yilec8529@gmail.com", "polesmini1@gmail.com"],
+        )
+        js = mail_ops.build_email_forwarder_worker_js(targets)
+        self.assertIn("yuan47578@gmail.com", js)
+        self.assertIn("yilec8529@gmail.com", js)
+        self.assertIn("polesmini1@gmail.com", js)
+        self.assertIn("Promise.allSettled", js)
+        self.assertIn("message.forward(addr)", js)
+
+    def test_setup_cloudflare_multi_recipient_deploys_worker_and_syncs_all_three_mailboxes(self) -> None:
         env = {"CF_API_TOKEN": "cf_tok_dummy", "CF_ZONE_ID": "zone_123"}
         rules = [
             {
                 "id": "r_sup",
                 "enabled": True,
                 "matchers": [{"type": "literal", "field": "to", "value": "support@opencelst.cv"}],
-                "actions": [{"type": "worker", "value": ["opencelst-support-fanout"]}],
+                "actions": [{"type": "forward", "value": ["yuan47578@gmail.com"]}],
             },
             {
                 "id": "r_nr",
                 "enabled": True,
                 "matchers": [{"type": "literal", "field": "to", "value": "noreply@opencelst.cv"}],
-                "actions": [{"type": "drop", "value": []}],
-            },
-            {
-                "id": "r_hl",
-                "enabled": True,
-                "matchers": [{"type": "literal", "field": "to", "value": "hello@opencelst.cv"}],
-                "actions": [{"type": "forward", "value": ["a@example.com", "b@example.com", "c@example.com"]}],
+                "actions": [{"type": "worker", "value": ["opencelst-mail-forwarder"]}],
             },
         ]
-        catch_all = {
-            "id": "r_ca",
-            "enabled": True,
-            "matchers": [{"type": "all"}],
-            "actions": [{"type": "forward", "value": ["a@example.com"]}],
-        }
+        http_calls: list[tuple[str, str, dict | None]] = []
+        upload_calls: list[tuple[str, list]] = []
+
+        def fake_http(method, url, *, headers, body=None, timeout=20.0):
+            http_calls.append((method, url, body))
+            if method == "GET" and url.endswith("/zones/zone_123"):
+                return 200, {"success": True, "result": {"id": "zone_123", "account": {"id": "acct_999"}}}
+            if method == "GET" and "/email/routing/addresses" in url:
+                return 200, {
+                    "success": True,
+                    "result": [
+                        {"email": "yuan47578@gmail.com", "verified": "2026-01-01T00:00:00Z"},
+                        {"email": "yilec8529@qq.com", "verified": "2026-01-02T00:00:00Z"},
+                    ],
+                }
+            if method == "POST" and url.endswith("/email/routing/addresses"):
+                return 200, {"success": True, "result": body}
+            if method == "GET" and url.endswith("/email/routing/rules"):
+                return 200, {"success": True, "result": rules}
+            return 200, {"success": True, "result": body}
+
+        def fake_upload(url, *, headers, parts, timeout=20.0):
+            upload_calls.append((url, list(parts)))
+            return 200, {"success": True, "result": {"id": "opencelst-mail-forwarder"}}
+
+        res = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http, upload_fn=fake_upload)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["worker"]["status"], "deployed")
+        self.assertTrue(res["worker"]["multi_forward_ready"])
+        self.assertEqual(
+            res["forward_targets"],
+            ["yuan47578@gmail.com", "yilec8529@qq.com", "polesmini1@gmail.com"],
+        )
+        self.assertEqual(res["destinations"]["yuan47578@gmail.com"], "verified")
+        self.assertEqual(res["destinations"]["yilec8529@qq.com"], "verified")
+        self.assertEqual(res["destinations"]["polesmini1@gmail.com"], "created_pending_verification")
+        self.assertEqual(res["results"]["support@opencelst.cv"], "updated")
+        self.assertEqual(res["results"]["noreply@opencelst.cv"], "unchanged")
+        self.assertEqual(res["results"]["hello@opencelst.cv"], "created")
+        self.assertEqual(len(upload_calls), 1)
+        self.assertTrue(upload_calls[0][0].endswith("/accounts/acct_999/workers/scripts/opencelst-mail-forwarder"))
+        worker_js = upload_calls[0][1][1][3].decode("utf-8")
+        self.assertIn("yilec8529@qq.com", worker_js)
+        self.assertIn("polesmini1@gmail.com", worker_js)
+        self.assertNotIn("cf_tok_dummy", json.dumps(res))
+
+    def test_setup_cloudflare_fallback_clones_support_when_worker_upload_forbidden(self) -> None:
+        env = {"CF_API_TOKEN": "cf_tok_dummy", "CF_ZONE_ID": "zone_123", "CF_ACCOUNT_ID": "acct_1"}
+        rules = [
+            {
+                "id": "r_sup",
+                "enabled": True,
+                "matchers": [{"type": "literal", "field": "to", "value": "support@opencelst.cv"}],
+                "actions": [{"type": "forward", "value": ["yuan47578@gmail.com"]}],
+            },
+            {
+                "id": "r_nr",
+                "enabled": True,
+                "matchers": [{"type": "literal", "field": "to", "value": "noreply@opencelst.cv"}],
+                "actions": [{"type": "forward", "value": ["yuan47578@gmail.com"]}],
+            },
+        ]
         calls: list[tuple[str, str, dict | None]] = []
 
         def fake_http(method, url, *, headers, body=None, timeout=20.0):
             calls.append((method, url, body))
-            if method == "GET" and url.endswith("/catch_all"):
-                return 200, {"success": True, "result": catch_all}
+            if "/email/routing/addresses" in url:
+                return 403, {"success": False}
             if method == "GET":
                 return 200, {"success": True, "result": rules}
             return 200, {"success": True, "result": body}
 
-        res = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http)
+        def fake_upload_403(url, *, headers, parts, timeout=20.0):
+            return 403, {"success": False}
+
+        res = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http, upload_fn=fake_upload_403)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["forward_only"], "support@opencelst.cv")
-        self.assertEqual(res["support_actions"], [{"type": "worker", "value": ["opencelst-support-fanout"]}])
-        self.assertEqual(res["results"]["noreply@opencelst.cv"], "unchanged_drop")
-        self.assertEqual(res["results"]["hello@opencelst.cv"], "updated_drop")
-        self.assertEqual(res["catch_all"], "updated_drop")
-        self.assertEqual(res["unexpected_forwarding"], [])
+        self.assertFalse(res["worker"]["multi_forward_ready"])
+        self.assertIn("Workers Scripts: Edit", res.get("warning", ""))
+        self.assertEqual(res["results"]["noreply@opencelst.cv"], "unchanged")
+        self.assertEqual(res["results"]["hello@opencelst.cv"], "created")
+        posts = [c for c in calls if c[0] == "POST" and "/rules" in c[1]]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(
+            posts[0][2]["matchers"],
+            [{"type": "literal", "field": "to", "value": "hello@opencelst.cv"}],
+        )
+        self.assertEqual(
+            posts[0][2]["actions"],
+            [{"type": "forward", "value": ["yuan47578@gmail.com"]}],
+        )
 
-        mutating = [(m, u, b) for m, u, b in calls if m != "GET"]
-        self.assertEqual(len(mutating), 2)
-        self.assertEqual(mutating[0][0], "PUT")
-        self.assertTrue(mutating[0][1].endswith("/r_hl"))
-        hl_body = mutating[0][2] or {}
-        self.assertTrue(hl_body["enabled"])
-        self.assertEqual(hl_body["actions"], [{"type": "drop"}])
-        self.assertNotIn("value", hl_body["actions"][0])
-
-        self.assertEqual(mutating[1][0], "PUT")
-        self.assertTrue(mutating[1][1].endswith("/catch_all"))
-        ca_body = mutating[1][2] or {}
-        self.assertTrue(ca_body["enabled"])
-        self.assertEqual(ca_body["matchers"], [{"type": "all"}])
-        self.assertEqual(ca_body["actions"], [{"type": "drop"}])
-        self.assertNotIn("value", ca_body["actions"][0])
-
-        # Ensure support@ rule was never mutated or deleted.
-        self.assertFalse(any("/r_sup" in u for _, u, _ in calls))
-
-    def test_setup_cloudflare_creates_drop_rule_when_hello_missing_and_respects_dry_run(self) -> None:
+    def test_setup_cloudflare_single_recipient_updates_mismatched_rules(self) -> None:
         env = {"CF_API_TOKEN": "cf_tok_dummy", "CF_ZONE_ID": "zone_123"}
         rules = [
-            {
-                "id": "r_sup",
-                "enabled": True,
-                "matchers": [{"type": "literal", "field": "to", "value": "support@opencelst.cv"}],
-                "actions": [{"type": "forward", "value": ["a@example.com"]}],
-            },
-        ]
-        catch_all = {
-            "id": "r_ca",
-            "enabled": True,
-            "matchers": [{"type": "all"}],
-            "actions": [{"type": "drop"}],
-        }
-
-        calls_dry: list[tuple[str, str, dict | None]] = []
-
-        def fake_http_dry(method, url, *, headers, body=None, timeout=20.0):
-            calls_dry.append((method, url, body))
-            if method == "GET" and url.endswith("/catch_all"):
-                return 200, {"success": True, "result": catch_all}
-            if method == "GET":
-                return 200, {"success": True, "result": rules}
-            raise AssertionError(f"unexpected mutating call in dry_run: {method} {url}")
-
-        res_dry = mail_ops.setup_cloudflare_routing(env, dry_run=True, http_fn=fake_http_dry)
-        self.assertTrue(res_dry["ok"])
-        self.assertEqual(res_dry["results"]["noreply@opencelst.cv"], "would_create_drop")
-        self.assertEqual(res_dry["results"]["hello@opencelst.cv"], "would_create_drop")
-        self.assertEqual(res_dry["catch_all"], "unchanged_drop")
-        self.assertTrue(all(m == "GET" for m, _, _ in calls_dry))
-
-        calls_live: list[tuple[str, str, dict | None]] = []
-
-        def fake_http_live(method, url, *, headers, body=None, timeout=20.0):
-            calls_live.append((method, url, body))
-            if method == "GET" and url.endswith("/catch_all"):
-                return 200, {"success": True, "result": catch_all}
-            if method == "GET":
-                return 200, {"success": True, "result": rules}
-            return 200, {"success": True, "result": body}
-
-        res_live = mail_ops.setup_cloudflare_routing(env, dry_run=False, http_fn=fake_http_live)
-        self.assertTrue(res_live["ok"])
-        self.assertEqual(res_live["results"]["noreply@opencelst.cv"], "created_drop")
-        self.assertEqual(res_live["results"]["hello@opencelst.cv"], "created_drop")
-        self.assertEqual(res_live["catch_all"], "unchanged_drop")
-        posts = [(m, u, b) for m, u, b in calls_live if m == "POST"]
-        self.assertEqual(len(posts), 2)
-        for _, _, body in posts:
-            self.assertEqual((body or {})["actions"], [{"type": "drop"}])
-            self.assertNotIn("value", (body or {})["actions"][0])
-
-    def test_setup_cloudflare_rejects_other_forwarding_rules_and_invalid_support(self) -> None:
-        env = {"CF_API_TOKEN": "cf_tok_dummy", "CF_ZONE_ID": "zone_123"}
-        rules_extra = [
             {
                 "id": "r_sup",
                 "enabled": True,
@@ -177,72 +176,32 @@ class MailOpsTests(unittest.TestCase):
                 "id": "r_nr",
                 "enabled": True,
                 "matchers": [{"type": "literal", "field": "to", "value": "noreply@opencelst.cv"}],
-                "actions": [{"type": "drop"}],
+                "actions": [{"type": "forward", "value": ["old@example.com"]}],
             },
             {
                 "id": "r_hl",
-                "enabled": True,
+                "enabled": False,
                 "matchers": [{"type": "literal", "field": "to", "value": "hello@opencelst.cv"}],
-                "actions": [{"type": "drop"}],
-            },
-            {
-                "id": "r_other",
-                "enabled": True,
-                "matchers": [{"type": "literal", "field": "to", "value": "other@opencelst.cv"}],
-                "actions": [{"type": "forward", "value": ["x@example.com"]}],
+                "actions": [{"type": "forward", "value": ["a@example.com"]}],
             },
         ]
-        catch_all = {
-            "id": "r_ca",
-            "enabled": True,
-            "matchers": [{"type": "all"}],
-            "actions": [{"type": "drop"}],
-        }
+        calls: list[tuple[str, str]] = []
 
-        def fake_http_extra(method, url, *, headers, body=None, timeout=20.0):
-            if method == "GET" and url.endswith("/catch_all"):
-                return 200, {"success": True, "result": catch_all}
-            return 200, {"success": True, "result": rules_extra}
+        def fake_http(method, url, *, headers, body=None, timeout=20.0):
+            calls.append((method, url))
+            if method == "GET":
+                return 200, {"success": True, "result": rules}
+            return 200, {"success": True, "result": body}
 
-        res_extra = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http_extra)
-        self.assertFalse(res_extra["ok"])
-        self.assertEqual(res_extra["unexpected_forwarding"], ["other@opencelst.cv"])
-
-        # Disabled support@ rule must fail closed.
-        def fake_http_disabled(method, url, *, headers, body=None, timeout=20.0):
-            return 200, {
-                "success": True,
-                "result": [
-                    {
-                        "id": "r_sup",
-                        "enabled": False,
-                        "matchers": [{"type": "literal", "field": "to", "value": "support@opencelst.cv"}],
-                        "actions": [{"type": "forward", "value": ["a@example.com"]}],
-                    }
-                ],
-            }
-
-        res_dis = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http_disabled)
-        self.assertFalse(res_dis["ok"])
-        self.assertIn("support@opencelst.cv", res_dis["error"])
-
-        # support@ set to drop must fail closed.
-        def fake_http_dropped(method, url, *, headers, body=None, timeout=20.0):
-            return 200, {
-                "success": True,
-                "result": [
-                    {
-                        "id": "r_sup",
-                        "enabled": True,
-                        "matchers": [{"type": "literal", "field": "to", "value": "support@opencelst.cv"}],
-                        "actions": [{"type": "drop"}],
-                    }
-                ],
-            }
-
-        res_drop = mail_ops.setup_cloudflare_routing(env, http_fn=fake_http_dropped)
-        self.assertFalse(res_drop["ok"])
-        self.assertIn("support@opencelst.cv", res_drop["error"])
+        res = mail_ops.setup_cloudflare_routing(env, forward_to="a@example.com", http_fn=fake_http)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["results"]["support@opencelst.cv"], "unchanged")
+        self.assertEqual(res["results"]["noreply@opencelst.cv"], "updated")
+        self.assertEqual(res["results"]["hello@opencelst.cv"], "updated")
+        self.assertEqual(calls[1][0], "PUT")
+        self.assertTrue(calls[1][1].endswith("/r_nr"))
+        self.assertEqual(calls[2][0], "PUT")
+        self.assertTrue(calls[2][1].endswith("/r_hl"))
 
     def test_setup_providers_verifies_resend_and_registers_brevo_senders(self) -> None:
         env = {"RESEND_API_KEY": "Bearer rs_dummy", "BREVO_API_KEY": "bv_dummy"}
@@ -255,7 +214,6 @@ class MailOpsTests(unittest.TestCase):
             if "brevo.com/v3/senders" in url and method == "GET":
                 return 200, {
                     "senders": [
-                        {"email": "support@opencelst.cv", "active": True},
                         {"email": "noreply@opencelst.cv", "active": True},
                     ]
                 }
@@ -267,12 +225,18 @@ class MailOpsTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertTrue(res["resend"]["ok"])
         self.assertEqual(res["resend"]["status"], "verified")
+        self.assertEqual(
+            res["resend"]["authorized_senders"],
+            ["support@opencelst.cv", "noreply@opencelst.cv", "hello@opencelst.cv"],
+        )
         self.assertTrue(res["brevo"]["ok"])
+        self.assertEqual(res["brevo"]["results"]["support@opencelst.cv"], "created")
         self.assertEqual(res["brevo"]["results"]["noreply@opencelst.cv"], "exists_active")
         self.assertEqual(res["brevo"]["results"]["hello@opencelst.cv"], "created")
         posts = [c for c in calls if c[0] == "POST"]
-        self.assertEqual(len(posts), 1)
-        self.assertEqual(posts[0][2], {"name": "OpenCELST", "email": "hello@opencelst.cv"})
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0][2], {"name": "OpenCELST Support", "email": "support@opencelst.cv"})
+        self.assertEqual(posts[1][2], {"name": "OpenCELST", "email": "hello@opencelst.cv"})
 
     def test_smoke_test_sends_three_distinct_roles(self) -> None:
         env = {"RESEND_API_KEY": "rs_dummy"}

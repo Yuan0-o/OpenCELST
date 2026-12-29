@@ -1760,6 +1760,13 @@ jobs:
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"
+          mr_status = auth_status.get("mail_rotation") or {}
+          mr_senders = mr_status.get("senders") or {}
+          assert mr_senders.get("noreply") == "noreply@opencelst.cv", f"bad noreply sender: {mr_senders!r}"
+          assert mr_senders.get("hello") == "hello@opencelst.cv", f"bad hello sender: {mr_senders!r}"
+          assert mr_senders.get("support") == "support@opencelst.cv", f"bad support sender: {mr_senders!r}"
+          assert mr_senders.get("reply_to") == "support@opencelst.cv", f"bad reply_to: {mr_senders!r}"
+          print(f"[mail three-mailbox OK] {json.dumps(mr_senders, ensure_ascii=False)}")
           st_cfg, _hdr_cfg, body_cfg = fetch("https://api.opencelst.cv/api/auth/config")
           assert st_cfg == 200, f"auth config status={st_cfg}"
           cfg_data = json.loads(body_cfg)

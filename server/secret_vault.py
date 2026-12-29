@@ -114,6 +114,7 @@ _RUNTIME_DENY_EXACT = frozenset({
     "MAIL_FROM_HELLO",
     "MAIL_FROM_SUPPORT",
     "MAIL_REPLY_TO",
+    "MAIL_FORWARD_TO",
 })
 
 # Non-canonical runtime env var aliases aligned to canonical names in section [3].
@@ -324,6 +325,7 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "MAIL_FROM_HELLO",
             "MAIL_FROM_SUPPORT",
             "MAIL_REPLY_TO",
+            "MAIL_FORWARD_TO",
             "MAIL_PROVIDER_ORDER",
             "MAIL_ROUTING_MODE",
             "BREVO_DAILY_LIMIT",

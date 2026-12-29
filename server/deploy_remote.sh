@@ -334,7 +334,12 @@ assert mode == "priority", f"unexpected mail routing_mode: {mode!r}"
 if "brevo" in active:
     assert providers and providers[0] == "brevo", f"mail_providers[0] != brevo: {providers!r}"
     assert primary == "brevo", f"primary_provider != brevo: {primary!r}"
-print(f"[mail priority OK] mode={mode} primary={primary} providers={providers}")
+senders = mr.get("senders") or {}
+assert senders.get("noreply") == "noreply@opencelst.cv", f"bad noreply sender: {senders!r}"
+assert senders.get("hello") == "hello@opencelst.cv", f"bad hello sender: {senders!r}"
+assert senders.get("support") == "support@opencelst.cv", f"bad support sender: {senders!r}"
+assert senders.get("reply_to") == "support@opencelst.cv", f"bad reply_to: {senders!r}"
+print(f"[mail priority OK] mode={mode} primary={primary} providers={providers} senders={senders}")
 PY
 
   echo "Verifying local unauthenticated POST /api/generate-paper/jobs returns 401 ..."
@@ -707,6 +712,53 @@ if "brevo" in configured and "resend" in configured:
     assert "brevo" in cands_503 and cands_503.index("brevo") > cands_503.index("resend"), f"503 tier order wrong: {cands_503!r}"
 
 print("[mail failover self-check OK]")
+PY
+)
+echo "Running three-mailbox Cloudflare routing, provider sync & one-shot smoke-test ..."
+(cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+repo_dir = Path(sys.argv[1]).resolve()
+if str(repo_dir) not in sys.path:
+    sys.path.insert(0, str(repo_dir))
+
+from server import secret_vault
+secret_vault.load_runtime_env()
+from server.tools import mail_ops
+
+env = dict(os.environ)
+
+# 1. Cloudflare Email Routing (3 mailboxes -> 3 recipients via Worker when permitted)
+try:
+    cf_res = mail_ops.setup_cloudflare_routing(env)
+    print("[mail-ops cloudflare] " + json.dumps(cf_res, ensure_ascii=False), flush=True)
+except Exception as exc:
+    print(f"[mail-ops cloudflare] WARN exception={type(exc).__name__}: {exc}", flush=True)
+
+# 2. Provider sync (Resend domain check + Brevo 3-sender registration + optional SMTP2GO)
+try:
+    pv_res = mail_ops.setup_providers(env)
+    print("[mail-ops providers] " + json.dumps(pv_res, ensure_ascii=False), flush=True)
+except Exception as exc:
+    print(f"[mail-ops providers] WARN exception={type(exc).__name__}: {exc}", flush=True)
+
+# 3. One-shot 3-mailbox real smoke-test (stamp prevents spamming on future deploys)
+stamp_path = repo_dir / "server" / "data" / ".mail_three_mailbox_smoke_v1.json"
+if stamp_path.is_file():
+    print("[mail-ops smoke-test] already verified (stamp present)", flush=True)
+else:
+    sm_res = asyncio.run(mail_ops.run_smoke_test("yuan47578@gmail.com", env=env))
+    print("[mail-ops smoke-test] " + json.dumps(sm_res, ensure_ascii=False), flush=True)
+    assert sm_res.get("ok") is True, f"three-mailbox smoke-test failed: {sm_res!r}"
+    stamp_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_stamp = stamp_path.with_suffix(".json.tmp")
+    tmp_stamp.write_text(json.dumps(sm_res, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.chmod(tmp_stamp, 0o644)
+    os.replace(tmp_stamp, stamp_path)
 PY
 )
 (cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'

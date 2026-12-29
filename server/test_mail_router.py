@@ -143,7 +143,17 @@ class MailRouterConfigTests(unittest.TestCase):
             "MAILJET_API_KEY": "mj_super_secret_key",
             "MAILJET_API_SECRET": "mj_super_secret_val",
         }
-        serialized = json.dumps(router.health_status(env, now=_ts(2026, 12, 28)))
+        hs = router.health_status(env, now=_ts(2026, 12, 28))
+        self.assertEqual(
+            hs["senders"],
+            {
+                "noreply": "noreply@opencelst.cv",
+                "hello": "hello@opencelst.cv",
+                "support": "support@opencelst.cv",
+                "reply_to": "support@opencelst.cv",
+            },
+        )
+        serialized = json.dumps(hs)
         for secret in env.values():
             self.assertNotIn(secret, serialized)
 

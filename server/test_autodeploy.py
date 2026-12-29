@@ -955,6 +955,18 @@ server {{
             self.assertIn("MAILJET_API_KEY=mj_dummy_key_val", updated3)
             self.assertIn("MAILJET_API_SECRET=mj_dummy_secret_val", updated3)
 
+        deploy_src = (ROOT_DIR / "server" / "deploy_remote.sh").read_text(encoding="utf-8")
+        for needle in (
+            'senders.get("noreply") == "noreply@opencelst.cv"',
+            'senders.get("hello") == "hello@opencelst.cv"',
+            'senders.get("support") == "support@opencelst.cv"',
+            'senders.get("reply_to") == "support@opencelst.cv"',
+            "mail_ops.setup_cloudflare_routing(env)",
+            "mail_ops.setup_providers(env)",
+            "mail_ops.run_smoke_test(",
+        ):
+            self.assertIn(needle, deploy_src, f"deploy_remote.sh missing {needle}")
+
     def test_issue_gate_login_signup_and_in_app_issue_contracts(self) -> None:
         landing_dir = ROOT_DIR / "landing"
         issue_html = (landing_dir / "issue" / "index.html").read_text(encoding="utf-8")

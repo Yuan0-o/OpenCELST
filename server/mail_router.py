@@ -908,6 +908,12 @@ class MailRouter:
             "active_providers": active,
             "reserved_providers": reserved,
             "smtp_fallback": smtp_ok,
+            "senders": {
+                "noreply": resolve_sender_info("noreply", env=env)["from_email"],
+                "hello": resolve_sender_info("hello", env=env)["from_email"],
+                "support": resolve_sender_info("support", env=env)["from_email"],
+                "reply_to": resolve_sender_info("noreply", env=env)["reply_to"],
+            },
             "channels": channels,
         }
 
