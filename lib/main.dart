@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'core/ai/ai_paper_service.dart';
 import 'core/ai/background_paper_job_manager.dart';
 import 'core/ai/openai_compat_client.dart';
+import 'core/announcement/announcement_service.dart';
 import 'core/audio/boosted_audio_player.dart';
 import 'core/audio/mic_permission.dart';
 import 'core/auth/auth_controller.dart';
@@ -31,6 +32,7 @@ import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/pro_redeem_dialog.dart';
+import 'ui/widgets/server_announcement_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,7 +62,9 @@ Future<void> main() async {
 }
 
 class OpenCelstApp extends StatefulWidget {
-  const OpenCelstApp({super.key});
+  final AnnouncementService? announcementService;
+
+  const OpenCelstApp({super.key, this.announcementService});
 
   @override
   State<OpenCelstApp> createState() => _OpenCelstAppState();
@@ -68,11 +72,14 @@ class OpenCelstApp extends StatefulWidget {
 
 enum _AppRoute { home, soundCheck, exam, report }
 
-class _OpenCelstAppState extends State<OpenCelstApp> {
+class _OpenCelstAppState extends State<OpenCelstApp>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final XfKeyPool _keyPool = XfKeyPool();
   final PaperRepository _paperRepo = PaperRepository();
   final ThemeController _themeController = ThemeController();
+  late final AnnouncementService _announcementService =
+      widget.announcementService ?? AnnouncementService();
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
   late final BackgroundPaperJobManager _backgroundJobManager =
       BackgroundPaperJobManager(service: _aiPaperService);
@@ -118,10 +125,15 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
   ExamRecord? _lastRecord;
   bool _showWelcome = false;
   bool _welcomeCheckedForGen = false;
+  ServerAnnouncement? _pendingAnnouncement;
+  bool _announcementFetching = false;
+  bool _announcementDialogShowing = false;
+  DateTime? _lastAnnouncementCheckAt;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     GlyphGuard.scheduleIdlePreload();
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _authController.addListener(_onAuthChanged);
@@ -133,9 +145,98 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
         unawaited(_themeController.refreshFeaturedTheme(apiBase));
+        unawaited(_checkServerAnnouncement(apiBase, force: true));
       }
       await _authController.initialize();
       if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _route == _AppRoute.home) {
+      unawaited(_checkServerAnnouncement(_authController.apiBaseUrl));
+    }
+  }
+
+  Future<void> _checkServerAnnouncement(
+    String apiBase, {
+    bool force = false,
+  }) async {
+    if (apiBase.trim().isEmpty ||
+        _announcementFetching ||
+        _announcementDialogShowing) {
+      return;
+    }
+    final last = _lastAnnouncementCheckAt;
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 60)) {
+      return;
+    }
+    _announcementFetching = true;
+    _lastAnnouncementCheckAt = DateTime.now();
+    try {
+      final ann = await _announcementService.fetchPendingAnnouncement(apiBase);
+      if (!mounted || ann == null) return;
+      await GlyphGuard.ensure('${ann.title}\n${ann.content}');
+      if (!mounted) return;
+      _pendingAnnouncement = ann;
+      _maybeShowPendingAnnouncement();
+    } finally {
+      _announcementFetching = false;
+    }
+  }
+
+  bool _canShowAnnouncementNow() {
+    return mounted &&
+        _pendingAnnouncement != null &&
+        !_announcementDialogShowing &&
+        _route == _AppRoute.home &&
+        !_showWelcome &&
+        _authController.status != AuthStatus.checking &&
+        (!isHostedWebApp ||
+            (_authController.status == AuthStatus.authenticated &&
+                _authController.user != null));
+  }
+
+  void _maybeShowPendingAnnouncement() {
+    if (!_canShowAnnouncementNow()) return;
+    _announcementDialogShowing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ctx = _navigatorKey.currentContext;
+      if (!mounted ||
+          _pendingAnnouncement == null ||
+          _route != _AppRoute.home ||
+          _showWelcome ||
+          _authController.status == AuthStatus.checking ||
+          (isHostedWebApp &&
+              (_authController.status != AuthStatus.authenticated ||
+                  _authController.user == null)) ||
+          ctx == null ||
+          !ctx.mounted) {
+        _announcementDialogShowing = false;
+        return;
+      }
+      final ann = _pendingAnnouncement!;
+      try {
+        if (await _announcementService.isConfirmed(ann.ackKey)) {
+          if (_pendingAnnouncement?.ackKey == ann.ackKey) {
+            _pendingAnnouncement = null;
+          }
+          return;
+        }
+        if (!ctx.mounted) return;
+        final confirmed = await showServerAnnouncementDialog(ctx, ann);
+        if (confirmed) {
+          await _announcementService.markConfirmed(ann.ackKey);
+          if (_pendingAnnouncement?.ackKey == ann.ackKey) {
+            _pendingAnnouncement = null;
+          }
+        }
+      } finally {
+        _announcementDialogShowing = false;
+      }
     });
   }
 
@@ -180,11 +281,13 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
         _historyStore.clearInMemory();
       }
     }
+    _maybeShowPendingAnnouncement();
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authController.removeListener(_onAuthChanged);
     _backgroundJobManager.dispose();
     _historyStore.dispose();
@@ -314,6 +417,7 @@ class _OpenCelstAppState extends State<OpenCelstApp> {
             clearWelcomeQueryParam();
             unawaited(_authController.markWelcomeSeen(user.userId));
             setState(() => _showWelcome = false);
+            _maybeShowPendingAnnouncement();
           },
         ),
       );

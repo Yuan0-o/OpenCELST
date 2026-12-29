@@ -303,6 +303,20 @@ for theme in ("light", "dark"):
 print("[captcha local OK] light & dark returned 200 with valid PNG")
 PY
 
+  echo "Verifying local /api/announcement returns 200 with no-store header ..."
+  python3 - <<'PY'
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8000/api/announcement", timeout=5) as resp:
+    assert resp.status == 200, "announcement status=%s" % resp.status
+    cc = (resp.headers.get("Cache-Control") or "").lower()
+    assert "no-store" in cc, "announcement missing no-store Cache-Control: %r" % cc
+    data = json.loads(resp.read().decode("utf-8"))
+assert data.get("ok") is True, "announcement ok!=True: %r" % data
+assert "announcement" in data, "announcement key missing: %r" % data
+print("[announcement local OK] active=%s" % bool(data.get("announcement")))
+PY
+
   echo "Verifying local unauthenticated POST /api/generate-paper/jobs returns 401 ..."
   python3 - <<'PY'
 import json, urllib.error, urllib.request

@@ -49,6 +49,7 @@ secret_vault.load_runtime_env()
 sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
+from server import announcement  # noqa: E402
 from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
 from server import community  # noqa: E402
@@ -282,6 +283,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 app.include_router(auth.router)
 app.include_router(community.router)
 app.include_router(assistant.router)
+app.include_router(announcement.router)
 app.include_router(secret_vault.router)
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
