@@ -1872,7 +1872,7 @@ Woman：Got it, thanks.
     });
 
     test('CelstEvaluator calls direct ISE and IAT before VPS proxy when keys are present', () async {
-      final prevOverrides = HttpOverrides.global;
+      final prevOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final serverSub = server.listen((req) async {
@@ -2044,7 +2044,7 @@ Woman：Got it, thanks.
     });
 
     test('XfIseClient and XfIatClient auto-retry swapped pair and clock skew on HTTP 401 and redact secrets', () async {
-      final prevOverrides = HttpOverrides.global;
+      final prevOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
       const realKey = '0123456789abcdef0123456789abcdef';
       const realSecret = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4';
