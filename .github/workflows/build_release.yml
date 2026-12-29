@@ -1711,7 +1711,9 @@ jobs:
               "https://download.opencelst.cv/",
               "https://changelog.opencelst.cv/",
               "https://license.opencelst.cv/",
-              "https://issue.opencelst.cv/"
+              "https://issue.opencelst.cv/",
+              "https://exercise.opencelst.cv/",
+              "https://exercise.opencelst.cv/index.html"
             ]}')"
           echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
       - name: Post-deploy live verification
@@ -1980,6 +1982,13 @@ jobs:
                   assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
                   assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/issue missing redirect to login"
                   assert 'id="lookup"' not in text_u, "app.opencelst.cv/issue must not expose legacy lookup form"
+
+          st_ex, hdr_ex, body_ex = fetch_no_redirect("https://exercise.opencelst.cv/")
+          assert st_ex == 200, f"https://exercise.opencelst.cv/ expected 200 (not redirect), got {st_ex} (loc={hdr_ex.get('location')!r})"
+          assert has_nocache(hdr_ex), f"https://exercise.opencelst.cv/ missing no-cache/no-store Cache-Control: {hdr_ex.get('cache-control', '')!r}"
+          text_ex = body_ex.decode("utf-8", errors="replace")
+          assert "试题资源" in text_ex, "https://exercise.opencelst.cv/ missing 试题资源"
+          print("[exercise site OK] https://exercise.opencelst.cv/ returned 200 with no-cache headers")
 
           legacy_checks = (
               ("https://download.opencelst.cv/", "https://opencelst.cv/download", True),

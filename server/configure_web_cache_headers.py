@@ -633,8 +633,6 @@ def inject_nginx_snippet_into_text(
     for block in blocks:
         has_root = bool(block.root)
         has_proxy = _is_proxy_block(block.body)
-        if not has_root and not has_proxy:
-            continue
         block_has_canonical = any(n in canonical_set for n in block.server_names)
         block_has_legacy = any(n in legacy_set for n in block.server_names)
         orig_block = text[block.start : block.end]
@@ -643,6 +641,10 @@ def inject_nginx_snippet_into_text(
             stripped_block = _LEGACY_REDIRECT_INCLUDE_RE.sub("", orig_block)
             if stripped_block != orig_block:
                 repaired_block = stripped_block
+        if not has_root and not has_proxy:
+            if repaired_block != orig_block:
+                block_edits.append((block.start, block.end, repaired_block))
+            continue
         snippets_to_add: list[str] = []
         matched_domains: list[str] = []
         for name in block.server_names:
@@ -926,7 +928,7 @@ _SSL_DIRECTIVE_RE = re.compile(
     r"^(\s*(?:ssl_certificate|ssl_certificate_key|ssl_trusted_certificate)\s+)(\S+)(\s*;.*)$"
 )
 _LEGACY_REDIRECT_INCLUDE_RE = re.compile(
-    r"^[ \t]*include[ \t]+[^;]*opencelst-legacy-redirect-[^;]*\.conf[ \t]*;[ \t]*(?:\r?\n|$)",
+    r"^[ \t]*include[ \t]+[^;]*opencelst-(?:legacy-)?redirect-[^;]*\.conf[ \t]*;[ \t]*(?:\r?\n|$)",
     re.MULTILINE,
 )
 
