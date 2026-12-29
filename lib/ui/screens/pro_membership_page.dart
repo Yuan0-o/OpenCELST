@@ -754,6 +754,8 @@ class ProMembershipPage extends StatefulWidget {
 }
 
 class _ProMembershipPageState extends State<ProMembershipPage> {
+  bool _restoring = false;
+
   Future<void> _copyContact(
     BuildContext context,
     String label,
@@ -762,6 +764,58 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     await Clipboard.setData(ClipboardData(text: value));
     if (!context.mounted) return;
     CelstToast.show(context, '已复制$label：$value');
+  }
+
+  Future<void> _handleRestorePurchase() async {
+    if (_restoring) return;
+    setState(() => _restoring = true);
+    final ok = await widget.authController.refreshMe();
+    if (!mounted) return;
+    setState(() => _restoring = false);
+    CelstToast.show(
+      context,
+      ok ? '已同步最新 Premium 权益状态' : '同步失败，请检查网络连接',
+    );
+  }
+
+  Widget _buildRestorePurchaseButton(CelstPalette p) {
+    final isDark = p.isDark;
+    final textColor =
+        isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
+    final onPressed = _restoring ? null : _handleRestorePurchase;
+    return PressableScale(
+      enabled: onPressed != null,
+      child: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            alignment: Alignment.center,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(44, 44),
+            backgroundColor: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : IosColors.premiumCardSurfaceLightTop,
+            foregroundColor: textColor,
+            side: BorderSide(
+              color: IosColors.premiumGold.withValues(
+                alpha: isDark ? 0.28 : 0.42,
+              ),
+              width: 0.8,
+            ),
+            shape: const StadiumBorder(),
+          ).copyWith(
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          ),
+          child: CelstOpticalText(
+            _restoring ? '正在同步' : '恢复购买',
+            style: IosText.subheadline(color: textColor)
+                .copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    );
   }
 
   void _handleStartPractice() {
@@ -1142,7 +1196,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     );
   }
 
-  Widget _buildNonProPitchCard(CelstPalette p, UserAccount? user) {
+  Widget _buildNonProPitchCard(CelstPalette p, {required bool isExpired}) {
     final isDark = p.isDark;
     final primaryText = isDark ? Colors.white : p.label;
     final secondaryText = isDark
@@ -1227,7 +1281,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            user?.proStatus == 'expired'
+                            isExpired
                                 ? '原权益已到期，欢迎继续同行'
                                 : '有效期至 2027.3.31',
                             style: IosText.caption1(color: secondaryText)
@@ -1425,6 +1479,12 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                       final isPro = user?.isProActive == true;
                       final isPermanent = user?.proPermanent == true;
                       final expiresAt = user?.proExpiresAt;
+                      final isExpired = !isPro &&
+                          (user?.proStatus == 'expired' ||
+                              (expiresAt != null &&
+                                  expiresAt <=
+                                      DateTime.now().millisecondsSinceEpoch ~/
+                                          1000));
 
                       return ScrollConfiguration(
                         behavior: ScrollConfiguration.of(context)
@@ -1478,7 +1538,10 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                             ),
                                             const SizedBox(height: 14),
                                           ],
-                                          _buildNonProPitchCard(p, user),
+                                          _buildNonProPitchCard(
+                                            p,
+                                            isExpired: isExpired,
+                                          ),
                                           const SizedBox(height: 18),
                                           _buildBenefitSection(p, isPro: false),
                                           const SizedBox(height: 18),
@@ -1492,6 +1555,10 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                               widget.authController,
                                             ),
                                           ),
+                                          if (isExpired) ...[
+                                            const SizedBox(height: 10),
+                                            _buildRestorePurchaseButton(p),
+                                          ],
                                         ],
                                       ],
                                     ),

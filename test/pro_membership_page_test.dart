@@ -14,9 +14,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 Future<AuthController> _buildAuth({
   required Map<String, dynamic> userJson,
+  VoidCallback? onRefreshMe,
 }) async {
   final mockClient = MockClient((req) async {
     if (req.url.path == '/api/auth/me') {
+      onRefreshMe?.call();
       return http.Response(
         jsonEncode({'ok': true, 'user': userJson}),
         200,
@@ -277,6 +279,7 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
     expect(find.text('输入兑换码开通 Premium'), findsOneWidget);
+    expect(find.text('恢复购买'), findsNothing);
     expect(find.byIcon(Icons.info_outline_rounded), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -596,6 +599,181 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Premium 已顺延叠加 7 天'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final spec in const [
+    (label: 'dark', isDark: true),
+    (label: 'light', isDark: false),
+  ]) {
+    testWidgets(
+        'ProMembershipPage expired Pro shows restore purchase and triggers refreshMe (${spec.label})',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var refreshCount = 0;
+      final pastExp =
+          DateTime.now().subtract(const Duration(days: 5)).millisecondsSinceEpoch ~/
+              1000;
+      final auth = await _buildAuth(
+        userJson: {
+          'user_id': '10000555',
+          'username': 'ExpiredUser',
+          'avatar_initial': 'E',
+          'is_pro': false,
+          'pro_permanent': false,
+          'pro_expires_at': pastExp,
+          'pro_status': 'expired',
+          'created_at': 1760000000,
+        },
+        onRefreshMe: () => refreshCount++,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.isDark ? CelstColors.darkTheme() : CelstColors.theme(),
+          home: ProMembershipPage(authController: auth),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('原权益已到期，欢迎继续同行'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('恢复购买'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('恢复购买'));
+      await tester.pumpAndSettle();
+      expect(find.text('恢复购买'), findsOneWidget);
+
+      final beforeRefresh = refreshCount;
+      await tester.tap(find.text('恢复购买'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(refreshCount, beforeRefresh + 1);
+      expect(find.text('已同步最新 Premium 权益状态'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'ProMembershipPage expired Pro transitions to active view and hides restore purchase after sync',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final pastExp =
+        DateTime.now().subtract(const Duration(days: 5)).millisecondsSinceEpoch ~/
+            1000;
+    final futureExp =
+        DateTime.now().add(const Duration(days: 60)).millisecondsSinceEpoch ~/
+            1000;
+    var meCalls = 0;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        meCalls++;
+        final active = meCalls >= 2;
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10000556',
+              'username': 'RenewedUser',
+              'avatar_initial': 'R',
+              'is_pro': active,
+              'pro_permanent': false,
+              'pro_expires_at': active ? futureExp : pastExp,
+              'pro_status': active ? 'active' : 'expired',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('恢复购买'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('恢复购买'));
+    await tester.pumpAndSettle();
+    expect(find.text('恢复购买'), findsOneWidget);
+
+    await tester.tap(find.text('恢复购买'));
+    await tester.pumpAndSettle();
+    expect(find.text('已激活'), findsOneWidget);
+    expect(find.text('恢复购买'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ProMembershipPage falls back to past pro_expires_at when pro_status is omitted',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final pastExp =
+        DateTime.now().subtract(const Duration(days: 2)).millisecondsSinceEpoch ~/
+            1000;
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000557',
+        'username': 'FallbackExpired',
+        'avatar_initial': 'F',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_expires_at': pastExp,
+        'created_at': 1760000000,
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('原权益已到期，欢迎继续同行'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('恢复购买'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('恢复购买'));
+    await tester.pumpAndSettle();
+    expect(find.text('恢复购买'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
