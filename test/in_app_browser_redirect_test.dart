@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -663,6 +664,322 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('已通过地址栏跳转'), findsOneWidget);
+    });
+  });
+
+  group('isBingHomeUrl', () {
+    test('matches Bing homepage URLs and excludes search/subpages/other hosts', () {
+      const positives = [
+        'https://cn.bing.com',
+        'https://cn.bing.com/',
+        'https://www.bing.com?mkt=zh-CN',
+        'https://www.bing.com/?mkt=zh-CN&FORM=BEHPTB',
+      ];
+      for (final url in positives) {
+        expect(isBingHomeUrl(url), isTrue, reason: 'should match $url');
+      }
+
+      const negatives = [
+        'https://cn.bing.com/search?q=OpenCELST',
+        'https://www.bing.com/search?q=flutter',
+        'https://www.bing.com/images/search?q=cat',
+        'https://opencelst.cv',
+        'https://notbing.com/',
+      ];
+      for (final url in negatives) {
+        expect(isBingHomeUrl(url), isFalse, reason: 'should NOT match $url');
+      }
+    });
+  });
+
+  group('Bing homepage exit & mobile toolbar regressions', () {
+    http.Client makeMockClient({Map<String, int>? hits}) {
+      return MockClient((req) async {
+        final key = '${req.url.host}${req.url.path}';
+        hits?.update(key, (v) => v + 1, ifAbsent: () => 1);
+        if (req.url.host.endsWith('bing.com')) {
+          return http.Response.bytes(
+            utf8.encode(
+              '<html><head><title>必应</title></head>'
+              '<body><h1>必应首页</h1></body></html>',
+            ),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+            request: req,
+          );
+        }
+        if (req.url.path == '/download') {
+          return http.Response.bytes(
+            utf8.encode(
+              '<html><head><title>下载页</title></head>'
+              '<body><h1>OpenCELST 下载页</h1></body></html>',
+            ),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+            request: req,
+          );
+        }
+        return http.Response.bytes(
+          utf8.encode(
+            '<html><head><title>官网</title></head>'
+            '<body><h1>OpenCELST 官网</h1>'
+            '<a href="https://opencelst.cv/download">进入下载</a></body></html>',
+          ),
+          200,
+          headers: const {'content-type': 'text/html; charset=utf-8'},
+          request: req,
+        );
+      });
+    }
+
+    testWidgets(
+        'mobile close, system back, and bottom back exit cleanly from Bing home and non-Bing page',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final mockClient = makeMockClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => InAppBrowserScreen(
+                          initialUrl: 'https://www.bing.com?mkt=zh-CN',
+                          useWebViewOverride: false,
+                          httpClient: mockClient,
+                        ),
+                      ),
+                    ),
+                    child: const Text('open-bing'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => InAppBrowserScreen(
+                          initialUrl: 'https://opencelst.cv',
+                          useWebViewOverride: false,
+                          httpClient: mockClient,
+                        ),
+                      ),
+                    ),
+                    child: const Text('open-site'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. Top bar X close button exits from Bing home.
+      await tester.tap(find.text('open-bing'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('chrome-close-button')));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+
+      // 2. Top bar X close button exits from a non-Bing page.
+      await tester.tap(find.text('open-site'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('chrome-close-button')));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+
+      // 3. System back exits cleanly from Bing home.
+      await tester.tap(find.text('open-bing'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+
+      // 4. Bottom-bar back button exits cleanly from Bing home.
+      await tester.tap(find.text('open-bing'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+    });
+
+    testWidgets(
+        'back navigation steps download -> site -> Bing home -> app without ping-pong',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final mockClient = makeMockClient();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => InAppBrowserScreen(
+                      initialUrl: 'https://opencelst.cv',
+                      useWebViewOverride: false,
+                      httpClient: mockClient,
+                    ),
+                  ),
+                ),
+                child: const Text('open-root'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open-root'));
+      await settleBounded(tester);
+      expect(find.text('OpenCELST 官网'), findsOneWidget);
+
+      await tester.tap(find.text('进入下载'));
+      await settleBounded(tester);
+      expect(find.text('OpenCELST 下载页'), findsOneWidget);
+
+      // Back -> opencelst.cv
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.text('OpenCELST 官网'), findsOneWidget);
+
+      // Back -> Bing homepage (cn.bing.com)
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.text('必应首页'), findsOneWidget);
+
+      // Back on Bing homepage -> returns cleanly to parent app
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+      expect(find.text('open-root'), findsOneWidget);
+    });
+
+    testWidgets('mobile top and bottom toolbar controls all work on Bing home',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (MethodCall call) async {
+          if (call.method == 'Clipboard.setData') {
+            final args = call.arguments as Map<dynamic, dynamic>?;
+            copiedText = args?['text']?.toString();
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        );
+      });
+
+      final hits = <String, int>{};
+      final mockClient = makeMockClient(hits: hits);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => InAppBrowserScreen(
+                      initialUrl: 'https://www.bing.com?mkt=zh-CN',
+                      useWebViewOverride: false,
+                      httpClient: mockClient,
+                    ),
+                  ),
+                ),
+                child: const Text('launch-browser'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('launch-browser'));
+      await settleBounded(tester);
+      expect(find.text('必应首页'), findsOneWidget);
+
+      // 1. Refresh button triggers reload.
+      final beforeHits = hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0;
+      await tester.tap(find.byTooltip('刷新').first);
+      await settleBounded(tester);
+      final afterHits = hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0;
+      expect(afterHits, greaterThan(beforeHits));
+
+      // 2. Downloads button opens sheet and stays open.
+      await tester.tap(find.byKey(const Key('chrome-downloads-button')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('下载记录'), findsOneWidget);
+      Navigator.of(tester.element(find.text('下载记录'))).pop();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // 3. More menu opens sheet and stays open.
+      await tester.tap(find.byKey(const Key('chrome-more-menu-button')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('在系统浏览器中打开'), findsOneWidget);
+      Navigator.of(tester.element(find.text('在系统浏览器中打开'))).pop();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // 4. Copy link copies URL and shows toast.
+      await tester.tap(find.byTooltip('复制链接'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(copiedText, 'https://www.bing.com?mkt=zh-CN');
+      expect(find.text('已复制链接'), findsOneWidget);
+      CelstToast.clearAll();
+      await tester.pump();
+
+      // 5. Tab switcher opens, adds tab 2, back closes tab 2 back to tab 1.
+      await tester.tap(find.byTooltip('标签页'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('标签页（1）'), findsOneWidget);
+      await tester.tap(find.text('+ 新建'));
+      await settleBounded(tester);
+      expect(find.text('2'), findsOneWidget);
+
+      // Navigate via omnibox on tab 2.
+      final omnibox = find.byKey(const Key('chrome-omnibox-input'));
+      await tester.enterText(omnibox, 'https://opencelst.cv/download');
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await settleBounded(tester);
+      expect(find.text('OpenCELST 下载页'), findsOneWidget);
+
+      // Back steps tab 2 to Bing home, next back closes tab 2 to tab 1.
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.text('必应首页'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+
+      // Back on tab 1 (Bing home) exits back to the app.
+      await tester.tap(find.byTooltip('返回'));
+      await settleBounded(tester);
+      expect(find.byType(InAppBrowserScreen), findsNothing);
+      expect(find.text('launch-browser'), findsOneWidget);
     });
   });
 }

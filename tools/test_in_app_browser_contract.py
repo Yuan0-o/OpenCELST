@@ -131,6 +131,15 @@ class InAppBrowserContractTest(unittest.TestCase):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIsNone(re.search(r"(?<![A-Za-z0-9_])print\s*\(", txt), msg=f"Found print() in {rel}")
 
+    def test_browser_screen_never_calls_maybe_pop(self) -> None:
+        screen = (ROOT / "lib/ui/screens/in_app_browser_screen.dart").read_text(encoding="utf-8")
+        self.assertNotIn(
+            ".maybePop(",
+            screen,
+            "in_app_browser_screen.dart is wrapped in BackNavigationGuard (PopScope canPop: false); "
+            "calling maybePop() causes an infinite loop and freezes toolbars. Use _exitBrowser() instead.",
+        )
+
     def test_landing_download_page_bridges_downloads_to_host(self) -> None:
         html = (ROOT / "landing/download.html").read_text(encoding="utf-8")
         self.assertIn("OpenCelstInAppBrowser", html)

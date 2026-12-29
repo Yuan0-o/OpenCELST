@@ -89,6 +89,7 @@ class _WebIframeHostState extends State<_WebIframeHost> {
   final List<String> _history = [];
   int _historyIndex = -1;
   bool _intercepted = false;
+  String _loadedUrl = '';
   JSFunction? _loadListener;
   JSFunction? _messageListener;
 
@@ -122,6 +123,7 @@ class _WebIframeHostState extends State<_WebIframeHost> {
     final uri = Uri.tryParse(clean);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
     final target = uri.toString();
+    _loadedUrl = target;
     widget.onProgressChanged?.call(0.35);
     _iframe.src = target;
     if (pushHistory) {
@@ -153,6 +155,7 @@ class _WebIframeHostState extends State<_WebIframeHost> {
       ..setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
 
     if (!initialIsAssessment && !initialIsDownload && cleanInitial.isNotEmpty) {
+      _loadedUrl = cleanInitial;
       _history.add(cleanInitial);
       _historyIndex = 0;
     }
@@ -201,6 +204,7 @@ class _WebIframeHostState extends State<_WebIframeHost> {
           return;
         }
         if (href != null && href.startsWith('http')) {
+          _loadedUrl = href;
           widget.onUrlChanged?.call(href);
         }
       } catch (_) {
@@ -273,7 +277,7 @@ class _WebIframeHostState extends State<_WebIframeHost> {
   void didUpdateWidget(covariant _WebIframeHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     final next = widget.url.trim();
-    if (next != oldWidget.url.trim() && next.isNotEmpty) {
+    if (next != oldWidget.url.trim() && next != _loadedUrl && next.isNotEmpty) {
       _intercepted = false;
       unawaited(_navigateTo(next, pushHistory: true));
     }

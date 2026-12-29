@@ -290,6 +290,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     final uri = Uri.tryParse(clean);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       _currentPageUrl = uri.toString();
+      widget.onProgressChanged?.call(0.15);
       await _controller.loadRequest(uri);
     }
   }
@@ -368,6 +369,17 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
               _emitDownload(url: request.url);
               return NavigationDecision.prevent;
             }
+            final uri = Uri.tryParse(request.url.trim());
+            final scheme = uri?.scheme.toLowerCase() ?? '';
+            if (scheme.isNotEmpty &&
+                scheme != 'http' &&
+                scheme != 'https' &&
+                scheme != 'about' &&
+                scheme != 'data' &&
+                scheme != 'blob' &&
+                scheme != 'javascript') {
+              return NavigationDecision.prevent;
+            }
             return NavigationDecision.navigate;
           },
           onPageStarted: (String startedUrl) {
@@ -410,8 +422,9 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
           },
           onWebResourceError: (error) {
             if (_intercepted) return;
-            // Ignore cancelled navigations (e.g. redirects or aborted loads).
-            if (error.errorCode == -999) return;
+            // Ignore cancelled navigations (e.g. redirects or aborted loads)
+            // and unsupported external app schemes (Android ERROR_UNSUPPORTED_SCHEME = -10).
+            if (error.errorCode == -999 || error.errorCode == -10) return;
             final descLower = error.description.toLowerCase();
             final isPolicyInterrupt = error.errorCode == 102 ||
                 descLower.contains('frame load interrupted');
@@ -424,6 +437,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
               return;
             }
             if (error.isForMainFrame == true) {
+              widget.onProgressChanged?.call(1.0);
               widget.onError?.call();
             }
           },

@@ -21,11 +21,21 @@ import '../widgets/in_app_web_view.dart';
 
 const String kBrowserHomeUrl = 'https://cn.bing.com';
 
-bool _isBingHomeUrl(String rawUrl) {
+@visibleForTesting
+bool isBingHomeUrl(String rawUrl) {
   final uri = Uri.tryParse(rawUrl.trim());
   if (uri == null || uri.host.isEmpty) return false;
   final h = uri.host.toLowerCase();
-  return h == 'bing.com' || h.endsWith('.bing.com');
+  if (h != 'bing.com' && !h.endsWith('.bing.com')) return false;
+  final path = uri.path.trim().toLowerCase();
+  if (path.isNotEmpty &&
+      path != '/' &&
+      path != '/index.html' &&
+      path != '/hp') {
+    return false;
+  }
+  final q = uri.queryParameters['q'];
+  return q == null || q.trim().isEmpty;
 }
 
 class _BrowserTab {
@@ -37,6 +47,10 @@ class _BrowserTab {
   bool canGoBack = false;
   bool canGoForward = false;
   InAppWebControllerHandle? webCtrl;
+  final List<String> readerHistory = [];
+  int readerHistoryIndex = -1;
+  bool readerLoading = false;
+  List<_ReaderBlock> readerBlocks = const [];
 
   _BrowserTab({
     required this.id,
@@ -129,22 +143,24 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   bool _webCanGoBack = false;
   bool _webCanGoForward = false;
   bool _desktopMode = false;
+  bool _exiting = false;
+  bool _handlingBack = false;
 
   // Omnibox state
   late final TextEditingController _omniboxController;
   final FocusNode _omniboxFocus = FocusNode();
   bool _omniboxEditing = false;
 
-  // Lightweight reader state for Windows / Linux fallback
-  final List<String> _readerHistory = [];
-  int _readerHistoryIndex = -1;
-  bool _readerLoading = false;
-  List<_ReaderBlock> _readerBlocks = const [];
-
   // Multi-tab state (keeps tabs alive inside IndexedStack)
   final List<_BrowserTab> _tabs = [];
   int _activeTabIndex = 0;
   int _tabSeq = 0;
+
+  // Per-tab lightweight reader getters for Windows / Linux fallback
+  List<String> get _readerHistory => _activeTab?.readerHistory ?? const [];
+  int get _readerHistoryIndex => _activeTab?.readerHistoryIndex ?? -1;
+  bool get _readerLoading => _activeTab?.readerLoading ?? false;
+  List<_ReaderBlock> get _readerBlocks => _activeTab?.readerBlocks ?? const [];
 
   // Download manager state
   final List<BrowserDownloadItem> _downloads = [];
@@ -157,6 +173,16 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       (_tabs.isNotEmpty && _activeTabIndex >= 0 && _activeTabIndex < _tabs.length)
           ? _tabs[_activeTabIndex]
           : null;
+
+  void _exitBrowser() {
+    if (_exiting || !mounted) return;
+    _exiting = true;
+    _omniboxFocus.unfocus();
+    final nav = Navigator.maybeOf(context);
+    if (nav != null && nav.canPop()) {
+      nav.pop();
+    }
+  }
 
   void _openNewTab([String url = kBrowserHomeUrl]) {
     final clean = url.trim().isEmpty ? kBrowserHomeUrl : url.trim();
@@ -171,27 +197,47 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       _syncActiveTabToScalars();
     });
     _syncOmniboxText(force: true);
+    if (!_useWebView) {
+      unawaited(_loadReaderUrl(clean, pushHistory: true, targetTab: tab));
+    }
   }
 
   void _switchToTab(int idx) {
     if (idx < 0 || idx >= _tabs.length) return;
+    final target = _tabs[idx];
     setState(() {
       _activeTabIndex = idx;
       _syncActiveTabToScalars();
     });
     _syncOmniboxText(force: true);
+    if (!_useWebView &&
+        target.readerBlocks.isEmpty &&
+        !target.readerLoading &&
+        !target.loadError) {
+      unawaited(
+        _loadReaderUrl(
+          target.url,
+          pushHistory: target.readerHistory.isEmpty,
+          targetTab: target,
+        ),
+      );
+    }
   }
 
   void _closeTab(int idx) {
+    if (idx < 0 || idx >= _tabs.length) return;
     if (_tabs.length <= 1) {
-      Navigator.of(context).maybePop();
+      _exitBrowser();
       return;
     }
     setState(() {
       _tabs.removeAt(idx);
-      if (_activeTabIndex >= _tabs.length) {
+      if (idx < _activeTabIndex) {
+        _activeTabIndex -= 1;
+      } else if (_activeTabIndex >= _tabs.length) {
         _activeTabIndex = _tabs.length - 1;
       }
+      _activeTabIndex = _activeTabIndex.clamp(0, _tabs.length - 1);
       _syncActiveTabToScalars();
     });
     _syncOmniboxText(force: true);
@@ -460,7 +506,15 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       return;
     }
     if (_useWebView) {
-      if (_loadError || _webCtrl == null) {
+      final tab = _activeTab;
+      final ctrl = tab?.webCtrl ?? _webCtrl;
+      if (_loadError || ctrl == null) {
+        if (tab != null) {
+          tab.webCtrl = null;
+          tab.url = clean;
+          tab.loadError = false;
+          tab.progress = 0.25;
+        }
         setState(() {
           _webCtrl = null;
           _currentUrl = clean;
@@ -470,13 +524,27 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         _syncOmniboxText(force: true);
         return;
       }
+      if (tab != null) {
+        tab.url = clean;
+        tab.loadError = false;
+        tab.progress = 0.25;
+      }
       setState(() {
         _currentUrl = clean;
         _loadError = false;
         _progress = 0.25;
       });
       _syncOmniboxText(force: true);
-      await _webCtrl!.loadUrl(clean);
+      try {
+        await ctrl.loadUrl(clean);
+      } catch (_) {
+        if (mounted) {
+          if (tab != null) tab.progress = 1.0;
+          if (identical(tab, _activeTab)) {
+            setState(() => _progress = 1.0);
+          }
+        }
+      }
     } else {
       await _loadReaderUrl(clean, pushHistory: true);
     }
@@ -601,12 +669,16 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       totalBytes: totalBytes,
       startedAt: DateTime.now(),
     );
+    final tab = _activeTab;
     if (mounted) {
       setState(() {
         _upsertDownload(started);
         _bannerDownloadId = id;
-        _readerLoading = false;
-        _progress = 1.0;
+        tab?.readerLoading = false;
+        tab?.progress = 1.0;
+        if (identical(tab, _activeTab)) {
+          _progress = 1.0;
+        }
       });
     } else {
       return;
@@ -741,7 +813,11 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
   }
 
-  Future<void> _loadReaderUrl(String url, {bool pushHistory = true}) async {
+  Future<void> _loadReaderUrl(
+    String url, {
+    bool pushHistory = true,
+    _BrowserTab? targetTab,
+  }) async {
     if (isOnlineAssessmentUrl(url)) {
       _handleOnlineAssessmentUrl(url);
       return;
@@ -756,14 +832,22 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasScheme) return;
+    final tab = targetTab ?? _activeTab;
     if (mounted) {
       setState(() {
-        _currentUrl = url;
-        _readerLoading = true;
-        _loadError = false;
-        _progress = 0.25;
+        tab?.url = url;
+        tab?.readerLoading = true;
+        tab?.loadError = false;
+        tab?.progress = 0.25;
+        if (identical(tab, _activeTab)) {
+          _currentUrl = url;
+          _loadError = false;
+          _progress = 0.25;
+        }
       });
-      _syncOmniboxText(force: true);
+      if (identical(tab, _activeTab)) {
+        _syncOmniboxText(force: true);
+      }
     }
 
     final ownsClient = widget.httpClient == null;
@@ -791,8 +875,11 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
           }
           if (isLikelyDownloadUrl(resolvedLoc)) {
             setState(() {
-              _readerLoading = false;
-              _progress = 1.0;
+              tab?.readerLoading = false;
+              tab?.progress = 1.0;
+              if (identical(tab, _activeTab)) {
+                _progress = 1.0;
+              }
             });
             unawaited(
               _startDownload(
@@ -826,36 +913,50 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         );
         if (!mounted || _returnedToApp) return;
         setState(() {
-          _title = nextTitle;
-          _activeTab?.title = nextTitle;
-          _activeTab?.url = url;
-          _readerBlocks = parsed.blocks;
-          _readerLoading = false;
-          _progress = 1.0;
-          if (pushHistory) {
-            if (_readerHistoryIndex < _readerHistory.length - 1) {
-              _readerHistory.removeRange(
-                _readerHistoryIndex + 1,
-                _readerHistory.length,
-              );
+          if (tab != null) {
+            tab.title = nextTitle;
+            tab.url = url;
+            tab.readerBlocks = parsed.blocks;
+            tab.readerLoading = false;
+            tab.progress = 1.0;
+            if (pushHistory) {
+              if (tab.readerHistoryIndex < tab.readerHistory.length - 1) {
+                tab.readerHistory.removeRange(
+                  tab.readerHistoryIndex + 1,
+                  tab.readerHistory.length,
+                );
+              }
+              tab.readerHistory.add(url);
+              tab.readerHistoryIndex = tab.readerHistory.length - 1;
             }
-            _readerHistory.add(url);
-            _readerHistoryIndex = _readerHistory.length - 1;
+          }
+          if (identical(tab, _activeTab)) {
+            _title = nextTitle;
+            _currentUrl = url;
+            _progress = 1.0;
           }
         });
       } else {
         setState(() {
-          _readerLoading = false;
-          _loadError = true;
-          _progress = 1.0;
+          tab?.readerLoading = false;
+          tab?.loadError = true;
+          tab?.progress = 1.0;
+          if (identical(tab, _activeTab)) {
+            _loadError = true;
+            _progress = 1.0;
+          }
         });
       }
     } catch (_) {
       if (!mounted || _returnedToApp) return;
       setState(() {
-        _readerLoading = false;
-        _loadError = true;
-        _progress = 1.0;
+        tab?.readerLoading = false;
+        tab?.loadError = true;
+        tab?.progress = 1.0;
+        if (identical(tab, _activeTab)) {
+          _loadError = true;
+          _progress = 1.0;
+        }
       });
     } finally {
       if (ownsClient) {
@@ -865,66 +966,135 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   Future<void> _goBack() async {
-    if (_omniboxFocus.hasFocus) {
-      _omniboxFocus.unfocus();
-      return;
-    }
-    if (_useWebView && _webCtrl != null) {
-      if (await _webCtrl!.canGoBack()) {
-        await _webCtrl!.goBack();
+    if (_exiting || _handlingBack || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    _handlingBack = true;
+    try {
+      if (_omniboxFocus.hasFocus) {
+        _omniboxFocus.unfocus();
         return;
       }
-    } else if (!_useWebView && _readerHistoryIndex > 0) {
-      _readerHistoryIndex -= 1;
-      await _loadReaderUrl(
-        _readerHistory[_readerHistoryIndex],
-        pushHistory: false,
-      );
-      return;
-    }
-    // Step back to Bing homepage before closing tab or returning to the app.
-    if (!_isBingHomeUrl(_currentUrl)) {
-      if (_useWebView && _webCtrl != null) {
+      // On Bing homepage, always close the current tab or exit back to the app
+      // instead of ping-ponging into redirect or prior history entries.
+      if (isBingHomeUrl(_currentUrl)) {
+        if (_tabs.length > 1) {
+          _closeTab(_activeTabIndex);
+        } else {
+          _exitBrowser();
+        }
+        return;
+      }
+      if (_useWebView) {
+        final ctrl = _activeTab?.webCtrl ?? _webCtrl;
+        if (ctrl != null) {
+          var canBack = false;
+          try {
+            canBack = await ctrl.canGoBack();
+          } catch (_) {}
+          if (!mounted || _exiting) return;
+          if (canBack) {
+            try {
+              await ctrl.goBack();
+            } catch (_) {}
+            return;
+          }
+        }
+      } else if (_readerHistoryIndex > 0) {
         final tab = _activeTab;
-        if (tab != null) tab.url = kBrowserHomeUrl;
-        setState(() {
-          _currentUrl = kBrowserHomeUrl;
-          _syncOmniboxText(force: true);
-        });
-        await _webCtrl!.loadUrl(kBrowserHomeUrl);
-        return;
-      } else if (!_useWebView) {
-        await _loadReaderUrl(kBrowserHomeUrl, pushHistory: true);
-        return;
+        if (tab != null) {
+          tab.readerHistoryIndex -= 1;
+          await _loadReaderUrl(
+            tab.readerHistory[tab.readerHistoryIndex],
+            pushHistory: false,
+            targetTab: tab,
+          );
+          return;
+        }
       }
+      // Step back to Bing homepage when on a non-Bing page with no back history.
+      final tab = _activeTab;
+      final wasError = _loadError || (tab?.loadError ?? false);
+      final ctrl = tab?.webCtrl ?? _webCtrl;
+      if (tab != null) {
+        tab.url = kBrowserHomeUrl;
+        tab.loadError = false;
+        tab.progress = 0.25;
+        tab.canGoBack = false;
+        if (!_useWebView) {
+          tab.readerHistory
+            ..clear()
+            ..add(kBrowserHomeUrl);
+          tab.readerHistoryIndex = 0;
+        } else if (wasError || ctrl == null) {
+          tab.webCtrl = null;
+        }
+      }
+      setState(() {
+        _currentUrl = kBrowserHomeUrl;
+        _loadError = false;
+        _progress = 0.25;
+        _webCanGoBack = false;
+        if (_useWebView && (wasError || ctrl == null)) {
+          _webCtrl = null;
+        }
+      });
+      _syncOmniboxText(force: true);
+      if (_useWebView) {
+        if (ctrl != null && !wasError) {
+          try {
+            await ctrl.loadUrl(kBrowserHomeUrl);
+          } catch (_) {
+            if (mounted && !_exiting) {
+              if (tab != null) tab.progress = 1.0;
+              setState(() => _progress = 1.0);
+            }
+          }
+        }
+      } else {
+        await _loadReaderUrl(
+          kBrowserHomeUrl,
+          pushHistory: false,
+          targetTab: tab,
+        );
+      }
+    } finally {
+      _handlingBack = false;
     }
-    if (_tabs.length > 1) {
-      _closeTab(_activeTabIndex);
-      return;
-    }
-    if (mounted) Navigator.of(context).maybePop();
   }
 
   Future<void> _goForward() async {
-    if (_useWebView && _webCtrl != null) {
-      if (await _webCtrl!.canGoForward()) {
-        await _webCtrl!.goForward();
-      }
-    } else if (!_useWebView &&
-        _readerHistoryIndex >= 0 &&
+    if (_useWebView) {
+      final ctrl = _activeTab?.webCtrl ?? _webCtrl;
+      if (ctrl == null) return;
+      try {
+        if (await ctrl.canGoForward()) {
+          await ctrl.goForward();
+        }
+      } catch (_) {}
+    } else if (_readerHistoryIndex >= 0 &&
         _readerHistoryIndex < _readerHistory.length - 1) {
-      _readerHistoryIndex += 1;
+      final tab = _activeTab;
+      if (tab == null) return;
+      tab.readerHistoryIndex += 1;
       await _loadReaderUrl(
-        _readerHistory[_readerHistoryIndex],
+        tab.readerHistory[tab.readerHistoryIndex],
         pushHistory: false,
+        targetTab: tab,
       );
     }
   }
 
   Future<void> _reload() async {
-    final wasError = _loadError;
+    final tab = _activeTab;
+    final wasError = _loadError || (tab?.loadError ?? false);
     if (_useWebView) {
-      if (wasError || _webCtrl == null) {
+      final ctrl = tab?.webCtrl ?? _webCtrl;
+      if (wasError || ctrl == null) {
+        if (tab != null) {
+          tab.webCtrl = null;
+          tab.loadError = false;
+          tab.progress = 0.2;
+        }
         setState(() {
           _webCtrl = null;
           _loadError = false;
@@ -932,12 +1102,22 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         });
         return;
       }
+      if (tab != null) tab.progress = 0.2;
       setState(() {
         _progress = 0.2;
       });
-      await _webCtrl!.reload();
+      try {
+        await ctrl.reload();
+      } catch (_) {
+        if (mounted) {
+          if (tab != null) tab.progress = 1.0;
+          if (identical(tab, _activeTab)) {
+            setState(() => _progress = 1.0);
+          }
+        }
+      }
     } else {
-      await _loadReaderUrl(_currentUrl, pushHistory: false);
+      await _loadReaderUrl(_currentUrl, pushHistory: false, targetTab: tab);
     }
   }
 
@@ -958,7 +1138,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   Future<void> _toggleDesktopMode() async {
-    final ctrl = _webCtrl;
+    final ctrl = _activeTab?.webCtrl ?? _webCtrl;
     final fn = ctrl?.setDesktopMode;
     if (fn == null) return;
     final next = !_desktopMode;
@@ -1344,7 +1524,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   void _showMoreMenuSheet() {
-    final canToggleDesktop = _useWebView && _webCtrl?.setDesktopMode != null;
+    final canToggleDesktop =
+        _useWebView && (_activeTab?.webCtrl ?? _webCtrl)?.setDesktopMode != null;
     showCelstSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1752,9 +1933,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                 child: Row(
                   children: [
                     IconButton(
+                      key: const Key('chrome-close-button'),
                       tooltip: '关闭',
                       icon: Icon(Icons.close_rounded, color: p.label),
-                      onPressed: () => Navigator.of(context).maybePop(),
+                      onPressed: _exitBrowser,
                     ),
                     Expanded(child: _buildOmnibox(p, compact: true)),
                     IconButton(
@@ -2086,73 +2268,81 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       mainContent = IndexedStack(
         index: _activeTabIndex.clamp(0, _tabs.isEmpty ? 0 : _tabs.length - 1),
         children: [
-          for (var ti = 0; ti < _tabs.length; ti++)
+          for (final tab in _tabs)
             KeyedSubtree(
-              key: ValueKey('browser-tab-${_tabs[ti].id}'),
+              key: ValueKey('browser-tab-${tab.id}'),
               child: buildInAppWebView(
-                url: _tabs[ti].url,
-              backgroundColor: p.secondaryGroupedBg,
-              onTitleChanged: (t) {
-                if (!mounted || t.isEmpty) return;
-                _tabs[ti].title = t;
-                InAppBrowserStore.instance.recordVisit(_tabs[ti].url, t);
-                if (ti == _activeTabIndex) {
-                  setState(() => _title = t);
-                } else {
-                  setState(() {});
-                }
-              },
-              onUrlChanged: (u) {
-                if (u.isEmpty) return;
-                if (isOnlineAssessmentUrl(u)) {
-                  _handleOnlineAssessmentUrl(u);
-                  return;
-                }
-                _tabs[ti].url = u;
-                InAppBrowserStore.instance.recordVisit(u, _tabs[ti].title);
-                if (mounted && ti == _activeTabIndex) {
-                  setState(() {
-                    _currentUrl = u;
-                    _syncOmniboxText();
-                  });
-                }
-              },
-              onProgressChanged: (v) {
-                _tabs[ti].progress = v;
-                if (mounted && ti == _activeTabIndex) {
-                  setState(() => _progress = v);
-                }
-              },
-              onHistoryChanged: (canBack, canFwd) {
-                _tabs[ti].canGoBack = canBack;
-                _tabs[ti].canGoForward = canFwd;
-                if (mounted && ti == _activeTabIndex) {
-                  setState(() {
-                    _webCanGoBack = canBack;
-                    _webCanGoForward = canFwd;
-                  });
-                }
-              },
-              onOpenNewTab: (newUrl) {
-                if (mounted && newUrl.trim().isNotEmpty) {
-                  _openNewTab(newUrl);
-                }
-              },
-              onControllerReady: (ctrl) {
-                _tabs[ti].webCtrl = ctrl;
-                if (ti == _activeTabIndex) _webCtrl = ctrl;
-              },
-              onDownloadRequested: (req) {
-                if (mounted) {
-                  unawaited(_startDownload(req));
-                }
-              },
-              onError: () {
-                _tabs[ti].loadError = true;
-                if (mounted && !_returnedToApp && ti == _activeTabIndex) {
-                  setState(() => _loadError = true);
-                }
-              },
+                url: tab.url,
+                backgroundColor: p.secondaryGroupedBg,
+                onTitleChanged: (t) {
+                  if (!mounted || t.isEmpty) return;
+                  tab.title = t;
+                  InAppBrowserStore.instance.recordVisit(tab.url, t);
+                  if (identical(tab, _activeTab)) {
+                    setState(() => _title = t);
+                  } else {
+                    setState(() {});
+                  }
+                },
+                onUrlChanged: (u) {
+                  if (u.isEmpty) return;
+                  if (isOnlineAssessmentUrl(u)) {
+                    _handleOnlineAssessmentUrl(u);
+                    return;
+                  }
+                  tab.url = u;
+                  InAppBrowserStore.instance.recordVisit(u, tab.title);
+                  if (mounted && identical(tab, _activeTab)) {
+                    setState(() {
+                      _currentUrl = u;
+                      _syncOmniboxText();
+                    });
+                  }
+                },
+                onProgressChanged: (v) {
+                  tab.progress = v;
+                  if (mounted && identical(tab, _activeTab)) {
+                    setState(() => _progress = v);
+                  }
+                },
+                onHistoryChanged: (canBack, canFwd) {
+                  tab.canGoBack = canBack;
+                  tab.canGoForward = canFwd;
+                  if (mounted && identical(tab, _activeTab)) {
+                    setState(() {
+                      _webCanGoBack = canBack;
+                      _webCanGoForward = canFwd;
+                    });
+                  }
+                },
+                onOpenNewTab: (newUrl) {
+                  if (mounted && newUrl.trim().isNotEmpty) {
+                    _openNewTab(newUrl);
+                  }
+                },
+                onControllerReady: (ctrl) {
+                  tab.webCtrl = ctrl;
+                  if (mounted && identical(tab, _activeTab)) {
+                    setState(() => _webCtrl = ctrl);
+                  }
+                },
+                onDownloadRequested: (req) {
+                  if (mounted) {
+                    unawaited(_startDownload(req));
+                  }
+                },
+                onError: () {
+                  tab.loadError = true;
+                  tab.progress = 1.0;
+                  if (mounted &&
+                      !_returnedToApp &&
+                      identical(tab, _activeTab)) {
+                    setState(() {
+                      _loadError = true;
+                      _progress = 1.0;
+                    });
+                  }
+                },
                 onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
               ),
             ),
