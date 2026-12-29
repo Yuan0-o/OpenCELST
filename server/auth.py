@@ -1000,6 +1000,7 @@ async def send_email_code(request: Request):
     current_user = get_optional_user(request)
     target_uid: Optional[str] = None
     nickname = ""
+    rate_key = ""
 
     try:
         if purpose in ("delete_account", "unbind_email"):
@@ -1018,43 +1019,20 @@ async def send_email_code(request: Request):
                 return _err(msg, 400)
             raw_email = str(payload.get("email") or "").strip()
             if raw_email:
-                validated = core.validate_email(raw_email)
-                if validated != bound_email:
+                validated = core.validate_email_syntax(raw_email)
+                if (
+                    validated != bound_email
+                    and core.canonicalize_email(validated) != core.canonicalize_email(bound_email)
+                ):
                     return _err("邮箱与当前账号绑定邮箱不一致", 400)
             email = bound_email
+            rate_key = core.canonicalize_email(bound_email)
             target_uid = str(user_row["user_id"])
             nickname = str(user_row["username"])
         else:
-            email = core.validate_email(payload.get("email"))
-            if purpose in ("bind_account", "change_email"):
-                if not current_user:
-                    return _err("请先登录后再绑定邮箱", 401)
-                target_uid = str(current_user["user_id"])
-                nickname = str(current_user["username"])
-                store.check_email_bind_allowed(target_uid, email)
-            elif purpose == "bind_signup":
-                if store.is_email_blacklisted(email):
-                    return _err(
-                        core.EMAIL_BLACKLISTED_MSG,
-                        403,
-                        {"code": "email_blacklisted", "field": "email"},
-                    )
-                raw_username = str(payload.get("username") or "").strip()[:24]
-                email_taken = bool(store.find_user_by_email(email))
-                username_taken = bool(raw_username and store.find_user_by_username(raw_username))
-                if username_taken and email_taken:
-                    return _err(
-                        core.USERNAME_AND_EMAIL_TAKEN_MSG,
-                        409,
-                        {"code": "username_and_email_taken", "fields": ["username", "email"]},
-                    )
-                if email_taken:
-                    return _err(core.EMAIL_ALREADY_BOUND_MSG, 409, {"code": "email_taken", "field": "email"})
-                if username_taken:
-                    return _err(core.USERNAME_ALREADY_TAKEN_MSG, 409, {"code": "username_taken", "field": "username"})
-                nickname = raw_username
-            elif purpose == "reset_password":
-                found = store.find_user_by_email(email)
+            if purpose in ("reset_password", "email_login"):
+                input_email = core.validate_email_syntax(payload.get("email"))
+                found = store.find_user_by_email(input_email)
                 if not found:
                     return _err("该邮箱未绑定任何账号", 404)
                 if found["banned_at"] is not None:
@@ -1063,20 +1041,41 @@ async def send_email_code(request: Request):
                         403,
                         {"code": "account_banned", "user_id": str(found["user_id"]), "appeal_email": core.SUPPORT_APPEAL_EMAIL},
                     )
+                # 强制投递到账号实际绑定的小写邮箱地址，防止跨同源域名泄露验证码
+                email = str(found["email_lower"] or input_email).strip().lower()
+                rate_key = core.canonicalize_email(email)
                 target_uid = str(found["user_id"])
                 nickname = str(found["username"])
-            elif purpose == "email_login":
-                found = store.find_user_by_email(email)
-                if not found:
-                    return _err("该邮箱未绑定任何账号", 404)
-                if found["banned_at"] is not None:
-                    return _err(
-                        core.format_account_banned_message(str(found["user_id"]), str(found["ban_reason"] or "")),
-                        403,
-                        {"code": "account_banned", "user_id": str(found["user_id"]), "appeal_email": core.SUPPORT_APPEAL_EMAIL},
-                    )
-                target_uid = str(found["user_id"])
-                nickname = str(found["username"])
+            else:
+                email = core.validate_email(payload.get("email"))
+                rate_key = core.canonicalize_email(email)
+                if purpose in ("bind_account", "change_email"):
+                    if not current_user:
+                        return _err("请先登录后再绑定邮箱", 401)
+                    target_uid = str(current_user["user_id"])
+                    nickname = str(current_user["username"])
+                    store.check_email_bind_allowed(target_uid, email)
+                elif purpose == "bind_signup":
+                    if store.is_email_blacklisted(email):
+                        return _err(
+                            core.EMAIL_BLACKLISTED_MSG,
+                            403,
+                            {"code": "email_blacklisted", "field": "email"},
+                        )
+                    raw_username = str(payload.get("username") or "").strip()[:24]
+                    email_taken = bool(store.find_user_by_email(email))
+                    username_taken = bool(raw_username and store.find_user_by_username(raw_username))
+                    if username_taken and email_taken:
+                        return _err(
+                            core.USERNAME_AND_EMAIL_TAKEN_MSG,
+                            409,
+                            {"code": "username_and_email_taken", "fields": ["username", "email"]},
+                        )
+                    if email_taken:
+                        return _err(core.EMAIL_ALREADY_BOUND_MSG, 409, {"code": "email_taken", "field": "email"})
+                    if username_taken:
+                        return _err(core.USERNAME_ALREADY_TAKEN_MSG, 409, {"code": "username_taken", "field": "username"})
+                    nickname = raw_username
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
@@ -1100,7 +1099,7 @@ async def send_email_code(request: Request):
 
     if purpose in ("bind_signup", "reset_password", "email_login"):
         risk = await _evaluate_request_risk(
-            request, ip, iph, scene="send_code", user_id=target_uid or "", account_key=email
+            request, ip, iph, scene="send_code", user_id=target_uid or "", account_key=rate_key or email
         )
         if risk.require_human_verify:
             if not await _verify_human_proof(payload, ip, iph, purpose="send_code"):
@@ -1119,10 +1118,11 @@ async def send_email_code(request: Request):
                 )
         RISK_ENGINE.record_auth_velocity(iph)
 
-    if not LIMIT_OTP_EMAIL_60S.hit(email):
-        wait_sec = max(1, LIMIT_OTP_EMAIL_60S.retry_after(email))
+    limit_key = rate_key or core.canonicalize_email(email)
+    if not LIMIT_OTP_EMAIL_60S.hit(limit_key):
+        wait_sec = max(1, LIMIT_OTP_EMAIL_60S.retry_after(limit_key))
         return _err(f"发送太频繁，请 {wait_sec} 秒后再试", 429, {"retry_after": wait_sec})
-    if not LIMIT_OTP_EMAIL_1H.hit(email):
+    if not LIMIT_OTP_EMAIL_1H.hit(limit_key):
         return _err("该邮箱本小时验证码发送次数已达上限", 429)
     if not LIMIT_OTP_IP_1H.hit(iph):
         return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
@@ -1130,8 +1130,8 @@ async def send_email_code(request: Request):
     try:
         code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
     except core.AuthError as exc:
-        LIMIT_OTP_EMAIL_60S.release_last(email)
-        LIMIT_OTP_EMAIL_1H.release_last(email)
+        LIMIT_OTP_EMAIL_60S.release_last(limit_key)
+        LIMIT_OTP_EMAIL_1H.release_last(limit_key)
         LIMIT_OTP_IP_1H.release_last(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     device = core.summarize_device_from_ua(
@@ -1152,7 +1152,7 @@ async def send_email_code(request: Request):
     )
     sent = await send_email(email, subject, html_body, text_body)
     if not sent:
-        LIMIT_OTP_EMAIL_60S.release_last(email)
+        LIMIT_OTP_EMAIL_60S.release_last(limit_key)
         return _err("验证码邮件发送失败，请稍后重试", 503)
     resp_body: dict[str, Any] = {
         "ok": True,
@@ -1290,7 +1290,7 @@ async def login(request: Request):
 
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    acct_key = (identifier.lower() if "@" in identifier else identifier)[:64]
+    acct_key = (core.canonicalize_email(identifier) if "@" in identifier else identifier)[:64]
 
     risk = await _evaluate_request_risk(request, ip, iph, scene="login", account_key=acct_key)
     human_verified = False
@@ -1405,7 +1405,7 @@ async def login_with_email_code(request: Request):
 
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    acct_key = email[:64]
+    acct_key = core.canonicalize_email(email)[:64]
 
     risk = await _evaluate_request_risk(request, ip, iph, scene="login", account_key=acct_key)
     human_verified = False
@@ -1549,8 +1549,9 @@ async def password_reset(request: Request):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     email = str(payload.get("email") or "").strip().lower()
+    acct_key = core.canonicalize_email(email)[:64]
     risk = await _evaluate_request_risk(
-        request, ip, iph, scene="reset_password", account_key=email
+        request, ip, iph, scene="reset_password", account_key=acct_key
     )
     if risk.require_human_verify:
         if not await _verify_human_proof(payload, ip, iph, purpose="reset_password"):

@@ -1879,7 +1879,7 @@ SIGNUP_BODY = r"""<main>
               <strong>绑定邮箱（非强制，建议填写）</strong>
               <span>支持找回密码</span>
             </div>
-            <p class="auth-opt-note">一邮箱一用户（仅可对应一个账号与 ID），使用兑换码开通 Premium 前须先绑定邮箱。不支持子域名/二级域名、临时、批量或带 + 别名的邮箱；若未绑定邮箱，忘记密码将<strong>无法找回账号</strong>。</p>
+            <p class="auth-opt-note">一邮箱一用户（按归一化主邮箱判定，Gmail 点号与 googlemail.com、Outlook/Hotmail/Live、163/126/yeah.net 等视为同一邮箱），使用兑换码开通 Premium 前须先绑定邮箱。不支持子域名、临时/批量、+ 别名及 QQ 英文/Foxmail/手机号别名（QQ 请用纯数字 QQ 号邮箱）；若未绑定邮箱，忘记密码将<strong>无法找回账号</strong>。</p>
             <div class="auth-field">
               <input class="auth-input" type="email" id="email" placeholder="name@example.com（可选）" autocomplete="email" maxlength="120">
             </div>

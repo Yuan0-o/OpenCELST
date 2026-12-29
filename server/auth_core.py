@@ -17,6 +17,7 @@ import html as _html
 import io
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
@@ -74,99 +75,26 @@ _REDEEM_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 INVITE_CODE_COUNT_DEFAULT = 1
 _INVITE_CODE_CLEAN_RE = re.compile(r"[^A-Z0-9]")
 
-# 常见一次性/临时/转发批量邮箱域名（防滥注册）
-DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = frozenset(
-    {
-        "10minutemail.com",
-        "10minutemail.net",
-        "20minutemail.com",
-        "guerrillamail.com",
-        "guerrillamail.net",
-        "guerrillamail.org",
-        "mailinator.com",
-        "maildrop.cc",
-        "temp-mail.org",
-        "tempmail.com",
-        "tempmail.plus",
-        "tempmailo.com",
-        "throwawaymail.com",
-        "trashmail.com",
-        "yopmail.com",
-        "yopmail.fr",
-        "sharklasers.com",
-        "grr.la",
-        "getnada.com",
-        "mohmal.com",
-        "dispostable.com",
-        "fakeinbox.com",
-        "burnermail.io",
-        "mytemp.email",
-        "snapmail.cc",
-        "mailnesia.com",
-        "mintemail.com",
-        "emailondeck.com",
-        "bccto.me",
-        "linshi-email.com",
-        "chacuo.net",
-        "027168.com",
-        "simplelogin.com",
-        "simplelogin.co",
-        "anonaddy.com",
-        "addy.io",
-        "mozmail.com",
-        "duck.com",
-    }
-)
+try:
+    from server import email_policy as _email_policy
+except Exception:
+    import email_policy as _email_policy  # type: ignore
 
-# 常见国家/地区公共二级域名后缀（允许 sld.com.cn 共 3 段，禁止再往上挂子域名）
-_PUBLIC_TWO_LEVEL_TLDS: frozenset[str] = frozenset(
-    {
-        "com.cn",
-        "net.cn",
-        "org.cn",
-        "edu.cn",
-        "gov.cn",
-        "ac.cn",
-        "co.uk",
-        "org.uk",
-        "ac.uk",
-        "co.jp",
-        "ne.jp",
-        "or.jp",
-        "com.hk",
-        "edu.hk",
-        "com.tw",
-        "edu.tw",
-        "com.au",
-        "edu.au",
-        "com.sg",
-        "com.my",
-        "co.kr",
-        "com.br",
-    }
-)
+_log = logging.getLogger("opencelst.auth_core")
 
-# 免费公共二级/动态子域名后缀（常被用于批量注册）
-_BLOCKED_FREE_SUBDOMAIN_SUFFIXES: tuple[str, ...] = (
-    "eu.org",
-    "us.kg",
-    "dpdns.org",
-    "pp.ua",
-    "cloudns.ch",
-    "ddns.net",
-    "duckdns.org",
-    "dynu.net",
-    "hopto.org",
-    "zapto.org",
-    "free.nf",
-    "rf.gd",
-    "relay.firefox.com",
-)
+# 常见一次性/临时/转发批量邮箱域名（由 email_policy 统一维护并重导出）
+DISPOSABLE_EMAIL_DOMAINS: frozenset[str] = _email_policy.DISPOSABLE_EMAIL_DOMAINS
+
+# 常见国家/地区公共二级域名后缀（由 email_policy 统一维护并重导出）
+_PUBLIC_TWO_LEVEL_TLDS: frozenset[str] = _email_policy.PUBLIC_TWO_LEVEL_TLDS
+
+# 免费公共二级/动态子域名后缀（由 email_policy 统一维护并重导出）
+_BLOCKED_FREE_SUBDOMAIN_SUFFIXES: tuple[str, ...] = _email_policy.BLOCKED_FREE_SUBDOMAIN_SUFFIXES
 
 _USERNAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _USERNAME_ALLOWED_RE = re.compile(r"^[A-Za-z0-9_\-.\u4e00-\u9fff ]+$")
 _EIGHT_DIGIT_RE = re.compile(r"^\d{8}$")
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,180}\.[A-Za-z]{2,24}$")
+_EMAIL_RE = _email_policy.EMAIL_SYNTAX_RE
 _CODE_6_RE = re.compile(r"^\d{6}$")
 
 # 可选依赖：Rust 原生加速（优先，避免加载 argon2-cffi/Pillow 节省 ~35-40MB 内存）
@@ -540,42 +468,27 @@ def validate_password(raw: Any) -> str:
     return pw
 
 
+def is_disposable_email_domain(domain: str) -> bool:
+    return _email_policy.is_disposable_email_domain(domain)
+
+
+def canonicalize_email(raw: Any) -> str:
+    return _email_policy.canonicalize_email(raw)
+
+
+def validate_email_syntax(raw: Any) -> str:
+    try:
+        return _email_policy.validate_email_syntax(raw)
+    except _email_policy.EmailPolicyError as exc:
+        raise AuthError(str(exc), status_code=400, extra={"code": exc.code, "field": exc.field}) from exc
+
+
 def validate_email(raw: Any) -> str:
-    em = str(raw or "").strip().lower()
-    if not em or len(em) > 120 or not _EMAIL_RE.match(em):
-        raise AuthError("请输入有效的邮箱地址")
-    local, domain = em.rsplit("@", 1)
-    if "+" in local:
-        raise AuthError(
-            "不支持使用带 + 别名的批量/衍生邮箱，请使用个人主邮箱",
-            status_code=400,
-            extra={"code": "unsupported_email_alias", "field": "email"},
-        )
-    if domain in DISPOSABLE_EMAIL_DOMAINS:
-        raise AuthError(
-            "不支持使用临时或批量邮箱，请更换常用个人邮箱",
-            status_code=400,
-            extra={"code": "disposable_email", "field": "email"},
-        )
-    for blocked_suffix in _BLOCKED_FREE_SUBDOMAIN_SUFFIXES:
-        if domain == blocked_suffix or domain.endswith("." + blocked_suffix):
-            raise AuthError(
-                "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
-                status_code=400,
-                extra={"code": "unsupported_email_domain", "field": "email"},
-            )
-    labels = domain.split(".")
-    if any(not lbl for lbl in labels):
-        raise AuthError("请输入有效的邮箱地址")
-    last_two = ".".join(labels[-2:]) if len(labels) >= 2 else ""
-    max_labels = 3 if last_two in _PUBLIC_TWO_LEVEL_TLDS else 2
-    if len(labels) > max_labels:
-        raise AuthError(
-            "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
-            status_code=400,
-            extra={"code": "unsupported_email_domain", "field": "email"},
-        )
-    return em
+    try:
+        delivery_email, _canonical = _email_policy.check_email_policy(raw)
+        return delivery_email
+    except _email_policy.EmailPolicyError as exc:
+        raise AuthError(str(exc), status_code=400, extra={"code": exc.code, "field": exc.field}) from exc
 
 
 def validate_otp_code(raw: Any) -> str:
@@ -3531,6 +3444,7 @@ class AccountStore:
                     password_hash TEXT NOT NULL,
                     email TEXT,
                     email_lower TEXT UNIQUE,
+                    email_canonical TEXT,
                     email_bound_at INTEGER,
                     email_bound_at_signup INTEGER NOT NULL DEFAULT 0,
                     password_changed_at INTEGER,
@@ -3597,6 +3511,7 @@ class AccountStore:
                     user_id TEXT,
                     email TEXT NOT NULL,
                     email_lower TEXT NOT NULL,
+                    email_canonical TEXT,
                     code_hash TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
                     created_at INTEGER NOT NULL,
@@ -3678,6 +3593,10 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN email_rebound_at INTEGER")
             if "last_unbound_email_lower" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN last_unbound_email_lower TEXT")
+            if "email_canonical" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN email_canonical TEXT")
+            if "last_unbound_email_canonical" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN last_unbound_email_canonical TEXT")
             if "email_change_count" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN email_change_count INTEGER NOT NULL DEFAULT 0")
             if "email_bound_at_signup" not in user_cols_post:
@@ -3758,6 +3677,7 @@ class AccountStore:
 
                 CREATE TABLE IF NOT EXISTS email_blacklist (
                     email_lower TEXT PRIMARY KEY,
+                    email_canonical TEXT,
                     reason TEXT NOT NULL DEFAULT 'account_deleted',
                     source_user_id TEXT,
                     created_at INTEGER NOT NULL
@@ -3782,6 +3702,8 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE sessions ADD COLUMN revoked_at INTEGER")
             if "revoked_reason" not in session_cols:
                 self._conn.execute("ALTER TABLE sessions ADD COLUMN revoked_reason TEXT")
+            # 幂等迁移与回填 email_canonical（users / email_codes / email_blacklist）
+            self._migrate_email_canonical_locked()
             # 回填历史 invite_redemptions（幂等）
             self._conn.execute(
                 """
@@ -3825,6 +3747,101 @@ class AccountStore:
             # 幂等作废所有未使用的旧版 PRO- 兑换码（保留已兑换历史记录与用户权益）
             self._revoke_legacy_pro_codes_locked(now_ts())
             self._conn.commit()
+
+    def _migrate_email_canonical_locked(self) -> None:
+        ec_cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(email_codes)").fetchall()
+        }
+        if "email_canonical" not in ec_cols:
+            self._conn.execute("ALTER TABLE email_codes ADD COLUMN email_canonical TEXT")
+
+        eb_cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(email_blacklist)").fetchall()
+        }
+        if "email_canonical" not in eb_cols:
+            self._conn.execute("ALTER TABLE email_blacklist ADD COLUMN email_canonical TEXT")
+
+        # 回填 users.email_canonical
+        user_rows = self._conn.execute(
+            "SELECT user_id, email_lower FROM users "
+            "WHERE email_lower IS NOT NULL AND email_lower != '' "
+            "  AND (email_canonical IS NULL OR email_canonical = '')"
+        ).fetchall()
+        for r in user_rows:
+            self._conn.execute(
+                "UPDATE users SET email_canonical = ? WHERE user_id = ?",
+                (canonicalize_email(r["email_lower"]), r["user_id"]),
+            )
+
+        # 回填 users.last_unbound_email_canonical
+        unbound_rows = self._conn.execute(
+            "SELECT user_id, last_unbound_email_lower FROM users "
+            "WHERE last_unbound_email_lower IS NOT NULL AND last_unbound_email_lower != '' "
+            "  AND (last_unbound_email_canonical IS NULL OR last_unbound_email_canonical = '')"
+        ).fetchall()
+        for r in unbound_rows:
+            self._conn.execute(
+                "UPDATE users SET last_unbound_email_canonical = ? WHERE user_id = ?",
+                (canonicalize_email(r["last_unbound_email_lower"]), r["user_id"]),
+            )
+
+        # 回填 email_codes.email_canonical
+        code_rows = self._conn.execute(
+            "SELECT id, email_lower FROM email_codes "
+            "WHERE email_lower IS NOT NULL AND email_lower != '' "
+            "  AND (email_canonical IS NULL OR email_canonical = '')"
+        ).fetchall()
+        for r in code_rows:
+            self._conn.execute(
+                "UPDATE email_codes SET email_canonical = ? WHERE id = ?",
+                (canonicalize_email(r["email_lower"]), r["id"]),
+            )
+
+        # 回填 email_blacklist.email_canonical
+        bl_rows = self._conn.execute(
+            "SELECT email_lower FROM email_blacklist "
+            "WHERE email_lower IS NOT NULL AND email_lower != '' "
+            "  AND (email_canonical IS NULL OR email_canonical = '')"
+        ).fetchall()
+        for r in bl_rows:
+            self._conn.execute(
+                "UPDATE email_blacklist SET email_canonical = ? WHERE email_lower = ?",
+                (canonicalize_email(r["email_lower"]), r["email_lower"]),
+            )
+
+        # 安全建立唯一索引：若存量旧库存在历史重复别名，仅建普通索引并告警，避免服务启动崩溃
+        dup_rows = self._conn.execute(
+            "SELECT email_canonical, COUNT(*) AS c FROM users "
+            "WHERE email_canonical IS NOT NULL AND email_canonical != '' "
+            "GROUP BY email_canonical HAVING c > 1"
+        ).fetchall()
+        if dup_rows:
+            _log.warning(
+                "Found %d duplicate canonical email group(s) in users table; "
+                "creating non-unique index while enforcing canonical uniqueness in application layer",
+                len(dup_rows),
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_users_email_canonical "
+                "ON users(email_canonical) WHERE email_canonical IS NOT NULL"
+            )
+        else:
+            self._conn.execute("DROP INDEX IF EXISTS idx_users_email_canonical")
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_canonical_unique "
+                "ON users(email_canonical) WHERE email_canonical IS NOT NULL"
+            )
+
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_codes_canonical "
+            "ON email_codes(email_canonical, purpose, created_at DESC)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_blacklist_canonical "
+            "ON email_blacklist(email_canonical)"
+        )
 
     def _migrate_users_username_case_sensitive_locked(self) -> None:
         has_username_lower_unique = False
@@ -4123,7 +4140,12 @@ class AccountStore:
                 if row:
                     return row
             if "@" in ident:
-                row = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (ident.lower(),)).fetchone()
+                ident_lower = ident.lower()
+                row = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (ident_lower,)).fetchone()
+                if row:
+                    return row
+                ident_canon = canonicalize_email(ident_lower)
+                row = self._conn.execute("SELECT * FROM users WHERE email_canonical = ?", (ident_canon,)).fetchone()
                 if row:
                     return row
             return self._conn.execute("SELECT * FROM users WHERE username = ?", (ident,)).fetchone()
@@ -4132,8 +4154,12 @@ class AccountStore:
         em = str(email or "").strip().lower()
         if not em:
             return None
+        canon = canonicalize_email(em)
         with self._lock:
-            return self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (em,)).fetchone()
+            row = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (em,)).fetchone()
+            if row:
+                return row
+            return self._conn.execute("SELECT * FROM users WHERE email_canonical = ?", (canon,)).fetchone()
 
     def _allocate_user_id_locked(self) -> str:
         for _ in range(50):
@@ -4155,23 +4181,43 @@ class AccountStore:
     ) -> str:
         if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account", "email_login"):
             raise AuthError("无效的验证码用途")
-        clean_email = validate_email(email)
+        if purpose in ("bind_signup", "bind_account", "change_email"):
+            clean_email = validate_email(email)
+        else:
+            clean_email = validate_email_syntax(email)
+        canon_email = canonicalize_email(clean_email)
+        target_email = clean_email
+        target_canon = canon_email
         ts = now_ts() if current_ts is None else int(current_ts)
         code = generate_email_code()
-        code_h = hash_email_code(clean_email, purpose, code, self.secret)
         with self._lock:
             if purpose == "bind_signup":
+                if self._is_email_blacklisted_locked(clean_email):
+                    raise AuthError(
+                        EMAIL_BLACKLISTED_MSG,
+                        status_code=403,
+                        extra={"code": "email_blacklisted", "field": "email"},
+                    )
                 if self._conn.execute(
-                    "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
+                    "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ?",
+                    (canon_email, clean_email),
                 ).fetchone():
                     raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
             elif purpose in ("bind_account", "change_email"):
                 if user_id:
                     self.check_email_bind_allowed(user_id, clean_email, current_ts=ts)
-                elif self._conn.execute(
-                    "SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)
-                ).fetchone():
-                    raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+                else:
+                    if self._is_email_blacklisted_locked(clean_email):
+                        raise AuthError(
+                            EMAIL_BLACKLISTED_MSG,
+                            status_code=403,
+                            extra={"code": "email_blacklisted", "field": "email"},
+                        )
+                    if self._conn.execute(
+                        "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ?",
+                        (canon_email, clean_email),
+                    ).fetchone():
+                        raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
             elif purpose == "unbind_email":
                 if not user_id:
                     raise UnauthorizedError()
@@ -4183,14 +4229,23 @@ class AccountStore:
                 bound_email = str(user["email_lower"] or "").strip()
                 if not bound_email:
                     raise AuthError("当前账号尚未绑定邮箱")
-                if bound_email != clean_email:
+                bound_canon = canonicalize_email(bound_email)
+                if bound_email != clean_email and bound_canon != canon_email:
                     raise AuthError("邮箱与当前账号绑定邮箱不一致")
-            elif purpose == "email_login":
+                target_email = bound_email
+                target_canon = bound_canon
+            elif purpose in ("email_login", "reset_password"):
                 found = self._conn.execute(
-                    "SELECT * FROM users WHERE email_lower = ?", (clean_email,)
+                    "SELECT * FROM users WHERE email_lower = ? OR email_canonical = ? "
+                    "ORDER BY CASE WHEN email_lower = ? THEN 0 ELSE 1 END LIMIT 1",
+                    (clean_email, canon_email, clean_email),
                 ).fetchone()
                 if not found:
-                    raise AuthError("该邮箱未绑定任何账号", status_code=404)
+                    if purpose == "email_login":
+                        raise AuthError("该邮箱未绑定任何账号", status_code=404)
+                else:
+                    target_email = str(found["email_lower"] or clean_email).strip().lower()
+                    target_canon = str(found["email_canonical"] or canonicalize_email(target_email))
             elif purpose == "delete_account":
                 if not user_id:
                     raise UnauthorizedError()
@@ -4202,19 +4257,24 @@ class AccountStore:
                 bound_email = str(user["email_lower"] or "").strip()
                 if not bound_email:
                     raise AuthError("当前账号未绑定邮箱，无需发送邮箱验证码")
-                if bound_email != clean_email:
+                bound_canon = canonicalize_email(bound_email)
+                if bound_email != clean_email and bound_canon != canon_email:
                     raise AuthError("邮箱与当前账号绑定邮箱不一致")
-            # 作废同一邮箱同用途的旧未使用验证码
+                target_email = bound_email
+                target_canon = bound_canon
+            code_h = hash_email_code(target_email, purpose, code, self.secret)
+            # 作废同一归一邮箱同用途的旧未使用验证码
             self._conn.execute(
-                "UPDATE email_codes SET consumed_at = ? WHERE email_lower = ? AND purpose = ? AND consumed_at IS NULL",
-                (ts, clean_email, purpose),
+                "UPDATE email_codes SET consumed_at = ? "
+                "WHERE (email_canonical = ? OR email_lower = ?) AND purpose = ? AND consumed_at IS NULL",
+                (ts, target_canon, target_email, purpose),
             )
             self._conn.execute(
                 """
-                INSERT INTO email_codes (purpose, user_id, email, email_lower, code_hash, attempts, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                INSERT INTO email_codes (purpose, user_id, email, email_lower, email_canonical, code_hash, attempts, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                 """,
-                (purpose, user_id, clean_email, clean_email, code_h, ts, ts + EMAIL_CODE_TTL_SEC),
+                (purpose, user_id, target_email, target_email, target_canon, code_h, ts, ts + EMAIL_CODE_TTL_SEC),
             )
             self._conn.commit()
         return code
@@ -4270,9 +4330,13 @@ class AccountStore:
             self._conn.execute("SELECT 1 FROM users WHERE username = ?", (clean_name,)).fetchone()
             is not None
         )
+        canon_email = canonicalize_email(clean_email) if clean_email else None
         email_taken = bool(
             clean_email
-            and self._conn.execute("SELECT 1 FROM users WHERE email_lower = ?", (clean_email,)).fetchone()
+            and self._conn.execute(
+                "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ?",
+                (canon_email, clean_email),
+            ).fetchone()
             is not None
         )
         if username_taken and email_taken:
@@ -4671,10 +4735,12 @@ class AccountStore:
         clean_pw = validate_password(password)
         ts = now_ts() if current_ts is None else int(current_ts)
         clean_email: Optional[str] = None
+        canon_email: Optional[str] = None
         clean_code: Optional[str] = None
         clean_invite = normalize_invite_code(invite_code) if invite_code and str(invite_code).strip() else ""
         if email and str(email).strip():
             clean_email = validate_email(email)
+            canon_email = canonicalize_email(clean_email)
             if not email_code or not str(email_code).strip():
                 raise AuthError("请输入邮箱收到的 6 位验证码")
             clean_code = validate_otp_code(email_code)
@@ -4768,11 +4834,11 @@ class AccountStore:
                     """
                     INSERT INTO users (
                         user_id, username, username_lower, password_hash,
-                        email, email_lower, email_bound_at, email_bound_at_signup, password_changed_at,
+                        email, email_lower, email_canonical, email_bound_at, email_bound_at_signup, password_changed_at,
                         avatar_file, avatar_version, pro_permanent, pro_expires_at,
                         invited_by, invite_code_used,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
                     """,
                     (
                         user_id,
@@ -4781,6 +4847,7 @@ class AccountStore:
                         pw_hash,
                         clean_email,
                         clean_email,
+                        canon_email,
                         ts if clean_email else None,
                         1 if clean_email else 0,
                         pro_perm,
@@ -4813,17 +4880,19 @@ class AccountStore:
                 if clean_email:
                     self._conn.execute(
                         """
-                        UPDATE users SET last_unbound_email_lower = ? WHERE user_id = ?
+                        UPDATE users SET last_unbound_email_lower = ?, last_unbound_email_canonical = ? WHERE user_id = ?
                         """,
-                        (clean_email, user_id),
+                        (clean_email, canon_email, user_id),
                     )
                 if clean_email:
                     self._conn.execute(
                         """
                         UPDATE email_codes SET consumed_at = ?
-                        WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account', 'change_email') AND consumed_at IS NULL
+                        WHERE (email_canonical = ? OR email_lower = ?)
+                          AND purpose IN ('bind_signup', 'bind_account', 'change_email')
+                          AND consumed_at IS NULL
                         """,
-                        (ts, clean_email),
+                        (ts, canon_email, clean_email),
                     )
                     self._ensure_user_invite_codes_locked(user_id, current_ts=ts)
                 self._conn.commit()
@@ -5063,11 +5132,13 @@ class AccountStore:
         current_ts: Optional[int] = None,
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
-        clean_email = validate_email(email)
+        clean_email = validate_email_syntax(email)
+        canon_email = canonicalize_email(clean_email)
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM users WHERE email_lower = ?",
-                (clean_email,),
+                "SELECT * FROM users WHERE email_lower = ? OR email_canonical = ? "
+                "ORDER BY CASE WHEN email_lower = ? THEN 0 ELSE 1 END LIMIT 1",
+                (clean_email, canon_email, clean_email),
             ).fetchone()
             if not row:
                 raise AuthError("该邮箱未绑定任何账号", status_code=404)
@@ -5084,8 +5155,9 @@ class AccountStore:
                         "appeal_email": SUPPORT_APPEAL_EMAIL,
                     },
                 )
+            bound_email = str(row["email_lower"] or clean_email).strip().lower()
             self._consume_email_code_locked(
-                email_lower=clean_email,
+                email_lower=bound_email,
                 purpose="email_login",
                 code=code,
                 user_id=str(row["user_id"]),
@@ -5098,6 +5170,7 @@ class AccountStore:
 
     def check_email_bind_allowed(self, user_id: str, new_email: str, *, current_ts: Optional[int] = None) -> str:
         clean_email = validate_email(new_email)
+        canon_email = canonicalize_email(clean_email)
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
@@ -5110,11 +5183,12 @@ class AccountStore:
                     extra={"code": "email_blacklisted", "field": "email"},
                 )
             current_lower = str(user["email_lower"] or "").strip().lower()
-            if current_lower == clean_email:
+            current_canon = canonicalize_email(current_lower) if current_lower else ""
+            if current_lower and (current_lower == clean_email or current_canon == canon_email):
                 raise ConflictError("该邮箱已绑定在当前账号")
             taken = self._conn.execute(
-                "SELECT 1 FROM users WHERE email_lower = ? AND user_id != ?",
-                (clean_email, str(user_id)),
+                "SELECT 1 FROM users WHERE (email_canonical = ? OR email_lower = ?) AND user_id != ?",
+                (canon_email, clean_email, str(user_id)),
             ).fetchone()
             if taken:
                 raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
@@ -5176,35 +5250,40 @@ class AccountStore:
                 else:
                     raise
             try:
+                canon_email = canonicalize_email(clean_email)
                 if is_initial_bind:
                     # 注册后再首次绑定邮箱：立即进入 15 天冷却期
                     self._conn.execute(
                         """
                         UPDATE users
-                        SET email = ?, email_lower = ?, email_bound_at = ?,
-                            email_rebound_at = ?, last_unbound_email_lower = ?, updated_at = ?
+                        SET email = ?, email_lower = ?, email_canonical = ?, email_bound_at = ?,
+                            email_rebound_at = ?, last_unbound_email_lower = ?,
+                            last_unbound_email_canonical = ?, updated_at = ?
                         WHERE user_id = ?
                         """,
-                        (clean_email, clean_email, ts, ts, clean_email, ts, str(user_id)),
+                        (clean_email, clean_email, canon_email, ts, ts, clean_email, canon_email, ts, str(user_id)),
                     )
                 else:
                     # 换绑或解绑后重新绑定（含绑回原邮箱）：消耗一次机会并进入/刷新 15 天冷却期
                     self._conn.execute(
                         """
                         UPDATE users
-                        SET email = ?, email_lower = ?, email_bound_at = COALESCE(email_bound_at, ?),
+                        SET email = ?, email_lower = ?, email_canonical = ?,
+                            email_bound_at = COALESCE(email_bound_at, ?),
                             email_rebound_at = ?, email_change_count = COALESCE(email_change_count, 0) + 1,
-                            last_unbound_email_lower = ?, updated_at = ?
+                            last_unbound_email_lower = ?, last_unbound_email_canonical = ?, updated_at = ?
                         WHERE user_id = ?
                         """,
-                        (clean_email, clean_email, ts, ts, clean_email, ts, str(user_id)),
+                        (clean_email, clean_email, canon_email, ts, ts, clean_email, canon_email, ts, str(user_id)),
                     )
                 self._conn.execute(
                     """
                     UPDATE email_codes SET consumed_at = ?
-                    WHERE email_lower = ? AND purpose IN ('bind_signup', 'bind_account', 'change_email') AND consumed_at IS NULL
+                    WHERE (email_canonical = ? OR email_lower = ?)
+                      AND purpose IN ('bind_signup', 'bind_account', 'change_email')
+                      AND consumed_at IS NULL
                     """,
-                    (ts, clean_email),
+                    (ts, canon_email, clean_email),
                 )
                 self._ensure_user_invite_codes_locked(str(user_id), current_ts=ts)
                 issued_rewards = self._issue_pending_invite_rewards_for_user_locked(str(user_id), ts)
@@ -5242,21 +5321,25 @@ class AccountStore:
                 user_id=uid,
                 current_ts=ts,
             )
-            # 保留冷却状态与 last_unbound_email_lower；若账号已处于冷却期，解绑后须等冷却结束方可重新绑定
+            bound_canon = canonicalize_email(bound_email)
+            # 保留冷却状态与 last_unbound_email_lower/canonical；若账号已处于冷却期，解绑后须等冷却结束方可重新绑定
             self._conn.execute(
                 """
                 UPDATE users
-                SET email = NULL, email_lower = NULL, last_unbound_email_lower = ?, updated_at = ?
+                SET email = NULL, email_lower = NULL, email_canonical = NULL,
+                    last_unbound_email_lower = ?, last_unbound_email_canonical = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (bound_email.lower(), ts, uid),
+                (bound_email.lower(), bound_canon, ts, uid),
             )
             self._conn.execute(
                 """
                 UPDATE email_codes SET consumed_at = ?
-                WHERE email_lower = ? AND purpose IN ('unbind_email', 'reset_password', 'delete_account', 'email_login') AND consumed_at IS NULL
+                WHERE (email_canonical = ? OR email_lower = ?)
+                  AND purpose IN ('unbind_email', 'reset_password', 'delete_account', 'email_login')
+                  AND consumed_at IS NULL
                 """,
-                (ts, bound_email),
+                (ts, bound_canon, bound_email),
             )
             self._conn.commit()
             row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
@@ -5408,14 +5491,20 @@ class AccountStore:
         current_ts: Optional[int] = None,
     ) -> sqlite3.Row:
         ts = now_ts() if current_ts is None else int(current_ts)
-        clean_email = validate_email(email)
+        clean_email = validate_email_syntax(email)
+        canon_email = canonicalize_email(clean_email)
         clean_new = validate_password(new_password)
         with self._lock:
-            user = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (clean_email,)).fetchone()
+            user = self._conn.execute(
+                "SELECT * FROM users WHERE email_lower = ? OR email_canonical = ? "
+                "ORDER BY CASE WHEN email_lower = ? THEN 0 ELSE 1 END LIMIT 1",
+                (clean_email, canon_email, clean_email),
+            ).fetchone()
             if not user:
                 raise AuthError("该邮箱未绑定任何账号", status_code=404)
+            bound_email = str(user["email_lower"] or clean_email).strip().lower()
             self._consume_email_code_locked(
-                email_lower=clean_email,
+                email_lower=bound_email,
                 purpose="reset_password",
                 code=code,
                 user_id=str(user["user_id"]),
@@ -5481,23 +5570,28 @@ class AccountStore:
             self._conn.execute("DELETE FROM pro_redeem_code_uses WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM email_codes WHERE user_id = ?", (uid,))
             if bound_email:
-                self._conn.execute("DELETE FROM email_codes WHERE email_lower = ?", (bound_email,))
+                bound_canon = canonicalize_email(bound_email)
+                self._conn.execute(
+                    "DELETE FROM email_codes WHERE email_lower = ? OR email_canonical = ?",
+                    (bound_email, bound_canon),
+                )
                 self._conn.execute(
                     """
-                    INSERT OR REPLACE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
-                    VALUES (?, 'account_deleted', ?, ?)
+                    INSERT OR REPLACE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
+                    VALUES (?, ?, 'account_deleted', ?, ?)
                     """,
-                    (bound_email, uid, ts),
+                    (bound_email, bound_canon, uid, ts),
                 )
             else:
                 last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
                 if last_unbound:
+                    last_unbound_canon = canonicalize_email(last_unbound)
                     self._conn.execute(
                         """
-                        INSERT OR IGNORE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
-                        VALUES (?, 'account_deleted_unbound', ?, ?)
+                        INSERT OR IGNORE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
+                        VALUES (?, ?, 'account_deleted_unbound', ?, ?)
                         """,
-                        (last_unbound, uid, ts),
+                        (last_unbound, last_unbound_canon, uid, ts),
                     )
             self._audit_locked("account_deleted", user_id=uid, detail=f"email_blacklisted={bool(bound_email)}", current_ts=ts)
             self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
@@ -6295,9 +6389,10 @@ class AccountStore:
         clean = str(email_lower or "").strip().lower()
         if not clean:
             return False
+        canon = canonicalize_email(clean)
         row = self._conn.execute(
-            "SELECT 1 FROM email_blacklist WHERE email_lower = ?",
-            (clean,),
+            "SELECT 1 FROM email_blacklist WHERE email_canonical = ? OR email_lower = ?",
+            (canon, clean),
         ).fetchone()
         return row is not None
 
@@ -6319,27 +6414,32 @@ class AccountStore:
         clean = str(email or "").strip().lower()
         if not clean or "@" not in clean:
             raise AuthError("请提供有效邮箱地址")
+        canon = canonicalize_email(clean)
         ts = now_ts() if current_ts is None else int(current_ts)
         clean_reason = str(reason or "manual_blacklist").strip()[:200]
         with self._lock:
             self._conn.execute(
                 """
-                INSERT OR REPLACE INTO email_blacklist (email_lower, reason, source_user_id, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT OR REPLACE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (clean, clean_reason, source_user_id, ts),
+                (clean, canon, clean_reason, source_user_id, ts),
             )
             self._audit_locked("email_blacklisted", user_id=source_user_id, detail=clean_reason, current_ts=ts)
             self._conn.commit()
-        return {"email_lower": clean, "reason": clean_reason, "created_at": ts}
+        return {"email_lower": clean, "email_canonical": canon, "reason": clean_reason, "created_at": ts}
 
     def unblacklist_email(self, email: str, *, current_ts: Optional[int] = None) -> bool:
         clean = str(email or "").strip().lower()
         if not clean:
             raise AuthError("请提供邮箱地址")
+        canon = canonicalize_email(clean)
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
-            cur = self._conn.execute("DELETE FROM email_blacklist WHERE email_lower = ?", (clean,))
+            cur = self._conn.execute(
+                "DELETE FROM email_blacklist WHERE email_canonical = ? OR email_lower = ?",
+                (canon, clean),
+            )
             removed = int(cur.rowcount or 0) > 0
             if removed:
                 self._audit_locked("email_unblacklisted", detail="manual", current_ts=ts)

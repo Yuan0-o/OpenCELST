@@ -523,7 +523,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '一邮箱一用户 · 邮箱格式规范',
-          '一个邮箱仅可对应一个账号与用户 ID。系统不支持子域名邮箱、二级域名邮箱、批量/临时邮箱及带 + 号的别名邮箱（如 user@sub.example.com、user+1@gmail.com），请使用主流个人主域名邮箱（如 QQ、163、Gmail、Outlook、iCloud 等）。',
+          '一个邮箱仅可对应一个账号与用户 ID（按归一化主邮箱判定，Gmail 点号与 googlemail.com、Outlook/Hotmail/Live、163/126/yeah.net 等同源别名视为同一邮箱）。系统不支持子域名邮箱、二级域名邮箱、批量/临时/转发邮箱、+ 号别名及 QQ 英文/Foxmail/手机号别名，QQ 邮箱请使用纯数字 QQ 号主邮箱。',
         ),
         _paragraph(
           p,

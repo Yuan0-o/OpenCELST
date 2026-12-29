@@ -1433,9 +1433,9 @@ class AuthCoreTests(unittest.TestCase):
         fn_end = auth_src.index("\n\n@router.", fn_start)
         fn_body = auth_src[fn_start:fn_end]
         for expected in (
-            "LIMIT_OTP_EMAIL_60S.retry_after(email)",
+            "LIMIT_OTP_EMAIL_60S.retry_after(limit_key)",
             '"retry_after": wait_sec',
-            "LIMIT_OTP_EMAIL_60S.release_last(email)",
+            "LIMIT_OTP_EMAIL_60S.release_last(limit_key)",
             '"resend_cooldown": core.EMAIL_CODE_RESEND_COOLDOWN_SEC',
         ):
             self.assertIn(expected, fn_body, msg=f"send_email_code missing {expected}")
@@ -1710,17 +1710,20 @@ class AuthCoreTests(unittest.TestCase):
                 0,
             )
 
-        # Permanently deleted account's bound email is blacklisted and blocked from re-registration
+        # Permanently deleted account's bound email is blacklisted and blocked from OTP & re-registration
         self.assertTrue(self.store.is_email_blacklisted("delme@example.com"))
-        signup_code2 = self.store.create_email_code(
-            email="delme@example.com", purpose="bind_signup", current_ts=t0 + 40
-        )
+        with self.assertRaises(ac.AuthError) as ctx_bl_otp:
+            self.store.create_email_code(
+                email="delme@example.com", purpose="bind_signup", current_ts=t0 + 40
+            )
+        self.assertEqual(ctx_bl_otp.exception.status_code, 403)
+        self.assertEqual(ctx_bl_otp.exception.extra.get("code"), "email_blacklisted")
         with self.assertRaises(ac.AuthError) as ctx_bl:
             self.store.register_user(
                 username="DelBoundNew",
                 password="password2",
                 email="delme@example.com",
-                email_code=signup_code2,
+                email_code="123456",
                 current_ts=t0 + 40,
             )
         self.assertEqual(ctx_bl.exception.status_code, 403)
@@ -1728,6 +1731,9 @@ class AuthCoreTests(unittest.TestCase):
 
         # Explicit admin removal from blacklist allows re-use
         self.assertTrue(self.store.unblacklist_email("delme@example.com", current_ts=t0 + 45))
+        signup_code2 = self.store.create_email_code(
+            email="delme@example.com", purpose="bind_signup", current_ts=t0 + 46
+        )
         u2 = self.store.register_user(
             username="DelBoundNew",
             password="password2",
@@ -2121,7 +2127,7 @@ class AuthCoreTests(unittest.TestCase):
         self.assertNotIn("status=502", auth_src)
         self.assertIn("asyncio.to_thread(\n            store.register_user,", auth_src)
         self.assertIn("store.find_user_by_username(raw_username)", auth_src)
-        self.assertIn("LIMIT_OTP_EMAIL_60S.release_last(email)", auth_src)
+        self.assertIn("LIMIT_OTP_EMAIL_60S.release_last(limit_key)", auth_src)
         self.assertIn("_release_reg_limiters", auth_src)
         self.assertIn("sqlite3.IntegrityError", auth_src)
 
@@ -3278,6 +3284,443 @@ class AuthCoreTests(unittest.TestCase):
         )
         self.assertIn("除特殊说明外，会员天数可自动叠加", inv_html)
         self.assertIn("除特殊说明外，会员天数可自动叠加", inv_txt)
+
+    def test_gmail_dot_and_googlemail_canonical_uniqueness_and_blacklist(self) -> None:
+        t0 = 1_760_100_000
+        self.assertEqual(ac.canonicalize_email("first.last@gmail.com"), "firstlast@gmail.com")
+        self.assertEqual(ac.canonicalize_email("F.i.r.s.t.L.a.s.t@googlemail.com"), "firstlast@gmail.com")
+        self.assertEqual(
+            ac.canonicalize_email(ac.canonicalize_email("a.b+tag@googlemail.com")),
+            "ab@gmail.com",
+        )
+        # Malformed local parts and + aliases rejected
+        for bad in (
+            ".a@gmail.com",
+            "a.@gmail.com",
+            "a..b@gmail.com",
+            "a+1@gmail.com",
+            "a.b+tag@googlemail.com",
+        ):
+            with self.assertRaises(ac.AuthError, msg=bad):
+                ac.validate_email(bad)
+
+        otp = self.store.create_email_code(email="first.last@gmail.com", purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="GmailOwner",
+            password="password1",
+            email="first.last@gmail.com",
+            email_code=otp,
+            current_ts=t0,
+        )
+        self.assertEqual(u["email_lower"], "first.last@gmail.com")
+        self.assertEqual(u["email_canonical"], "firstlast@gmail.com")
+
+        unbound = self.store.register_user(username="GmailThief", password="password1", current_ts=t0)
+        for variant in (
+            "firstlast@gmail.com",
+            "f.i.r.s.t.l.a.s.t@gmail.com",
+            "firstlast@googlemail.com",
+            "first.last@googlemail.com",
+        ):
+            self.assertIsNotNone(self.store.find_user_by_email(variant), variant)
+            self.assertEqual(str(self.store.verify_login(variant, "password1")["user_id"]), str(u["user_id"]))
+            with self.assertRaises(ac.ConflictError, msg=variant):
+                self.store.create_email_code(email=variant, purpose="bind_signup", current_ts=t0 + 1)
+            with self.assertRaises(ac.ConflictError, msg=variant):
+                self.store.check_email_bind_allowed(unbound["user_id"], variant, current_ts=t0 + 1)
+            with self.assertRaises(ac.ConflictError, msg=variant):
+                self.store.bind_email(user_id=unbound["user_id"], email=variant, code="123456", current_ts=t0 + 1)
+            # Same user trying to bind own alias also rejected
+            with self.assertRaises(ac.ConflictError, msg=variant):
+                self.store.check_email_bind_allowed(u["user_id"], variant, current_ts=t0 + 1)
+
+        # Password reset & email code login work through googlemail/dot variant
+        rst_otp = self.store.create_email_code(
+            email="firstlast@googlemail.com", purpose="reset_password", current_ts=t0 + 10
+        )
+        self.store.reset_password_with_email(
+            email="firstlast@googlemail.com",
+            code=rst_otp,
+            new_password="newpassword2",
+            current_ts=t0 + 15,
+        )
+        login_otp = self.store.create_email_code(
+            email="f.i.r.s.tlast@gmail.com", purpose="email_login", current_ts=t0 + 20
+        )
+        logged = self.store.verify_email_code_login(
+            email="f.i.r.s.tlast@gmail.com", code=login_otp, current_ts=t0 + 25
+        )
+        self.assertEqual(str(logged["user_id"]), str(u["user_id"]))
+
+        # Delete account blacklists all Gmail dot/googlemail variants
+        del_otp = self.store.create_email_code(
+            email="firstlast@googlemail.com",
+            purpose="delete_account",
+            user_id=u["user_id"],
+            current_ts=t0 + 30,
+        )
+        self.store.delete_account(
+            user_id=u["user_id"], password="newpassword2", email_code=del_otp, current_ts=t0 + 30
+        )
+        for variant in ("first.last@gmail.com", "firstlast@gmail.com", "firstlast@googlemail.com"):
+            self.assertTrue(self.store.is_email_blacklisted(variant), variant)
+            with self.assertRaises(ac.AuthError) as ctx_bl:
+                self.store.create_email_code(email=variant, purpose="bind_signup", current_ts=t0 + 35)
+            self.assertEqual(ctx_bl.exception.extra.get("code"), "email_blacklisted")
+
+    def test_plus_percent_and_yahoo_dash_aliases(self) -> None:
+        for bad in (
+            "u+1@gmail.com",
+            "u+tag@outlook.com",
+            "u+1@163.com",
+            "123456+1@qq.com",
+            "u+1@example.com",
+            "u%foo@example.com",
+            "base-kw@yahoo.com",
+            "base-kw@yahoo.co.jp",
+        ):
+            with self.assertRaises(ac.AuthError, msg=bad) as ctx:
+                ac.validate_email(bad)
+            self.assertEqual(ctx.exception.extra.get("code"), "unsupported_email_alias", bad)
+
+        self.assertEqual(ac.canonicalize_email("u+tag@example.com"), "u@example.com")
+        self.assertEqual(ac.canonicalize_email("base-kw@yahoo.com"), "base@yahoo.com")
+        self.assertEqual(ac.canonicalize_email("a.b-c_d@protonmail.com"), "abcd@proton.me")
+        self.assertEqual(ac.canonicalize_email("a-b@yandex.ru"), "a.b@yandex.com")
+        self.assertEqual(ac.canonicalize_email("alice@me.com"), "alice@icloud.com")
+        self.assertEqual(ac.canonicalize_email("alice@mac.com"), "alice@icloud.com")
+
+    def test_outlook_canonical_uniqueness_and_otp_ownership(self) -> None:
+        t0 = 1_760_200_000
+        variants = (
+            "alice@outlook.com",
+            "alice@hotmail.com",
+            "alice@live.com",
+            "alice@msn.com",
+            "alice@outlook.cn",
+            "alice@hotmail.co.uk",
+            "alice@live.cn",
+        )
+        for v in variants:
+            self.assertEqual(ac.canonicalize_email(v), "alice@outlook.com", v)
+            self.assertEqual(ac.validate_email(v), v, v)
+
+        for bad in ("outlook_1a2b3c4d5e6f7890@outlook.com", "alice+1@outlook.com"):
+            with self.assertRaises(ac.AuthError, msg=bad) as ctx:
+                ac.validate_email(bad)
+            self.assertEqual(ctx.exception.extra.get("code"), "unsupported_email_alias", bad)
+
+        # Register with alice@hotmail.com; cross-domain OTP cannot be used to register alice@outlook.com
+        hotmail_otp = self.store.create_email_code(email="alice@hotmail.com", purpose="bind_signup", current_ts=t0)
+        with self.assertRaises(ac.AuthError):
+            self.store.register_user(
+                username="CrossOtpTry",
+                password="password1",
+                email="alice@outlook.com",
+                email_code=hotmail_otp,
+                current_ts=t0 + 1,
+            )
+
+        u = self.store.register_user(
+            username="OutlookOwner",
+            password="password1",
+            email="alice@hotmail.com",
+            email_code=hotmail_otp,
+            current_ts=t0 + 2,
+        )
+        self.assertEqual(u["email_lower"], "alice@hotmail.com")
+        self.assertEqual(u["email_canonical"], "alice@outlook.com")
+
+        for v in variants:
+            with self.assertRaises(ac.ConflictError, msg=v):
+                self.store.create_email_code(email=v, purpose="bind_signup", current_ts=t0 + 5)
+
+        # Requesting reset_password with alias outlook.com binds the OTP record to the real bound email hotmail.com
+        rst_code = self.store.create_email_code(email="alice@outlook.com", purpose="reset_password", current_ts=t0 + 10)
+        with self.store._lock:
+            row = self.store._conn.execute(
+                "SELECT email_lower, email_canonical FROM email_codes WHERE purpose = 'reset_password' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row["email_lower"], "alice@hotmail.com")
+        self.assertEqual(row["email_canonical"], "alice@outlook.com")
+        self.store.reset_password_with_email(
+            email="alice@outlook.com", code=rst_code, new_password="newpassword2", current_ts=t0 + 15
+        )
+
+        # Delete account blacklists all Outlook/Hotmail/Live/MSN variants
+        del_code = self.store.create_email_code(
+            email="alice@live.cn", purpose="delete_account", user_id=u["user_id"], current_ts=t0 + 20
+        )
+        self.store.delete_account(user_id=u["user_id"], password="newpassword2", email_code=del_code, current_ts=t0 + 20)
+        for v in variants:
+            self.assertTrue(self.store.is_email_blacklisted(v), v)
+
+    def test_qq_alias_blocking_and_legacy_account_compatibility(self) -> None:
+        t0 = 1_760_300_000
+        self.assertEqual(ac.validate_email("123456789@qq.com"), "123456789@qq.com")
+        self.assertEqual(ac.canonicalize_email("123456789@foxmail.com"), "123456789@qq.com")
+        self.assertEqual(ac.canonicalize_email("123456789@vip.qq.com"), "123456789@qq.com")
+
+        for bad in (
+            "alice@qq.com",
+            "13812345678@qq.com",
+            "123456789@foxmail.com",
+            "alice@foxmail.com",
+            "123456789@vip.qq.com",
+            "012345@qq.com",
+            "1234@qq.com",
+        ):
+            with self.assertRaises(ac.AuthError, msg=bad) as ctx:
+                ac.validate_email(bad)
+            self.assertEqual(ctx.exception.extra.get("code"), "unsupported_email_alias", bad)
+
+        # Legacy account already bound to legacy@foxmail.com can still login, reset password, unbind, and delete
+        pw_h = ac.hash_password("password1")
+        with self.store._lock:
+            self.store._conn.execute(
+                """
+                INSERT INTO users (
+                    user_id, username, username_lower, password_hash,
+                    email, email_lower, email_canonical, email_bound_at, email_bound_at_signup,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                ("88001122", "LegacyFox", "legacyfox", pw_h, "legacy@foxmail.com", "legacy@foxmail.com", "legacy@qq.com", t0, t0, t0),
+            )
+            self.store._conn.commit()
+        self.assertEqual(str(self.store.verify_login("legacy@foxmail.com", "password1")["user_id"]), "88001122")
+        rst_code = self.store.create_email_code(email="legacy@foxmail.com", purpose="reset_password", current_ts=t0 + 5)
+        self.store.reset_password_with_email(
+            email="legacy@foxmail.com", code=rst_code, new_password="password2", current_ts=t0 + 6
+        )
+        # New registration cannot reuse legacy@foxmail.com or legacy@qq.com
+        for blocked in ("legacy@foxmail.com", "legacy@qq.com"):
+            with self.assertRaises(ac.AuthError, msg=blocked):
+                self.store.create_email_code(email=blocked, purpose="bind_signup", current_ts=t0 + 10)
+        unb_code = self.store.create_email_code(
+            email="legacy@foxmail.com", purpose="unbind_email", user_id="88001122", current_ts=t0 + 12
+        )
+        self.store.unbind_email(user_id="88001122", code=unb_code, current_ts=t0 + 13)
+        self.assertIsNone(self.store.get_user_row("88001122")["email_canonical"])
+
+    def test_netease_163_alias_canonical_uniqueness(self) -> None:
+        t0 = 1_760_400_000
+        for v in ("alice@163.com", "alice@126.com", "alice@yeah.net", "alice@188.com", "alice@netease.com"):
+            self.assertEqual(ac.canonicalize_email(v), "alice@163.com", v)
+        for v in (
+            "m13812345678@163.com",
+            "13812345678@163.com",
+            "m13812345678@126.com",
+            "m13812345678@yeah.net",
+        ):
+            self.assertEqual(ac.canonicalize_email(v), "13812345678@163.com", v)
+        for bad in ("alice@vip.163.com", "alice@vip.126.com"):
+            self.assertEqual(ac.canonicalize_email(bad), "alice@163.com", bad)
+            with self.assertRaises(ac.AuthError, msg=bad) as ctx:
+                ac.validate_email(bad)
+            self.assertEqual(ctx.exception.extra.get("code"), "unsupported_email_alias", bad)
+
+        otp1 = self.store.create_email_code(email="alice@163.com", purpose="bind_signup", current_ts=t0)
+        self.store.register_user(
+            username="NeteaseA", password="password1", email="alice@163.com", email_code=otp1, current_ts=t0
+        )
+        for dup in ("alice@126.com", "alice@yeah.net", "alice@188.com", "alice@netease.com"):
+            with self.assertRaises(ac.ConflictError, msg=dup):
+                self.store.create_email_code(email=dup, purpose="bind_signup", current_ts=t0 + 2)
+
+        otp2 = self.store.create_email_code(email="m13812345678@163.com", purpose="bind_signup", current_ts=t0 + 5)
+        self.store.register_user(
+            username="NeteaseMob", password="password1", email="m13812345678@163.com", email_code=otp2, current_ts=t0 + 5
+        )
+        for dup in ("13812345678@163.com", "m13812345678@126.com", "m13812345678@yeah.net"):
+            with self.assertRaises(ac.ConflictError, msg=dup):
+                self.store.create_email_code(email=dup, purpose="bind_signup", current_ts=t0 + 8)
+
+    def test_disposable_relay_and_dynamic_env_domains(self) -> None:
+        from unittest import mock
+
+        for bad in (
+            "u@1secmail.com",
+            "u@mail.tm",
+            "u@mail.gw",
+            "u@dropmail.me",
+            "u@tmailor.com",
+            "u@linshiyouxiang.net",
+            "u@moakt.com",
+            "u@mailto.plus",
+            "u@24mail.chacuo.net",
+            "u@sub.mailinator.com",
+            "u@privaterelay.appleid.com",
+            "u@passmail.net",
+            "u@slmail.me",
+            "u@aleeas.com",
+            "u@addy.io",
+            "u@duck.com",
+            "u@mozmail.com",
+            "x@tempmail.xyz",
+            "x@10minutemail.io",
+            "x@linshiyou.cn",
+        ):
+            with self.assertRaises(ac.AuthError, msg=bad) as ctx:
+                ac.validate_email(bad)
+            self.assertEqual(ctx.exception.extra.get("code"), "disposable_email", bad)
+
+        with mock.patch.dict(os.environ, {"EXTRA_DISPOSABLE_EMAIL_DOMAINS": "customthrow.example, badrelay.org"}):
+            self.assertTrue(ac.is_disposable_email_domain("customthrow.example"))
+            self.assertTrue(ac.is_disposable_email_domain("sub.badrelay.org"))
+            with self.assertRaises(ac.AuthError) as ctx_env:
+                ac.validate_email("bot@customthrow.example")
+            self.assertEqual(ctx_env.exception.extra.get("code"), "disposable_email")
+
+    def test_legacy_db_email_canonical_migration_and_duplicate_tolerance(self) -> None:
+        import sqlite3 as _sq
+
+        t0 = 1_760_500_000
+        # 1. Clean legacy DB without email_canonical -> backfills and creates unique index
+        with tempfile.TemporaryDirectory() as td:
+            db_clean = Path(td) / "clean_legacy.db"
+            conn = _sq.connect(str(db_clean))
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    username_lower TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    email TEXT,
+                    email_lower TEXT UNIQUE,
+                    email_bound_at INTEGER,
+                    password_changed_at INTEGER,
+                    avatar_file TEXT,
+                    avatar_version INTEGER NOT NULL DEFAULT 0,
+                    pro_permanent INTEGER NOT NULL DEFAULT 0,
+                    pro_expires_at INTEGER,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE TABLE email_codes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    purpose TEXT NOT NULL,
+                    user_id TEXT,
+                    email TEXT NOT NULL,
+                    email_lower TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    consumed_at INTEGER
+                );
+                CREATE TABLE email_blacklist (
+                    email_lower TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT 'account_deleted',
+                    source_user_id TEXT,
+                    created_at INTEGER NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                "INSERT INTO users (user_id, username, username_lower, password_hash, email, email_lower, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("10000001", "LegA", "lega", "scrypt$x", "a.b@gmail.com", "a.b@gmail.com", t0, t0),
+            )
+            conn.execute(
+                "INSERT INTO users (user_id, username, username_lower, password_hash, email, email_lower, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("10000002", "LegB", "legb", "scrypt$x", "bob@hotmail.com", "bob@hotmail.com", t0, t0),
+            )
+            conn.execute(
+                "INSERT INTO email_blacklist (email_lower, reason, source_user_id, created_at) VALUES (?, ?, ?, ?)",
+                ("old.ban@googlemail.com", "account_deleted", "10000099", t0),
+            )
+            conn.commit()
+            conn.close()
+
+            st = ac.AccountStore(db_clean, secret="leg-clean")
+            try:
+                self.assertEqual(st.get_user_row("10000001")["email_canonical"], "ab@gmail.com")
+                self.assertEqual(st.get_user_row("10000002")["email_canonical"], "bob@outlook.com")
+                self.assertTrue(st.is_email_blacklisted("oldban@gmail.com"))
+                idxs = {
+                    str(r["name"]): int(r["unique"])
+                    for r in st._conn.execute("PRAGMA index_list(users)").fetchall()
+                }
+                self.assertEqual(idxs.get("idx_users_email_canonical_unique"), 1)
+            finally:
+                st.close()
+
+        # 2. Legacy DB with existing duplicate canonical emails -> no crash, non-unique index, blocks 3rd variant
+        with tempfile.TemporaryDirectory() as td:
+            db_dup = Path(td) / "dup_legacy.db"
+            conn = _sq.connect(str(db_dup))
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    user_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE,
+                    username_lower TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    email TEXT,
+                    email_lower TEXT UNIQUE,
+                    email_bound_at INTEGER,
+                    password_changed_at INTEGER,
+                    avatar_file TEXT,
+                    avatar_version INTEGER NOT NULL DEFAULT 0,
+                    pro_permanent INTEGER NOT NULL DEFAULT 0,
+                    pro_expires_at INTEGER,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                "INSERT INTO users (user_id, username, username_lower, password_hash, email, email_lower, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("20000001", "DupA", "dupa", "scrypt$x", "a.b@gmail.com", "a.b@gmail.com", t0, t0),
+            )
+            conn.execute(
+                "INSERT INTO users (user_id, username, username_lower, password_hash, email, email_lower, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("20000002", "DupB", "dupb", "scrypt$x", "ab@gmail.com", "ab@gmail.com", t0, t0),
+            )
+            conn.commit()
+            conn.close()
+
+            st = ac.AccountStore(db_dup, secret="leg-dup")
+            try:
+                self.assertEqual(st.get_user_row("20000001")["email_canonical"], "ab@gmail.com")
+                self.assertEqual(st.get_user_row("20000002")["email_canonical"], "ab@gmail.com")
+                idxs = {
+                    str(r["name"]): int(r["unique"])
+                    for r in st._conn.execute("PRAGMA index_list(users)").fetchall()
+                }
+                self.assertEqual(idxs.get("idx_users_email_canonical"), 0)
+                with self.assertRaises(ac.ConflictError):
+                    st.create_email_code(email="a.b@googlemail.com", purpose="bind_signup", current_ts=t0 + 5)
+            finally:
+                st.close()
+
+    def test_send_email_code_rate_limit_and_delivery_canonical_wiring(self) -> None:
+        from server import auth as auth_mod
+
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertIn("limit_key = rate_key or core.canonicalize_email(email)", auth_src)
+        self.assertIn("LIMIT_OTP_EMAIL_60S.hit(limit_key)", auth_src)
+        self.assertIn("LIMIT_OTP_EMAIL_1H.hit(limit_key)", auth_src)
+        self.assertIn("core.validate_email_syntax(payload.get(\"email\"))", auth_src)
+        self.assertIn("core.canonicalize_email(identifier)", auth_src)
+
+        auth_mod.LIMIT_OTP_EMAIL_60S.clear()
+        try:
+            k1 = ac.canonicalize_email("a.b@gmail.com")
+            k2 = ac.canonicalize_email("ab@gmail.com")
+            k3 = ac.canonicalize_email("a.b@googlemail.com")
+            self.assertEqual(k1, k2)
+            self.assertEqual(k2, k3)
+            self.assertTrue(auth_mod.LIMIT_OTP_EMAIL_60S.hit(k1, now=2000.0))
+            self.assertFalse(auth_mod.LIMIT_OTP_EMAIL_60S.hit(k2, now=2005.0))
+            self.assertFalse(auth_mod.LIMIT_OTP_EMAIL_60S.hit(k3, now=2010.0))
+        finally:
+            auth_mod.LIMIT_OTP_EMAIL_60S.clear()
 
 
 if __name__ == "__main__":
