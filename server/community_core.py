@@ -152,6 +152,88 @@ _NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|msix|dmg|pkg|AppImage|d
 _RELEASE_SEMVER_RE = re.compile(r"\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b")
 _BUILD_MARKER_RE = re.compile(r"<!--\s*opencelst-build-number:(\d+)\s*-->")
 _BUILD_FALLBACK_RE = re.compile(r"\bBuild\s*#(\d+)\b", re.I)
+_BUILD_ID_MARKER_RE = re.compile(r"<!--\s*opencelst-build-id:([RP]\d{12,14})\s*-->")
+_BUILD_ID_FALLBACK_RE = re.compile(r"(?m)^(?:-\s*)?Build-ID:\s*([RP]\d{12,14})\b")
+_BUILD_ID_VALID_RE = re.compile(r"^([RP])(\d{12}|\d{14})$")
+
+
+def parse_build_id(raw: str) -> Optional[tuple[str, str]]:
+    """解析 Build-ID（P/R + 12 或 14 位 UTC 时间戳）。"""
+    m = _BUILD_ID_VALID_RE.match((raw or "").strip())
+    if not m:
+        return None
+    return m.group(1), m.group(2)
+
+
+def compare_build_ids(a: str, b: str) -> int:
+    """比较两个 Build-ID 的构建时间（忽略 P/R 前缀，对齐 Lucent UpdateChecker）。"""
+    pa = parse_build_id(a)
+    pb = parse_build_id(b)
+    if (pa is not None) != (pb is not None):
+        return 1 if pa is not None else -1
+    if pa is None or pb is None:
+        return 0
+    da, db = pa[1], pb[1]
+    head_len = min(len(da), len(db))
+    ha = int(da[:head_len])
+    hb = int(db[:head_len])
+    if ha != hb:
+        return 1 if ha > hb else -1
+    if len(da) == len(db):
+        return 0
+    return 1 if len(da) > len(db) else -1
+
+
+def is_newer_build_id(candidate: str, current: str) -> bool:
+    """判断 candidate Build-ID 是否严格晚于 current Build-ID。"""
+    if parse_build_id(candidate) is None or parse_build_id(current) is None:
+        return False
+    return compare_build_ids(candidate, current) > 0
+
+
+def extract_explicit_build_id(release: Optional[Mapping[str, Any]]) -> str:
+    """从 GitHub Release 正文中解析显式 Build-ID 标记。"""
+    if not isinstance(release, Mapping):
+        return ""
+    body = str(release.get("body") or "")
+    if not body:
+        return ""
+    raw_matches = _BUILD_ID_MARKER_RE.findall(body) or _BUILD_ID_FALLBACK_RE.findall(body)
+    best = ""
+    for cand in raw_matches:
+        if parse_build_id(cand) is None:
+            continue
+        if not best or compare_build_ids(cand, best) > 0:
+            best = cand
+    return best
+
+
+def extract_release_build_id(release: Optional[Mapping[str, Any]], *, channel: str = "") -> str:
+    """提取 Release 的 Build-ID；历史旧版无标记时按有效发布时间推导 UTC 时间戳。"""
+    if not isinstance(release, Mapping):
+        return ""
+    explicit = extract_explicit_build_id(release)
+    if explicit:
+        return explicit
+    ts = effective_release_time(release)
+    dt = _parse_iso(ts) if ts else None
+    if dt is None:
+        return ""
+    norm_ch = (channel or "").strip().lower()
+    if norm_ch in ("preview", "alpha"):
+        prefix = "P"
+    elif norm_ch == "stable":
+        prefix = "R"
+    else:
+        tag = str(release.get("tag_name") or "").strip()
+        name = str(release.get("name") or "").strip()
+        looks_preview = bool(
+            release.get("prerelease")
+            or (tag and _PREVIEW_TAG_RE.search(tag))
+            or (name and _PREVIEW_NAME_RE.search(name))
+        )
+        prefix = "P" if looks_preview else "R"
+    return f"{prefix}{dt.astimezone(_dt.timezone.utc).strftime('%Y%m%d%H%M%S')}"
 
 
 def extract_release_version(release: Optional[Mapping[str, Any]]) -> str:
@@ -184,6 +266,23 @@ def extract_release_build_number(release: Optional[Mapping[str, Any]]) -> int:
     return 0
 
 
+def _pick_newest_release(
+    candidates: list[Mapping[str, Any]],
+    *,
+    channel: str,
+) -> Optional[Mapping[str, Any]]:
+    if not candidates:
+        return None
+    best = candidates[0]
+    best_bid = extract_release_build_id(best, channel=channel)
+    for cand in candidates[1:]:
+        cand_bid = extract_release_build_id(cand, channel=channel)
+        if compare_build_ids(cand_bid, best_bid) > 0:
+            best = cand
+            best_bid = cand_bid
+    return best
+
+
 def is_preview_release(release: Optional[Mapping[str, Any]]) -> bool:
     """判断 GitHub Release 是否为包含原生安装包的预览版（排除 draft 与纯资源预发布如 media-*）。"""
     if not isinstance(release, Mapping):
@@ -192,10 +291,14 @@ def is_preview_release(release: Optional[Mapping[str, Any]]) -> bool:
         return False
     if not _has_native_asset(release):
         return False
+    explicit_bid = extract_explicit_build_id(release)
+    if explicit_bid.startswith("R"):
+        return False
     tag = str(release.get("tag_name") or "").strip()
     name = str(release.get("name") or "").strip()
     return bool(
-        release.get("prerelease")
+        explicit_bid.startswith("P")
+        or release.get("prerelease")
         or (tag and _PREVIEW_TAG_RE.search(tag))
         or (name and _PREVIEW_NAME_RE.search(name))
     )
@@ -203,10 +306,8 @@ def is_preview_release(release: Optional[Mapping[str, Any]]) -> bool:
 
 def pick_latest_preview_release(releases: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
     """从 /releases 列表中选出最新包含原生安装包的预览版。"""
-    for rel in releases or []:
-        if is_preview_release(rel):
-            return rel
-    return None
+    previews = [rel for rel in (releases or []) if is_preview_release(rel)]
+    return _pick_newest_release(previews, channel="preview")
 
 
 def pick_platform_download_urls(release: Optional[Mapping[str, Any]]) -> dict[str, str]:
@@ -250,6 +351,7 @@ def summarize_release(release: Mapping[str, Any], *, channel: str = "stable") ->
         "channel": channel,
         "version": extract_release_version(release),
         "build_number": extract_release_build_number(release),
+        "build_id": extract_release_build_id(release, channel=channel),
         "tag_name": str(release.get("tag_name") or ""),
         "name": str(release.get("name") or ""),
         "published_at": effective_release_time(release),
@@ -265,6 +367,9 @@ def is_stable_release(release: Optional[Mapping[str, Any]]) -> bool:
     if not isinstance(release, Mapping):
         return False
     if release.get("draft") or release.get("prerelease"):
+        return False
+    explicit_bid = extract_explicit_build_id(release)
+    if explicit_bid.startswith("P"):
         return False
     tag = str(release.get("tag_name") or "").strip()
     name = str(release.get("name") or "").strip()
@@ -290,10 +395,8 @@ def pick_latest_stable_release(releases: Iterable[Mapping[str, Any]]) -> Optiona
     stable = [rel for rel in (releases or []) if is_stable_release(rel)]
     if not stable:
         return None
-    for rel in stable:
-        if _has_native_asset(rel):
-            return rel
-    return stable[0]
+    with_assets = [rel for rel in stable if _has_native_asset(rel)]
+    return _pick_newest_release(with_assets or stable, channel="stable")
 
 
 def effective_release_time(release: Optional[Mapping[str, Any]]) -> str:

@@ -597,11 +597,92 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(summary["channel"], "stable")
         self.assertEqual(summary["version"], "1.0.0")
         self.assertEqual(summary["build_number"], 99)
+        self.assertEqual(summary["build_id"], "R20261227020000")
         self.assertEqual(summary["tag_name"], "latest")
         self.assertEqual(summary["published_at"], "2026-12-27T02:00:00Z")
         self.assertEqual(summary["download_page_url"], "https://opencelst.cv/download")
         self.assertEqual(summary["changelog_url"], "https://opencelst.cv/changelog")
         self.assertEqual(summary["assets"]["android"], "https://example.com/arm64.apk")
+
+    def test_build_id_parsing_comparison_and_track_isolation(self):
+        self.assertEqual(core.parse_build_id("P20261229051234"), ("P", "20261229051234"))
+        self.assertEqual(core.parse_build_id("R202612290512"), ("R", "202612290512"))
+        self.assertIsNone(core.parse_build_id("X20261229051234"))
+        self.assertIsNone(core.parse_build_id("P20261229"))
+
+        self.assertGreater(core.compare_build_ids("P20261229120000", "P20261229090000"), 0)
+        self.assertLess(core.compare_build_ids("P20261229090000", "R20261229120000"), 0)
+        self.assertGreater(core.compare_build_ids("R20261229120000", "P202612291200"), 0)
+        self.assertGreater(core.compare_build_ids("R202612291200", "P20261229115959"), 0)
+        self.assertEqual(core.compare_build_ids("nope", "bad"), 0)
+        self.assertGreater(core.compare_build_ids("P20261229120000", "nope"), 0)
+
+        self.assertTrue(core.is_newer_build_id("P20261229120000", "R20261229110000"))
+        self.assertFalse(core.is_newer_build_id("P20261229100000", "R20261229110000"))
+        self.assertFalse(core.is_newer_build_id("bad", "R20261229110000"))
+
+        self.assertEqual(
+            core.extract_release_build_id(
+                {"body": "notes\n<!-- opencelst-build-id:P20261229051234 -->"},
+                channel="preview",
+            ),
+            "P20261229051234",
+        )
+        self.assertEqual(
+            core.extract_release_build_id(
+                {"body": "- Build-ID: R20261229080000"},
+                channel="stable",
+            ),
+            "R20261229080000",
+        )
+        self.assertEqual(
+            core.extract_release_build_id(
+                {"published_at": "2026-12-29T05:12:34Z"},
+                channel="alpha",
+            ),
+            "P20261229051234",
+        )
+
+        # Explicit Build-ID enforces track isolation
+        asset = [{"name": "OpenCELST-Setup-x64.exe", "browser_download_url": "https://dl.test/s.exe"}]
+        alpha_in_disguise = {
+            "tag_name": "v1.0.0",
+            "name": "OpenCELST v1.0.0",
+            "prerelease": False,
+            "draft": False,
+            "body": "<!-- opencelst-build-id:P20261229090000 -->",
+            "assets": asset,
+        }
+        stable_in_disguise = {
+            "tag_name": "preview",
+            "name": "OpenCELST v1.0.0",
+            "prerelease": True,
+            "draft": False,
+            "body": "<!-- opencelst-build-id:R20261229090000 -->",
+            "assets": asset,
+        }
+        self.assertFalse(core.is_stable_release(alpha_in_disguise))
+        self.assertTrue(core.is_preview_release(alpha_in_disguise))
+        self.assertFalse(core.is_preview_release(stable_in_disguise))
+
+        older_preview = {
+            "tag_name": "preview-old",
+            "name": "OpenCELST v1.0.0-alpha",
+            "prerelease": True,
+            "draft": False,
+            "body": "<!-- opencelst-build-id:P20261229080000 -->",
+            "assets": asset,
+        }
+        newer_preview = {
+            "tag_name": "preview-new",
+            "name": "OpenCELST v1.0.0-alpha",
+            "prerelease": True,
+            "draft": False,
+            "body": "<!-- opencelst-build-id:P20261229150000 -->",
+            "assets": asset,
+        }
+        self.assertIs(core.pick_latest_preview_release([older_preview, newer_preview]), newer_preview)
+        self.assertIs(core.pick_latest_preview_release([newer_preview, older_preview]), newer_preview)
 
 
 if __name__ == "__main__":

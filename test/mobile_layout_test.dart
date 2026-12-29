@@ -3720,6 +3720,7 @@ void main() {
   testWidgets(
       'AccountTabView shows About entry on native clients and AboutScreen checks updates in light and dark themes',
       (tester) async {
+    SharedPreferences.setMockInitialValues({});
     var hasUpdate = false;
     final auth = AuthController(
       apiBaseUrlProvider: () => 'https://api.opencelst.cv',
@@ -3813,5 +3814,135 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+      'AboutScreen switches update channels by Build-ID timestamp and hides internal IDs',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final requestedChannels = <String>[];
+    var previewBuildId = 'P20261229080000';
+    const stableBuildId = 'R20261229100000';
+
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'NativeUser',
+                'avatar_initial': 'N',
+                'is_pro': false,
+                'pro_permanent': false,
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/community/release') {
+          final ch = req.url.queryParameters['channel'] ?? 'stable';
+          requestedChannels.add(ch);
+          final isPreview = ch == 'preview';
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'channel': isPreview ? 'preview' : 'stable',
+              'version': isPreview ? '1.0.0-alpha' : '1.0.0',
+              'build_number': isPreview ? 210 : 200,
+              'build_id': isPreview ? previewBuildId : stableBuildId,
+              'tag_name': isPreview ? 'preview' : 'latest',
+              'name': isPreview ? 'OpenCELST v1.0.0-alpha' : 'OpenCELST v1.0.0',
+              'published_at': '2026-12-29T08:00:00Z',
+              'release_url': isPreview
+                  ? 'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview'
+                  : 'https://github.com/Yuan0-o/OpenCELST/releases/tag/latest',
+              'download_page_url': 'https://opencelst.cv/download',
+              'changelog_url': 'https://opencelst.cv/changelog',
+              'assets': const {},
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      }),
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await setViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: AboutScreen(
+          authController: auth,
+          isWebOverride: false,
+          currentVersion: '1.0.0',
+          currentBuildNumber: 200,
+          currentBuildId: stableBuildId,
+          releaseChannel: 'stable',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Internal build IDs and build numbers must never be visible.
+    expect(find.textContaining('R20261229100000'), findsNothing);
+    expect(find.textContaining('Build 200'), findsNothing);
+    expect(find.text('更新通道'), findsOneWidget);
+    expect(find.text('稳定版'), findsOneWidget);
+
+    // Switch Stable -> Alpha while remote Alpha is OLDER: no update dialog.
+    await tester.tap(find.byKey(AboutScreen.updateChannelRowKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认切换'));
+    await tester.pumpAndSettle();
+    expect(requestedChannels.last, 'preview');
+    expect(find.text('Alpha 版'), findsOneWidget);
+    expect(find.text('发现新版本'), findsNothing);
+    expect(find.textContaining('P20261229080000'), findsNothing);
+
+    // Newer Alpha becomes available -> check update surfaces v1.0.0-alpha without Build-ID.
+    previewBuildId = 'P20261229150000';
+    await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
+    await tester.pumpAndSettle();
+    expect(find.text('发现新版本'), findsWidgets);
+    expect(find.textContaining('v1.0.0-alpha'), findsWidgets);
+    expect(find.textContaining('P20261229150000'), findsNothing);
+    expect(find.textContaining('Build'), findsNothing);
+    await tester.tap(find.text('稍后'));
+    await tester.pumpAndSettle();
+
+    // Switch from running newer Alpha back to older Stable -> no downgrade offered.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: AboutScreen(
+          key: const ValueKey('running-alpha'),
+          authController: auth,
+          isWebOverride: false,
+          currentVersion: '1.0.0-alpha',
+          currentBuildNumber: 210,
+          currentBuildId: 'P20261229150000',
+          releaseChannel: 'preview',
+          initialUpdateChannel: 'preview',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(AboutScreen.updateChannelRowKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认切换'));
+    await tester.pumpAndSettle();
+    expect(requestedChannels.last, 'stable');
+    expect(find.text('发现新版本'), findsNothing);
+    expect(find.textContaining('R20261229100000'), findsNothing);
+    expect(find.textContaining('P20261229150000'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

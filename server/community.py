@@ -398,7 +398,8 @@ async def get_release(
     channel: str = Query("stable", max_length=16),
     force: bool = Query(False),
 ):
-    ch = "preview" if (channel or "").strip().lower() == "preview" else "stable"
+    raw_ch = (channel or "").strip().lower()
+    ch = "preview" if raw_ch in ("preview", "alpha") else "stable"
     if ch == "preview":
         await _refresh_preview_release(force=force)
     else:
@@ -1108,6 +1109,8 @@ async def github_webhook(request: Request):
         _cl["fetched"] = 0.0
     elif event == "release":
         _cl["release_fetched"] = 0.0
+        _release_cache["stable"]["fetched"] = 0.0
+        _release_cache["preview"]["fetched"] = 0.0
     elif event in ("issues", "issue_comment"):
         _thread_cache.clear()
         try:

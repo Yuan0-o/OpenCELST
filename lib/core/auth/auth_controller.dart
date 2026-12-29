@@ -1303,7 +1303,7 @@ class AuthController extends ChangeNotifier {
       'GET',
       '/api/community/release',
       query: {
-        'channel': channel,
+        'channel': normalizeReleaseChannel(channel),
         if (force) 'force': '1',
       },
       authFailureLogsOut: false,

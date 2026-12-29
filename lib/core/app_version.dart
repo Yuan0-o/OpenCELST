@@ -15,17 +15,94 @@ const String kAppReleaseChannel = String.fromEnvironment(
   defaultValue: 'stable',
 );
 
-/// Human-readable version label, appending the build number when > 1.
+const String kAppBuildId = String.fromEnvironment(
+  'APP_BUILD_ID',
+  defaultValue: '',
+);
+
+const String kReleaseChannelStable = 'stable';
+const String kReleaseChannelPreview = 'preview';
+
+/// Normalizes channel strings (`alpha` -> `preview`, unknown/empty -> `stable`).
+String normalizeReleaseChannel(String raw) {
+  final cleaned = raw.trim().toLowerCase();
+  if (cleaned == kReleaseChannelPreview || cleaned == 'alpha') {
+    return kReleaseChannelPreview;
+  }
+  return kReleaseChannelStable;
+}
+
+/// User-facing label for an update channel.
+String releaseChannelDisplayName(String channel) {
+  return normalizeReleaseChannel(channel) == kReleaseChannelPreview
+      ? 'Alpha 版'
+      : '稳定版';
+}
+
+/// Human-readable version label; internal build numbers and build IDs are
+/// intentionally never displayed to users.
 String formatAppVersionLabel({
   String version = kAppVersion,
   int buildNumber = kAppBuildNumber,
 }) {
   final normalized = version.trim();
-  final base = normalized.startsWith('v') ? normalized : 'v$normalized';
-  if (buildNumber > 1) {
-    return '$base (Build $buildNumber)';
+  if (normalized.isEmpty) return '';
+  return normalized.startsWith('v') ? normalized : 'v$normalized';
+}
+
+/// Parsed UTC build timestamp identifier (`P`/`R` + 12 or 14 digits).
+class ParsedBuildId {
+  final String track;
+  final String digits;
+
+  const ParsedBuildId({
+    required this.track,
+    required this.digits,
+  });
+
+  bool get isPreview => track == 'P';
+  bool get isStable => track == 'R';
+}
+
+final RegExp _buildIdRe = RegExp(r'^([RP])(\d{12}|\d{14})$');
+
+/// Parses a `P`/`R` prefixed UTC timestamp Build-ID (`YYYYMMDDHHMM[SS]`).
+ParsedBuildId? parseBuildId(String raw) {
+  final match = _buildIdRe.firstMatch(raw.trim());
+  if (match == null) return null;
+  return ParsedBuildId(
+    track: match.group(1)!,
+    digits: match.group(2)!,
+  );
+}
+
+/// Compares two Build-IDs chronologically, ignoring the `P`/`R` track prefix
+/// (mirrors Lucent's `UpdateChecker.compareBuildIds`).
+int compareBuildIds(String a, String b) {
+  final pa = parseBuildId(a);
+  final pb = parseBuildId(b);
+  if ((pa != null) != (pb != null)) {
+    return pa != null ? 1 : -1;
   }
-  return base;
+  if (pa == null || pb == null) {
+    return 0;
+  }
+  final headLen =
+      pa.digits.length < pb.digits.length ? pa.digits.length : pb.digits.length;
+  final ha = int.parse(pa.digits.substring(0, headLen));
+  final hb = int.parse(pb.digits.substring(0, headLen));
+  if (ha != hb) {
+    return ha.compareTo(hb);
+  }
+  return pa.digits.length.compareTo(pb.digits.length);
+}
+
+/// Returns true when [candidate] Build-ID is strictly newer than [current].
+bool isNewerBuildId(String candidate, String current) {
+  if (parseBuildId(candidate) == null || parseBuildId(current) == null) {
+    return false;
+  }
+  return compareBuildIds(candidate, current) > 0;
 }
 
 /// Parsed semantic version supporting an optional leading `v` and prerelease.
@@ -120,12 +197,22 @@ int compareAppVersions({
 }
 
 /// Returns true when the latest release is strictly newer than current.
+///
+/// When both [currentBuildId] and [latestBuildId] are valid Build-IDs,
+/// comparison uses the UTC build timestamp (ignoring track prefix) so switching
+/// between Stable and Alpha only offers strictly newer builds.
 bool hasNewerVersion({
   required String currentVersion,
   required int currentBuild,
   required String latestVersion,
   required int latestBuild,
+  String currentBuildId = '',
+  String latestBuildId = '',
 }) {
+  if (parseBuildId(currentBuildId) != null &&
+      parseBuildId(latestBuildId) != null) {
+    return compareBuildIds(latestBuildId, currentBuildId) > 0;
+  }
   return compareAppVersions(
         currentVersion: currentVersion,
         currentBuild: currentBuild,
@@ -143,6 +230,7 @@ class AppReleaseInfo {
   final String channel;
   final String version;
   final int buildNumber;
+  final String buildId;
   final String tagName;
   final String name;
   final String publishedAt;
@@ -155,6 +243,7 @@ class AppReleaseInfo {
     required this.channel,
     required this.version,
     required this.buildNumber,
+    this.buildId = '',
     required this.tagName,
     required this.name,
     required this.publishedAt,
@@ -183,9 +272,12 @@ class AppReleaseInfo {
         : (int.tryParse(rawBuild?.toString() ?? '') ?? 0);
 
     return AppReleaseInfo(
-      channel: (json['channel'] ?? 'stable').toString().trim(),
+      channel: normalizeReleaseChannel(
+        (json['channel'] ?? kReleaseChannelStable).toString(),
+      ),
       version: (json['version'] ?? '').toString().trim(),
       buildNumber: buildNumber,
+      buildId: (json['build_id'] ?? '').toString().trim(),
       tagName: (json['tag_name'] ?? '').toString().trim(),
       name: (json['name'] ?? '').toString().trim(),
       publishedAt: (json['published_at'] ?? '').toString().trim(),
@@ -198,6 +290,20 @@ class AppReleaseInfo {
           .trim(),
       assets: parsedAssets,
     );
+  }
+
+  /// Ensures the returned release strictly belongs to [requestedChannel].
+  bool matchesChannel(String requestedChannel) {
+    final req = normalizeReleaseChannel(requestedChannel);
+    if (normalizeReleaseChannel(channel) != req) {
+      return false;
+    }
+    final parsed = parseBuildId(buildId);
+    if (parsed != null) {
+      if (req == kReleaseChannelPreview && !parsed.isPreview) return false;
+      if (req == kReleaseChannelStable && !parsed.isStable) return false;
+    }
+    return true;
   }
 
   String get recommendedDownloadUrl {

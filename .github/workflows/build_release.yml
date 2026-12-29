@@ -3,18 +3,20 @@ name: Build & Deploy OpenCELST (Web + APK + iOS + Windows + macOS + Linux)
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Release channel (stable -> latest, preview -> preview prerelease with -alpha suffix)'
+        description: 'Release channel (preview -> single rolling Alpha prerelease; stable -> dedicated vX.Y.Z official release)'
         required: false
-        default: 'stable'
+        default: 'preview'
         type: choice
         options:
-          - stable
           - preview
+          - stable
       version:
-        description: 'Optional semantic version override (e.g. 1.1.2 or 1.1.2-alpha; defaults to APP_VERSION)'
+        description: 'Semantic version (e.g. 1.0.0 for stable v1.0.0, or 1.0.0-alpha for preview; defaults to APP_VERSION)'
         required: false
         default: ''
         type: string
@@ -46,6 +48,9 @@ jobs:
       numeric_version: ${{ steps.release_target.outputs.numeric_version }}
       release_tag: ${{ steps.release_target.outputs.release_tag }}
       is_prerelease: ${{ steps.release_target.outputs.is_prerelease }}
+      build_id: ${{ steps.release_target.outputs.build_id }}
+      deploy_production: ${{ steps.release_target.outputs.deploy_production }}
+      prev_release_tag: ${{ steps.build_ver.outputs.prev_release_tag }}
     concurrency:
       group: ci-lint-${{ github.ref }}
       cancel-in-progress: true
@@ -60,7 +65,9 @@ jobs:
         run: |
           python3 tools/release_channel.py \
             --version "${{ inputs.version || env.APP_VERSION }}" \
-            --channel "${{ inputs.channel || 'stable' }}" \
+            --channel "${{ inputs.channel || 'preview' }}" \
+            --event-name "${{ github.event_name }}" \
+            --ref "${{ github.ref }}" \
             --github-output "$GITHUB_OUTPUT"
       - name: Resolve monotonic build number
         id: build_ver
@@ -72,6 +79,9 @@ jobs:
             --repo "${{ github.repository }}" \
             --release-tag latest \
             --release-tag preview \
+            --scan-recent \
+            --channel "${{ steps.release_target.outputs.channel }}" \
+            --target-tag "${{ steps.release_target.outputs.release_tag }}" \
             --github-output "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
@@ -363,11 +373,11 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-pages-artifact@v5
-        if: steps.check_pages.outputs.enabled == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true'
+        if: steps.check_pages.outputs.enabled == 'true' && needs.lint-and-test.outputs.deploy_production == 'true'
         with:
           path: build/web
       - id: deployment
-        if: steps.check_pages.outputs.enabled == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true'
+        if: steps.check_pages.outputs.enabled == 'true' && needs.lint-and-test.outputs.deploy_production == 'true'
         uses: actions/deploy-pages@v5
       - name: Optional deploy to Cloudflare Pages (opencelst.cv)
         if: ${{ env.HAS_CF == 'true' }}
@@ -559,7 +569,7 @@ jobs:
           fi
           python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
       - name: Push to Cloudflare Pages
-        if: ${{ env.HAS_CF == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true' }}
+        if: ${{ env.HAS_CF == 'true' && needs.lint-and-test.outputs.deploy_production == 'true' }}
         env:
           HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
         uses: cloudflare/wrangler-action@v4
@@ -695,6 +705,7 @@ jobs:
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
             --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Verify APK package name, release certificate & overwrite upgrade
@@ -709,8 +720,9 @@ jobs:
           if [ -z "$APKSIGNER" ]; then echo "ERROR: apksigner not found"; exit 1; fi
           rm -rf /tmp/prev-apk
           mkdir -p /tmp/prev-apk
-          if gh release view "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" --pattern "*.apk" -D /tmp/prev-apk --clobber || true
+          PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "*.apk" -D /tmp/prev-apk --clobber || true
           fi
           python3 tools/verify_upgrade_compat.py android \
             --apk-dir build/app/outputs/flutter-apk \
@@ -770,6 +782,7 @@ jobs:
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" `
             --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" `
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" `
+            --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" `
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Build single-file Windows installer (Inno Setup)
@@ -813,7 +826,7 @@ jobs:
           $buildNum = [int]$env:BUILD_NUMBER
           $appVer = "${{ needs.lint-and-test.outputs.app_version }}"
           $numVer = "${{ needs.lint-and-test.outputs.numeric_version }}"
-          $releaseTag = "${{ needs.lint-and-test.outputs.release_tag }}"
+          $prevTag = "${{ needs.lint-and-test.outputs.prev_release_tag }}"
           $parts = $numVer.Split('.')
           $expMajor = [int]$parts[0]
           $expMinor = [int]$parts[1]
@@ -844,9 +857,11 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $testDir
 
           $prevSetup = Join-Path $prevDir "OpenCELST-Setup-x64.exe"
-          gh release download $releaseTag --repo "${{ github.repository }}" --pattern "OpenCELST-Setup-x64.exe" -D $prevDir --clobber 2>$null
+          if (-not [string]::IsNullOrWhiteSpace($prevTag)) {
+            gh release download $prevTag --repo "${{ github.repository }}" --pattern "OpenCELST-Setup-x64.exe" -D $prevDir --clobber 2>$null
+          }
           if (-not (Test-Path $prevSetup)) {
-            Write-Host "Previous Windows installer not found in $releaseTag release; compiling baseline /DBuildNumber=1 installer."
+            Write-Host "Previous Windows installer not found (prev_release_tag='$prevTag'); compiling baseline /DBuildNumber=1 installer."
             $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
             if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
             $src = (Resolve-Path "build/windows/x64/runner/Release").Path
@@ -860,7 +875,7 @@ jobs:
             if ($p1.ExitCode -ne 0) { throw "Previous installer failed with exit code $($p1.ExitCode)" }
             if (-not (Test-Path $regKey)) { throw "Missing Uninstall registry key after initial install: $regKey" }
             $oldReg = Get-ItemProperty $regKey
-            if ($oldReg.DisplayVersion -ne $appVer) { throw "Initial DisplayVersion mismatch: $($oldReg.DisplayVersion)" }
+            if ([string]::IsNullOrWhiteSpace($oldReg.DisplayVersion)) { throw "Initial DisplayVersion is empty" }
 
             $installedExe = Join-Path $testDir "opencelst.exe"
             $oldBuild = (Get-Item $installedExe).VersionInfo.FilePrivatePart
@@ -1043,6 +1058,7 @@ jobs:
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
             --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify single-file AppImage
@@ -1069,15 +1085,16 @@ jobs:
           printf '{"sentinel":"preserve-me"}\n' > "$WORK/xdg-data/opencelst/shared_preferences.json"
 
           PREV_ARGS=()
-          if gh release view "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" --pattern "OpenCELST-x86_64.AppImage" -D "$WORK" --clobber || true
+          PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "OpenCELST-x86_64.AppImage" -D "$WORK" --clobber || true
           fi
           if [ -f "$WORK/OpenCELST-x86_64.AppImage" ]; then
             chmod +x "$WORK/OpenCELST-x86_64.AppImage"
             (cd "$WORK/prev-work" && APPIMAGE_EXTRACT_AND_RUN=1 "$WORK/OpenCELST-x86_64.AppImage" --appimage-extract >/dev/null)
             PREV_ARGS=(--prev-appdir "$WORK/prev-work/squashfs-root")
           else
-            echo "No previous Linux AppImage in ${{ needs.lint-and-test.outputs.release_tag }} release; verifying new AppImage metadata only."
+            echo "No previous Linux AppImage (prev_release_tag='${PREV_TAG}'); verifying new AppImage metadata only."
           fi
 
           # Atomic in-place overwrite of installed AppImage
@@ -1151,6 +1168,7 @@ jobs:
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
             --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-iOS-unsigned.ipa
@@ -1167,8 +1185,9 @@ jobs:
           ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
 
           PREV_ARGS=()
-          if gh release view "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" --pattern "OpenCELST-iOS-unsigned.ipa" -D /tmp/prev-ios --clobber || true
+          PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "OpenCELST-iOS-unsigned.ipa" -D /tmp/prev-ios --clobber || true
           fi
           if [ -f /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa ]; then
             PREV_ARGS=(--prev-ipa /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa)
@@ -1202,6 +1221,7 @@ jobs:
             --dart-define=APP_VERSION="${{ needs.lint-and-test.outputs.app_version }}" \
             --dart-define=APP_BUILD_NUMBER="${{ needs.lint-and-test.outputs.build_number }}" \
             --dart-define=APP_RELEASE_CHANNEL="${{ needs.lint-and-test.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
       - name: Package & verify OpenCELST-macOS-Universal.dmg (with overwrite upgrade)
@@ -1252,8 +1272,9 @@ jobs:
           printf '{"sentinel":"preserve-me"}\n' > "$UPGRADE_DIR/container/prefs.json"
 
           PREV_ARGS=()
-          if gh release view "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download "${{ needs.lint-and-test.outputs.release_tag }}" --repo "${{ github.repository }}" --pattern "OpenCELST-macOS-Universal.dmg" -D "$PREV_DMG_DIR" --clobber || true
+          PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "OpenCELST-macOS-Universal.dmg" -D "$PREV_DMG_DIR" --clobber || true
           fi
           if [ -f "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" ]; then
             hdiutil attach "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" -nobrowse -readonly -mountpoint "$MNT_PREV"
@@ -1261,7 +1282,7 @@ jobs:
             ditto "$MNT_PREV/OpenCELST.app" "$PREV_APP_DIR/OpenCELST.app"
             PREV_ARGS=(--prev-app "$PREV_APP_DIR/OpenCELST.app")
           else
-            echo "No previous macOS DMG in ${{ needs.lint-and-test.outputs.release_tag }} release; verifying new DMG metadata only."
+            echo "No previous macOS DMG (prev_release_tag='${PREV_TAG}'); verifying new DMG metadata only."
           fi
 
           hdiutil attach build/macos/dmg/OpenCELST-macOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
@@ -1342,40 +1363,57 @@ jobs:
           cp dist/ios/OpenCELST-iOS-unsigned.ipa dist/out/
           cp dist/macos/OpenCELST-macOS-Universal.dmg dist/out/
           ls -lh dist/out/
-      - name: Create or update target release (latest / preview)
+      - name: Create or update target release (preview / vX.Y.Z)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
           APP_VERSION: ${{ needs.lint-and-test.outputs.app_version }}
           RELEASE_TAG: ${{ needs.lint-and-test.outputs.release_tag }}
           IS_PRERELEASE: ${{ needs.lint-and-test.outputs.is_prerelease }}
           BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
+          BUILD_ID: ${{ needs.lint-and-test.outputs.build_id }}
         run: |
+          cleanup_stale_assets() {
+            local tag="$1"
+            local existing
+            existing=$(gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name' || true)
+            while IFS= read -r asset; do
+              [ -z "$asset" ] && continue
+              if [ ! -f "dist/out/$asset" ]; then
+                gh release delete-asset "$tag" "$asset" --yes --repo "$REPO" || true
+              fi
+            done <<< "$existing"
+          }
           if [ "$IS_PRERELEASE" = "true" ]; then
-            TITLE="OpenCELST v${APP_VERSION} 预览版全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
-            NOTES="OpenCELST 预览版（Alpha 通道，Build #${BUILD_NUMBER}，显示版本 ${APP_VERSION}，已标记为 Pre-release）。官网下载页仅拉取最新稳定版，不会拉取本通道版本。包含：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
-            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"
+            TITLE="OpenCELST v${APP_VERSION} 预览版（Alpha 通道）"
+            NOTES="OpenCELST 唯一 Alpha 预览版发布通道（显示版本 ${APP_VERSION}，新构建自动覆盖替换旧包，已标记为 Pre-release）。官网下载页仅拉取最新正式稳定版，不会拉取本通道版本。包含：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
             if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${REPO}/git/refs/tags/${RELEASE_TAG}" -f sha="${GITHUB_SHA}" -F force=true >/dev/null 2>&1 || true
+              cleanup_stale_assets "$RELEASE_TAG"
               gh release upload "$RELEASE_TAG" dist/out/* --clobber --repo "$REPO"
               gh release edit "$RELEASE_TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false
             else
               gh release create "$RELEASE_TAG" dist/out/* \
                 --repo "$REPO" \
+                --target "$GITHUB_SHA" \
                 --title "$TITLE" \
                 --notes "$NOTES" \
                 --prerelease
             fi
           else
-            TITLE="OpenCELST v${APP_VERSION} 全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
-            NOTES="由 Flutter 编译生成的全平台原生客户端（Build #${BUILD_NUMBER}，显示版本保持 ${APP_VERSION}，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
-            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"
+            TITLE="OpenCELST v${APP_VERSION} 正式版全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
+            NOTES="OpenCELST 正式稳定版 v${APP_VERSION}（独立版本发布，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
             if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+              cleanup_stale_assets "$RELEASE_TAG"
               gh release upload "$RELEASE_TAG" dist/out/* --clobber --repo "$REPO"
               gh release edit "$RELEASE_TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease=false --latest
-              gh release delete-asset "$RELEASE_TAG" OpenCELST-Windows-x64.zip --yes --repo "$REPO" 2>/dev/null || true
             else
               gh release create "$RELEASE_TAG" dist/out/* \
                 --repo "$REPO" \
+                --target "$GITHUB_SHA" \
                 --title "$TITLE" \
                 --notes "$NOTES" \
                 --latest
@@ -1505,7 +1543,7 @@ jobs:
           MD
           fi
       - name: Deploy to VPS via SSH
-        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true'
+        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.deploy_production == 'true'
         env:
           BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -1633,7 +1671,7 @@ jobs:
         if: always()
         run: rm -rf ~/.ssh/id_deploy ~/.ssh/known_hosts
       - name: Optional Cloudflare Edge Cache Purge
-        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true'
+        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.deploy_production == 'true'
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
@@ -1677,7 +1715,7 @@ jobs:
             ]}')"
           echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
       - name: Post-deploy live verification
-        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.is_prerelease != 'true'
+        if: steps.vps_check.outputs.ready == 'true' && needs.lint-and-test.outputs.deploy_production == 'true'
         env:
           BUILD_NUMBER: ${{ needs.lint-and-test.outputs.build_number }}
         run: |

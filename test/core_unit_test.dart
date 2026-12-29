@@ -27,6 +27,7 @@ import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
+import 'package:opencelst/core/update/update_channel_store.dart';
 import 'package:opencelst/core/video/video_source_resolver.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
@@ -4029,11 +4030,11 @@ Welcome to CELST.
       expect(formatAppVersionLabel(version: '0.0.1', buildNumber: 1), 'v0.0.1');
       expect(
         formatAppVersionLabel(version: '0.0.1', buildNumber: 42),
-        'v0.0.1 (Build 42)',
+        'v0.0.1',
       );
       expect(
         formatAppVersionLabel(version: 'v1.2.0', buildNumber: 10),
-        'v1.2.0 (Build 10)',
+        'v1.2.0',
       );
 
       expect(
@@ -4089,6 +4090,144 @@ Welcome to CELST.
           latestBuild: 1,
         ),
         isTrue,
+      );
+    });
+
+    test('Build-ID parsing, cross-channel comparison, and track isolation work as expected', () async {
+      expect(parseBuildId('P20261229150000')?.isPreview, isTrue);
+      expect(parseBuildId('R20261229100000')?.isStable, isTrue);
+      expect(parseBuildId('R202612291000')?.digits, '202612291000');
+      expect(parseBuildId('X20261229100000'), isNull);
+      expect(parseBuildId('P20261229'), isNull);
+
+      expect(compareBuildIds('P20261229150000', 'R20261229100000'), greaterThan(0));
+      expect(compareBuildIds('P20261229080000', 'R20261229100000'), lessThan(0));
+      expect(compareBuildIds('R20261229100000', 'P202612291000'), greaterThan(0));
+      expect(compareBuildIds('R202612291000', 'P20261229095959'), greaterThan(0));
+      expect(compareBuildIds('bad', 'alsobad'), 0);
+      expect(compareBuildIds('P20261229150000', 'bad'), greaterThan(0));
+
+      expect(isNewerBuildId('P20261229150000', 'R20261229100000'), isTrue);
+      expect(isNewerBuildId('P20261229080000', 'R20261229100000'), isFalse);
+      expect(isNewerBuildId('bad', 'R20261229100000'), isFalse);
+
+      // Stable -> newer Alpha
+      expect(
+        hasNewerVersion(
+          currentVersion: '1.0.0',
+          currentBuild: 200,
+          latestVersion: '1.0.0-alpha',
+          latestBuild: 201,
+          currentBuildId: 'R20261229100000',
+          latestBuildId: 'P20261229150000',
+        ),
+        isTrue,
+      );
+      // Stable -> older Alpha
+      expect(
+        hasNewerVersion(
+          currentVersion: '1.0.0',
+          currentBuild: 200,
+          latestVersion: '1.0.0-alpha',
+          latestBuild: 199,
+          currentBuildId: 'R20261229100000',
+          latestBuildId: 'P20261229080000',
+        ),
+        isFalse,
+      );
+      // Alpha -> older Stable
+      expect(
+        hasNewerVersion(
+          currentVersion: '1.0.0-alpha',
+          currentBuild: 210,
+          latestVersion: '1.0.0',
+          latestBuild: 200,
+          currentBuildId: 'P20261229150000',
+          latestBuildId: 'R20261229100000',
+        ),
+        isFalse,
+      );
+      // Alpha -> newer Stable
+      expect(
+        hasNewerVersion(
+          currentVersion: '1.0.0-alpha',
+          currentBuild: 210,
+          latestVersion: '1.0.0',
+          latestBuild: 220,
+          currentBuildId: 'P20261229150000',
+          latestBuildId: 'R20261230100000',
+        ),
+        isTrue,
+      );
+      // Alpha -> newer Alpha same version
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.0.1-alpha',
+          currentBuild: 210,
+          latestVersion: '0.0.1-alpha',
+          latestBuild: 211,
+          currentBuildId: 'P20261229100000',
+          latestBuildId: 'P20261229110000',
+        ),
+        isTrue,
+      );
+      // Same Build-ID
+      expect(
+        hasNewerVersion(
+          currentVersion: '0.0.1-alpha',
+          currentBuild: 210,
+          latestVersion: '0.0.1-alpha',
+          latestBuild: 211,
+          currentBuildId: 'P20261229100000',
+          latestBuildId: 'P20261229100000',
+        ),
+        isFalse,
+      );
+
+      final stableInfo = AppReleaseInfo.fromJson({
+        'channel': 'stable',
+        'version': '1.0.0',
+        'build_number': 200,
+        'build_id': 'R20261229100000',
+        'tag_name': 'latest',
+      });
+      final previewInfo = AppReleaseInfo.fromJson({
+        'channel': 'alpha',
+        'version': '1.0.0-alpha',
+        'build_number': 210,
+        'build_id': 'P20261229150000',
+        'tag_name': 'preview',
+      });
+      final mismatchedPreview = AppReleaseInfo.fromJson({
+        'channel': 'preview',
+        'version': '1.0.0-alpha',
+        'build_number': 210,
+        'build_id': 'R20261229150000',
+        'tag_name': 'preview',
+      });
+      expect(stableInfo.buildId, 'R20261229100000');
+      expect(stableInfo.matchesChannel('stable'), isTrue);
+      expect(stableInfo.matchesChannel('preview'), isFalse);
+      expect(previewInfo.channel, kReleaseChannelPreview);
+      expect(previewInfo.matchesChannel('preview'), isTrue);
+      expect(previewInfo.matchesChannel('alpha'), isTrue);
+      expect(previewInfo.matchesChannel('stable'), isFalse);
+      expect(mismatchedPreview.matchesChannel('preview'), isFalse);
+
+      SharedPreferences.setMockInitialValues({});
+      expect(
+        await AppUpdateChannelStore.load(defaultChannel: 'stable'),
+        kReleaseChannelStable,
+      );
+      await AppUpdateChannelStore.save('alpha');
+      expect(
+        await AppUpdateChannelStore.load(defaultChannel: 'stable'),
+        kReleaseChannelPreview,
+      );
+      await AppUpdateChannelStore.save('stable');
+      expect(
+        await AppUpdateChannelStore.load(defaultChannel: 'preview'),
+        kReleaseChannelStable,
       );
     });
 

@@ -717,6 +717,59 @@ class CommunitySyncTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_get_release_alpha_alias_and_webhook_invalidation(self) -> None:
+        c = self.community
+        c._cl["release_fetched"] = 12345.0
+        c._release_cache["stable"] = {"data": {"version": "1.0.0"}, "fetched": 12345.0}
+        c._release_cache["preview"] = {"data": None, "fetched": 0.0}
+
+        async def fake_gh(method, path, **kw):
+            return _StubResponse(
+                200,
+                {
+                    "tag_name": "preview",
+                    "name": "OpenCELST v1.0.0-alpha 预览版",
+                    "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
+                    "draft": False,
+                    "prerelease": True,
+                    "body": "<!-- opencelst-build-number:30 -->\n<!-- opencelst-build-id:P20261229150000 -->",
+                    "assets": [
+                        {
+                            "name": "OpenCELST-Setup-x64.exe",
+                            "browser_download_url": "https://example.com/setup.exe",
+                        }
+                    ],
+                },
+            )
+
+        async def run():
+            with mock.patch.object(c, "gh", side_effect=fake_gh):
+                r = await c.get_release(channel="alpha", force=False)
+                self.assertEqual(r.status_code, 200)
+                body = r.json()
+                self.assertEqual(body["channel"], "preview")
+                self.assertEqual(body["build_id"], "P20261229150000")
+
+            # Verify release webhook invalidates both stable and preview caches
+            c._release_cache["stable"]["fetched"] = 99999.0
+            c._release_cache["preview"]["fetched"] = 99999.0
+            c._cl["release_fetched"] = 99999.0
+
+            class _FakeReq:
+                headers = {"x-github-event": "release", "x-hub-signature-256": "sig"}
+
+                async def body(self):
+                    return b"{}"
+
+            with mock.patch.object(c.core, "verify_github_signature", return_value=True):
+                wr = await c.github_webhook(_FakeReq())
+                self.assertEqual(wr.status_code, 200)
+            self.assertEqual(c._cl["release_fetched"], 0.0)
+            self.assertEqual(c._release_cache["stable"]["fetched"], 0.0)
+            self.assertEqual(c._release_cache["preview"]["fetched"], 0.0)
+
+        asyncio.run(run())
+
     def test_get_release_returns_503_when_upstream_fails_without_cache(self) -> None:
         c = self.community
         c._cl["release_fetched"] = 0.0

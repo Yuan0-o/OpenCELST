@@ -111,6 +111,148 @@ class ResolveBuildNumberTest(unittest.TestCase):
             self.assertIn("build_number=151\n", content)
             self.assertIn("prev_build_number=150\n", content)
 
+    def test_extract_max_build_from_releases(self) -> None:
+        releases = [
+            {"tag_name": "draft-v2", "draft": True, "body": "<!-- opencelst-build-number:999 -->"},
+            {"tag_name": "preview", "draft": False, "body": "<!-- opencelst-build-number:240 -->"},
+            {"tag_name": "v1.0.0", "draft": False, "body": "Build #235"},
+            {"tag_name": "latest", "draft": False, "body": "<!-- opencelst-build-number:226 -->"},
+            {"tag_name": "media-2016-2026", "draft": False, "body": "Media assets"},
+        ]
+        self.assertEqual(mod.extract_max_build_from_releases(releases), 240)
+        self.assertEqual(mod.extract_max_build_from_releases([]), 1)
+
+    def test_resolve_prev_release_tag(self) -> None:
+        media_only = {
+            "tag_name": "media-2016-2026",
+            "name": "OpenCELST Media Pack",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "media-2016-2026.zip"}],
+        }
+        empty_preview = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "draft": False,
+            "prerelease": True,
+            "assets": [],
+        }
+        populated_preview = {
+            "tag_name": "preview",
+            "name": "OpenCELST v0.0.1-alpha",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        draft_v1 = {
+            "tag_name": "v1.0.0",
+            "name": "OpenCELST v1.0.0",
+            "draft": True,
+            "prerelease": False,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        legacy_latest = {
+            "tag_name": "latest",
+            "name": "OpenCELST v0.0.1",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        v1_stable = {
+            "tag_name": "v1.0.0",
+            "name": "OpenCELST v1.0.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "OpenCELST-Setup-x64.exe"}],
+        }
+
+        self.assertEqual(
+            mod.resolve_prev_release_tag(
+                [media_only, populated_preview, legacy_latest],
+                channel="preview",
+                target_tag="preview",
+            ),
+            "preview",
+        )
+        self.assertEqual(
+            mod.resolve_prev_release_tag(
+                [media_only, empty_preview, legacy_latest],
+                channel="preview",
+                target_tag="preview",
+            ),
+            "latest",
+        )
+        self.assertEqual(
+            mod.resolve_prev_release_tag(
+                [media_only, empty_preview, draft_v1, legacy_latest],
+                channel="stable",
+                target_tag="v1.0.0",
+            ),
+            "latest",
+        )
+        self.assertEqual(
+            mod.resolve_prev_release_tag(
+                [v1_stable, legacy_latest],
+                channel="stable",
+                target_tag="v1.1.0",
+            ),
+            "v1.0.0",
+        )
+        self.assertEqual(
+            mod.resolve_prev_release_tag(
+                [media_only, empty_preview, draft_v1],
+                channel="stable",
+                target_tag="v1.0.0",
+            ),
+            "",
+        )
+
+    def test_cli_scan_recent_outputs_prev_release_tag(self) -> None:
+        recent = [
+            {
+                "tag_name": "preview",
+                "name": "OpenCELST Preview",
+                "draft": False,
+                "prerelease": True,
+                "body": "<!-- opencelst-build-number:250 -->",
+                "assets": [],
+            },
+            {
+                "tag_name": "v1.0.0",
+                "name": "OpenCELST v1.0.0",
+                "draft": False,
+                "prerelease": False,
+                "body": "<!-- opencelst-build-number:248 -->",
+                "assets": [{"name": "app-arm64-v8a-release.apk"}],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "gh_output.txt"
+            buf = io.StringIO()
+            with (
+                mock.patch.object(mod, "query_recent_releases", return_value=recent) as q_recent,
+                mock.patch.object(mod, "query_max_prev_build", return_value=226) as q_tags,
+            ):
+                with redirect_stdout(buf):
+                    rc = mod.main([
+                        "--run-number", "120",
+                        "--repo", "Yuan0-o/OpenCELST",
+                        "--release-tag", "latest",
+                        "--release-tag", "preview",
+                        "--scan-recent",
+                        "--channel", "stable",
+                        "--target-tag", "v1.1.0",
+                        "--github-output", str(out_file),
+                    ])
+            self.assertEqual(rc, 0)
+            q_recent.assert_called_once_with("Yuan0-o/OpenCELST")
+            q_tags.assert_called_once_with("Yuan0-o/OpenCELST", ["latest"])
+            self.assertEqual(buf.getvalue().strip(), "251")
+            content = out_file.read_text(encoding="utf-8")
+            self.assertIn("build_number=251\n", content)
+            self.assertIn("prev_build_number=250\n", content)
+            self.assertIn("prev_release_tag=v1.0.0\n", content)
+
 
 if __name__ == "__main__":
     unittest.main()

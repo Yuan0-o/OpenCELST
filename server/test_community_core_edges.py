@@ -75,6 +75,7 @@ class CommunityCoreEdgeTests(unittest.TestCase):
         summary = cc.summarize_release(stable_rel, channel="stable")
         self.assertEqual(summary["version"], "0.0.1")
         self.assertEqual(summary["channel"], "stable")
+        self.assertEqual(summary["build_id"], "R20261229010000")
         self.assertEqual(summary["published_at"], "2026-12-29T01:00:00Z")
 
     def test_limiter_ip_hash_signature_and_user_agent(self) -> None:

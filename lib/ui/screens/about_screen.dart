@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/app_version.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
+import '../../core/update/update_channel_store.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -18,13 +19,16 @@ import 'in_app_browser_screen.dart';
 /// guards version/update sections behind `!_isWeb`.
 class AboutScreen extends StatefulWidget {
   static const Key checkUpdateRowKey = ValueKey('about-check-update-row');
+  static const Key updateChannelRowKey = ValueKey('about-update-channel-row');
   static const Key versionBadgeKey = ValueKey('about-version-badge');
 
   final AuthController authController;
   final bool? isWebOverride;
   final String currentVersion;
   final int currentBuildNumber;
+  final String currentBuildId;
   final String releaseChannel;
+  final String? initialUpdateChannel;
   final Future<bool> Function(String url)? urlOpener;
 
   const AboutScreen({
@@ -33,7 +37,9 @@ class AboutScreen extends StatefulWidget {
     this.isWebOverride,
     this.currentVersion = kAppVersion,
     this.currentBuildNumber = kAppBuildNumber,
+    this.currentBuildId = kAppBuildId,
     this.releaseChannel = kAppReleaseChannel,
+    this.initialUpdateChannel,
     this.urlOpener,
   });
 
@@ -46,6 +52,7 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _changelogUrl = 'https://opencelst.cv/changelog';
   static const String _licenseUrl = 'https://opencelst.cv/license';
 
+  late String _updateChannel;
   bool _checking = false;
   bool _checkedOnce = false;
   bool _updateAvailable = false;
@@ -54,13 +61,43 @@ class _AboutScreenState extends State<AboutScreen> {
 
   bool get _isWeb => widget.isWebOverride ?? kIsWeb;
 
-  bool get _isPreviewChannel =>
-      widget.releaseChannel.trim().toLowerCase() == 'preview';
+  bool get _isPreviewBuild {
+    if (normalizeReleaseChannel(widget.releaseChannel) ==
+        kReleaseChannelPreview) {
+      return true;
+    }
+    if (parseBuildId(widget.currentBuildId)?.isPreview ?? false) {
+      return true;
+    }
+    return widget.currentVersion.toLowerCase().contains('-alpha');
+  }
+
+  bool get _isPreviewChannel => _updateChannel == kReleaseChannelPreview;
 
   String get _currentLabel => formatAppVersionLabel(
         version: widget.currentVersion,
-        buildNumber: widget.currentBuildNumber,
       );
+
+  @override
+  void initState() {
+    super.initState();
+    _updateChannel = normalizeReleaseChannel(
+      widget.initialUpdateChannel ?? widget.releaseChannel,
+    );
+    if (!_isWeb && widget.initialUpdateChannel == null) {
+      _loadUpdateChannel();
+    }
+  }
+
+  Future<void> _loadUpdateChannel() async {
+    final saved = await AppUpdateChannelStore.load(
+      defaultChannel: widget.releaseChannel,
+    );
+    if (!mounted || saved == _updateChannel) return;
+    setState(() {
+      _updateChannel = saved;
+    });
+  }
 
   Future<void> _openOrCopyUrl(String url, {String? title}) async {
     final opener = widget.urlOpener;
@@ -92,10 +129,8 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _showUpdateDialog(AppReleaseInfo info) async {
-    final latestLabel = formatAppVersionLabel(
-      version: info.version,
-      buildNumber: info.buildNumber,
-    );
+    final latestLabel = formatAppVersionLabel(version: info.version);
+    final sameLabel = latestLabel == _currentLabel;
     final publishedDate = info.formattedPublishedDate;
     final downloadUrl = info.recommendedDownloadUrl;
     final action = await showDialog<String>(
@@ -108,22 +143,33 @@ class _AboutScreenState extends State<AboutScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                '当前版本：$_currentLabel',
-                textAlign: TextAlign.center,
-                style: IosText.footnote(color: p.secondaryLabel).copyWith(
-                  fontFeatures: IosText.tabular,
+              if (sameLabel) ...[
+                Text(
+                  '可用更新：$latestLabel',
+                  textAlign: TextAlign.center,
+                  style: IosText.subheadline(color: p.accent).copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: IosText.tabular,
+                  ),
                 ),
-              ),
-              const SizedBox(height: IosSpacing.s4),
-              Text(
-                '最新版本：$latestLabel',
-                textAlign: TextAlign.center,
-                style: IosText.subheadline(color: p.accent).copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: IosText.tabular,
+              ] else ...[
+                Text(
+                  '当前版本：$_currentLabel',
+                  textAlign: TextAlign.center,
+                  style: IosText.footnote(color: p.secondaryLabel).copyWith(
+                    fontFeatures: IosText.tabular,
+                  ),
                 ),
-              ),
+                const SizedBox(height: IosSpacing.s4),
+                Text(
+                  '最新版本：$latestLabel',
+                  textAlign: TextAlign.center,
+                  style: IosText.subheadline(color: p.accent).copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: IosText.tabular,
+                  ),
+                ),
+              ],
               if (publishedDate.isNotEmpty) ...[
                 const SizedBox(height: IosSpacing.s4),
                 Text(
@@ -168,8 +214,66 @@ class _AboutScreenState extends State<AboutScreen> {
     }
   }
 
-  Future<void> _checkForUpdates() async {
+  Future<void> _confirmSwitchChannel() async {
     if (_checking || _isWeb) return;
+    final nextChannel = _isPreviewChannel
+        ? kReleaseChannelStable
+        : kReleaseChannelPreview;
+    final toPreview = nextChannel == kReleaseChannelPreview;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text(
+            toPreview ? '切换至 Alpha 版通道' : '切换至稳定版通道',
+            style: IosText.headline(color: p.label),
+          ),
+          content: Text(
+            toPreview
+                ? '切换后将仅获取 Alpha 测试与维护更新，并立即检查是否有可用更新。'
+                : '切换后将仅获取稳定版更新，并立即检查是否有可用更新。',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('确认切换'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _updateChannel = nextChannel;
+      _checkedOnce = false;
+      _updateAvailable = false;
+      _latest = null;
+      _errorMessage = null;
+    });
+    await AppUpdateChannelStore.save(nextChannel);
+    if (!mounted) return;
+    await _checkForUpdates(
+      channelOverride: nextChannel,
+      fromChannelSwitch: true,
+    );
+  }
+
+  Future<void> _checkForUpdates({
+    String? channelOverride,
+    bool fromChannelSwitch = false,
+  }) async {
+    if (_checking || _isWeb) return;
+    final targetChannel = normalizeReleaseChannel(
+      channelOverride ?? _updateChannel,
+    );
     setState(() {
       _checking = true;
       _errorMessage = null;
@@ -177,18 +281,21 @@ class _AboutScreenState extends State<AboutScreen> {
 
     try {
       final info = await widget.authController.checkLatestRelease(
-        channel: widget.releaseChannel,
+        channel: targetChannel,
         force: true,
       );
       if (info.name.isNotEmpty) {
         await GlyphGuard.ensure(info.name);
       }
-      final newer = hasNewerVersion(
-        currentVersion: widget.currentVersion,
-        currentBuild: widget.currentBuildNumber,
-        latestVersion: info.version,
-        latestBuild: info.buildNumber,
-      );
+      final newer = info.matchesChannel(targetChannel) &&
+          hasNewerVersion(
+            currentVersion: widget.currentVersion,
+            currentBuild: widget.currentBuildNumber,
+            latestVersion: info.version,
+            latestBuild: info.buildNumber,
+            currentBuildId: widget.currentBuildId,
+            latestBuildId: info.buildId,
+          );
       if (!mounted) return;
       setState(() {
         _checking = false;
@@ -200,7 +307,12 @@ class _AboutScreenState extends State<AboutScreen> {
       if (newer) {
         await _showUpdateDialog(info);
       } else {
-        CelstToast.show(context, '当前已是最新版本');
+        CelstToast.show(
+          context,
+          fromChannelSwitch
+              ? '已切换至${releaseChannelDisplayName(targetChannel)}通道，当前已是最新版本'
+              : '当前已是最新版本',
+        );
       }
     } on AuthApiException catch (e) {
       await GlyphGuard.ensure(e.message);
@@ -375,9 +487,9 @@ class _AboutScreenState extends State<AboutScreen> {
                                     ),
                                   ),
                                 ),
-                                if (_isPreviewChannel)
+                                if (_isPreviewBuild)
                                   _StatusPill(
-                                    label: '预览版',
+                                    label: 'Alpha 版',
                                     bg: p.orangeBg,
                                     border: p.orangeBorder,
                                     fg: p.orangeText,
@@ -401,6 +513,18 @@ class _AboutScreenState extends State<AboutScreen> {
                               style: IosText.footnote(color: p.secondaryLabel)
                                   .copyWith(fontFeatures: IosText.tabular),
                             ),
+                          ),
+                          CelstGroupedRow(
+                            key: AboutScreen.updateChannelRowKey,
+                            icon: Icons.track_changes_rounded,
+                            iconBg: _isPreviewChannel ? p.orange : p.indigo,
+                            title: '更新通道',
+                            trailing: Text(
+                              releaseChannelDisplayName(_updateChannel),
+                              style: IosText.footnote(color: p.secondaryLabel),
+                            ),
+                            showChevron: true,
+                            onTap: _checking ? null : _confirmSwitchChannel,
                           ),
                           CelstGroupedRow(
                             key: AboutScreen.checkUpdateRowKey,
@@ -518,8 +642,8 @@ class _UpdateAvailableCard extends StatelessWidget {
     final p = CelstColors.of(context);
     final latestLabel = formatAppVersionLabel(
       version: info.version,
-      buildNumber: info.buildNumber,
     );
+    final sameLabel = latestLabel == currentLabel;
     final date = info.formattedPublishedDate;
 
     return GlassSurface(
@@ -559,9 +683,13 @@ class _UpdateAvailableCard extends StatelessWidget {
           ),
           const SizedBox(height: IosSpacing.s8),
           Text(
-            date.isNotEmpty
-                ? '当前 $currentLabel · 发布日期：$date'
-                : '当前 $currentLabel',
+            sameLabel
+                ? (date.isNotEmpty
+                    ? '有新的可用更新 · 发布日期：$date'
+                    : '有新的可用更新')
+                : (date.isNotEmpty
+                    ? '当前 $currentLabel · 发布日期：$date'
+                    : '当前 $currentLabel'),
             style: IosText.caption1(color: p.secondaryLabel).copyWith(
               fontFeatures: IosText.tabular,
             ),
