@@ -551,6 +551,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          key: ValueKey('transitions-${spec.label}'),
           navigatorKey: navKey,
           theme: spec.theme,
           builder: (context, child) => CelstAmbientBackground(
