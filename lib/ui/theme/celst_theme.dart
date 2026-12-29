@@ -770,10 +770,7 @@ class CelstColors {
                     child: Center(
                       widthFactor: 1.0,
                       heightFactor: 1.0,
-                      child: Transform.translate(
-                        offset: const Offset(0, -0.7),
-                        child: child,
-                      ),
+                      child: child,
                     ),
                   ),
               ],
@@ -834,10 +831,7 @@ class CelstColors {
             child: Center(
               widthFactor: 1.0,
               heightFactor: 1.0,
-              child: Transform.translate(
-                offset: const Offset(0, -0.7),
-                child: child,
-              ),
+              child: child,
             ),
           ),
         );
@@ -1045,7 +1039,6 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
       curve: Curves.linearToEaseOut,
       reverseCurve: Curves.easeInToLinear,
     );
-    final p = CelstColors.of(context);
     return SlideTransition(
       position: Tween<Offset>(
         begin: Offset.zero,
@@ -1056,19 +1049,36 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
           begin: const Offset(1.0, 0.0),
           end: Offset.zero,
         ).animate(primaryCurve),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: p.canvasBg,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: p.isDark ? 0.38 : 0.14),
-                blurRadius: 24,
-                offset: const Offset(-6, 0),
+        child: route.isFirst
+            ? child
+            : AnimatedBuilder(
+                animation: animation,
+                child: child,
+                builder: (ctx, c) {
+                  final transitioning =
+                      animation.status != AnimationStatus.completed ||
+                          animation.value < 1.0;
+                  if (!transitioning) {
+                    return c!;
+                  }
+                  final palette = CelstColors.of(ctx);
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: palette.canvasBg,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: palette.isDark ? 0.38 : 0.14,
+                          ),
+                          blurRadius: 24,
+                          offset: const Offset(-6, 0),
+                        ),
+                      ],
+                    ),
+                    child: c,
+                  );
+                },
               ),
-            ],
-          ),
-          child: child,
-        ),
       ),
     );
   }

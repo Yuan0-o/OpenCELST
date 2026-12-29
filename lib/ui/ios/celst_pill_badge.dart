@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../theme/ios_tokens.dart';
 
-/// Text helper that compensates for NotoSansSC's upward ascent metric bias
-/// (`hhea=900/-160, OS/2 win=1160/288`) so Latin and CJK labels sit optically
-/// dead-center inside compact capsules, pills, chips, buttons, and single-line rows.
+/// Text helper that enforces matching `NotoSansSC` vertical metrics on single-line
+/// labels inside compact capsules, pills, chips, buttons, and rows.
+///
+/// The bundled `NotoSansSC` fonts already normalize `hhea` and `OS/2` typo metrics
+/// to `ascent=900, descent=-160, lineGap=0` (`USE_TYPO_METRICS=true`, midpoint
+/// `+370`), so no default Y translation offset is applied.
 class CelstOpticalText extends StatelessWidget {
   final String text;
   final TextStyle? style;
@@ -23,38 +26,50 @@ class CelstOpticalText extends StatelessWidget {
     this.opticalDy,
   });
 
-  /// Recommended optical Y offset for a given font size in `NotoSansSC`.
+  /// Default optical Y offset for bundled `NotoSansSC` (already metric-centered).
   static double offsetForFontSize(double fontSize) {
-    return -(fontSize * 0.055).clamp(0.5, 1.4);
+    return 0.0;
   }
 
   @override
   Widget build(BuildContext context) {
-    final effective = style ?? DefaultTextStyle.of(context).style;
-    final fs = effective.fontSize ?? 13.0;
+    final merged = DefaultTextStyle.of(context).style.merge(style);
+    final fs = merged.fontSize ?? 13.0;
+    final family = merged.fontFamily ?? IosText.fontFamily;
+    final fallback = merged.fontFamilyFallback ?? IosText.fontFallback;
     final dy = opticalDy ?? offsetForFontSize(fs);
+    final textWidget = Text(
+      text,
+      textAlign: textAlign,
+      maxLines: maxLines,
+      overflow: overflow,
+      textHeightBehavior: const TextHeightBehavior(
+        applyHeightToFirstAscent: false,
+        applyHeightToLastDescent: false,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+      strutStyle: StrutStyle(
+        fontFamily: family,
+        fontFamilyFallback: fallback,
+        fontSize: fs,
+        fontWeight: merged.fontWeight,
+        height: 1.0,
+        leadingDistribution: TextLeadingDistribution.even,
+        forceStrutHeight: true,
+      ),
+      style: merged.copyWith(
+        fontFamily: family,
+        fontFamilyFallback: fallback,
+        height: 1.0,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
+    );
+    if (dy == 0.0) {
+      return textWidget;
+    }
     return Transform.translate(
       offset: Offset(0, dy),
-      child: Text(
-        text,
-        textAlign: textAlign,
-        maxLines: maxLines,
-        overflow: overflow,
-        textHeightBehavior: const TextHeightBehavior(
-          applyHeightToFirstAscent: false,
-          applyHeightToLastDescent: false,
-          leadingDistribution: TextLeadingDistribution.even,
-        ),
-        strutStyle: StrutStyle(
-          fontSize: fs,
-          height: 1.0,
-          forceStrutHeight: true,
-        ),
-        style: effective.copyWith(
-          height: 1.0,
-          leadingDistribution: TextLeadingDistribution.even,
-        ),
-      ),
+      child: textWidget,
     );
   }
 }

@@ -39,6 +39,7 @@ Widget buildInAppWebView({
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
   ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
+  Brightness? brightness,
 }) {
   return const SizedBox.shrink();
 }

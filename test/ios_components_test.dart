@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/ui/ios/ios_ui.dart';
 import 'package:opencelst/ui/screens/placeholder_tab_views.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/theme/featured_theme.dart';
 import 'package:opencelst/ui/theme/ios_tokens.dart';
 import 'package:opencelst/ui/theme/squircle.dart';
 import 'package:opencelst/ui/theme/theme_controller.dart';
@@ -433,5 +434,184 @@ void main() {
     final glassTextRect = tester.getRect(find.text('居中测试'));
     expect((glassRect.center.dx - glassTextRect.center.dx).abs(), lessThanOrEqualTo(2.0));
     expect((glassRect.center.dy - glassTextRect.center.dy).abs(), lessThanOrEqualTo(2.0));
+  });
+
+  testWidgets(
+      'CelstTabHeroBadge.logo renders deep-sea blue gradient and micro-glow with exact 68x68 / 56x56 geometry in light and dark themes',
+      (tester) async {
+    for (final spec in [
+      (theme: CelstColors.theme(), isDark: false, label: 'light'),
+      (theme: CelstColors.darkTheme(), isDark: true, label: 'dark'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.theme,
+          home: Scaffold(
+            body: Center(
+              child: CelstTabHeroCard(
+                leading: CelstTabHeroBadge.logo(
+                  child: Image(
+                    image: MemoryImage(_k1x1PngBytes),
+                    width: 56,
+                    height: 56,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+                title: 'OpenCELST',
+                subtitle: '广东省普通高考英语听说模拟',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: spec.label);
+
+      final leading = find.byKey(CelstTabHeroCard.leadingKey);
+      expect(leading, findsOneWidget, reason: spec.label);
+      final leadingRect = tester.getRect(leading);
+      expect(leadingRect.width, closeTo(68.0, 0.5), reason: spec.label);
+      expect(leadingRect.height, closeTo(68.0, 0.5), reason: spec.label);
+
+      final imgFinder = find.descendant(of: leading, matching: find.byType(Image));
+      expect(imgFinder, findsOneWidget, reason: spec.label);
+      final imgRect = tester.getRect(imgFinder);
+      expect(imgRect.width, closeTo(56.0, 0.5), reason: spec.label);
+      expect(imgRect.height, closeTo(56.0, 0.5), reason: spec.label);
+
+      expect(
+        find.descendant(of: leading, matching: find.byType(BackdropFilter)),
+        findsNothing,
+        reason: spec.label,
+      );
+
+      final containerFinder = find.descendant(
+        of: find.byType(CelstTabHeroBadge),
+        matching: find.byType(Container),
+      );
+      expect(containerFinder, findsOneWidget, reason: spec.label);
+      final container = tester.widget<Container>(containerFinder);
+
+      final decoration = container.decoration as ShapeDecoration;
+      final gradient = decoration.gradient as LinearGradient;
+      expect(
+        gradient.colors,
+        spec.isDark
+            ? const [
+                IosColors.logoBadgeDarkStart,
+                IosColors.logoBadgeDarkMid,
+                IosColors.logoBadgeDarkEnd,
+              ]
+            : const [
+                IosColors.logoBadgeLightStart,
+                IosColors.logoBadgeLightMid,
+                IosColors.logoBadgeLightEnd,
+              ],
+        reason: spec.label,
+      );
+      expect(decoration.shadows, isNotNull, reason: spec.label);
+      expect(decoration.shadows!.length, greaterThanOrEqualTo(2), reason: spec.label);
+
+      final fgDecoration = container.foregroundDecoration as ShapeDecoration;
+      final fgShape = fgDecoration.shape as ContinuousRectangleBorder;
+      final rimColor = fgShape.side.color;
+      expect(rimColor.a, greaterThan(0), reason: spec.label);
+      expect(
+        rimColor.toARGB32() & 0x00FFFFFF,
+        IosColors.logoBadgeGlowRim.toARGB32() & 0x00FFFFFF,
+        reason: spec.label,
+      );
+    }
+  });
+
+  testWidgets(
+      'Page transitions only paint opaque canvasBg during active slide so ambient fireworks stay visible',
+      (tester) async {
+    for (final spec in [
+      (
+        theme: CelstColors.theme(featuredTheme: FeaturedThemeConfig.newYear2027),
+        canvasBg: FeaturedThemeConfig.newYear2027.light.canvasBg,
+        label: 'light',
+      ),
+      (
+        theme: CelstColors.darkTheme(featuredTheme: FeaturedThemeConfig.newYear2027),
+        canvasBg: FeaturedThemeConfig.newYear2027.dark.canvasBg,
+        label: 'dark',
+      ),
+    ]) {
+      final navKey = GlobalKey<NavigatorState>();
+      Finder opaqueCanvasBoxes() => find.descendant(
+            of: find.byType(Navigator),
+            matching: find.byWidgetPredicate((w) {
+              if (w is! DecoratedBox) return false;
+              final d = w.decoration;
+              return d is BoxDecoration && d.color == spec.canvasBg;
+            }),
+          );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          theme: spec.theme,
+          builder: (context, child) => CelstAmbientBackground(
+            animate: true,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: const Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(child: Text('Root Home')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: root route must not cover CelstAmbientBackground',
+      );
+
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(child: Text('Pushed Detail')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        opaqueCanvasBoxes(),
+        findsWidgets,
+        reason: '${spec.label}: pushing route must paint opaque canvasBg mid-slide',
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: settled pushed route must unmask CelstAmbientBackground',
+      );
+
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        opaqueCanvasBoxes(),
+        findsWidgets,
+        reason: '${spec.label}: popping route must paint opaque canvasBg mid-slide',
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: settled root route after pop must stay transparent',
+      );
+      expect(tester.takeException(), isNull, reason: spec.label);
+    }
   });
 }

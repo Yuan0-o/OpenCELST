@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/browser/in_app_browser_download.dart';
+import '../../core/browser/in_app_browser_theme.dart';
 import '../../core/navigation/online_assessment_router.dart';
 
 class InAppWebControllerHandle {
@@ -214,6 +215,7 @@ Widget buildInAppWebView({
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
   ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
+  Brightness? brightness,
 }) {
   if (!isNativeWebViewSupported) {
     return const SizedBox.shrink();
@@ -230,6 +232,7 @@ Widget buildInAppWebView({
     onHistoryChanged: onHistoryChanged,
     onOpenNewTab: onOpenNewTab,
     backgroundColor: backgroundColor,
+    brightness: brightness,
   );
 }
 
@@ -245,6 +248,7 @@ class _NativeWebViewHost extends StatefulWidget {
   final void Function(bool canGoBack, bool canGoForward)? onHistoryChanged;
   final ValueChanged<String>? onOpenNewTab;
   final Color? backgroundColor;
+  final Brightness? brightness;
 
   const _NativeWebViewHost({
     required this.url,
@@ -258,6 +262,7 @@ class _NativeWebViewHost extends StatefulWidget {
     this.onHistoryChanged,
     this.onOpenNewTab,
     this.backgroundColor,
+    this.brightness,
   });
 
   @override
@@ -266,9 +271,17 @@ class _NativeWebViewHost extends StatefulWidget {
 
 class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   late final WebViewController _controller;
+  late bool _isDark;
   bool _intercepted = false;
   bool _desktopMode = false;
   String _currentPageUrl = '';
+
+  Future<void> _applyWebViewTheme() async {
+    if (!mounted) return;
+    try {
+      await _controller.runJavaScript(buildBrowserThemeSyncJs(isDark: _isDark));
+    } catch (_) {}
+  }
 
   bool _maybeIntercept(String rawUrl) {
     final clean = rawUrl.trim();
@@ -383,6 +396,9 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   @override
   void initState() {
     super.initState();
+    _isDark = (widget.brightness ??
+            WidgetsBinding.instance.platformDispatcher.platformBrightness) ==
+        Brightness.dark;
     _currentPageUrl = widget.url.trim();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -420,6 +436,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             if (_maybeIntercept(startedUrl)) return;
             _currentPageUrl = startedUrl;
             widget.onUrlChanged?.call(startedUrl);
+            unawaited(_applyWebViewTheme());
             unawaited(_emitHistoryState());
           },
           onUrlChange: (UrlChange change) {
@@ -447,6 +464,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             try {
               await _controller.runJavaScript(_bingSerpCleanJs);
             } catch (_) {}
+            await _applyWebViewTheme();
             try {
               final title = await _controller.getTitle();
               if (!_intercepted &&
@@ -526,6 +544,17 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextDark =
+        (widget.brightness ?? Theme.of(context).brightness) == Brightness.dark;
+    if (nextDark != _isDark) {
+      _isDark = nextDark;
+      unawaited(_applyWebViewTheme());
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant _NativeWebViewHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.backgroundColor != null &&
@@ -536,6 +565,12 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             .setBackgroundColor(widget.backgroundColor!)
             .catchError((_) {}),
       );
+    }
+    final nextDark =
+        (widget.brightness ?? Theme.of(context).brightness) == Brightness.dark;
+    if (nextDark != _isDark) {
+      _isDark = nextDark;
+      unawaited(_applyWebViewTheme());
     }
   }
 

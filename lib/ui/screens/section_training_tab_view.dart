@@ -26,7 +26,6 @@ class _SectionMeta {
   final Color color;
   final String title;
   final String shortDesc;
-  final String detailTips;
 
   const _SectionMeta({
     required this.section,
@@ -34,7 +33,6 @@ class _SectionMeta {
     required this.color,
     required this.title,
     required this.shortDesc,
-    required this.detailTips,
   });
 }
 
@@ -45,7 +43,6 @@ _SectionMeta _metaForSection(ExamSection sec, CelstPalette p) => switch (sec) {
           color: p.green,
           title: 'Part A · 模仿朗读特训',
           shortDesc: '20 分 · 视频跟读、音素纠音与语速节奏训练',
-          detailTips: '内置 48 套真题 Part A 视频朗读片段，AI 专项自动抓取高清真视频并合成配音。',
         ),
       ExamSection.partB => _SectionMeta(
           section: sec,
@@ -53,7 +50,6 @@ _SectionMeta _metaForSection(ExamSection sec, CelstPalette p) => switch (sec) {
           color: p.indigo,
           title: 'Part B · 角色扮演特训',
           shortDesc: '16 分 · 三问句型专项与五答快速反应训练',
-          detailTips: '拆分真题情景对话与三问五答音频，聚焦链式追问与关键细节提取。',
         ),
       _ => _SectionMeta(
           section: ExamSection.partC,
@@ -61,7 +57,6 @@ _SectionMeta _metaForSection(ExamSection sec, CelstPalette p) => switch (sec) {
           color: p.orange,
           title: 'Part C · 故事复述特训',
           shortDesc: '24 分 · 要点抓取、笔记速记与连贯复述训练',
-          detailTips: '聚焦 120 秒独白转述，训练时间顺序梳理与核心踩分点覆盖率。',
         ),
     };
 
@@ -559,6 +554,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   List<OnlinePaperEntry> _onlineBankEntries = const [];
   bool _loadingCatalog = false;
   bool _loadingOnlineBank = false;
+  double _onlineBankRefreshTurns = 0.0;
   String _selectedYear = 'all';
   String? _selectedPaperId;
   bool _loadingPaper = false;
@@ -602,12 +598,29 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     }
   }
 
-  Future<void> _loadOnlineBank() async {
+  Future<void> _loadOnlineBank({bool fromUserTap = false}) async {
+    if (_loadingOnlineBank) return;
     final apiBase = widget.authController?.apiBaseUrl ??
         widget.aiPaperService?.config.apiBaseUrl ??
         '';
-    if (apiBase.trim().isEmpty) return;
-    setState(() => _loadingOnlineBank = true);
+    if (fromUserTap) {
+      triggerIosHaptic(selection: true);
+      setState(() {
+        _loadingOnlineBank = true;
+        _onlineBankRefreshTurns += 1.0;
+      });
+    } else {
+      if (apiBase.trim().isEmpty) return;
+      _loadingOnlineBank = true;
+    }
+    if (apiBase.trim().isEmpty) {
+      if (mounted) {
+        setState(() => _loadingOnlineBank = false);
+      } else {
+        _loadingOnlineBank = false;
+      }
+      return;
+    }
     try {
       final items = await widget.paperRepository.fetchOnlineBank(
         apiBase,
@@ -615,10 +628,16 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         limit: 20,
       );
       if (!mounted) return;
-      setState(() => _onlineBankEntries = items);
+      if (items.isNotEmpty) {
+        setState(() => _onlineBankEntries = items);
+      }
     } catch (_) {
     } finally {
-      if (mounted) setState(() => _loadingOnlineBank = false);
+      if (mounted) {
+        setState(() => _loadingOnlineBank = false);
+      } else {
+        _loadingOnlineBank = false;
+      }
     }
   }
 
@@ -1107,7 +1126,6 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   }
 
   Widget _buildActionPanel(CelstPalette p, {required bool desktop}) {
-    final meta = _metaForSection(widget.section, p);
     final selected = _selectedEntry;
     return GlassSurface(
       material: GlassMaterial.regular,
@@ -1122,11 +1140,6 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            meta.detailTips,
-            style: IosText.footnote(color: p.secondaryLabel).copyWith(height: 1.45),
-          ),
-          const SizedBox(height: IosSpacing.s12),
           SizedBox(
             width: double.infinity,
             height: IosSpacing.s44,
@@ -1202,47 +1215,33 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
             padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
             child: Row(
               children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '${widget.section.shortLabel} 专项题库',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: IosText.headline(color: p.label),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: meta.color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(IosRadius.capsule),
-                        ),
-                        child: Text(
-                          '共 ${entries.length} 题',
-                          maxLines: 1,
-                          style: IosText.caption2(color: meta.color).copyWith(
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: IosText.tabular,
-                          ),
-                        ),
-                      ),
-                    ],
+                Flexible(
+                  child: Text(
+                    '${widget.section.shortLabel} 专项题库',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: IosText.headline(color: p.label),
                   ),
                 ),
-                if (entries.length > 5) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    '上下滑动选择',
-                    maxLines: 1,
-                    style: IosText.caption2(color: p.tertiaryLabel),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
                   ),
-                ],
+                  decoration: BoxDecoration(
+                    color: meta.color.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  ),
+                  child: Text(
+                    '共 ${entries.length} 题',
+                    maxLines: 1,
+                    style: IosText.caption2(color: meta.color).copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: IosText.tabular,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1422,6 +1421,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     if (!_loadingOnlineBank && items.isEmpty) {
       return const SizedBox.shrink();
     }
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final rows = <Widget>[];
     for (var i = 0; i < items.length; i += 2) {
       final left = items[i];
@@ -1465,20 +1465,61 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                   style: IosText.headline(color: p.label),
                 ),
               ),
-              GestureDetector(
-                onTap: () => unawaited(_loadOnlineBank()),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.refresh_rounded, size: 15, color: p.accent),
-                    const SizedBox(width: 4),
-                    Text(
-                      '刷新',
-                      style: IosText.caption1(color: p.accent).copyWith(
-                        fontWeight: FontWeight.w600,
+              Semantics(
+                button: true,
+                label: '换一批',
+                child: PressableScale(
+                  child: GestureDetector(
+                    key: const Key('section-online-bank-refresh-button'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _loadingOnlineBank
+                        ? null
+                        : () => unawaited(_loadOnlineBank(fromUserTap: true)),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: IosSpacing.s44,
+                        minWidth: IosSpacing.s44,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedRotation(
+                              key: const Key(
+                                'section-online-bank-refresh-spinner',
+                              ),
+                              turns: _onlineBankRefreshTurns,
+                              duration: disableAnim
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 600),
+                              curve: Curves.easeInOutCubic,
+                              onEnd: () {
+                                if (_loadingOnlineBank && mounted) {
+                                  setState(
+                                    () => _onlineBankRefreshTurns += 1.0,
+                                  );
+                                }
+                              },
+                              child: Icon(
+                                Icons.refresh_rounded,
+                                size: 16,
+                                color: p.accent,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '换一批',
+                              style:
+                                  IosText.caption1(color: p.accent).copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -1497,7 +1538,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   }
 
   Widget _buildOnlineResourceCard(CelstPalette p, OnlinePaperEntry entry) {
-    final badge = (entry.sourceLabel ?? '在线资源').trim();
+    final rawBadge = (entry.sourceLabel ?? '在线资源').trim();
+    final badge = rawBadge.toLowerCase() == 'gradient_fallback'
+        ? 'AI 模拟卷'
+        : (rawBadge.isEmpty ? '在线资源' : rawBadge);
     final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch((entry.createdAt ?? '').trim());
     final dateLabel = m != null ? '${m.group(1)}.${m.group(2)}.${m.group(3)}' : '';
     return GestureDetector(

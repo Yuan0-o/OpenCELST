@@ -3383,6 +3383,8 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'training-detail-${spec.label}');
       expect(find.text('随机抽题'), findsNothing);
       expect(find.textContaining('查看全部'), findsNothing);
+      expect(find.textContaining('内置 48 套真题 Part A 视频朗读片段'), findsNothing);
+      expect(find.text('上下滑动选择'), findsNothing);
       final startBtnW = tester
           .getRect(find.widgetWithText(ElevatedButton, '开始Part A特训'))
           .width;
@@ -3401,6 +3403,28 @@ void main() {
               1.0,
         ),
       );
+
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Part B · 角色扮演特训'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Part B · 角色扮演特训'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'training-detail-b-${spec.label}');
+      expect(find.widgetWithText(ElevatedButton, '开始Part B特训'), findsOneWidget);
+      expect(find.textContaining('拆分真题情景对话'), findsNothing);
+      expect(find.text('上下滑动选择'), findsNothing);
+
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Part C · 故事复述特训'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Part C · 故事复述特训'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'training-detail-c-${spec.label}');
+      expect(find.widgetWithText(ElevatedButton, '开始Part C特训'), findsOneWidget);
+      expect(find.textContaining('聚焦 120 秒独白转述'), findsNothing);
+      expect(find.text('上下滑动选择'), findsNothing);
     }
   });
 

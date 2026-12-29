@@ -10,6 +10,7 @@ import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/browser/in_app_browser_download.dart';
 import 'package:opencelst/core/browser/in_app_browser_store.dart';
+import 'package:opencelst/core/browser/in_app_browser_theme.dart';
 import 'package:opencelst/core/navigation/online_assessment_router.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/ui/ios/celst_toast.dart';
@@ -1230,6 +1231,146 @@ void main() {
         await settleBounded(tester);
         expect(find.text('工具'), findsOneWidget);
         expect(find.text('内置浏览器'), findsOneWidget);
+      },
+    );
+  });
+
+  group('In-app browser theme follows app theme', () {
+    test('buildBrowserThemeSyncJs emits dark and light theme sync scripts', () {
+      final darkJs = buildBrowserThemeSyncJs(isDark: true);
+      expect(darkJs, contains('var isDark=true;'));
+      expect(darkJs, contains('matchMedia'));
+      expect(darkJs, contains('__ocApplyHostTheme'));
+      expect(darkJs, contains('color-scheme'));
+      expect(darkJs, contains('prefers-color-scheme'));
+      expect(darkJs, contains('data-oc-auto-dark'));
+
+      final lightJs = buildBrowserThemeSyncJs(isDark: false);
+      expect(lightJs, contains('var isDark=false;'));
+      expect(lightJs, contains('matchMedia'));
+      expect(lightJs, contains('__ocApplyHostTheme'));
+      expect(lightJs, contains('color-scheme'));
+      expect(lightJs, contains('data-oc-auto-dark'));
+      expect(lightJs, contains("removeAttribute('data-oc-auto-dark')"));
+    });
+
+    testWidgets(
+      'InAppBrowserScreen dynamically follows ThemeMode on start page and reader page',
+      (tester) async {
+        final themeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+        addTearDown(themeMode.dispose);
+
+        final mockClient = MockClient((req) async {
+          return http.Response.bytes(
+            utf8.encode(
+              '<html><head><title>阅读测试</title></head>'
+              '<body><h1>主题同步页面</h1><p>正文内容</p></body></html>',
+            ),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+            request: req,
+          );
+        });
+
+        await tester.pumpWidget(
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: themeMode,
+            builder: (context, mode, _) => MaterialApp(
+              theme: CelstColors.theme(),
+              darkTheme: CelstColors.darkTheme(),
+              themeMode: mode,
+              home: InAppBrowserScreen(
+                key: const ValueKey('start-theme-browser'),
+                initialUrl: 'https://cn.bing.com',
+                useWebViewOverride: false,
+                isWebOverride: false,
+                httpClient: mockClient,
+              ),
+            ),
+          ),
+        );
+        await settleBounded(tester);
+
+        // Start page: light -> dark -> light without recreating screen.
+        final startScaffoldLight = tester.widget<Scaffold>(find.byType(Scaffold));
+        expect(startScaffoldLight.backgroundColor, CelstPalette.light.canvasBg);
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isFalse,
+        );
+
+        themeMode.value = ThemeMode.dark;
+        await settleBounded(tester);
+        final startScaffoldDark = tester.widget<Scaffold>(find.byType(Scaffold));
+        expect(startScaffoldDark.backgroundColor, CelstPalette.dark.canvasBg);
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isTrue,
+        );
+
+        themeMode.value = ThemeMode.light;
+        await settleBounded(tester);
+        expect(
+          tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+          CelstPalette.light.canvasBg,
+        );
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isFalse,
+        );
+
+        // Reader page: light -> dark -> light without recreating screen.
+        final readerThemeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+        addTearDown(readerThemeMode.dispose);
+        await tester.pumpWidget(
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: readerThemeMode,
+            builder: (context, mode, _) => MaterialApp(
+              theme: CelstColors.theme(),
+              darkTheme: CelstColors.darkTheme(),
+              themeMode: mode,
+              home: InAppBrowserScreen(
+                key: const ValueKey('reader-theme-browser'),
+                initialUrl: 'https://opencelst.cv/changelog',
+                useWebViewOverride: false,
+                isWebOverride: false,
+                httpClient: mockClient,
+              ),
+            ),
+          ),
+        );
+        await settleBounded(tester);
+        expect(find.text('主题同步页面'), findsOneWidget);
+        expect(
+          tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+          CelstPalette.light.canvasBg,
+        );
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isFalse,
+        );
+
+        readerThemeMode.value = ThemeMode.dark;
+        await settleBounded(tester);
+        expect(
+          tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+          CelstPalette.dark.canvasBg,
+        );
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isTrue,
+        );
+
+        readerThemeMode.value = ThemeMode.light;
+        await settleBounded(tester);
+        expect(
+          tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+          CelstPalette.light.canvasBg,
+        );
+        expect(
+          CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
+          isFalse,
+        );
       },
     );
   });

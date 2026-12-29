@@ -293,13 +293,14 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   void _showTabSwitcherSheet() {
-    final p = CelstColors.of(context);
     showCelstSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        builder: (ctx, setSheet) {
+          final p = CelstColors.of(ctx);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -394,7 +395,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
               ),
             ],
           ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1781,11 +1783,13 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
               autocorrect: false,
               enableSuggestions: false,
               style: IosText.subheadline(color: p.label).copyWith(fontSize: 13.5),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 border: InputBorder.none,
                 isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
                 hintText: '搜索或输入网址',
+                hintStyle: IosText.subheadline(color: p.tertiaryLabel)
+                    .copyWith(fontSize: 13.5),
               ),
               onSubmitted: _submitOmnibox,
             ),
@@ -2810,6 +2814,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
+    final browserBrightness = p.isDark ? Brightness.dark : Brightness.light;
     final isWide = MediaQuery.sizeOf(context).width >= 680;
     final bannerItem = _activeOrBannerDownload;
 
@@ -2834,6 +2839,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                 child: buildInAppWebView(
                   url: tab.url,
                   backgroundColor: p.secondaryGroupedBg,
+                  brightness: browserBrightness,
                   onTitleChanged: (t) {
                     if (!mounted || t.isEmpty || _isHomeUrl(tab.url)) return;
                     tab.title = t;

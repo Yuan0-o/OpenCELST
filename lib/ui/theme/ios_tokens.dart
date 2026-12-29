@@ -25,10 +25,17 @@ class IosColors {
   static const Color systemPinkLight = Color(0xFFFF2D55);
   static const Color systemPinkDark = Color(0xFFFF375F);
 
-  // Brand logo accent (kept for logo / ambient mesh only)
+  // Brand logo accent & deep-sea blue badge tokens (logo / ambient mesh only)
   static const Color brandBlue = Color(0xFF1F72D4);
-  static const Color logoBadgeDarkStart = Color(0xFF0A2E6E);
-  static const Color logoBadgeDarkEnd = Color(0xFF1049AD);
+  static const Color logoBadgeDarkStart = Color(0xFF04132C);
+  static const Color logoBadgeDarkMid = Color(0xFF092A5E);
+  static const Color logoBadgeDarkEnd = Color(0xFF0E4D8A);
+  static const Color logoBadgeLightStart = Color(0xFF071F48);
+  static const Color logoBadgeLightMid = Color(0xFF0D3B7A);
+  static const Color logoBadgeLightEnd = Color(0xFF145FA3);
+  static const Color logoBadgeGlowCyan = Color(0xFF56CCF2);
+  static const Color logoBadgeGlowRim = Color(0xFF8FD3FF);
+  static const Color logoBadgeShadowDeep = Color(0xFF062552);
 
   // Labels
   static const Color labelLight = Color(0xFF000000);

@@ -226,54 +226,165 @@ class CelstTabHeroBadge extends StatelessWidget {
     );
   }
 
+  Widget _buildLogoTile(CelstPalette p) {
+    final isDark = p.isDark;
+    final shape = CelstShape.squircle(CelstTabHeroCard.leadingRadius);
+    return Container(
+      width: CelstTabHeroCard.leadingSize,
+      height: CelstTabHeroCard.leadingSize,
+      decoration: CelstShape.squircleDecoration(
+        radius: CelstTabHeroCard.leadingRadius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const [0.0, 0.52, 1.0],
+          colors: isDark
+              ? const [
+                  IosColors.logoBadgeDarkStart,
+                  IosColors.logoBadgeDarkMid,
+                  IosColors.logoBadgeDarkEnd,
+                ]
+              : const [
+                  IosColors.logoBadgeLightStart,
+                  IosColors.logoBadgeLightMid,
+                  IosColors.logoBadgeLightEnd,
+                ],
+        ),
+        shadows: [
+          BoxShadow(
+            color: IosColors.logoBadgeShadowDeep
+                .withValues(alpha: isDark ? 0.50 : 0.24),
+            blurRadius: isDark ? 12 : 10,
+            spreadRadius: -1,
+            offset: const Offset(0, 4),
+          ),
+          BoxShadow(
+            color: IosColors.logoBadgeGlowCyan
+                .withValues(alpha: isDark ? 0.28 : 0.20),
+            blurRadius: isDark ? 18 : 15,
+            spreadRadius: -2,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      foregroundDecoration: CelstShape.squircleDecoration(
+        radius: CelstTabHeroCard.leadingRadius,
+        side: BorderSide(
+          color: IosColors.logoBadgeGlowRim
+              .withValues(alpha: isDark ? 0.44 : 0.36),
+          width: isDark ? 0.9 : 0.75,
+        ),
+      ),
+      child: ClipPath(
+        clipper: ShapeBorderClipper(shape: shape),
+        child: Stack(
+          alignment: Alignment.center,
+          fit: StackFit.expand,
+          children: [
+            // Inner bioluminescent backlight lifting the logo off the deep-sea base.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.0, -0.06),
+                      radius: 0.78,
+                      stops: const [0.0, 0.52, 1.0],
+                      colors: [
+                        IosColors.logoBadgeGlowCyan
+                            .withValues(alpha: isDark ? 0.24 : 0.28),
+                        IosColors.logoBadgeGlowRim
+                            .withValues(alpha: isDark ? 0.09 : 0.12),
+                        IosColors.logoBadgeGlowCyan.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Bottom-right pelagic refraction glow.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.78, 0.86),
+                      radius: 0.68,
+                      colors: [
+                        IosColors.logoBadgeGlowCyan
+                            .withValues(alpha: isDark ? 0.20 : 0.16),
+                        IosColors.logoBadgeGlowCyan.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Top Liquid Glass specular sheen.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: CelstTabHeroCard.leadingSize * 0.52,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
+                      colors: [
+                        Colors.white.withValues(alpha: isDark ? 0.20 : 0.26),
+                        IosColors.logoBadgeGlowRim
+                            .withValues(alpha: isDark ? 0.06 : 0.08),
+                        Colors.white.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Top specular catchlight hairline.
+            Positioned(
+              top: 0.8,
+              left: 12,
+              right: 12,
+              height: 1.0,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        Colors.white.withValues(alpha: 0.0),
+                        Colors.white.withValues(alpha: isDark ? 0.56 : 0.64),
+                        Colors.white.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(6),
+              child: Center(child: _child),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     switch (_mode) {
       case _HeroBadgeMode.logo:
-        final tile = Container(
-          width: CelstTabHeroCard.leadingSize,
-          height: CelstTabHeroCard.leadingSize,
-          padding: const EdgeInsets.all(6),
-          alignment: Alignment.center,
-          decoration: CelstShape.squircleDecoration(
-            radius: CelstTabHeroCard.leadingRadius,
-            color: p.isDark ? null : p.secondaryGroupedBg,
-            gradient: p.isDark
-                ? const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      IosColors.logoBadgeDarkStart,
-                      IosColors.logoBadgeDarkEnd,
-                    ],
-                  )
-                : null,
-            shadows: [
-              BoxShadow(
-                color: p.isDark
-                    ? p.accent.withValues(alpha: 0.34)
-                    : Colors.black.withValues(alpha: 0.08),
-                blurRadius: p.isDark ? 14 : 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          foregroundDecoration: CelstShape.squircleDecoration(
-            radius: CelstTabHeroCard.leadingRadius,
-            side: BorderSide(
-              color: p.isDark
-                  ? p.accent.withValues(alpha: 0.48)
-                  : p.borderSubtle,
-              width: p.isDark ? 1.0 : 0.6,
-            ),
-          ),
-          child: _child,
-        );
         return Semantics(
           label: _semanticLabel,
           image: true,
-          child: tile,
+          child: _buildLogoTile(p),
         );
 
       case _HeroBadgeMode.icon:

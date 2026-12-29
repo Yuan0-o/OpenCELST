@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -66,6 +68,7 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("onDownloadRequested", ref_params)
         self.assertIn("onHistoryChanged", ref_params)
         self.assertIn("backgroundColor", ref_params)
+        self.assertIn("brightness", ref_params)
         for name, txt in files.items():
             self.assertIn("bool get isNativeWebViewSupported", txt, msg=name)
             self.assertEqual(
@@ -121,6 +124,7 @@ class InAppBrowserContractTest(unittest.TestCase):
             "lib/core/browser/in_app_browser_downloader_stub.dart",
             "lib/core/browser/in_app_browser_downloader_web.dart",
             "lib/core/browser/in_app_browser_downloader_io.dart",
+            "lib/core/browser/in_app_browser_theme.dart",
             "lib/ui/widgets/in_app_web_view_stub.dart",
             "lib/ui/widgets/in_app_web_view_web.dart",
             "lib/ui/widgets/in_app_web_view_io.dart",
@@ -175,6 +179,54 @@ class InAppBrowserContractTest(unittest.TestCase):
         opener_body = opener_match.group(0)
         self.assertIn("isWeb", opener_body)
         self.assertIn("openExternalUrl", opener_body)
+
+    def test_browser_theme_follows_app_theme(self) -> None:
+        screen = (ROOT / "lib/ui/screens/in_app_browser_screen.dart").read_text(encoding="utf-8")
+        self.assertIn("brightness:", screen)
+
+        wv_io = (ROOT / "lib/ui/widgets/in_app_web_view_io.dart").read_text(encoding="utf-8")
+        self.assertIn("in_app_browser_theme.dart", wv_io)
+        self.assertIn("buildBrowserThemeSyncJs", wv_io)
+        for hook in ("onPageStarted", "onPageFinished", "didChangeDependencies", "didUpdateWidget"):
+            self.assertIn(hook, wv_io, msg=f"Missing theme sync hook {hook} in in_app_web_view_io.dart")
+        self.assertGreaterEqual(
+            wv_io.count("_applyWebViewTheme()"),
+            5,
+            msg="Expected _applyWebViewTheme() definition plus calls in all 4 hooks",
+        )
+
+        landing_pages = [
+            "landing/index.html",
+            "landing/download.html",
+            "landing/changelog/index.html",
+            "landing/issue/index.html",
+            "landing/login/index.html",
+            "landing/signup/index.html",
+            "landing/license/index.html",
+            "landing/exercise/index.html",
+        ]
+        for rel in landing_pages:
+            html = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("__ocApplyHostTheme", html, msg=f"Missing __ocApplyHostTheme in {rel}")
+            self.assertIn("__ocHostTheme", html, msg=f"Missing __ocHostTheme in {rel}")
+            self.assertIn("oc-in-app-browser-theme", html, msg=f"Missing oc-in-app-browser-theme in {rel}")
+
+        theme_dart = (ROOT / "lib/core/browser/in_app_browser_theme.dart").read_text(encoding="utf-8")
+        m = re.search(r"const\s+String\s+_browserThemeSyncBody\s*=\s*r'''([\s\S]*?)''';", theme_dart)
+        self.assertIsNotNone(m, "Could not extract _browserThemeSyncBody from in_app_browser_theme.dart")
+        body = m.group(1)
+        node = shutil.which("node")
+        if node:
+            for val in ("true", "false"):
+                js = f"(function(){{var isDark={val};{body}}})();"
+                proc = subprocess.run(
+                    [node, "--check"],
+                    input=js,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=f"JS syntax check failed for isDark={val}: {proc.stderr}")
 
 
 if __name__ == "__main__":

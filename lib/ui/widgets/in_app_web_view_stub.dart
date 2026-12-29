@@ -38,6 +38,7 @@ Widget buildInAppWebView({
   void Function(bool canGoBack, bool canGoForward)? onHistoryChanged,
   ValueChanged<String>? onOpenNewTab,
   Color? backgroundColor,
+  Brightness? brightness,
 }) {
   return const Center(
     child: Text('当前环境不支持内嵌网页视图'),
