@@ -2,7 +2,7 @@
 """配音打包：把一套模拟卷的文字合成英文配音，打包成 .zip 题库包。
 
 输入目录（--in）须包含：
-  manifest.json        卷子数据（docs/FRIEND_TASK.md 2.1 Schema）
+  manifest.json        卷子数据（符合 docs/PAPER_PACK_SPEC.md 规范）
   dialogue_lines.json  Part B 双人对话逐句稿 [{"speaker": "M"|"F", "text": "..."}]
 
 输出：

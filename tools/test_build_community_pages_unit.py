@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Unit tests for landing/tools/build_community_pages.py and generated page invariants."""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+LANDING_DIR = ROOT_DIR / "landing"
+sys.path.insert(0, str(LANDING_DIR / "tools"))
+
+import build_community_pages as bcp  # noqa: E402
+
+
+class BuildCommunityPagesUnitTests(unittest.TestCase):
+    def test_between_extract_and_footer_edge_cases(self) -> None:
+        self.assertEqual(bcp.between("xx<mid>yy", "<", ">", include_end=True), "<mid>")
+        self.assertEqual(bcp.between("xx<mid>yy", "<", ">", include_end=False), "<mid")
+        with self.assertRaises(ValueError):
+            bcp.between("hello", "[", "]")
+        with self.assertRaises(ValueError):
+            bcp.between("hello [world", "[", "]")
+
+        with self.assertRaises(AttributeError):
+            bcp.extract("<html><body>missing markers</body></html>")
+
+        for label in ("在线测评", "下载", "更新日志", "试题资源", "许可证", "GitHub"):
+            foot = bcp.footer(label)
+            self.assertEqual(foot.count('aria-current="page"'), 1)
+            self.assertIn(f'class="cur" aria-current="page">{label}</a>', foot)
+        self.assertEqual(bcp.footer("").count('aria-current="page"'), 0)
+
+    def test_download_html_and_index_html_preserve_required_markers(self) -> None:
+        dl = (LANDING_DIR / "download.html").read_text(encoding="utf-8")
+        parts = bcp.extract(dl)
+        for key in ("favicon", "head_script", "css_base", "css_foot", "css_toast", "header", "js_common"):
+            self.assertIn(key, parts)
+            self.assertGreater(len(parts[key].strip()), 10)
+
+        idx = (LANDING_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<!DOCTYPE html>", idx)
+        self.assertIn("opencelst.cv", idx)
+        self.assertIn("tap-highlight-color", idx)
+        self.assertIn("prefers-reduced-motion", idx)
+
+    def test_generated_pages_structural_and_ios_ui_invariants(self) -> None:
+        pages = (
+            "changelog/index.html",
+            "issue/index.html",
+            "login/index.html",
+            "signup/index.html",
+            "license/index.html",
+            "exercise/index.html",
+        )
+        for rel in pages:
+            html = (LANDING_DIR / rel).read_text(encoding="utf-8")
+            self.assertIn("<!doctype html>", html.lower(), msg=rel)
+            self.assertIn("<title>", html, msg=rel)
+            self.assertIn('name="description"', html, msg=rel)
+            self.assertIn('http-equiv="Content-Security-Policy"', html, msg=rel)
+            self.assertIn("tap-highlight-color", html, msg=rel)
+            self.assertIn("prefers-reduced-motion", html, msg=rel)
+            self.assertIn("data-theme", html, msg=rel)
+            self.assertNotIn("{{", html, msg=rel)
+            self.assertNotIn("TODO_PLACEHOLDER", html, msg=rel)
+
+    def test_build_license_body_escapes_html_and_changelog_overrides_valid(self) -> None:
+        body = bcp.build_license_body("MIT License <script>alert(1)</script> & Co.")
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", body)
+        self.assertNotIn("<script>alert(1)</script>", body)
+
+        overrides_path = ROOT_DIR / "docs" / "changelog-overrides.json"
+        self.assertTrue(overrides_path.is_file())
+        data = json.loads(overrides_path.read_text(encoding="utf-8"))
+        self.assertIsInstance(data, dict)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

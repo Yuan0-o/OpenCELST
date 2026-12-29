@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Unit tests for server/exercise_catalog.py."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from server import exercise_catalog as ec  # noqa: E402
+from server import online_bank as ob  # noqa: E402
+
+
+class _FakeR2:
+    def __init__(self, *, configured: bool = True, upload_ok: bool = True) -> None:
+        self.configured = configured
+        self.upload_ok = upload_ok
+        self.uploaded: list[tuple[str, bytes]] = []
+        self.deleted: list[str] = []
+
+    def is_configured(self) -> bool:
+        return self.configured
+
+    def upload_bytes(self, key: str, data: bytes, *, content_type: str = "application/zip", timeout: float = 30.0):
+        self.uploaded.append((key, data))
+        if self.upload_ok:
+            return {"ok": True, "key": key, "publicUrl": f"https://r2.example.com/{key}"}
+        return {"ok": False, "status": 500}
+
+    def delete_object(self, key: str, *, timeout: float = 15.0) -> bool:
+        self.deleted.append(key)
+        return True
+
+
+class _FakeFeed:
+    def __init__(self, items: list[dict], files: dict[str, Path]) -> None:
+        self._items = items
+        self._files = files
+
+    def get_public_feed(self):
+        return {"items": self._items}
+
+    def zip_path_for(self, filename: str):
+        return self._files.get(filename)
+
+
+class ExerciseCatalogTests(unittest.TestCase):
+    def test_helpers(self) -> None:
+        self.assertEqual(ec._norm_section(""), "all")
+        self.assertEqual(ec._norm_section("full"), "all")
+        self.assertEqual(ec._norm_section("ALL"), "all")
+        self.assertEqual(ec._norm_section("part_a"), "part_a")
+        self.assertEqual(ec._norm_section("part_b"), "part_b")
+        self.assertEqual(ec._norm_section("part_c"), "part_c")
+        self.assertEqual(ec._norm_section("something_else"), "all")
+
+        self.assertEqual(ec._extract_date("2026-12-28T09:10:11+08:00"), "2026-12-28")
+        self.assertEqual(ec._extract_date("2026-01-02"), "2026-01-02")
+        self.assertEqual(ec._extract_date("not-a-date"), ec._today_shanghai())
+        self.assertEqual(ec._extract_date(""), ec._today_shanghai())
+
+    def test_register_local_r2_fallback_upsert_and_unregister(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cat = ec.ExerciseCatalog(Path(td) / "data")
+
+            # Invalid paper IDs raise ValueError
+            for bad in ("", "../evil", "a/b", "x" * 121, "bad id"):
+                with self.assertRaises(ValueError, msg=bad):
+                    cat.register_paper(paper_id=bad, title="Bad", zip_bytes=b"1", r2_client=_FakeR2(configured=False))
+
+            # Unconfigured R2 + zip_bytes -> local storage
+            unconf = _FakeR2(configured=False)
+            e1 = cat.register_paper(
+                paper_id="paper-local",
+                title="本地试卷",
+                section="part_a",
+                created_at="2026-12-27T10:00:00+08:00",
+                zip_bytes=b"local-zip",
+                r2_client=unconf,
+            )
+            self.assertEqual(e1["storage"], "local")
+            self.assertEqual(e1["sizeBytes"], len(b"local-zip"))
+            self.assertEqual(e1["sectionLabel"], "Part A · 模仿朗读")
+            self.assertTrue((cat.zips_dir / "paper-local.zip").is_file())
+            self.assertNotIn("r2Key", e1)
+            self.assertNotIn("localPath", e1)
+            raw1 = cat.get_item_raw("paper-local")
+            self.assertIsNotNone(raw1)
+            assert raw1 is not None
+            self.assertTrue(raw1["localPath"].endswith("paper-local.zip"))
+
+            # Unconfigured R2 + zip_path copies into zips_dir
+            ext_zip = Path(td) / "ext.zip"
+            ext_zip.write_bytes(b"ext-content")
+            e2 = cat.register_paper(
+                paper_id="paper-copy",
+                title="复制试卷",
+                created_at="2026-12-28T10:00:00+08:00",
+                zip_path=ext_zip,
+                r2_client=unconf,
+            )
+            self.assertEqual(e2["storage"], "local")
+            self.assertEqual((cat.zips_dir / "paper-copy.zip").read_bytes(), b"ext-content")
+
+            # Configured R2 succeeding with zip_bytes only -> no local copy written
+            r2_ok = _FakeR2(configured=True, upload_ok=True)
+            e3 = cat.register_paper(
+                paper_id="paper-r2",
+                title="R2试卷",
+                created_at="2026-12-29T10:00:00+08:00",
+                zip_bytes=b"r2-bytes",
+                r2_client=r2_ok,
+            )
+            self.assertEqual(e3["storage"], "r2")
+            self.assertEqual(e3["r2Url"], "https://r2.example.com/exercises/2026-12-29/paper-r2.zip")
+            self.assertFalse((cat.zips_dir / "paper-r2.zip").exists())
+            self.assertEqual(len(r2_ok.uploaded), 1)
+
+            # Configured R2 failing -> falls back to local storage
+            r2_fail = _FakeR2(configured=True, upload_ok=False)
+            e4 = cat.register_paper(
+                paper_id="paper-r2-fallback",
+                title="回退本地",
+                created_at="2026-12-29T09:00:00+08:00",
+                zip_bytes=b"fb-bytes",
+                r2_client=r2_fail,
+            )
+            self.assertEqual(e4["storage"], "local")
+            self.assertTrue((cat.zips_dir / "paper-r2-fallback.zip").is_file())
+
+            # Upsert replaces existing entry without duplication
+            e1_upd = cat.register_paper(
+                paper_id="paper-local",
+                title="本地试卷-新版",
+                section="part_b",
+                created_at="2026-12-27T11:00:00+08:00",
+                zip_bytes=b"new",
+                r2_client=unconf,
+            )
+            self.assertEqual(e1_upd["title"], "本地试卷-新版")
+            self.assertEqual(cat.get_item("paper-local")["section"], "part_b")  # type: ignore[index]
+
+            # Unregister removes entry, local zip, and triggers R2 delete
+            self.assertFalse(cat.unregister_paper(""))
+            self.assertFalse(cat.unregister_paper("missing"))
+            self.assertTrue(cat.unregister_paper("paper-local", r2_client=r2_ok))
+            self.assertFalse((cat.zips_dir / "paper-local.zip").exists())
+            self.assertTrue(cat.unregister_paper("paper-r2", r2_client=r2_ok))
+            self.assertEqual(r2_ok.deleted, ["exercises/2026-12-29/paper-r2.zip"])
+
+    def test_list_grouped_by_date_filter_search_and_pagination(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cat = ec.ExerciseCatalog(Path(td) / "data")
+            empty = cat.list_grouped_by_date()
+            self.assertEqual(empty, {"ok": True, "page": 1, "pageSize": 24, "totalItems": 0, "totalPages": 1, "groups": []})
+
+            unconf = _FakeR2(configured=False)
+            specs = [
+                ("p1", "Solar Roof", "part_a", "Coverr", "green", "2026-12-27T08:00:00+08:00"),
+                ("p2", "Night Library", "part_b", "AI 模拟卷", "books", "2026-12-28T09:00:00+08:00"),
+                ("p3", "Ocean Plastic", "part_c", "Pexels", "ocean", "2026-12-28T11:00:00+08:00"),
+                ("p4", "Full Mock", "all", "AI 模拟卷", "solar energy", "2026-12-29T10:00:00+08:00"),
+            ]
+            for pid, title, sec, src, topic, ts in specs:
+                cat.register_paper(
+                    paper_id=pid,
+                    title=title,
+                    section=sec,
+                    source_label=src,
+                    topic=topic,
+                    created_at=ts,
+                    zip_bytes=b"pk",
+                    r2_client=unconf,
+                )
+
+            # All items grouped desc by date
+            res_all = cat.list_grouped_by_date(page=1, page_size=24)
+            self.assertEqual(res_all["totalItems"], 4)
+            self.assertEqual([g["date"] for g in res_all["groups"]], ["2026-12-29", "2026-12-28", "2026-12-27"])
+            self.assertEqual(res_all["groups"][1]["count"], 2)
+            self.assertEqual([x["id"] for x in res_all["groups"][1]["items"]], ["p3", "p2"])
+
+            # Section filter
+            res_b = cat.list_grouped_by_date(section="part_b")
+            self.assertEqual(res_b["totalItems"], 1)
+            self.assertEqual(res_b["groups"][0]["items"][0]["id"], "p2")
+
+            # Case-insensitive search across title/topic/sourceLabel/id
+            self.assertEqual(cat.list_grouped_by_date(q="SOLAR")["totalItems"], 2)
+            self.assertEqual(cat.list_grouped_by_date(q="pexels")["totalItems"], 1)
+            self.assertEqual(cat.list_grouped_by_date(q="p2")["totalItems"], 1)
+
+            # Pagination clamping
+            p1 = cat.list_grouped_by_date(page=0, page_size=2)
+            self.assertEqual(p1["page"], 1)
+            self.assertEqual(p1["totalPages"], 2)
+            p_over = cat.list_grouped_by_date(page=99, page_size=2)
+            self.assertEqual(p_over["page"], 2)
+            self.assertEqual(cat.list_grouped_by_date(page=1, page_size=999)["pageSize"], 60)
+
+    def test_sync_from_online_bank_and_feed_is_idempotent_and_resilient(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bank = ob.OnlineBankManager(Path(td) / "bank")
+            bank.add_item(item_meta={"id": "b-full", "kind": "full", "title": "Bank Full"}, zip_bytes=b"f")
+            bank.add_item(item_meta={"id": "b-a", "kind": "part_a", "title": "Bank A"}, zip_bytes=b"a")
+
+            feed_zip = Path(td) / "feed-1.zip"
+            feed_zip.write_bytes(b"feed")
+            feed = _FakeFeed(
+                items=[
+                    {"id": "f-1", "title": "Feed 1", "filename": "feed-1.zip", "section": "all"},
+                    {"id": "f-missing", "title": "Missing", "filename": "nope.zip", "section": "all"},
+                ],
+                files={"feed-1.zip": feed_zip},
+            )
+            cat = ec.ExerciseCatalog(Path(td) / "cat")
+            with mock.patch.object(ec.r2_storage, "get_r2_client", return_value=_FakeR2(configured=False)):
+                added_first = cat.sync_from_online_bank_and_feed(bank, feed)
+                added_second = cat.sync_from_online_bank_and_feed(bank, feed)
+            self.assertEqual(added_first, 3)
+            self.assertEqual(added_second, 0)
+            self.assertIsNotNone(cat.get_item("b-full"))
+            self.assertIsNotNone(cat.get_item("b-a"))
+            self.assertIsNotNone(cat.get_item("f-1"))
+            self.assertIsNone(cat.get_item("f-missing"))
+
+            # Broken managers do not raise
+            class _Broken:
+                def list_items(self, **_kw):
+                    raise RuntimeError("boom")
+
+                def get_public_feed(self):
+                    raise RuntimeError("boom")
+
+            self.assertEqual(cat.sync_from_online_bank_and_feed(_Broken(), _Broken()), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

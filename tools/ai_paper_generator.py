@@ -2,7 +2,7 @@
 """AI 出卷：当前默认讯飞星火 Spark-X2.6-4B (spark-x2.6-4b)，并为未来多供应商扩展保留通道（LLM_EXTRA_PROVIDERS / LLM_PROVIDERS_JSON / LLM_BASE_URL）。
 
 输出到 --out 目录：
-  manifest.json       符合 docs/FRIEND_TASK.md 2.1 Schema 的卷子数据
+  manifest.json       符合 docs/PAPER_PACK_SPEC.md 规范的卷子数据
   dialogue_lines.json Part B 双人对话逐句稿（speaker: "M" | "F"），供 tts_packager 拼接配音
 
 凭证只从环境变量读取，绝不硬编码：
