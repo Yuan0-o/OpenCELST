@@ -627,7 +627,7 @@ class AuthCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
             manifest = preview_emails.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 16)
+            self.assertEqual(len(manifest), 18)
             self.assertTrue((out_dir / "index.html").is_file())
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
             self.assertTrue((out_dir / "assets" / "noise.png").is_file())
@@ -649,6 +649,8 @@ class AuthCoreTests(unittest.TestCase):
             self.assertTrue((out_dir / "premium_thank_you.light.html").is_file())
             self.assertTrue((out_dir / "invite_reward_inviter.light.html").is_file())
             self.assertTrue((out_dir / "invite_reward_invitee.light.html").is_file())
+            self.assertTrue((out_dir / "account_banned.light.html").is_file())
+            self.assertTrue((out_dir / "account_unbanned.light.html").is_file())
             inv_light = (out_dir / "invite_reward_inviter.light.html").read_text(encoding="utf-8")
             ine_light = (out_dir / "invite_reward_invitee.light.html").read_text(encoding="utf-8")
             self.assertIn("Premium-K7M4-Q9W2-X8N5", inv_light)
@@ -3721,6 +3723,191 @@ class AuthCoreTests(unittest.TestCase):
             self.assertFalse(auth_mod.LIMIT_OTP_EMAIL_60S.hit(k3, now=2010.0))
         finally:
             auth_mod.LIMIT_OTP_EMAIL_60S.clear()
+
+    def test_unban_email_template_was_banned_and_admin_endpoints(self) -> None:
+        import asyncio
+        import importlib
+        import json
+        import types
+        from unittest.mock import patch
+
+        t0 = 1_760_000_000
+        em = "unban_api@example.com"
+        otp = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="UnbanApiUser", password="password1", email=em, email_code=otp, current_ts=t0
+        )
+        uid = u["user_id"]
+        no_mail_u = self.store.register_user(username="UnbanNoMail", password="password1", current_ts=t0)
+
+        # Render template checks
+        subj, html_u, txt_u = ac.render_account_unbanned_email("UnbanApiUser", uid, unbanned_at=t0)
+        self.assertIn("申诉已通过", subj)
+        self.assertIn(uid, subj)
+        self.assertIn("UnbanApiUser", html_u)
+        self.assertIn(uid, html_u)
+        self.assertIn("北京时间", html_u)
+        self.assertIn("https://app.opencelst.cv/login", html_u)
+        self.assertIn("prefers-color-scheme: dark", html_u)
+        self.assertIn("https://app.opencelst.cv/login", txt_u)
+        self.assertIn(uid, txt_u)
+
+        # was_banned flag checks
+        self.store.ban_user(user_id=uid, reason="test", actor="admin", current_ts=t0 + 1)
+        res1 = self.store.unban_user(user_id=uid, actor="admin", current_ts=t0 + 2)
+        self.assertTrue(res1["was_banned"])
+        res2 = self.store.unban_user(user_id=uid, actor="admin", current_ts=t0 + 3)
+        self.assertFalse(res2["was_banned"])
+
+        # Stub FastAPI/httpx if missing so test works in pure-stdlib CI
+        stubs: dict[str, types.ModuleType] = {}
+
+        class _StubJSONResponse:
+            def __init__(self, content, status_code=200, headers=None):
+                self.body = json.dumps(content, ensure_ascii=False).encode("utf-8")
+                self.status_code = status_code
+                self.content = content
+                self.headers = headers or {}
+
+        class _StubRouter:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def get(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def post(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def delete(self, *args, **kwargs):
+                return lambda fn: fn
+
+        class _StubRequest:
+            def __init__(self, body: dict, headers: dict[str, str] | None = None):
+                self._body = body
+                self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="127.0.0.1")
+                self.url = types.SimpleNamespace(scheme="https", hostname="api.opencelst.cv", port=443)
+
+            async def json(self):
+                return self._body
+
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+                sent_mails: list[tuple[str, str, str, str]] = []
+
+                async def _fake_send(to_email, subject, html_body, text_body):
+                    sent_mails.append((to_email, subject, html_body, text_body))
+                    return True
+
+                async def _run_cases():
+                    with patch.object(auth_mod, "get_store", return_value=self.store), \
+                         patch.object(auth_mod, "send_email", new=_fake_send):
+                        # Direct scheduler calls must work via _bg_mail_tasks (no NameError)
+                        auth_mod._schedule_account_banned_email(em, "UnbanApiUser", uid, reason="r1", banned_at=t0)
+                        auth_mod._schedule_account_unbanned_email(em, "UnbanApiUser", uid, unbanned_at=t0 + 5)
+                        if auth_mod._bg_mail_tasks:
+                            await asyncio.gather(*list(auth_mod._bg_mail_tasks))
+                        self.assertEqual(len(sent_mails), 2)
+                        self.assertIn("已被封禁", sent_mails[0][1])
+                        self.assertIn("申诉已通过", sent_mails[1][1])
+                        sent_mails.clear()
+
+                        # 503 when admin token unconfigured
+                        with patch.dict(os.environ, {}, clear=True):
+                            r503 = await auth_mod.admin_unban_account(_StubRequest({"user": uid}))
+                            self.assertEqual(r503.status_code, 503)
+
+                        with patch.dict(os.environ, {"ACCOUNT_ADMIN_TOKEN": "adm-secret"}, clear=True):
+                            # 401 on missing/wrong token
+                            r401 = await auth_mod.admin_unban_account(_StubRequest({"user": uid}))
+                            self.assertEqual(r401.status_code, 401)
+                            r401b = await auth_mod.admin_ban_account(
+                                _StubRequest({"user": uid, "reason": "x"}, {"x-admin-token": "wrong"})
+                            )
+                            self.assertEqual(r401b.status_code, 401)
+
+                            # 200 ban schedules ban email
+                            r_ban = await auth_mod.admin_ban_account(
+                                _StubRequest({"user": uid, "reason": "api ban"}, {"x-admin-token": "adm-secret"})
+                            )
+                            self.assertEqual(r_ban.status_code, 200)
+                            ban_body = json.loads(r_ban.body.decode("utf-8"))
+                            self.assertTrue(ban_body["ok"])
+                            self.assertTrue(ban_body["email_scheduled"])
+                            if auth_mod._bg_mail_tasks:
+                                await asyncio.gather(*list(auth_mod._bg_mail_tasks))
+                            self.assertEqual(len(sent_mails), 1)
+                            self.assertIn("已被封禁", sent_mails[0][1])
+                            sent_mails.clear()
+
+                            # 200 unban schedules unban email (Bearer header)
+                            r_unban = await auth_mod.admin_unban_account(
+                                _StubRequest({"user": uid}, {"authorization": "Bearer adm-secret"})
+                            )
+                            self.assertEqual(r_unban.status_code, 200)
+                            unban_body = json.loads(r_unban.body.decode("utf-8"))
+                            self.assertTrue(unban_body["ok"])
+                            self.assertTrue(unban_body["was_banned"])
+                            self.assertTrue(unban_body["email_scheduled"])
+                            if auth_mod._bg_mail_tasks:
+                                await asyncio.gather(*list(auth_mod._bg_mail_tasks))
+                            self.assertEqual(len(sent_mails), 1)
+                            self.assertEqual(sent_mails[0][0], em)
+                            self.assertIn("申诉已通过", sent_mails[0][1])
+                            self.assertIn(uid, sent_mails[0][1])
+                            sent_mails.clear()
+
+                            # Re-unbanning active user does NOT schedule email
+                            r_unban2 = await auth_mod.admin_unban_account(
+                                _StubRequest({"user": uid}, {"x-admin-token": "adm-secret"})
+                            )
+                            self.assertEqual(r_unban2.status_code, 200)
+                            unban_body2 = json.loads(r_unban2.body.decode("utf-8"))
+                            self.assertFalse(unban_body2["was_banned"])
+                            self.assertFalse(unban_body2["email_scheduled"])
+                            self.assertEqual(sent_mails, [])
+
+                            # User without email skips email cleanly
+                            await auth_mod.admin_ban_account(
+                                _StubRequest(
+                                    {"user": no_mail_u["user_id"], "reason": "r"},
+                                    {"x-admin-token": "adm-secret"},
+                                )
+                            )
+                            r_nm = await auth_mod.admin_unban_account(
+                                _StubRequest({"user": no_mail_u["user_id"]}, {"x-admin-token": "adm-secret"})
+                            )
+                            self.assertEqual(r_nm.status_code, 200)
+                            self.assertFalse(json.loads(r_nm.body.decode("utf-8"))["email_scheduled"])
+                            self.assertEqual(sent_mails, [])
+
+                asyncio.run(_run_cases())
+        finally:
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+            else:
+                sys.modules.pop("server.auth", None)
 
 
 if __name__ == "__main__":

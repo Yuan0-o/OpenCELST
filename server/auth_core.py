@@ -6560,6 +6560,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise AuthError("未找到指定用户", status_code=404)
+            was_banned = user["banned_at"] is not None
             strike_rows = self._conn.execute(
                 "SELECT DISTINCT ip_hash FROM ip_ban_strikes WHERE user_id = ?",
                 (uid,),
@@ -6598,6 +6599,7 @@ class AccountStore:
                 "username": str(user["username"]),
                 "email": str(user["email"] or "") or None,
                 "unbanned_at": ts,
+                "was_banned": was_banned,
                 "lifted_ip_hashes": lifted_ips,
             }
 

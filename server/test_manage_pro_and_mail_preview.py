@@ -139,7 +139,7 @@ class PreviewEmailsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td) / "preview"
             manifest = pe.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 16)
+            self.assertEqual(len(manifest), 18)
             index_file = out_dir / "index.html"
             self.assertTrue(index_file.is_file())
             index_html = index_file.read_text(encoding="utf-8")
@@ -151,6 +151,8 @@ class PreviewEmailsTests(unittest.TestCase):
                     self.assertGreater(p.stat().st_size, 0, msg=f"empty {p}")
                 self.assertIn(item["light"], index_html)
                 self.assertIn(item["dark"], index_html)
+            self.assertTrue((out_dir / "account_banned.light.html").is_file())
+            self.assertTrue((out_dir / "account_unbanned.light.html").is_file())
             # Copied local assets
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
 
@@ -221,6 +223,125 @@ class PreviewEmailsTests(unittest.TestCase):
             self.assertEqual(mp.main(["--db", str(db_path), "unban", "--user", "CliBanUser"]), 0)
             self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-ip", "--ip", "203.0.113.99"]), 0)
             self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-email", "--email", "bad@example.com"]), 0)
+
+    def test_load_runtime_env_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            vault = Path(td) / "secrets.env"
+            local_env = Path(td) / ".env"
+            vault.write_text("A=vault\nB=vault\nC=vault\n", encoding="utf-8")
+            local_env.write_text("B=local\nC=local\n", encoding="utf-8")
+            with mock.patch.object(mp, "DEFAULT_VAULT_ENV_PATH", vault), \
+                 mock.patch.object(mp, "SERVER_DIR", Path(td)), \
+                 mock.patch.dict(os.environ, {"C": "proc", "D": ""}, clear=True):
+                merged = mp._load_runtime_env()
+            self.assertEqual(merged.get("A"), "vault")
+            self.assertEqual(merged.get("B"), "local")
+            self.assertEqual(merged.get("C"), "proc")
+            self.assertNotIn("D", merged)
+
+    def test_manage_pro_unban_and_ban_auto_email_behavior(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "mail_cli.db"
+            s = ac.AccountStore(db_path, secret="cli-mail-test")
+            t0 = 1_760_000_000
+            otp = s.create_email_code(email="auto@example.com", purpose="bind_signup", current_ts=t0)
+            u = s.register_user(
+                username="MailBanUser",
+                password="password1",
+                email="auto@example.com",
+                email_code=otp,
+                current_ts=t0,
+            )
+            uid = str(u["user_id"])
+            s.register_user(username="NoMailUser", password="password1", current_ts=t0)
+            s.close()
+
+            def run_cli(*args: str) -> tuple[int, str, str]:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = mp.main(["--db", str(db_path), *args])
+                return rc, out.getvalue(), err.getvalue()
+
+            # 1. ban auto-sends notification email via mail_router.send_email with runtime env
+            fake_env = {"BREVO_API_KEY": "bk-test"}
+            captured: list[tuple[str, str, str, str, str | None, dict | None]] = []
+
+            async def _fake_router_send(to_email, subject, html_body, text_body, *, env=None, sender=None, **_kw):
+                captured.append((to_email, subject, html_body, text_body, sender, dict(env) if env else None))
+                return True
+
+            with mock.patch("server.mail_router.send_email", new=_fake_router_send), \
+                 mock.patch.object(mp, "_load_runtime_env", return_value=fake_env):
+                rc, out, err = run_cli("ban", "--user", "MailBanUser", "--reason", "测试封禁")
+            self.assertEqual(rc, 0)
+            self.assertEqual(err, "")
+            self.assertIn("已自动发送封禁通知邮件至：auto@example.com", out)
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0][0], "auto@example.com")
+            self.assertIn(uid, captured[0][1])
+            self.assertEqual(captured[0][4], "noreply")
+            self.assertEqual(captured[0][5], fake_env)
+
+            # 2. re-banning already banned user skips duplicate email
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True) as m_send:
+                rc, out, _ = run_cli("ban", "--user", "MailBanUser", "--reason", "重复封禁")
+            self.assertEqual(rc, 0)
+            self.assertIn("此前已处于封禁状态", out)
+            m_send.assert_not_called()
+
+            # 3. unban with --no-email skips sending
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True) as m_send:
+                rc, out, _ = run_cli("unban", "--user", "MailBanUser", "--no-email")
+            self.assertEqual(rc, 0)
+            self.assertIn("--no-email", out)
+            m_send.assert_not_called()
+
+            # 4. unbanning an active (not banned) user skips sending
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True) as m_send:
+                rc, out, _ = run_cli("unban", "--user", "MailBanUser")
+            self.assertEqual(rc, 0)
+            self.assertIn("未处于封禁状态", out)
+            m_send.assert_not_called()
+
+            # 5. ban with --no-email then unban auto-sends unban email via mail_router.send_email
+            captured.clear()
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True) as m_send:
+                rc, out, _ = run_cli("ban", "--user", "MailBanUser", "--reason", "再次封禁", "--no-email")
+            self.assertEqual(rc, 0)
+            self.assertIn("--no-email", out)
+            m_send.assert_not_called()
+
+            with mock.patch("server.mail_router.send_email", new=_fake_router_send), \
+                 mock.patch.object(mp, "_load_runtime_env", return_value=fake_env):
+                rc, out, err = run_cli("unban", "--user", "MailBanUser")
+            self.assertEqual(rc, 0)
+            self.assertEqual(err, "")
+            self.assertIn("已自动发送解封通知邮件至：auto@example.com", out)
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0][0], "auto@example.com")
+            self.assertIn("申诉已通过", captured[0][1])
+            self.assertIn(uid, captured[0][1])
+            self.assertIn("https://app.opencelst.cv/login", captured[0][2])
+            self.assertIn("https://app.opencelst.cv/login", captured[0][3])
+            self.assertEqual(captured[0][4], "noreply")
+            self.assertEqual(captured[0][5], fake_env)
+
+            # 6. mail failure prints stderr warning while still returning exit code 0
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True):
+                self.assertEqual(run_cli("ban", "--user", "MailBanUser", "--reason", "失败测试")[0], 0)
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=False):
+                rc, out, err = run_cli("unban", "--user", "MailBanUser")
+            self.assertEqual(rc, 0)
+            self.assertIn("已解封用户", out)
+            self.assertIn("解封通知邮件发送失败", err)
+
+            # 7. user without email skips sending gracefully
+            with mock.patch.object(mp, "_send_account_email_sync", return_value=True) as m_send:
+                self.assertEqual(run_cli("ban", "--user", "NoMailUser", "--reason", "no email")[0], 0)
+                rc, out, _ = run_cli("unban", "--user", "NoMailUser")
+            self.assertEqual(rc, 0)
+            self.assertIn("未绑定邮箱", out)
+            m_send.assert_not_called()
 
 
 if __name__ == "__main__":

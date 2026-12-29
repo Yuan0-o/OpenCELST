@@ -253,6 +253,25 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
             ),
         ),
         (
+            "account_banned",
+            "账号封禁安全通知 (account_banned)",
+            ac.render_account_banned_email(
+                "Yuan123abc",
+                "10002026",
+                reason="30 分钟内检测到 4 个不同网络环境频繁切换，疑似多人共享账号",
+                banned_at=fixed_ts,
+            ),
+        ),
+        (
+            "account_unbanned",
+            "账号解封恢复通知 (account_unbanned)",
+            ac.render_account_unbanned_email(
+                "Yuan123abc",
+                "10002026",
+                unbanned_at=fixed_ts,
+            ),
+        ),
+        (
             "welcome",
             "欢迎邮件 (welcome)",
             ac.render_welcome_email("ZZY", "12345678"),

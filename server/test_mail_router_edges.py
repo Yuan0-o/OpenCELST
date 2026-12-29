@@ -147,6 +147,87 @@ class MailRouterEdgeTests(unittest.TestCase):
             )
             fake_srv.send_message.assert_called_once()
 
+    def test_stdlib_fallback_and_top_level_env_passthrough(self) -> None:
+        import asyncio
+        import io
+        import urllib.error
+
+        class _FakeUrlResp:
+            def __init__(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
+                self.status = status
+                self._body = body
+                self.headers = headers or {}
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        # 1. Success via stdlib urllib when httpx is None
+        seen_urls: list[str] = []
+
+        def _urlopen_ok(req, timeout=15.0):
+            seen_urls.append(req.full_url)
+            return _FakeUrlResp(200, b'{"messageId":"ok"}')
+
+        env = {"BREVO_API_KEY": "bk", "RESEND_API_KEY": "rk"}
+        router = mr.MailRouter(state_path=None)
+        with mock.patch.object(mr, "httpx", None), \
+             mock.patch("urllib.request.urlopen", side_effect=_urlopen_ok):
+            ok = asyncio.run(
+                router.send_email("u@example.com", "Sub", "<p>hi</p>", "hi", env=env, sender="noreply")
+            )
+        self.assertTrue(ok)
+        self.assertEqual(seen_urls, ["https://api.brevo.com/v3/smtp/email"])
+
+        # 2. 503 HTTPError on Brevo fails over to Resend via stdlib urllib
+        seen_urls.clear()
+
+        def _urlopen_failover(req, timeout=15.0):
+            seen_urls.append(req.full_url)
+            if "brevo" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    503,
+                    "Service Unavailable",
+                    {"Retry-After": "120"},
+                    io.BytesIO(b"service unavailable"),
+                )
+            return _FakeUrlResp(200, b'{"id":"re_ok"}')
+
+        router2 = mr.MailRouter(state_path=None)
+        with mock.patch.object(mr, "httpx", None), \
+             mock.patch("urllib.request.urlopen", side_effect=_urlopen_failover):
+            ok2 = asyncio.run(
+                router2.send_email("u@example.com", "Sub", "<p>hi</p>", "hi", env=env, sender="noreply")
+            )
+        self.assertTrue(ok2)
+        self.assertEqual(
+            seen_urls,
+            ["https://api.brevo.com/v3/smtp/email", "https://api.resend.com/emails"],
+        )
+
+        # 3. Top-level send_email forwards env mapping to _DEFAULT_ROUTER.send_email
+        with mock.patch.object(mr._DEFAULT_ROUTER, "send_email", new=mock.AsyncMock(return_value=True)) as m_send:
+            ok3 = asyncio.run(
+                mr.send_email("u@example.com", "Sub", "<p>hi</p>", "hi", env={"BREVO_API_KEY": "k"}, sender="noreply")
+            )
+        self.assertTrue(ok3)
+        m_send.assert_awaited_once_with(
+            "u@example.com",
+            "Sub",
+            "<p>hi</p>",
+            "hi",
+            env={"BREVO_API_KEY": "k"},
+            sender="noreply",
+            reply_to=None,
+            provider=None,
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

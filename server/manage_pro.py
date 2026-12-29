@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Optional
 
 SERVER_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SERVER_DIR.parent
+DEFAULT_VAULT_ENV_PATH = Path("/etc/opencelst/secrets.env")
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
@@ -30,7 +32,11 @@ def _load_env_file(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.is_file():
         return out
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for raw in content.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -39,29 +45,65 @@ def _load_env_file(path: Path) -> dict[str, str]:
     return out
 
 
+def _load_runtime_env() -> dict[str, str]:
+    merged: dict[str, str] = {}
+    merged.update(_load_env_file(DEFAULT_VAULT_ENV_PATH))
+    merged.update(_load_env_file(SERVER_DIR / ".env"))
+    for k, v in os.environ.items():
+        if v:
+            merged[k] = v
+    return merged
+
+
 def _resolve_db_path(explicit: Optional[str]) -> Path:
     if explicit:
         return Path(explicit)
-    env_file = _load_env_file(SERVER_DIR / ".env")
-    auth_db = os.environ.get("AUTH_DB_PATH") or env_file.get("AUTH_DB_PATH")
+    runtime_env = _load_runtime_env()
+    auth_db = runtime_env.get("AUTH_DB_PATH")
     if auth_db:
         return Path(auth_db)
-    data_dir = os.environ.get("COMMUNITY_DATA_DIR") or env_file.get("COMMUNITY_DATA_DIR")
+    data_dir = runtime_env.get("COMMUNITY_DATA_DIR")
     if data_dir:
         return Path(data_dir) / "accounts.db"
     return SERVER_DIR / "data" / "accounts.db"
 
 
 def _open_store(db_path: Path) -> core.AccountStore:
-    env_file = _load_env_file(SERVER_DIR / ".env")
+    runtime_env = _load_runtime_env()
     secret = (
-        os.environ.get("AUTH_SECRET")
-        or env_file.get("AUTH_SECRET")
-        or os.environ.get("FEEDBACK_KEY_PEPPER")
-        or env_file.get("FEEDBACK_KEY_PEPPER")
+        runtime_env.get("AUTH_SECRET")
+        or runtime_env.get("FEEDBACK_KEY_PEPPER")
         or "oc-auth-local-dev-secret"
     )
     return core.AccountStore(db_path, secret=secret)
+
+
+def _send_account_email_sync(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    *,
+    env: Optional[dict[str, str]] = None,
+) -> bool:
+    try:
+        from server import mail_router
+
+        return bool(
+            asyncio.run(
+                mail_router.send_email(
+                    to_email,
+                    subject,
+                    html_body,
+                    text_body,
+                    sender="noreply",
+                    env=env,
+                )
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"警告：发送通知邮件时出现异常（{type(exc).__name__}）", file=sys.stderr)
+        return False
 
 
 def _cmd_generate(store: core.AccountStore, args: argparse.Namespace) -> int:
@@ -196,6 +238,33 @@ def _cmd_ban(store: core.AccountStore, args: argparse.Namespace) -> int:
     )
     bl_msg = "（该 IP 累计封禁满 5 个账号，已自动全站拉黑）" if res["ip_blacklisted"] else ""
     print(f"已封禁用户：{res['username']} (ID: {res['user_id']}) 原因：{res['reason']}{bl_msg}")
+    if getattr(args, "no_email", False):
+        print("已跳过发送封禁通知邮件（--no-email）")
+    elif res.get("already_banned"):
+        print("该用户此前已处于封禁状态，跳过发送封禁通知邮件")
+    elif not res.get("email"):
+        print("该用户未绑定邮箱，跳过发送封禁通知邮件")
+    else:
+        subject, html_body, text_body = core.render_account_banned_email(
+            str(res["username"]),
+            str(res["user_id"]),
+            reason=str(res["reason"]),
+            banned_at=res["banned_at"],
+        )
+        ok = _send_account_email_sync(
+            str(res["email"]),
+            subject,
+            html_body,
+            text_body,
+            env=_load_runtime_env(),
+        )
+        if ok:
+            print(f"已自动发送封禁通知邮件至：{res['email']}")
+        else:
+            print(
+                f"警告：账号已封禁，但封禁通知邮件发送失败（收件人：{res['email']}），请检查邮件通道配置",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -207,6 +276,32 @@ def _cmd_unban(store: core.AccountStore, args: argparse.Namespace) -> int:
     res = store.unban_user(user_id=str(row["user_id"]), actor="admin:cli")
     lifted = f"（已自动解除 {len(res['lifted_ip_hashes'])} 个 IP 拉黑）" if res["lifted_ip_hashes"] else ""
     print(f"已解封用户：{res['username']} (ID: {res['user_id']}){lifted}")
+    if getattr(args, "no_email", False):
+        print("已跳过发送解封通知邮件（--no-email）")
+    elif not res.get("was_banned", True):
+        print("该用户当前未处于封禁状态，跳过发送解封通知邮件")
+    elif not res.get("email"):
+        print("该用户未绑定邮箱，跳过发送解封通知邮件")
+    else:
+        subject, html_body, text_body = core.render_account_unbanned_email(
+            str(res["username"]),
+            str(res["user_id"]),
+            unbanned_at=res["unbanned_at"],
+        )
+        ok = _send_account_email_sync(
+            str(res["email"]),
+            subject,
+            html_body,
+            text_body,
+            env=_load_runtime_env(),
+        )
+        if ok:
+            print(f"已自动发送解封通知邮件至：{res['email']}")
+        else:
+            print(
+                f"警告：账号已解封，但解封通知邮件发送失败（收件人：{res['email']}），请检查邮件通道配置",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -384,9 +479,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ban.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
     p_ban.add_argument("--reason", required=True, help="封禁原因")
     p_ban.add_argument("--ip", default="", help="可选关联违规 IP")
+    p_ban.add_argument("--no-email", action="store_true", help="跳过自动发送封禁通知邮件")
 
     p_unban = sub.add_parser("unban", help="人工审核通过后解封用户")
     p_unban.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    p_unban.add_argument("--no-email", action="store_true", help="跳过自动发送解封通知邮件")
 
     p_bl_ip = sub.add_parser("blacklist-ip", help="手动将 IP 加入全站黑名单")
     p_bl_ip.add_argument("--ip", required=True, help="IP 地址")

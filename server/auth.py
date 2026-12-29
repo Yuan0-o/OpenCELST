@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 import sqlite3
@@ -682,8 +683,8 @@ def _schedule_account_banned_email(
 
     try:
         task = asyncio.get_running_loop().create_task(_run())
-        _BG_EMAIL_TASKS.add(task)
-        task.add_done_callback(_BG_EMAIL_TASKS.discard)
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
     except RuntimeError:
         pass
 
@@ -708,8 +709,8 @@ def _schedule_account_unbanned_email(
 
     try:
         task = asyncio.get_running_loop().create_task(_run())
-        _BG_EMAIL_TASKS.add(task)
-        task.add_done_callback(_BG_EMAIL_TASKS.discard)
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
     except RuntimeError:
         pass
 
@@ -1983,3 +1984,112 @@ async def account_exam_start(request: Request, user: dict[str, Any] = Depends(re
 
     updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
     return _json({"ok": True, "user": updated})
+
+
+def _extract_admin_token(request: Request) -> str:
+    header_tok = (request.headers.get("x-admin-token") or "").strip()
+    if header_tok:
+        return header_tok
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return ""
+
+
+def _require_account_admin(request: Request) -> Optional[JSONResponse]:
+    expected = (
+        os.environ.get("ACCOUNT_ADMIN_TOKEN")
+        or os.environ.get("ADMIN_TOKEN")
+        or ""
+    ).strip()
+    if not expected:
+        return _err(
+            "未配置账号管理密钥（ACCOUNT_ADMIN_TOKEN / ADMIN_TOKEN），请通过服务端 CLI 管理或配置密钥",
+            503,
+        )
+    provided = _extract_admin_token(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        return _err("管理员口令无效或缺失", 401)
+    return None
+
+
+@router.post("/api/admin/account/unban")
+async def admin_unban_account(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    should_send_email = bool(payload.get("send_email", True))
+
+    store = get_store()
+    row = store.find_user_by_identifier(identifier)
+    if not row:
+        return _err(f"未找到用户：{identifier}", 404)
+    try:
+        res = store.unban_user(user_id=str(row["user_id"]), actor="admin:api")
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    email_scheduled = False
+    if should_send_email and res.get("was_banned") and res.get("email"):
+        _schedule_account_unbanned_email(
+            str(res["email"]),
+            str(res["username"]),
+            str(res["user_id"]),
+            unbanned_at=res["unbanned_at"],
+        )
+        email_scheduled = True
+    return _json({"ok": True, **res, "email_scheduled": email_scheduled})
+
+
+@router.post("/api/admin/account/ban")
+async def admin_ban_account(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    reason = str(payload.get("reason") or "违反使用规范").strip()
+    trigger_ip = str(payload.get("ip") or "").strip()
+    should_send_email = bool(payload.get("send_email", True))
+
+    store = get_store()
+    row = store.find_user_by_identifier(identifier)
+    if not row:
+        return _err(f"未找到用户：{identifier}", 404)
+    try:
+        res = store.ban_user(
+            user_id=str(row["user_id"]),
+            reason=reason,
+            actor="admin:api",
+            trigger_ip=trigger_ip,
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+
+    email_scheduled = False
+    if should_send_email and not res.get("already_banned") and res.get("email"):
+        _schedule_account_banned_email(
+            str(res["email"]),
+            str(res["username"]),
+            str(res["user_id"]),
+            reason=str(res.get("reason") or ""),
+            banned_at=res.get("banned_at"),
+        )
+        email_scheduled = True
+    return _json({"ok": True, **res, "email_scheduled": email_scheduled})

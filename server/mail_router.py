@@ -21,6 +21,8 @@ import os
 import smtplib
 import threading
 import time
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -650,6 +652,43 @@ def _send_smtp_sync(
             smtp.send_message(msg)
 
 
+class _StdlibHttpResponse:
+    """Minimal httpx-compatible response wrapper for urllib.request fallback."""
+
+    def __init__(self, status_code: int, headers: Mapping[str, str], text: str) -> None:
+        self.status_code = int(status_code)
+        self.headers = dict(headers)
+        self.text = text
+
+    def json(self) -> Any:
+        return json.loads(self.text) if self.text.strip() else {}
+
+
+def _post_json_stdlib(
+    url: str,
+    headers: Mapping[str, str],
+    payload: dict[str, Any],
+    timeout: float = HTTP_TIMEOUT_SEC,
+) -> _StdlibHttpResponse:
+    data = json.dumps(payload).encode("utf-8")
+    req_headers = dict(headers)
+    if not any(k.lower() == "content-type" for k in req_headers):
+        req_headers["Content-Type"] = "application/json"
+    if not any(k.lower() == "accept" for k in req_headers):
+        req_headers["Accept"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status_code = int(getattr(resp, "status", 200))
+            resp_headers = dict(resp.headers.items()) if getattr(resp, "headers", None) else {}
+            raw = resp.read().decode("utf-8", errors="replace")
+            return _StdlibHttpResponse(status_code, resp_headers, raw)
+    except urllib.error.HTTPError as exc:
+        resp_headers = dict(exc.headers.items()) if exc.headers else {}
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
+        return _StdlibHttpResponse(int(exc.code), resp_headers, raw)
+
+
 def _response_text_snippet(response: Any) -> str:
     try:
         text = getattr(response, "text", "") or ""
@@ -942,92 +981,102 @@ class MailRouter:
             candidates = self._select_candidates(env=env, now=ts)
 
         if candidates:
-            if httpx is None:
-                log.warning("httpx unavailable; cannot invoke HTTP mail providers")
-            else:
-                async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SEC) as client:
-                    for prov in candidates:
-                        creds = _provider_credentials(prov, env)
-                        if creds is None:
-                            continue
-                        url, headers, payload = _build_request(
-                            prov,
-                            creds,
-                            to_email,
-                            subject,
-                            html_body,
-                            text_body,
-                            env=env,
-                            sender=sender,
-                            reply_to=reply_to,
-                        )
-                        try:
-                            resp = await client.post(url, headers=headers, json=payload)
-                        except Exception as exc:  # noqa: BLE001
-                            kind, until_ts = classify_http_failure(0, "", None, env=env, now=ts)
-                            self._record_failure(prov, kind, until_ts, status_code=0, now=ts)
-                            log.warning(
-                                "mail send error via %s (%s): %s; failing over",
-                                prov,
-                                kind,
-                                type(exc).__name__,
-                            )
-                            continue
-
-                        status_code = int(getattr(resp, "status_code", 0))
-                        resp_headers = getattr(resp, "headers", None)
-                        if 200 <= status_code < 300:
-                            if prov == "mailjet":
-                                mj_err = _extract_mailjet_error(resp)
-                                if mj_err is not None:
-                                    err_status, err_msg = mj_err
-                                    kind, until_ts = classify_http_failure(
-                                        err_status, err_msg, resp_headers, env=env, now=ts
-                                    )
-                                    self._record_failure(
-                                        prov, kind, until_ts, status_code=err_status, now=ts
-                                    )
-                                    log.warning(
-                                        "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
-                                        prov,
-                                        status_code,
-                                        err_status,
-                                        kind,
-                                    )
-                                    continue
-                            elif prov == "smtp2go":
-                                s2g_err = _extract_smtp2go_error(resp)
-                                if s2g_err is not None:
-                                    err_status, err_msg = s2g_err
-                                    kind, until_ts = classify_http_failure(
-                                        err_status, err_msg, resp_headers, env=env, now=ts
-                                    )
-                                    self._record_failure(
-                                        prov, kind, until_ts, status_code=err_status, now=ts
-                                    )
-                                    log.warning(
-                                        "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
-                                        prov,
-                                        status_code,
-                                        err_status,
-                                        kind,
-                                    )
-                                    continue
-                            self._record_success(prov, status_code, now=ts)
-                            log.info("email sent via %s (status=%s)", prov, status_code)
-                            return True
-
-                        body_snip = _response_text_snippet(resp)
-                        kind, until_ts = classify_http_failure(
-                            status_code, body_snip, resp_headers, env=env, now=ts
-                        )
-                        self._record_failure(prov, kind, until_ts, status_code=status_code, now=ts)
+            async def _dispatch_candidates(post_fn) -> bool:
+                for prov in candidates:
+                    creds = _provider_credentials(prov, env)
+                    if creds is None:
+                        continue
+                    url, headers, payload = _build_request(
+                        prov,
+                        creds,
+                        to_email,
+                        subject,
+                        html_body,
+                        text_body,
+                        env=env,
+                        sender=sender,
+                        reply_to=reply_to,
+                    )
+                    try:
+                        resp = await post_fn(url, headers, payload)
+                    except Exception as exc:  # noqa: BLE001
+                        kind, until_ts = classify_http_failure(0, "", None, env=env, now=ts)
+                        self._record_failure(prov, kind, until_ts, status_code=0, now=ts)
                         log.warning(
-                            "mail send failed via %s (status=%s, kind=%s); failing over",
+                            "mail send error via %s (%s): %s; failing over",
                             prov,
-                            status_code,
                             kind,
+                            type(exc).__name__,
                         )
+                        continue
+
+                    status_code = int(getattr(resp, "status_code", 0))
+                    resp_headers = getattr(resp, "headers", None)
+                    if 200 <= status_code < 300:
+                        if prov == "mailjet":
+                            mj_err = _extract_mailjet_error(resp)
+                            if mj_err is not None:
+                                err_status, err_msg = mj_err
+                                kind, until_ts = classify_http_failure(
+                                    err_status, err_msg, resp_headers, env=env, now=ts
+                                )
+                                self._record_failure(
+                                    prov, kind, until_ts, status_code=err_status, now=ts
+                                )
+                                log.warning(
+                                    "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
+                                    prov,
+                                    status_code,
+                                    err_status,
+                                    kind,
+                                )
+                                continue
+                        elif prov == "smtp2go":
+                            s2g_err = _extract_smtp2go_error(resp)
+                            if s2g_err is not None:
+                                err_status, err_msg = s2g_err
+                                kind, until_ts = classify_http_failure(
+                                    err_status, err_msg, resp_headers, env=env, now=ts
+                                )
+                                self._record_failure(
+                                    prov, kind, until_ts, status_code=err_status, now=ts
+                                )
+                                log.warning(
+                                    "mail send failed via %s (http=%s, err_status=%s, kind=%s); failing over",
+                                    prov,
+                                    status_code,
+                                    err_status,
+                                    kind,
+                                )
+                                continue
+                        self._record_success(prov, status_code, now=ts)
+                        log.info("email sent via %s (status=%s)", prov, status_code)
+                        return True
+
+                    body_snip = _response_text_snippet(resp)
+                    kind, until_ts = classify_http_failure(
+                        status_code, body_snip, resp_headers, env=env, now=ts
+                    )
+                    self._record_failure(prov, kind, until_ts, status_code=status_code, now=ts)
+                    log.warning(
+                        "mail send failed via %s (status=%s, kind=%s); failing over",
+                        prov,
+                        status_code,
+                        kind,
+                    )
+                return False
+
+            if httpx is not None:
+                async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SEC) as client:
+                    if await _dispatch_candidates(
+                        lambda u, h, p: client.post(u, headers=h, json=p)
+                    ):
+                        return True
+            else:
+                if await _dispatch_candidates(
+                    lambda u, h, p: asyncio.to_thread(_post_json_stdlib, u, h, p, HTTP_TIMEOUT_SEC)
+                ):
+                    return True
 
         if not pinned and _smtp_configured(env):
             try:
@@ -1075,6 +1124,7 @@ async def send_email(
     html_body: str,
     text_body: str,
     *,
+    env: Optional[Mapping[str, str]] = None,
     sender: Optional[str] = None,
     reply_to: Optional[str] = None,
     provider: Optional[str] = None,
@@ -1084,6 +1134,7 @@ async def send_email(
         subject,
         html_body,
         text_body,
+        env=env,
         sender=sender,
         reply_to=reply_to,
         provider=provider,
