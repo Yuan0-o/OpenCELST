@@ -823,6 +823,32 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     widget.onStartPractice?.call();
   }
 
+  void _showContactSheet(BuildContext context, CelstPalette p) {
+    final isDark = p.isDark;
+    final titleColor = isDark ? Colors.white : p.label;
+    showCelstSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '联系开发者',
+                textAlign: TextAlign.center,
+                style: IosText.headline(color: titleColor),
+              ),
+              const SizedBox(height: IosSpacing.s16),
+              _buildContactList(sheetContext, p, showHeader: false),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildThankYouHero(CelstPalette p) {
     final isDark = p.isDark;
     final primaryText = isDark ? Colors.white : p.label;
@@ -1038,12 +1064,33 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     );
   }
 
+  Widget _buildFooterLink(
+    String text, {
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Text(
+          text,
+          style: IosText.caption2(color: color),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBottomClosing(
     BuildContext context,
     CelstPalette p, {
     required bool isPermanent,
   }) {
     final isDark = p.isDark;
+    final tertiaryText = isDark
+        ? IosColors.premiumTertiaryTextDark
+        : IosColors.premiumTertiaryTextLight;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1093,6 +1140,14 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
             ),
           ),
         ],
+        const SizedBox(height: 14),
+        Center(
+          child: _buildFooterLink(
+            '联系开发者',
+            color: tertiaryText,
+            onTap: () => _showContactSheet(context, p),
+          ),
+        ),
       ],
     );
   }
@@ -1324,8 +1379,9 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
 
   Widget _buildContactList(
     BuildContext context,
-    CelstPalette p,
-  ) {
+    CelstPalette p, {
+    bool showHeader = true,
+  }) {
     final isDark = p.isDark;
     final iconColor = isDark
         ? IosColors.premiumGoldLight.withValues(alpha: 0.90)
@@ -1337,7 +1393,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
         : IosColors.premiumSecondaryTextLight;
 
     return CelstGroupedList(
-      header: '联系获取兑换码',
+      header: showHeader ? '联系获取兑换码' : null,
       dividerIndent: 62.0,
       children: [
         CelstGroupedRow(
