@@ -331,11 +331,14 @@ class AssistantChatController extends ChangeNotifier {
         } else {
           activeMsgId = bubbleIds.last;
         }
-        final nonEmptyCount = bubbleIds
-            .where((id) => conv.messages.any(
-                  (m) => m.id == id && m.content.trim().isNotEmpty,
-                ))
-            .length;
+        var nonEmptyCount = 0;
+        for (final id in bubbleIds) {
+          if (conv.messages.any(
+            (m) => m.id == id && m.content.trim().isNotEmpty,
+          )) {
+            nonEmptyCount += 1;
+          }
+        }
         final task = _ActiveReplyTask(
           conversationId: convId,
           conversation: conv,

@@ -483,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } catch (_) {
       if (mounted) {
-        _showFailureNotice('AI 生成卷加载失败，请稍后重试');
+        _showFailureNotice(statusMessage: 'AI 生成卷加载失败，请稍后重试');
       }
     }
   }
