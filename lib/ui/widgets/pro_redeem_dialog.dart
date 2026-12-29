@@ -242,7 +242,7 @@ Future<bool> showProRedeemDialog(
                     side: BorderSide(color: p.orangeBorder, width: 0.6),
                   ),
                   child: Text(
-                    '非营利项目分摊服务器与 API 成本：¥12 / 有效期至 2027.3.31\n'
+                    '非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31\n'
                     '联系获取兑换码：support@opencelst.cv\n'
                     '开发者微信：13417147621 (Evander Y. Zhao) / 13417093336 (Kevin Lin)',
                     textAlign: TextAlign.center,

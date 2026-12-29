@@ -401,7 +401,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '为什么做 OpenCELST？',
-          '广东高考英语听说考试（CELST）真正考验的，从来不是刷题软件里的选择题技巧，而是在真实的倒计时、停顿与提示音里，稳定、清晰、自信地开口表达。但长期以来，高还原度的练习工具往往受限于平台、收费门槛或杂乱的广告界面。',
+          '广东高考英语听说考试（CELST）真正考验的，从来不是刷题软件里的选择题技巧，而是在真实的倒计时、停顿与提示音里，稳定、清晰、自信地开口表达。但长期以来，高还原度的练习工具往往受限于平台、使用门槛或杂乱的广告界面。',
         ),
         _paragraph(
           p,
@@ -424,7 +424,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
       gradientColors: [p.teal, p.accent],
       badge: 'OPEN SOURCE · MIT',
       title: '开源条款',
-      subtitle: '本项目基于 MIT License 完全开源，非营利性、非公益性独立项目，与任何官方考试机构或商业软件无隶属关系。',
+      subtitle: '本项目基于 MIT License 开源，属于独立运作的非公益项目，在线服务存在服务器与接口等实际运行成本，与任何官方考试机构无隶属关系。',
       sections: [
         _paragraph(
           p,

@@ -253,7 +253,10 @@ class AuthCoreTests(unittest.TestCase):
             self.assertIn("ZZY", body)
             self.assertIn("12345678", body)
             self.assertIn("开源", body)
-            self.assertIn("非营利性非公益", body)
+            self.assertIn("非公益", body)
+            self.assertIn("成本", body)
+            self.assertNotIn("非" + "营利", body)
+            self.assertNotIn("非" + "盈利", body)
             self.assertIn("广东高考英语听说", body)
             self.assertIn("Part A", body)
             self.assertIn("Part B", body)
@@ -1872,6 +1875,11 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn("Premium", txt_prem)
         self.assertIn("Premium", html_prem)
         self.assertNotIn("OpenCELST Pro", html_prem)
+        for body in (txt_prem, html_prem):
+            self.assertIn("非公益", body)
+            self.assertIn("成本", body)
+            self.assertNotIn("非" + "营利", body)
+            self.assertNotIn("非" + "盈利", body)
 
         # Distinct verification email for change_email
         s_reg, h_reg, _ = ac.render_verification_email("123456", purpose="bind_signup")

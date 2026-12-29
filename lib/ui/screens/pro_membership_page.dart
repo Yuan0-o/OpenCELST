@@ -554,19 +554,19 @@ class ProMembershipPage extends StatelessWidget {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      'OpenCELST 诞生于一个简单的念头：让每一位面对广东高考英语听说的同学，都能拥有一套顺手、安静、贴近考场的练习工具。这是一个非营利项目，由独立开发者利用业余时间持续打磨，不隶属于任何商业机构。',
+                                      'OpenCELST 诞生于一个简单的念头：让每一位面对广东高考英语听说的同学，都能拥有一套顺手、安静、贴近考场的练习工具。本项目为独立运作的非公益项目，由开发者持续打磨与维护，与任何官方考试机构无隶属关系。',
                                       style: IosText.footnote(color: p.textBody)
                                           .copyWith(height: 1.65),
                                     ),
                                     const SizedBox(height: 10),
                                     Text(
-                                      '但理想落地，总离不开真实的成本。云端服务器的持续运转、语音评测与大模型 API 的每一次调用、域名续费，以及日复一日的定期维护，都需要实打实的资金支撑。',
+                                      '系统的稳定运行离不开实打实的持续投入。云端服务器的日常运转、语音评测与大模型 API 的每一次调用、域名与带宽开销，以及长期的版本维护，都需要承担真实的运行成本。',
                                       style: IosText.footnote(color: p.textBody)
                                           .copyWith(height: 1.65),
                                     ),
                                     const SizedBox(height: 10),
                                     Text(
-                                      '为了让这方小小的考场能够长久亮灯，我们向每一位希望开通 Premium 的同学收取 12 元，权益有效期一直延续至 2027 年 3 月 31 日。费用克制，去向坦诚；若你暂时只需使用免费额度，我们同样欢迎你安心练习。',
+                                      '为了保障这方小小的考场稳定运转并持续更新，我们为希望开通 Premium 的同学提供 12 元权益方案，有效期延续至 2027 年 3 月 31 日；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。',
                                       style: IosText.footnote(color: p.textBody)
                                           .copyWith(height: 1.65),
                                     ),

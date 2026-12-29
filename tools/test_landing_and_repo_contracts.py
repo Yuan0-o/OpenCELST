@@ -196,6 +196,49 @@ class RepoAndDartContractTests(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(refs), 1, "GlyphGuard.ensure should be wired into lib/")
 
+    def test_repo_has_no_restricted_status_wording(self) -> None:
+        banned = (
+            "非" + "营利",
+            "非" + "盈利",
+            "不以" + "盈利",
+            "不以" + "营利",
+            "non-" + "profit",
+            "non" + "profit",
+            "not-for-" + "profit",
+        )
+        skip_dirs = {
+            ".git",
+            ".dart_tool",
+            "build",
+            "node_modules",
+            "__pycache__",
+            "target",
+            "assets",
+            "papers",
+        }
+        skip_exts = {
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg",
+            ".mp3", ".mp4", ".wav", ".ttf", ".otf", ".woff", ".woff2",
+            ".so", ".zip", ".pdf", ".apk", ".ipa", ".exe", ".dmg", ".bin",
+            ".pyc", ".o", ".rlib", ".a", ".dll", ".dylib",
+        }
+        hits: list[str] = []
+        for p in sorted(ROOT_DIR.rglob("*")):
+            if any(part in skip_dirs for part in p.parts):
+                continue
+            if not p.is_file() or p.suffix.lower() in skip_exts:
+                continue
+            try:
+                content = p.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            lower = content.lower()
+            for term in banned:
+                if term.lower() in lower:
+                    rel = p.relative_to(ROOT_DIR)
+                    hits.append(f"{rel}: contains {term!r}")
+        self.assertEqual(hits, [], msg="Unexpected forbidden wording found:\n" + "\n".join(hits))
+
 
 if __name__ == "__main__":
     unittest.main()

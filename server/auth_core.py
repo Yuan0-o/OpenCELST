@@ -1957,9 +1957,9 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         "你的邮箱已成功绑定。下面是你的专属 8 位用户 ID：可以直接用它登录，也会在你的所有设备间同步模考记录。"
     )
     p_about = (
-        "OpenCELST 是一个基于 MIT 协议开源的非营利性非公益项目，专注一件事：让广东高考英语听说（CELST）的备考更高效。"
-        "它由几位独立开发者发起并持续维护，与任何商业机构或官方考试机构均无隶属关系。"
-        "我们想做的，是一个简洁、顺手、值得信赖的练习工具。"
+        "OpenCELST 是一个基于 MIT 协议开源的非公益独立项目，专注一件事：让广东高考英语听说（CELST）的备考更高效。"
+        "它由几位独立开发者发起并持续维护，与任何官方考试机构无隶属关系。"
+        "云端服务器、语音评测与大模型接口等实际运行均需持续成本投入；我们想做的，是一个简洁、顺手、值得信赖的练习工具。"
     )
     p_exam_lead = "从入场倒计时到交卷，完整复刻人机对话考试的每一个环节。"
     exam_parts = (
@@ -1989,8 +1989,8 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         "或直接写信到 support@opencelst.cv。每一条反馈我们都会亲自阅读。"
     )
     p_letter_1 = (
-        "做 OpenCELST 的初衷很简单：听说考试拼的是开口的次数，而好的练习工具不该是少数人的特权。"
-        "所以我们把它做成开源、免费、跨平台的样子，交到每一位考生手里。"
+        "做 OpenCELST 的初衷很简单：听说考试拼的是开口的次数，而好的练习工具不该遥不可及。"
+        "所以我们把它做成开源、跨平台的样子，并提供基础免费额度与可持续运转的云端服务，交到每一位考生手里。"
     )
     p_letter_2 = "希望它能陪你把每一次练习都变成底气。祝备考顺利，考场上自信开口。"
     signature_role = "OpenCELST 创始人"
@@ -2620,8 +2620,8 @@ def render_premium_thank_you_email(
     subject = "感谢支持 OpenCELST Premium！"
     preheader = f"{clean_nick}，你的 OpenCELST Premium 权益已激活，由衷感谢你的支持。"
     p_lead = (
-        "你的 OpenCELST Premium 兑换已成功生效！作为非营利开源项目，每一份支持都直接用于维持服务器、"
-        "语音评测接口与题库更新，让我们能继续把安静、纯粹的听说练习工具交到更多同学手里。"
+        "你的 OpenCELST Premium 兑换已成功生效！OpenCELST 为独立运作的非公益开源项目，"
+        "实际运行需要持续承担服务器、语音评测与大模型接口以及题库维护等成本，感谢你对项目长期运转的支持。"
     )
     p_sign = "愿你在每一次开口练习里都更从容笃定，祝备考顺利。"
     rows: list[tuple[str, str, bool, str]] = [
