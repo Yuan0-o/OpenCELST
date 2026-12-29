@@ -300,6 +300,65 @@ class ExerciseCatalog:
             "groups": groups,
         }
 
+    def list_items_for_online_bank(
+        self,
+        *,
+        kind: str = "full",
+        limit: int = 60,
+    ) -> list[dict[str, Any]]:
+        """Return downloadable persistent catalog items formatted for ``/api/papers/online-bank``."""
+        norm_kind = (kind or "full").strip().lower()
+        if norm_kind not in ("full", "part_a", "part_b", "part_c"):
+            norm_kind = "full"
+        target_section = "all" if norm_kind == "full" else norm_kind
+        with self._lock:
+            raw_items = list(self._load_items_locked())
+        out: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or "").strip()
+            if not pid or pid in seen_ids or pid.startswith("ci-verify-"):
+                continue
+            if _norm_section(str(item.get("section") or "all")) != target_section:
+                continue
+            r2_url = str(item.get("r2Url") or "").strip()
+            r2_key = str(item.get("r2Key") or "").strip()
+            fn = str(item.get("filename") or f"{pid}.zip").strip()
+            local_path = str(item.get("localPath") or "").strip()
+            has_local = (bool(local_path) and Path(local_path).is_file()) or (
+                self.zips_dir / fn
+            ).is_file()
+            if not (r2_url or r2_key or has_local):
+                continue
+            raw_source = str(item.get("sourceLabel") or "").strip()
+            if not raw_source or raw_source.lower() == "gradient_fallback":
+                raw_source = "AI 模拟卷"
+            seen_ids.add(pid)
+            out.append(
+                {
+                    "id": pid,
+                    "title": str(item.get("title") or pid).strip(),
+                    "topic": str(item.get("topic") or "").strip(),
+                    "summary": str(item.get("summary") or "").strip(),
+                    "kind": norm_kind,
+                    "section": target_section,
+                    "filename": fn,
+                    "url": f"/api/exercises/{pid}/download",
+                    "sourceLabel": raw_source,
+                    "posterUrl": str(item.get("posterUrl") or ""),
+                    "videoUrl": str(item.get("videoUrl") or ""),
+                    "createdAt": str(item.get("createdAt") or item.get("date") or ""),
+                    "category": "online_bank",
+                    "isModule": norm_kind != "full",
+                    "sizeBytes": int(item.get("sizeBytes") or 0),
+                }
+            )
+            if len(out) >= max(1, min(100, int(limit))):
+                break
+        return out
+
     def sync_from_online_bank_and_feed(self, bank_manager: Any, feed_manager: Any) -> int:
         added = 0
         with self._lock:

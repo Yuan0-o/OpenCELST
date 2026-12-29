@@ -161,7 +161,7 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
 
         sys_prompt = server_assistant.build_system_prompt("用户昵称：Alice")
         self.assertIn("Alice", sys_prompt)
-        self.assertIn("小柯", sys_prompt)
+        self.assertIn("Aure", sys_prompt)
 
         cleaned = server_assistant.clean_messages([
             server_assistant.ChatMessage(role="assistant", content="开场白"),
@@ -221,6 +221,99 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         self.assertEqual(chunks, ["来自 Spark-X2.6-4B"])
         self.assertEqual(captured["model"], "spark-x2.6-4b")
         self.assertEqual(captured["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+
+    def test_assistant_search_triggers_and_query_extraction(self) -> None:
+        from server import assistant_search as asearch
+
+        for prompt in (
+            "你用浏览器搜一下Gemini",
+            "帮我搜下天气",
+            "查一下2026报名时间",
+            "打开浏览器查Claude",
+            "search Gemini",
+            "查天气",
+        ):
+            self.assertTrue(asearch.should_silent_search(prompt), msg=f"should trigger: {prompt}")
+
+        for prompt in (
+            "帮我分析最近的成绩",
+            "给我制定今天的练习计划",
+            "Part B 怎么快速提分？",
+            "你好",
+        ):
+            self.assertFalse(asearch.should_silent_search(prompt), msg=f"should NOT trigger: {prompt}")
+
+        self.assertEqual(asearch.extract_search_query("你用浏览器搜一下Gemini"), "Gemini")
+        self.assertEqual(asearch.extract_search_query("帮我用必应浏览器搜索一下 OpenCELST"), "OpenCELST")
+        self.assertEqual(
+            asearch.extract_search_query("上网查一下广东高考英语听说考试时间"),
+            "广东高考英语听说考试时间",
+        )
+
+    def test_assistant_search_parsers_and_ssrf_guard(self) -> None:
+        import base64
+        from server import assistant_search as asearch
+
+        rss = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<rss><channel>"
+            "<item><title>Google &lt;b&gt;Gemini&lt;/b&gt;</title>"
+            "<link>https://gemini.google.com/</link>"
+            "<description>AI assistant by Google.</description></item>"
+            "<item><title>Placeholder</title>"
+            "<link>https://example.com/fake</link>"
+            "<description>Skip me</description></item>"
+            "</channel></rss>"
+        )
+        rss_items = asearch.parse_bing_rss(rss, max_results=5)
+        self.assertEqual(len(rss_items), 1)
+        self.assertEqual(rss_items[0]["title"], "Google Gemini")
+        self.assertEqual(rss_items[0]["url"], "https://gemini.google.com/")
+
+        target = "https://deepmind.google/models/gemini/"
+        b64 = base64.urlsafe_b64encode(target.encode("utf-8")).decode("ascii").rstrip("=")
+        bing_html = (
+            '<ol id="b_results">'
+            f'<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1{b64}">'
+            "Gemini — DeepMind</a></h2>"
+            '<div class="b_caption"><p>Multimodal model family.</p></div></li>'
+            '<li class="b_ad"><h2><a href="https://ads.example.com/">Ad</a></h2></li>'
+            "</ol>"
+        )
+        html_items = asearch.parse_bing_html(bing_html, max_results=5)
+        self.assertEqual(len(html_items), 1)
+        self.assertEqual(html_items[0]["url"], target)
+        self.assertIn("Multimodal", html_items[0]["snippet"])
+
+        ddg_html = (
+            '<a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fai.google.dev%2F">'
+            "Google AI for Developers</a>"
+            '<a class="result__snippet">Build with Gemini.</a>'
+        )
+        ddg_items = asearch.parse_ddg_html(ddg_html, max_results=5)
+        self.assertEqual(len(ddg_items), 1)
+        self.assertEqual(ddg_items[0]["url"], "https://ai.google.dev/")
+
+        ctx = asearch.format_search_context("Gemini", rss_items)
+        self.assertIn("内置必应引擎静默完成检索", ctx)
+        self.assertIn("https://gemini.google.com/", ctx)
+
+        # SSRF rejection for fetch_public_url_snippet
+        for bad_url in (
+            "http://127.0.0.1/",
+            "https://127.0.0.1/secret",
+            "https://localhost/admin",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/internal",
+            "https://user:pass@gemini.google.com/",
+        ):
+            self.assertIsNone(asyncio.run(asearch.fetch_public_url_snippet(bad_url)), msg=bad_url)
+
+    def test_assistant_source_is_completely_silent_on_search(self) -> None:
+        src = (_ROOT / "server" / "assistant.py").read_text(encoding="utf-8")
+        self.assertNotIn("正在静默检索网络资料...", src)
+        self.assertIn("assistant_search.silent_web_search", src)
+        self.assertIn("assistant_search.extract_search_query", src)
 
 
 if __name__ == "__main__":

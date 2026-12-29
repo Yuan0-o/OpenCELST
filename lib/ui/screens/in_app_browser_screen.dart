@@ -177,6 +177,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   final FocusNode _omniboxFocus = FocusNode();
   bool _omniboxEditing = false;
 
+  // Custom clean Start Page search state (engine: Bing)
+  final TextEditingController _homeSearchController = TextEditingController();
+  final FocusNode _homeSearchFocus = FocusNode();
+
   // Multi-tab state (keeps tabs alive inside IndexedStack)
   final List<_BrowserTab> _tabs = [];
   int _activeTabIndex = 0;
@@ -210,20 +214,26 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
   }
 
+  bool _isHomeUrl(String raw) => isBingHomeUrl(raw);
+
   void _openNewTab([String url = kBrowserHomeUrl]) {
     final clean = url.trim().isEmpty ? kBrowserHomeUrl : url.trim();
+    final isHome = _isHomeUrl(clean);
     final tab = _BrowserTab(
       id: 'tab_${DateTime.now().millisecondsSinceEpoch}_${++_tabSeq}',
       url: clean,
-      title: Uri.tryParse(clean)?.host ?? '新标签页',
+      title: isHome ? '起始页' : (Uri.tryParse(clean)?.host ?? '新标签页'),
     );
+    if (isHome) {
+      tab.progress = 1.0;
+    }
     setState(() {
       _tabs.add(tab);
       _activeTabIndex = _tabs.length - 1;
       _syncActiveTabToScalars();
     });
     _syncOmniboxText(force: true);
-    if (!_useWebView) {
+    if (!_useWebView && !isHome) {
       unawaited(_loadReaderUrl(clean, pushHistory: true, targetTab: tab));
     }
   }
@@ -237,6 +247,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     });
     _syncOmniboxText(force: true);
     if (!_useWebView &&
+        !_isHomeUrl(target.url) &&
         target.readerBlocks.isEmpty &&
         !target.readerLoading &&
         !target.loadError) {
@@ -458,19 +469,24 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _currentUrl = widget.initialUrl.trim().isNotEmpty
         ? widget.initialUrl.trim()
         : kBrowserHomeUrl;
+    final isHome = _isHomeUrl(_currentUrl);
     _title = (widget.initialTitle ?? '').trim().isNotEmpty
         ? widget.initialTitle!.trim()
-        : (Uri.tryParse(_currentUrl)?.host ?? '新标签页');
-    _tabs.add(
-      _BrowserTab(
-        id: 'tab_${DateTime.now().millisecondsSinceEpoch}_${++_tabSeq}',
-        url: _currentUrl,
-        title: _title,
-      ),
+        : (isHome ? '起始页' : (Uri.tryParse(_currentUrl)?.host ?? '新标签页'));
+    final initialTab = _BrowserTab(
+      id: 'tab_${DateTime.now().millisecondsSinceEpoch}_${++_tabSeq}',
+      url: _currentUrl,
+      title: _title,
     );
+    if (isHome) {
+      initialTab.progress = 1.0;
+      _progress = 1.0;
+    }
+    _tabs.add(initialTab);
     _activeTabIndex = 0;
     _omniboxController = TextEditingController(text: _displayUrl(_currentUrl));
     _omniboxFocus.addListener(_handleOmniboxFocusChanged);
+    _homeSearchFocus.addListener(_handleHomeSearchFocusChanged);
     unawaited(InAppBrowserStore.instance.ensureLoaded());
 
     if (isOnlineAssessmentUrl(_currentUrl)) {
@@ -485,7 +501,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       });
       return;
     }
-    if (!_useWebView) {
+    if (!_useWebView && !isHome) {
       _loadReaderUrl(_currentUrl, pushHistory: true);
     }
   }
@@ -495,6 +511,9 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _omniboxFocus.removeListener(_handleOmniboxFocusChanged);
     _omniboxFocus.dispose();
     _omniboxController.dispose();
+    _homeSearchFocus.removeListener(_handleHomeSearchFocusChanged);
+    _homeSearchFocus.dispose();
+    _homeSearchController.dispose();
     for (final token in _cancelTokens.values) {
       token.cancel();
     }
@@ -503,8 +522,30 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     super.dispose();
   }
 
+  void _handleHomeSearchFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _submitHomeSearch(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      _homeSearchFocus.requestFocus();
+      return;
+    }
+    _homeSearchController.clear();
+    _homeSearchFocus.unfocus();
+    _submitOmnibox(trimmed);
+  }
+
+  void _goHome() {
+    _omniboxFocus.unfocus();
+    _homeSearchFocus.unfocus();
+    unawaited(_navigateTo(kBrowserHomeUrl));
+  }
+
   String _displayUrl(String raw) {
     final clean = raw.trim();
+    if (_isHomeUrl(clean)) return '';
     final uri = Uri.tryParse(clean);
     if (uri == null || uri.host.isEmpty) return clean;
     final path = uri.path == '/' ? '' : uri.path;
@@ -514,7 +555,9 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
 
   void _syncOmniboxText({bool force = false}) {
     if (_omniboxEditing && !force) return;
-    final nextText = _omniboxEditing ? _currentUrl : _displayUrl(_currentUrl);
+    final nextText = _omniboxEditing
+        ? (_isHomeUrl(_currentUrl) ? '' : _currentUrl)
+        : _displayUrl(_currentUrl);
     if (_omniboxController.text != nextText) {
       _omniboxController.text = nextText;
     }
@@ -526,7 +569,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     setState(() {
       _omniboxEditing = focused;
       if (focused) {
-        _omniboxController.text = _currentUrl;
+        _omniboxController.text = _isHomeUrl(_currentUrl) ? '' : _currentUrl;
         _omniboxController.selection = TextSelection(
           baseOffset: 0,
           extentOffset: _omniboxController.text.length,
@@ -557,6 +600,31 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
           BrowserDownloadRequest(url: clean, referer: _currentUrl),
         ),
       );
+      return;
+    }
+    if (_isHomeUrl(clean)) {
+      final tab = _activeTab;
+      if (tab != null) {
+        tab.url = clean;
+        tab.title = '起始页';
+        tab.webCtrl = null;
+        tab.loadError = false;
+        tab.progress = 1.0;
+        tab.canGoBack = false;
+        tab.canGoForward = false;
+        tab.readerBlocks = const [];
+        tab.readerLoading = false;
+      }
+      setState(() {
+        _currentUrl = clean;
+        _title = '起始页';
+        _webCtrl = null;
+        _loadError = false;
+        _progress = 1.0;
+        _webCanGoBack = false;
+        _webCanGoForward = false;
+      });
+      _syncOmniboxText(force: true);
       return;
     }
     if (_useWebView) {
@@ -1065,52 +1133,33 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
           return;
         }
       }
-      // Step back to Bing homepage when on a non-Bing page with no back history.
+      // Step back to the custom Start Page when on a non-home page with no back history.
       final tab = _activeTab;
-      final wasError = _loadError || (tab?.loadError ?? false);
-      final ctrl = tab?.webCtrl ?? _webCtrl;
       if (tab != null) {
         tab.url = kBrowserHomeUrl;
+        tab.title = '起始页';
         tab.loadError = false;
-        tab.progress = 0.25;
+        tab.progress = 1.0;
         tab.canGoBack = false;
+        tab.canGoForward = false;
+        tab.webCtrl = null;
+        tab.readerBlocks = const [];
+        tab.readerLoading = false;
         if (!_useWebView) {
-          tab.readerHistory
-            ..clear()
-            ..add(kBrowserHomeUrl);
-          tab.readerHistoryIndex = 0;
-        } else if (wasError || ctrl == null) {
-          tab.webCtrl = null;
+          tab.readerHistory.clear();
+          tab.readerHistoryIndex = -1;
         }
       }
       setState(() {
         _currentUrl = kBrowserHomeUrl;
+        _title = '起始页';
         _loadError = false;
-        _progress = 0.25;
+        _progress = 1.0;
         _webCanGoBack = false;
-        if (_useWebView && (wasError || ctrl == null)) {
-          _webCtrl = null;
-        }
+        _webCanGoForward = false;
+        _webCtrl = null;
       });
       _syncOmniboxText(force: true);
-      if (_useWebView) {
-        if (ctrl != null && !wasError) {
-          try {
-            await ctrl.loadUrl(kBrowserHomeUrl);
-          } catch (_) {
-            if (mounted && !_exiting) {
-              if (tab != null) tab.progress = 1.0;
-              setState(() => _progress = 1.0);
-            }
-          }
-        }
-      } else {
-        await _loadReaderUrl(
-          kBrowserHomeUrl,
-          pushHistory: false,
-          targetTab: tab,
-        );
-      }
     } finally {
       _handlingBack = false;
     }
@@ -1139,6 +1188,14 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   Future<void> _reload() async {
+    if (_isHomeUrl(_currentUrl)) {
+      unawaited(InAppBrowserStore.instance.ensureLoaded());
+      setState(() {
+        _loadError = false;
+        _progress = 1.0;
+      });
+      return;
+    }
     final tab = _activeTab;
     final wasError = _loadError || (tab?.loadError ?? false);
     if (_useWebView) {
@@ -1601,6 +1658,16 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
               child: CelstGroupedList(
             dividerIndent: 58,
             children: [
+              if (!_isHomeUrl(_currentUrl))
+                CelstGroupedRow(
+                  icon: Icons.home_rounded,
+                  iconBg: p.accent,
+                  title: '返回起始页',
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _goHome();
+                  },
+                ),
               CelstGroupedRow(
                 icon: Icons.refresh_rounded,
                 iconBg: p.accent,
@@ -1949,6 +2016,15 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                     color: p.label,
                   ),
                   onPressed: _reload,
+                ),
+                IconButton(
+                  tooltip: '起始页',
+                  icon: Icon(
+                    Icons.home_outlined,
+                    size: 20,
+                    color: p.label,
+                  ),
+                  onPressed: _goHome,
                 ),
                 const SizedBox(width: IosSpacing.s4),
                 Expanded(child: _buildOmnibox(p, compact: false)),
@@ -2307,6 +2383,430 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     );
   }
 
+  Widget _buildStartPage(CelstPalette p) {
+    const shortcuts = [
+      (
+        title: 'OpenCELST 官网',
+        host: 'opencelst.cv',
+        url: 'https://opencelst.cv',
+        icon: Icons.language_rounded,
+      ),
+      (
+        title: '必应词典',
+        host: 'cn.bing.com/dict',
+        url: 'https://cn.bing.com/dict',
+        icon: Icons.translate_rounded,
+      ),
+      (
+        title: '剑桥词典',
+        host: 'dictionary.cambridge.org',
+        url: 'https://dictionary.cambridge.org',
+        icon: Icons.menu_book_rounded,
+      ),
+      (
+        title: '维基百科',
+        host: 'zh.wikipedia.org',
+        url: 'https://zh.wikipedia.org',
+        icon: Icons.public_rounded,
+      ),
+    ];
+    final shortcutColors = [p.accent, p.teal, p.indigo, p.purple];
+
+    return CelstAmbientBackground(
+      animate: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 560;
+          final topGap = (constraints.maxHeight * 0.10).clamp(24.0, 88.0);
+          return SingleChildScrollView(
+            key: const Key('browser-start-page'),
+            physics: const BouncingScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              IosSpacing.s20,
+              topGap,
+              IosSpacing.s20,
+              IosSpacing.s32,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Minimalist brand hero
+                    Center(
+                      child: Container(
+                        width: 60,
+                        height: 60,
+                        decoration: CelstShape.squircleDecoration(
+                          radius: IosRadius.lg,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [p.accent, p.teal],
+                          ),
+                          shadows: [
+                            BoxShadow(
+                              color: p.accent
+                                  .withValues(alpha: p.isDark ? 0.35 : 0.24),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.explore_rounded,
+                          size: 30,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: IosSpacing.s16),
+                    Text(
+                      '纯净搜索',
+                      textAlign: TextAlign.center,
+                      style: IosText.title2(color: p.label),
+                    ),
+                    const SizedBox(height: IosSpacing.s8),
+                    Center(
+                      child: CelstPillBadge(
+                        label: '必应引擎 · 无广告纯净模式',
+                        color: p.secondaryLabel,
+                        backgroundColor: p.tertiaryFill,
+                        borderColor: p.borderSubtle,
+                        borderWidth: 0.6,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: IosSpacing.s24),
+                    // Hero Liquid Glass search bar
+                    GlassSurface(
+                      key: const Key('browser-home-search-bar'),
+                      material: GlassMaterial.regular,
+                      backdrop: false,
+                      shape: StadiumBorder(
+                        side: BorderSide(
+                          color: _homeSearchFocus.hasFocus
+                              ? p.accent
+                              : p.borderSubtle,
+                          width: _homeSearchFocus.hasFocus ? 1.5 : 0.75,
+                        ),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+                      child: SizedBox(
+                        height: 46,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.search_rounded,
+                              size: 20,
+                              color: p.accent,
+                            ),
+                            const SizedBox(width: IosSpacing.s8),
+                            Expanded(
+                              child: TextField(
+                                key: const Key('browser-home-search-input'),
+                                controller: _homeSearchController,
+                                focusNode: _homeSearchFocus,
+                                textInputAction: TextInputAction.search,
+                                autocorrect: false,
+                                style: IosText.body(color: p.label)
+                                    .copyWith(fontSize: 15.5),
+                                decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
+                                  hintText: '搜索网页或输入网址',
+                                  hintStyle:
+                                      IosText.body(color: p.tertiaryLabel)
+                                          .copyWith(fontSize: 15.5),
+                                ),
+                                onSubmitted: _submitHomeSearch,
+                              ),
+                            ),
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _homeSearchController,
+                              builder: (_, val, __) {
+                                if (val.text.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return IconButton(
+                                  tooltip: '清除输入',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 44,
+                                    minHeight: 44,
+                                  ),
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: p.secondaryLabel,
+                                  ),
+                                  onPressed: () => _homeSearchController.clear(),
+                                );
+                              },
+                            ),
+                            PressableScale(
+                              child: GestureDetector(
+                                key: const Key('browser-home-search-submit'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _submitHomeSearch(
+                                  _homeSearchController.text,
+                                ),
+                                child: SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: Center(
+                                    child: Container(
+                                      width: 38,
+                                      height: 38,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [p.accent, p.teal],
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        Icons.arrow_forward_rounded,
+                                        size: 19,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: IosSpacing.s32),
+                    // Quick access learning shortcuts
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 10),
+                      child: Text(
+                        '快捷访问',
+                        style: IosText.footnote(color: p.secondaryLabel)
+                            .copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    if (isWide)
+                      Row(
+                        children: [
+                          for (var i = 0; i < shortcuts.length; i++) ...[
+                            Expanded(
+                              child: _buildShortcutTile(
+                                p,
+                                title: shortcuts[i].title,
+                                host: shortcuts[i].host,
+                                url: shortcuts[i].url,
+                                icon: shortcuts[i].icon,
+                                color: shortcutColors[i],
+                              ),
+                            ),
+                            if (i < shortcuts.length - 1)
+                              const SizedBox(width: IosSpacing.s12),
+                          ],
+                        ],
+                      )
+                    else
+                      Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildShortcutTile(
+                                  p,
+                                  title: shortcuts[0].title,
+                                  host: shortcuts[0].host,
+                                  url: shortcuts[0].url,
+                                  icon: shortcuts[0].icon,
+                                  color: shortcutColors[0],
+                                ),
+                              ),
+                              const SizedBox(width: IosSpacing.s12),
+                              Expanded(
+                                child: _buildShortcutTile(
+                                  p,
+                                  title: shortcuts[1].title,
+                                  host: shortcuts[1].host,
+                                  url: shortcuts[1].url,
+                                  icon: shortcuts[1].icon,
+                                  color: shortcutColors[1],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: IosSpacing.s12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildShortcutTile(
+                                  p,
+                                  title: shortcuts[2].title,
+                                  host: shortcuts[2].host,
+                                  url: shortcuts[2].url,
+                                  icon: shortcuts[2].icon,
+                                  color: shortcutColors[2],
+                                ),
+                              ),
+                              const SizedBox(width: IosSpacing.s12),
+                              Expanded(
+                                child: _buildShortcutTile(
+                                  p,
+                                  title: shortcuts[3].title,
+                                  host: shortcuts[3].host,
+                                  url: shortcuts[3].url,
+                                  icon: shortcuts[3].icon,
+                                  color: shortcutColors[3],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    // Recent visits (hidden when empty)
+                    AnimatedBuilder(
+                      animation: InAppBrowserStore.instance,
+                      builder: (ctx, _) {
+                        final recent = InAppBrowserStore.instance.history
+                            .where((h) => !isBingHomeUrl(h.url))
+                            .take(4)
+                            .toList();
+                        if (recent.isEmpty) return const SizedBox.shrink();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SizedBox(height: IosSpacing.s24),
+                            Row(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: Text(
+                                    '最近访问',
+                                    style:
+                                        IosText.footnote(color: p.secondaryLabel)
+                                            .copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                const Spacer(),
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    minimumSize: const Size(44, 44),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                                  onPressed: () => unawaited(
+                                    InAppBrowserStore.instance
+                                        .clearDataSince(null),
+                                  ),
+                                  child: Text(
+                                    '清空',
+                                    style: IosText.footnote(color: p.accent),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            CelstGroupedList(
+                              dividerIndent: 54,
+                              children: [
+                                for (final item in recent)
+                                  CelstGroupedRow(
+                                    icon: Icons.history_rounded,
+                                    iconBg: p.secondaryLabel,
+                                    title: item.title.trim().isNotEmpty
+                                        ? item.title.trim()
+                                        : _displayUrl(item.url),
+                                    subtitle: _displayUrl(item.url),
+                                    showChevron: true,
+                                    onTap: () =>
+                                        unawaited(_navigateTo(item.url)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildShortcutTile(
+    CelstPalette p, {
+    required String title,
+    required String host,
+    required String url,
+    required IconData icon,
+    required Color color,
+  }) {
+    return PressableScale(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(_navigateTo(url)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 84),
+          child: GlassSurface(
+            backdrop: false,
+            material: GlassMaterial.thin,
+            shape: CelstShape.squircle(
+              IosRadius.md,
+              side: BorderSide(color: p.borderSubtle, width: 0.6),
+            ),
+            padding: const EdgeInsets.all(IosSpacing.s12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: CelstShape.squircleDecoration(
+                    radius: IosRadius.sm,
+                    color: color.withValues(alpha: p.isDark ? 0.24 : 0.14),
+                  ),
+                  child: Icon(icon, size: 20, color: color),
+                ),
+                const SizedBox(height: IosSpacing.s8),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.footnote(color: p.label).copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  host,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.caption2(color: p.secondaryLabel),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
@@ -2323,85 +2823,117 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
         index: _activeTabIndex.clamp(0, _tabs.isEmpty ? 0 : _tabs.length - 1),
         children: [
           for (final tab in _tabs)
-            KeyedSubtree(
-              key: ValueKey('browser-tab-${tab.id}'),
-              child: buildInAppWebView(
-                url: tab.url,
-                backgroundColor: p.secondaryGroupedBg,
-                onTitleChanged: (t) {
-                  if (!mounted || t.isEmpty) return;
-                  tab.title = t;
-                  InAppBrowserStore.instance.recordVisit(tab.url, t);
-                  if (identical(tab, _activeTab)) {
-                    setState(() => _title = t);
-                  } else {
-                    setState(() {});
-                  }
-                },
-                onUrlChanged: (u) {
-                  if (u.isEmpty) return;
-                  if (isOnlineAssessmentUrl(u)) {
-                    _handleOnlineAssessmentUrl(u);
-                    return;
-                  }
-                  tab.url = u;
-                  InAppBrowserStore.instance.recordVisit(u, tab.title);
-                  if (mounted && identical(tab, _activeTab)) {
-                    setState(() {
-                      _currentUrl = u;
-                      _syncOmniboxText();
-                    });
-                  }
-                },
-                onProgressChanged: (v) {
-                  tab.progress = v;
-                  if (mounted && identical(tab, _activeTab)) {
-                    setState(() => _progress = v);
-                  }
-                },
-                onHistoryChanged: (canBack, canFwd) {
-                  tab.canGoBack = canBack;
-                  tab.canGoForward = canFwd;
-                  if (mounted && identical(tab, _activeTab)) {
-                    setState(() {
-                      _webCanGoBack = canBack;
-                      _webCanGoForward = canFwd;
-                    });
-                  }
-                },
-                onOpenNewTab: (newUrl) {
-                  if (mounted && newUrl.trim().isNotEmpty) {
-                    _openNewTab(newUrl);
-                  }
-                },
-                onControllerReady: (ctrl) {
-                  tab.webCtrl = ctrl;
-                  if (mounted && identical(tab, _activeTab)) {
-                    setState(() => _webCtrl = ctrl);
-                  }
-                },
-                onDownloadRequested: (req) {
-                  if (mounted) {
-                    unawaited(_startDownload(req));
-                  }
-                },
-                onError: () {
-                  tab.loadError = true;
-                  tab.progress = 1.0;
-                  if (mounted &&
-                      !_returnedToApp &&
-                      identical(tab, _activeTab)) {
-                    setState(() {
-                      _loadError = true;
-                      _progress = 1.0;
-                    });
-                  }
-                },
-                onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+            if (_isHomeUrl(tab.url))
+              KeyedSubtree(
+                key: ValueKey('browser-tab-${tab.id}-home'),
+                child: _buildStartPage(p),
+              )
+            else
+              KeyedSubtree(
+                key: ValueKey('browser-tab-${tab.id}-web'),
+                child: buildInAppWebView(
+                  url: tab.url,
+                  backgroundColor: p.secondaryGroupedBg,
+                  onTitleChanged: (t) {
+                    if (!mounted || t.isEmpty || _isHomeUrl(tab.url)) return;
+                    tab.title = t;
+                    InAppBrowserStore.instance.recordVisit(tab.url, t);
+                    if (identical(tab, _activeTab)) {
+                      setState(() => _title = t);
+                    } else {
+                      setState(() {});
+                    }
+                  },
+                  onUrlChanged: (u) {
+                    if (u.isEmpty) return;
+                    if (isOnlineAssessmentUrl(u)) {
+                      _handleOnlineAssessmentUrl(u);
+                      return;
+                    }
+                    if (_isHomeUrl(u)) {
+                      tab.url = u;
+                      tab.title = '起始页';
+                      tab.webCtrl = null;
+                      tab.progress = 1.0;
+                      tab.loadError = false;
+                      tab.canGoBack = false;
+                      tab.canGoForward = false;
+                      if (mounted && identical(tab, _activeTab)) {
+                        setState(() {
+                          _currentUrl = u;
+                          _title = '起始页';
+                          _webCtrl = null;
+                          _progress = 1.0;
+                          _loadError = false;
+                          _webCanGoBack = false;
+                          _webCanGoForward = false;
+                          _syncOmniboxText();
+                        });
+                      } else if (mounted) {
+                        setState(() {});
+                      }
+                      return;
+                    }
+                    tab.url = u;
+                    InAppBrowserStore.instance.recordVisit(u, tab.title);
+                    if (mounted && identical(tab, _activeTab)) {
+                      setState(() {
+                        _currentUrl = u;
+                        _syncOmniboxText();
+                      });
+                    }
+                  },
+                  onProgressChanged: (v) {
+                    tab.progress = v;
+                    if (mounted && identical(tab, _activeTab)) {
+                      setState(() => _progress = v);
+                    }
+                  },
+                  onHistoryChanged: (canBack, canFwd) {
+                    tab.canGoBack = canBack;
+                    tab.canGoForward = canFwd;
+                    if (mounted && identical(tab, _activeTab)) {
+                      setState(() {
+                        _webCanGoBack = canBack;
+                        _webCanGoForward = canFwd;
+                      });
+                    }
+                  },
+                  onOpenNewTab: (newUrl) {
+                    if (mounted && newUrl.trim().isNotEmpty) {
+                      _openNewTab(newUrl);
+                    }
+                  },
+                  onControllerReady: (ctrl) {
+                    tab.webCtrl = ctrl;
+                    if (mounted && identical(tab, _activeTab)) {
+                      setState(() => _webCtrl = ctrl);
+                    }
+                  },
+                  onDownloadRequested: (req) {
+                    if (mounted) {
+                      unawaited(_startDownload(req));
+                    }
+                  },
+                  onError: () {
+                    tab.loadError = true;
+                    tab.progress = 1.0;
+                    if (mounted &&
+                        !_returnedToApp &&
+                        identical(tab, _activeTab)) {
+                      setState(() {
+                        _loadError = true;
+                        _progress = 1.0;
+                      });
+                    }
+                  },
+                  onInterceptOnlineAssessment: _handleOnlineAssessmentUrl,
+                ),
               ),
-            ),
         ],
       );
+    } else if (_isHomeUrl(_currentUrl)) {
+      mainContent = _buildStartPage(p);
     } else {
       mainContent = _buildReaderBody(p);
     }

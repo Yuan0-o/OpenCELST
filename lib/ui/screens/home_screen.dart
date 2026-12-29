@@ -182,11 +182,14 @@ class _HomeScreenState extends State<HomeScreen> {
   CelstPaper? _selectedPaper;
   final Map<String, CelstPaper> _localPaperCache = {};
   final Set<String> _sessionGeneratedAiPaperIds = {};
+  static const int _kDefaultOnlineFeedCards = 16;
+
   List<OnlinePaperEntry> _onlinePapers = const [];
   List<OnlinePaperEntry> _onlineFeedPapers = const [];
   int _feedOffset = 0;
   bool _refreshingFeed = false;
-  int _visibleFeedCount = 6;
+  double _feedRefreshTurns = 0.0;
+  int _visibleFeedCount = _kDefaultOnlineFeedCards;
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
   bool _userPickedPaper = false;
@@ -506,47 +509,65 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(_loadOnlineScrapedFeed());
   }
 
-  Future<void> _loadOnlineScrapedFeed({bool forceRemote = false}) async {
-    if (!forceRemote && _onlineFeedPapers.length > _visibleFeedCount) {
-      setState(() {
-        _feedOffset = (_feedOffset + _visibleFeedCount) % _onlineFeedPapers.length;
-      });
-      unawaited(_loadOnlineScrapedFeed(forceRemote: true));
-      return;
-    }
+  Future<void> _loadOnlineScrapedFeed({
+    bool forceRemote = false,
+    bool fromUserTap = false,
+  }) async {
     if (_refreshingFeed) return;
-    _refreshingFeed = true;
+    if (fromUserTap) {
+      triggerIosHaptic(selection: true);
+      setState(() {
+        _refreshingFeed = true;
+        _feedRefreshTurns += 1.0;
+        _visibleFeedCount = _kDefaultOnlineFeedCards;
+        if (_onlineFeedPapers.length > _kDefaultOnlineFeedCards) {
+          _feedOffset =
+              (_feedOffset + _kDefaultOnlineFeedCards) % _onlineFeedPapers.length;
+        }
+      });
+    } else {
+      _refreshingFeed = true;
+    }
     final apiBase = widget.authController?.apiBaseUrl ??
         widget.aiPaperService?.config.apiBaseUrl ??
         '';
     if (apiBase.trim().isEmpty) {
-      _refreshingFeed = false;
+      if (mounted) {
+        setState(() => _refreshingFeed = false);
+      } else {
+        _refreshingFeed = false;
+      }
       return;
     }
     try {
       final bank = await widget.paperRepository.fetchOnlineBank(
         apiBase,
         kind: 'full',
-        limit: 24,
+        limit: 48,
       );
       if (!mounted) return;
       if (bank.isNotEmpty) {
         setState(() {
           _onlineFeedPapers = bank;
-          _feedOffset = _feedOffset % _onlineFeedPapers.length;
-          _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
+          _feedOffset = fromUserTap ? 0 : (_feedOffset % bank.length);
+          _visibleFeedCount = _kDefaultOnlineFeedCards.clamp(1, bank.length);
         });
         return;
       }
       final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
       if (!mounted || feed.isEmpty) return;
+      final next = feed.take(48).toList();
       setState(() {
-        _onlineFeedPapers = feed.take(24).toList();
-        _feedOffset = _feedOffset % _onlineFeedPapers.length;
-        _visibleFeedCount = _visibleFeedCount.clamp(6, _onlineFeedPapers.length);
+        _onlineFeedPapers = next;
+        _feedOffset = fromUserTap ? 0 : (_feedOffset % next.length);
+        _visibleFeedCount = _kDefaultOnlineFeedCards.clamp(1, next.length);
       });
     } finally {
-      _refreshingFeed = false;
+      if (mounted) {
+        setState(() => _refreshingFeed = false);
+      } else {
+        _refreshingFeed = false;
+      }
     }
   }
 
@@ -761,13 +782,13 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildOnlineFeedSection({required bool desktop}) {
     if (_onlineFeedPapers.isEmpty) return const SizedBox.shrink();
     final p = CelstColors.of(context);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final total = _onlineFeedPapers.length;
     final rotated = <OnlinePaperEntry>[];
     for (var i = 0; i < total; i++) {
       rotated.add(_onlineFeedPapers[(_feedOffset + i) % total]);
     }
     final shown = rotated.take(_visibleFeedCount).toList();
-    final hasMore = shown.length < total;
     final cardH = desktop ? 118.0 : 112.0;
     final rows = <Widget>[];
     for (var i = 0; i < shown.length; i += 2) {
@@ -812,40 +833,67 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: IosText.headline(color: p.label),
               ),
             ),
-            GestureDetector(
-              onTap: () => unawaited(_loadOnlineScrapedFeed()),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.refresh_rounded, size: 15, color: p.accent),
-                  const SizedBox(width: 4),
-                  Text(
-                    '换一批',
-                    style: IosText.caption1(color: p.accent).copyWith(
-                      fontWeight: FontWeight.w600,
+            Semantics(
+              button: true,
+              label: '换一批',
+              child: PressableScale(
+                child: GestureDetector(
+                  key: const Key('online-feed-refresh-button'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _refreshingFeed
+                      ? null
+                      : () => unawaited(
+                            _loadOnlineScrapedFeed(
+                              forceRemote: true,
+                              fromUserTap: true,
+                            ),
+                          ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: IosSpacing.s44,
+                      minWidth: IosSpacing.s44,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedRotation(
+                            key: const Key('online-feed-refresh-spinner'),
+                            turns: _feedRefreshTurns,
+                            duration: disableAnim
+                                ? Duration.zero
+                                : const Duration(milliseconds: 600),
+                            curve: Curves.easeInOutCubic,
+                            onEnd: () {
+                              if (_refreshingFeed && mounted) {
+                                setState(() => _feedRefreshTurns += 1.0);
+                              }
+                            },
+                            child: Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: p.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '换一批',
+                            style: IosText.caption1(color: p.accent).copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: IosSpacing.s12),
         ...rows,
-        if (hasMore) ...[
-          const SizedBox(height: 4),
-          Center(
-            child: GlassButton(
-              variant: GlassButtonVariant.glass,
-              onPressed: () {
-                setState(() {
-                  _visibleFeedCount = (_visibleFeedCount + 6).clamp(6, total);
-                });
-              },
-              child: const Text('加载更多试题'),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -855,7 +903,10 @@ class _HomeScreenState extends State<HomeScreen> {
     OnlinePaperEntry entry, {
     double height = 112.0,
   }) {
-    final badge = (entry.sourceLabel ?? '在线题库').trim();
+    final rawBadge = (entry.sourceLabel ?? '在线题库').trim();
+    final badge = rawBadge.toLowerCase() == 'gradient_fallback'
+        ? 'AI 模拟卷'
+        : (rawBadge.isEmpty ? '在线题库' : rawBadge);
     return GestureDetector(
       onTap: _loadingPaper ? null : () => _startOnlineFeedPaper(entry),
       child: SizedBox(
@@ -1698,16 +1749,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (_visibleFeedCount < _onlineFeedPapers.length &&
-              n.metrics.pixels >= n.metrics.maxScrollExtent - 160) {
-            setState(() {
-              _visibleFeedCount = (_visibleFeedCount + 6)
-                  .clamp(6, _onlineFeedPapers.length);
-            });
-          }
-          return false;
-        },
+        onNotification: (_) => false,
         child: SingleChildScrollView(
       physics: const TopClampingBouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],
@@ -2226,16 +2268,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (_visibleFeedCount < _onlineFeedPapers.length &&
-              n.metrics.pixels >= n.metrics.maxScrollExtent - 160) {
-            setState(() {
-              _visibleFeedCount = (_visibleFeedCount + 6)
-                  .clamp(6, _onlineFeedPapers.length);
-            });
-          }
-          return false;
-        },
+        onNotification: (_) => false,
         child: SingleChildScrollView(
       physics: const TopClampingBouncingScrollPhysics(),
       controller: _tabScrollCtrls[0],

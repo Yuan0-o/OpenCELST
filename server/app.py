@@ -1248,20 +1248,30 @@ def get_online_papers_bank(
     shuffle: int = Query(default=1),
     limit: int = Query(default=20, ge=1, le=50),
 ):
-    resp = BANK_MANAGER.get_public_response(kind=kind, shuffle=bool(shuffle), limit=limit)
+    resp = BANK_MANAGER.get_public_response(kind=kind, shuffle=bool(shuffle), limit=max(limit, 50))
+    seen = {str(x.get("id")) for x in resp["items"]}
     # Merge live hourly rotated full papers if available
     if resp["kind"] == "full":
-        seen = {str(x.get("id")) for x in resp["items"]}
         feed_items = (FEED_MANAGER.get_public_feed().get("items") or [])
         for fi in feed_items:
             fid = str(fi.get("id") or "")
             if fid and fid not in seen:
                 seen.add(fid)
                 resp["items"].append(fi)
-        if shuffle and len(resp["items"]) > 1:
-            random.shuffle(resp["items"])
-        resp["items"] = resp["items"][:limit]
-        resp["count"] = len(resp["items"])
+    # Merge persistent downloadable items from EXERCISE_CATALOG so the home bank stays rich (16+ cards)
+    catalog_items = EXERCISE_CATALOG.list_items_for_online_bank(
+        kind=resp["kind"],
+        limit=max(limit, 60),
+    )
+    for ci in catalog_items:
+        cid = str(ci.get("id") or "")
+        if cid and cid not in seen:
+            seen.add(cid)
+            resp["items"].append(ci)
+    if shuffle and len(resp["items"]) > 1:
+        random.shuffle(resp["items"])
+    resp["items"] = resp["items"][:limit]
+    resp["count"] = len(resp["items"])
     return JSONResponse(resp, headers=_NO_CACHE_HEADERS)
 
 

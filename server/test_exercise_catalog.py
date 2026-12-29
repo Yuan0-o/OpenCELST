@@ -239,6 +239,65 @@ class ExerciseCatalogTests(unittest.TestCase):
 
             self.assertEqual(cat.sync_from_online_bank_and_feed(_Broken(), _Broken()), 0)
 
+    def test_list_items_for_online_bank_filters_and_normalizes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cat = ec.ExerciseCatalog(Path(td) / "cat")
+            unconf = _FakeR2(configured=False)
+            cat.register_paper(
+                paper_id="full-1",
+                title="Full Paper 1",
+                section="all",
+                source_label="Gradient_Fallback",
+                zip_bytes=b"pk-1",
+                r2_client=unconf,
+            )
+            cat.register_paper(
+                paper_id="full-2",
+                title="Full Paper 2",
+                section="all",
+                source_label="Coverr",
+                zip_bytes=b"pk-2",
+                r2_client=unconf,
+            )
+            cat.register_paper(
+                paper_id="ci-verify-full-smoke",
+                title="Smoke Paper",
+                section="all",
+                source_label="AI 模拟卷",
+                zip_bytes=b"pk-smoke",
+                r2_client=unconf,
+            )
+            cat.register_paper(
+                paper_id="part-a-only",
+                title="Module A",
+                section="part_a",
+                source_label="Pexels",
+                zip_bytes=b"pk-a",
+                r2_client=unconf,
+            )
+            # Item without downloadable zip/R2 must be excluded
+            cat.register_paper(
+                paper_id="full-missing-zip",
+                title="No File",
+                section="all",
+                source_label="Coverr",
+                r2_client=unconf,
+            )
+
+            full_items = cat.list_items_for_online_bank(kind="full", limit=48)
+            ids = {x["id"] for x in full_items}
+            self.assertEqual(ids, {"full-1", "full-2"})
+            by_id = {x["id"]: x for x in full_items}
+            self.assertEqual(by_id["full-1"]["sourceLabel"], "AI 模拟卷")
+            self.assertEqual(by_id["full-1"]["url"], "/api/exercises/full-1/download")
+            self.assertEqual(by_id["full-2"]["sourceLabel"], "Coverr")
+            self.assertEqual(by_id["full-2"]["category"], "online_bank")
+            self.assertFalse(by_id["full-2"]["isModule"])
+
+            part_a_items = cat.list_items_for_online_bank(kind="part_a", limit=48)
+            self.assertEqual([x["id"] for x in part_a_items], ["part-a-only"])
+            self.assertTrue(part_a_items[0]["isModule"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from server import assistant_assets
+from server import assistant_search
 from server import auth
 from server import llm_failover
 
@@ -33,12 +34,7 @@ MAX_MESSAGE_CHARS = 4000
 MAX_CONTEXT_CHARS = 6000
 RATE_LIMIT_PER_MIN = 20
 
-_PLACEHOLDER_HOSTS = frozenset({"example.com", "www.example.com", "example.org", "example.net"})
-_SEARCH_TRIGGER_RE = re.compile(
-    r"(查一下|帮我查|搜索|检索|最新|新闻|今天|昨天|明天|天气|官网|什么时候|报名时间|考试时间|分数线|政策|公告|2026|2027|https?://|什么是|是谁|哪里可以)",
-    re.IGNORECASE,
-)
-_EXPLICIT_URL_RE = re.compile(r"https://[^\s\]\)<>\"']+", re.IGNORECASE)
+_PLACEHOLDER_HOSTS = assistant_search.PLACEHOLDER_HOSTS
 
 ASSISTANT_SYSTEM_PROMPT = (
     "你是 OpenCELST 的专属学习助手「Aure」，服务于广东高考英语听说考试（CELST）备考的学生。\n"
@@ -46,8 +42,9 @@ ASSISTANT_SYSTEM_PROMPT = (
     "回答简洁自然，避免空洞的套话、无意义的系统解释或重复的免责声明，必要时用短列表；默认使用中文，英语示例保持英文。\n"
     "你可以结合下方【用户资料与学习数据】里的真实信息个性化称呼用户昵称、分析练习表现，"
     "但绝不编造数据中没有的成绩；数据缺失时坦诚说明并鼓励用户先做一次练习。\n"
-    "当需要联网查询实时资料时，系统会在后台静默为你检索真实网页并把摘要附在下方【联网检索资料】中；"
-    "请直接基于真实资料回答，绝不编造链接，也不要让用户跳去浏览器看占位网页。\n"
+    "你已内置静默必应检索能力：当用户要求搜索/查阅网页或询问最新外部事实时，系统已在后台自动调用内置必应引擎完成检索，"
+    "并把真实结果附在【联网检索资料】中。请直接基于真实资料简洁准确地回答用户并可附上真实来源标题或链接；"
+    "严禁声称自己「没有内置浏览器」「无法搜索网页」或「无法联网」，绝不编造链接，也不要让用户跳去浏览器看占位网页。\n"
     "App 当前结构（4 个底部标签）：\n"
     "  - 首页：全真模拟考试、AI 生成新卷、导入试卷、板块特训（Part A 模仿朗读 / Part B 角色扮演 / Part C 故事复述）以及在线随机题库。\n"
     "  - 历史成绩：查看历次评分明细、薄弱项分析与已归档记录。\n"
@@ -88,102 +85,40 @@ class SearchBody(BaseModel):
 
 
 def _should_silent_search(query: str) -> bool:
-    q = (query or "").strip()
-    if len(q) < 4:
-        return False
-    return bool(_SEARCH_TRIGGER_RE.search(q))
+    return assistant_search.should_silent_search(query)
+
+
+def _extract_search_query(raw_text: str) -> str:
+    return assistant_search.extract_search_query(raw_text)
 
 
 def _is_placeholder_url(url: str) -> bool:
-    try:
-        host = (urlparse(url).hostname or "").lower().rstrip(".")
-        return host in _PLACEHOLDER_HOSTS or host.endswith(".example.com")
-    except Exception:
-        return True
+    return assistant_search.is_placeholder_url(url)
 
 
 def _strip_html_tags(raw: str) -> str:
-    import html as _html
-
-    text = re.sub(r"<[^>]+>", " ", raw or "")
-    text = _html.unescape(text)
-    return re.sub(r"\s+", " ", text).strip()
+    return assistant_search.strip_html_tags(raw)
 
 
 async def _silent_web_search(query: str, *, max_results: int = 5) -> list[dict[str, str]]:
-    """Silent backend web search (Bing RSS primary + DuckDuckGo HTML fallback)."""
-    import httpx
-    import xml.etree.ElementTree as ET
-    from urllib.parse import quote_plus, parse_qs
-
-    q = (query or "").strip()[:180]
-    if not q:
-        return []
-    limit = max(1, min(8, int(max_results)))
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    }
-    results: list[dict[str, str]] = []
-    # 1) Bing RSS (fast, structured, no JS needed)
-    try:
-        bing_url = f"https://www.bing.com/search?q={quote_plus(q)}&format=rss&mkt=zh-CN"
-        async with httpx.AsyncClient(timeout=7.0, follow_redirects=True, headers=headers) as client:
-            resp = await client.get(bing_url)
-        if resp.status_code == 200 and "<item>" in resp.text:
-            root = ET.fromstring(resp.text)
-            for item in root.findall(".//item"):
-                title = _strip_html_tags(item.findtext("title") or "")
-                link = (item.findtext("link") or "").strip()
-                desc = _strip_html_tags(item.findtext("description") or "")
-                if not link.startswith("http") or _is_placeholder_url(link):
-                    continue
-                results.append({"title": title[:120], "url": link, "snippet": desc[:320]})
-                if len(results) >= limit:
-                    break
-    except Exception:
-        pass
-    if results:
-        return results
-    # 2) DuckDuckGo HTML fallback
-    try:
-        ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(q)}"
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
-            resp = await client.get(ddg_url)
-        if resp.status_code == 200:
-            blocks = re.findall(
-                r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(?:.*?<a[^>]+class="result__snippet"[^>]*>(.*?)</a>)?',
-                resp.text,
-                re.S | re.I,
-            )
-            for raw_href, raw_title, raw_snip in blocks:
-                link = raw_href
-                if "uddg=" in link:
-                    qs = parse_qs(urlparse(link).query)
-                    if qs.get("uddg"):
-                        link = qs["uddg"][0]
-                if not link.startswith("http") or _is_placeholder_url(link):
-                    continue
-                title = _strip_html_tags(raw_title)
-                snip = _strip_html_tags(raw_snip)
-                results.append({"title": title[:120], "url": link, "snippet": snip[:320]})
-                if len(results) >= limit:
-                    break
-    except Exception:
-        pass
-    return results
+    return await assistant_search.silent_web_search(query, max_results=max_results)
 
 
-def _format_search_context(results: list[dict[str, str]]) -> str:
-    if not results:
-        return ""
-    lines = ["【联网检索资料（系统后台静默查阅结果，请优先基于这些真实信息回答并适当标注来源标题）】"]
-    for idx, r in enumerate(results, 1):
-        lines.append(f"{idx}. {r.get('title', '')} — {r.get('url', '')}\n   {r.get('snippet', '')}")
-    return "\n".join(lines)
+async def _fetch_public_url_snippet(url: str) -> Optional[dict[str, str]]:
+    return await assistant_search.fetch_public_url_snippet(url)
+
+
+def _format_search_context(
+    results: list[dict[str, str]],
+    *,
+    query: str = "",
+    fetched_pages: Optional[list[dict[str, str]]] = None,
+) -> str:
+    return assistant_search.format_search_context(
+        query,
+        results,
+        fetched_pages=fetched_pages or (),
+    )
 
 
 def _rate_limited(user_id: str) -> bool:
@@ -604,23 +539,55 @@ async def _event_stream(body: ChatBody, request: Request, user_id: str) -> Async
                     break
             msgs[last_idx]["content"] = f"{msgs[last_idx]['content']}\n\n{joined}"
 
-    # 2) Silent real web search when query asks for external/current info
+    # 2) Silent real web search (100% invisible to user; no status SSE emitted)
+    last_user_idx = -1
     last_user_text = ""
-    for m in reversed(msgs):
-        if m["role"] == "user":
-            last_user_text = m["content"]
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i]["role"] == "user":
+            last_user_idx = i
+            last_user_text = msgs[i]["content"]
             break
     if last_user_text and _should_silent_search(last_user_text):
-        yield _sse({"status": "正在静默检索网络资料..."})
-        explicit_urls = [u for u in _EXPLICIT_URL_RE.findall(last_user_text) if not _is_placeholder_url(u)]
-        search_q = re.sub(r"https?://\S+", "", last_user_text).strip()[:120]
-        if not search_q and explicit_urls:
-            search_q = urlparse(explicit_urls[0]).netloc
+        explicit_urls = assistant_search.extract_explicit_urls(last_user_text, limit=1)
+        search_q = _extract_search_query(last_user_text)
+        tasks = []
         if search_q:
-            found_results = await _silent_web_search(search_q, max_results=5)
-            search_ctx = _format_search_context(found_results)
-            if search_ctx:
-                system_text = f"{system_text}\n\n{search_ctx}"
+            tasks.append(_silent_web_search(search_q, max_results=5))
+        if explicit_urls:
+            tasks.append(_fetch_public_url_snippet(explicit_urls[0]))
+        found_results: list[dict[str, str]] = []
+        fetched_pages: list[dict[str, str]] = []
+        if tasks:
+            outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+            offset = 0
+            if search_q:
+                res = outcomes[offset]
+                offset += 1
+                if isinstance(res, list):
+                    found_results = res
+            if explicit_urls and offset < len(outcomes):
+                page = outcomes[offset]
+                if isinstance(page, dict) and page.get("snippet"):
+                    fetched_pages.append(page)
+        search_ctx = _format_search_context(
+            found_results,
+            query=search_q,
+            fetched_pages=fetched_pages,
+        )
+        if search_ctx:
+            system_text = f"{system_text}\n\n{search_ctx}"
+            if last_user_idx >= 0:
+                msgs[last_user_idx]["content"] = (
+                    f"{msgs[last_user_idx]['content']}\n\n"
+                    f"[系统已静默完成检索，请直接根据以下资料回答，不要说自己没有浏览器或无法联网]\n"
+                    f"{search_ctx}"
+                )
+        elif last_user_idx >= 0:
+            msgs[last_user_idx]["content"] = (
+                f"{msgs[last_user_idx]['content']}\n\n"
+                "[提示：本次后台实时检索暂时未返回结果。请勿声称「我没有内置浏览器」；"
+                "请先根据你已知的知识简洁回答，并轻轻补充一句实时检索暂时不可用。]"
+            )
 
     try:
         if body.custom and body.custom.enabled and body.custom.base_url.strip():

@@ -168,6 +168,40 @@ const String _chromeBridgeJs = r'''
 })();
 ''';
 
+const String _bingSerpCleanJs = r'''
+(function() {
+  try {
+    if (!/(^|\.)bing\.com$/i.test(location.hostname || '')) return;
+    if (!document.getElementById('oc-bing-clean-style')) {
+      var style = document.createElement('style');
+      style.id = 'oc-bing-clean-style';
+      style.textContent = [
+        'html, body, a, button, input { -webkit-tap-highlight-color: transparent !important; outline: none !important; }',
+        'li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, .b_adSlug, [data-ad],',
+        '#bnp_container, .bnp_cookie_banner, #b_notificationContainer_bop, #b_mkt_banner,',
+        '.b_appbanner, #m_h_app_banner, .edge_promo, .b_edgePromo,',
+        '#id_rh, #id_hbfo, .b_rewards, .b_msbPromo, .b_copilotBanner,',
+        '#b_footer, .b_footerItems { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }',
+        'li.b_algo { border-radius: 14px !important; padding: 12px 14px !important; margin-bottom: 10px !important; }'
+      ].join('\n');
+      (document.head || document.documentElement).appendChild(style);
+    }
+    if (!window.__ocBingCleanObserver && document.body && typeof MutationObserver !== 'undefined') {
+      var hideAds = function() {
+        var ads = document.querySelectorAll('li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, [data-ad], .edge_promo, .b_edgePromo, .b_appbanner, #m_h_app_banner');
+        for (var i = 0; i < ads.length; i++) {
+          ads[i].style.setProperty('display', 'none', 'important');
+        }
+      };
+      hideAds();
+      var observer = new MutationObserver(hideAds);
+      observer.observe(document.body, { childList: true, subtree: true });
+      window.__ocBingCleanObserver = observer;
+    }
+  } catch (e) {}
+})();
+''';
+
 Widget buildInAppWebView({
   required String url,
   required ValueChanged<String>? onTitleChanged,
@@ -409,6 +443,9 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             unawaited(_emitHistoryState());
             try {
               await _controller.runJavaScript(_chromeBridgeJs);
+            } catch (_) {}
+            try {
+              await _controller.runJavaScript(_bingSerpCleanJs);
             } catch (_) {}
             try {
               final title = await _controller.getTitle();

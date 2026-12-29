@@ -30,6 +30,7 @@ SOURCE_LABELS: dict[str, str] = {
     "pexels": "Pexels",
     "pixabay": "Pixabay",
     "wikimedia": "Wikimedia",
+    "gradient_fallback": "AI 模拟卷",
 }
 
 

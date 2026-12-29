@@ -140,6 +140,13 @@ class InAppBrowserContractTest(unittest.TestCase):
             "calling maybePop() causes an infinite loop and freezes toolbars. Use _exitBrowser() instead.",
         )
 
+    def test_webview_io_cleans_bing_serp_ads(self) -> None:
+        wv_io = (ROOT / "lib/ui/widgets/in_app_web_view_io.dart").read_text(encoding="utf-8")
+        self.assertIn("_bingSerpCleanJs", wv_io)
+        self.assertIn("oc-bing-clean-style", wv_io)
+        self.assertIn("li.b_ad", wv_io)
+        self.assertIn("MutationObserver", wv_io)
+
     def test_landing_download_page_bridges_downloads_to_host(self) -> None:
         html = (ROOT / "landing/download.html").read_text(encoding="utf-8")
         self.assertIn("OpenCelstInAppBrowser", html)

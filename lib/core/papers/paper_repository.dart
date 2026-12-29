@@ -491,14 +491,17 @@ class PaperRepository {
     String apiBaseUrl, {
     String kind = 'full',
     int limit = 20,
+    http.Client? client,
   }) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return const [];
+    final safeLimit = limit.clamp(1, 50);
+    final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.parse(
-        '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$limit',
+        '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$safeLimit',
       );
-      final resp = await _sharedClient.get(uri).timeout(const Duration(seconds: 8));
+      final resp = await httpClient.get(uri).timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return const [];
       final obj = jsonDecode(utf8.decode(resp.bodyBytes));
       if (obj is! Map<String, dynamic>) return const [];
@@ -512,7 +515,10 @@ class PaperRepository {
         final absUrl = rawUrl.startsWith('http')
             ? rawUrl
             : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
-        final srcLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
+        final rawLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
+        final srcLabel = rawLabel.toLowerCase() == 'gradient_fallback'
+            ? 'AI 模拟卷'
+            : (rawLabel.isNotEmpty ? rawLabel : '在线题库');
         out.add(
           OnlinePaperEntry(
             id: (m['id'] ?? '').toString(),
@@ -521,7 +527,7 @@ class PaperRepository {
             topic: m['topic']?.toString(),
             category: 'online_bank',
             sourceType: 'online_bank',
-            sourceLabel: srcLabel.isNotEmpty ? srcLabel : '在线题库',
+            sourceLabel: srcLabel,
             posterUrl: m['posterUrl']?.toString(),
             hasPartAVideo: (m['videoUrl']?.toString().isNotEmpty ?? false) ||
                 (m['hasPartAVideo'] as bool? ?? (kind == 'full' || kind == 'part_a')),
@@ -530,7 +536,7 @@ class PaperRepository {
           ),
         );
       }
-      return out.take(limit).toList();
+      return out.take(safeLimit).toList();
     } catch (_) {
       return const [];
     }

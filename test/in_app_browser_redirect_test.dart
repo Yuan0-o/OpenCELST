@@ -858,19 +858,20 @@ void main() {
       await settleBounded(tester);
       expect(find.text('OpenCELST 官网'), findsOneWidget);
 
-      // Back -> Bing homepage (cn.bing.com)
+      // Back -> custom clean Start Page (cn.bing.com)
       await tester.tap(find.byTooltip('返回'));
       await settleBounded(tester);
-      expect(find.text('必应首页'), findsOneWidget);
+      expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
+      expect(find.byKey(const Key('browser-home-search-input')), findsOneWidget);
 
-      // Back on Bing homepage -> returns cleanly to parent app
+      // Back on Start Page -> returns cleanly to parent app
       await tester.tap(find.byTooltip('返回'));
       await settleBounded(tester);
       expect(find.byType(InAppBrowserScreen), findsNothing);
       expect(find.text('open-root'), findsOneWidget);
     });
 
-    testWidgets('mobile top and bottom toolbar controls all work on Bing home',
+    testWidgets('mobile top and bottom toolbar controls all work on custom Start Page',
         (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -921,14 +922,16 @@ void main() {
 
       await tester.tap(find.text('launch-browser'));
       await settleBounded(tester);
-      expect(find.text('必应首页'), findsOneWidget);
+      expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
+      expect(find.byKey(const Key('browser-home-search-input')), findsOneWidget);
+      // Zero network requests to Bing's bloated homepage HTML!
+      expect(hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0, 0);
 
-      // 1. Refresh button triggers reload.
-      final beforeHits = hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0;
+      // 1. Refresh button stays cleanly on Start Page without fetching Bing HTML.
       await tester.tap(find.byTooltip('刷新').first);
       await settleBounded(tester);
-      final afterHits = hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0;
-      expect(afterHits, greaterThan(beforeHits));
+      expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
+      expect(hits['www.bing.com/'] ?? hits['www.bing.com'] ?? 0, 0);
 
       // 2. Downloads button opens sheet and stays open.
       await tester.tap(find.byKey(const Key('chrome-downloads-button')));
@@ -967,21 +970,67 @@ void main() {
       await settleBounded(tester);
       expect(find.text('OpenCELST 下载页'), findsOneWidget);
 
-      // Back steps tab 2 to Bing home, next back closes tab 2 to tab 1.
+      // Back steps tab 2 to custom Start Page, next back closes tab 2 to tab 1.
       await tester.tap(find.byTooltip('返回'));
       await settleBounded(tester);
-      expect(find.text('必应首页'), findsOneWidget);
+      expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
 
       await tester.tap(find.byTooltip('返回'));
       await settleBounded(tester);
       expect(find.byType(InAppBrowserScreen), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
 
-      // Back on tab 1 (Bing home) exits back to the app.
+      // Back on tab 1 (Start Page) exits back to the app.
       await tester.tap(find.byTooltip('返回'));
       await settleBounded(tester);
       expect(find.byType(InAppBrowserScreen), findsNothing);
       expect(find.text('launch-browser'), findsOneWidget);
+    });
+
+    testWidgets('custom Start Page submits search queries to Bing engine',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? requestedUrl;
+      final mockClient = MockClient((req) async {
+        requestedUrl = req.url.toString();
+        return http.Response.bytes(
+          utf8.encode(
+            '<html><head><title>Gemini - 必应</title></head>'
+            '<body><h1>搜索结果：Gemini</h1></body></html>',
+          ),
+          200,
+          headers: const {'content-type': 'text/html; charset=utf-8'},
+          request: req,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: InAppBrowserScreen(
+            initialUrl: kBrowserHomeUrl,
+            useWebViewOverride: false,
+            httpClient: mockClient,
+          ),
+        ),
+      );
+      await settleBounded(tester);
+      expect(find.byKey(const Key('browser-start-page')), findsOneWidget);
+      expect(requestedUrl, isNull);
+
+      await tester.enterText(
+        find.byKey(const Key('browser-home-search-input')),
+        'Gemini',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('browser-home-search-submit')));
+      await settleBounded(tester);
+
+      expect(requestedUrl, 'https://cn.bing.com/search?q=Gemini');
+      expect(find.text('搜索结果：Gemini'), findsOneWidget);
     });
   });
 
