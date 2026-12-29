@@ -264,6 +264,309 @@ class MirrorReleaseToR2Tests(unittest.TestCase):
         self.assertIn("releases/stable/latest.json", objects)
         self.assertIn("releases/preview/latest.json", objects)
 
+    def test_release_classification_and_pick_latest(self) -> None:
+        media_rel = {
+            "tag_name": "media-2016-2026",
+            "name": "Media Archive",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "media-2016-2026.tar.zst"}],
+        }
+        draft_rel = {
+            "tag_name": "v2.0.0",
+            "name": "OpenCELST v2.0.0",
+            "draft": True,
+            "prerelease": False,
+            "assets": [{"name": "OpenCELST-Setup-x64.exe"}],
+        }
+        alpha_rel = {
+            "tag_name": "v1.2.0-alpha",
+            "name": "OpenCELST v1.2.0-alpha",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "OpenCELST-Setup-x64.exe"}],
+        }
+        old_stable = {
+            "tag_name": "v1.0.0",
+            "name": "OpenCELST v1.0.0",
+            "draft": False,
+            "prerelease": False,
+            "body": "<!-- opencelst-build-id:R20261220000000 -->\n<!-- opencelst-build-number:100 -->",
+            "assets": [{"name": "OpenCELST-Setup-x64.exe"}],
+        }
+        new_stable = {
+            "tag_name": "v1.1.0",
+            "name": "OpenCELST v1.1.0",
+            "draft": False,
+            "prerelease": False,
+            "body": "<!-- opencelst-build-id:R20261229000000 -->\n<!-- opencelst-build-number:200 -->",
+            "assets": [{"name": "OpenCELST-Setup-x64.exe"}],
+        }
+        preview_rel = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "draft": False,
+            "prerelease": True,
+            "body": "<!-- opencelst-build-id:P20261229120000 -->",
+            "assets": [{"name": "app-arm64-v8a-release.apk"}],
+        }
+        empty_stable = {
+            "tag_name": "v9.9.9",
+            "name": "OpenCELST v9.9.9",
+            "draft": False,
+            "prerelease": False,
+            "body": "<!-- opencelst-build-id:R20261230000000 -->",
+            "assets": [],
+        }
+
+        self.assertFalse(mr2.is_stable_release(media_rel))
+        self.assertFalse(mr2.is_stable_release(draft_rel))
+        self.assertFalse(mr2.is_stable_release(alpha_rel))
+        self.assertFalse(mr2.is_stable_release(preview_rel))
+        self.assertTrue(mr2.is_stable_release(old_stable))
+        self.assertTrue(mr2.is_stable_release(new_stable))
+
+        self.assertFalse(mr2.is_preview_release(media_rel))
+        self.assertFalse(mr2.is_preview_release(draft_rel))
+        self.assertFalse(mr2.is_preview_release(new_stable))
+        self.assertTrue(mr2.is_preview_release(preview_rel))
+
+        picked_stable = mr2.pick_latest_stable_release(
+            [media_rel, draft_rel, alpha_rel, old_stable, new_stable, preview_rel, empty_stable]
+        )
+        self.assertIsNotNone(picked_stable)
+        self.assertEqual(picked_stable["tag_name"], "v1.1.0")
+        picked_preview = mr2.pick_latest_preview_release(
+            [media_rel, draft_rel, alpha_rel, old_stable, new_stable, preview_rel]
+        )
+        self.assertIsNotNone(picked_preview)
+        self.assertEqual(picked_preview["tag_name"], "preview")
+
+    def test_sync_github_release_skips_unchanged_and_sync_latest_both_preserves_non_release_keys(self) -> None:
+        exe_bytes = b"stable-exe-v110"
+        exe_sha = hashlib.sha256(exe_bytes).hexdigest()
+        apk_bytes = b"preview-apk-bytes"
+        apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+
+        objects: dict[str, bytes] = {
+            "exercises/2026-A.zip": b"keep-exercise",
+            "releases/v1.0.0/OpenCELST-Setup-x64.exe": b"old-v100",
+            "releases/v1.0.0/manifest.json": b"{}",
+            "releases/latest/OpenCELST-Setup-x64.exe": b"old-latest",
+            "releases/v1.1.0/obsolete.exe": b"stale-in-v110",
+            "releases/v1.1.0/OpenCELST-Setup-x64.exe": exe_bytes,
+            "releases/v1.1.0/manifest.json": json.dumps({
+                "tag_name": "v1.1.0",
+                "assets": [
+                    {
+                        "name": "OpenCELST-Setup-x64.exe",
+                        "size": len(exe_bytes),
+                        "digest": f"sha256:{exe_sha}",
+                    }
+                ],
+            }).encode("utf-8"),
+            "releases/stable/latest.json": json.dumps({"tag_name": "v1.1.0"}).encode("utf-8"),
+        }
+        download_calls: list[str] = []
+
+        def fake_req(method, url, *, body=b"", headers=None, timeout=60.0):
+            from urllib.parse import parse_qs, urlparse
+            u = urlparse(url)
+            if "purge_cache" in url:
+                return 200, {}, json.dumps({"success": True}).encode("utf-8")
+            rel_path = u.path.split("/rel-bkt/", 1)[-1]
+            if method == "GET" and rel_path == "":
+                qs = parse_qs(u.query)
+                prefix = (qs.get("prefix") or [""])[0]
+                matched = sorted(k for k in objects if k.startswith(prefix))
+                items = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in matched)
+                xml = (
+                    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                    f'<IsTruncated>false</IsTruncated>{items}</ListBucketResult>'
+                ).encode("utf-8")
+                return 200, {}, xml
+            if method == "GET":
+                if rel_path in objects:
+                    return 200, {}, objects[rel_path]
+                return 404, {}, b""
+            if method == "HEAD":
+                if rel_path in objects:
+                    return 200, {"content-length": str(len(objects[rel_path])), "etag": '"et"'}, b""
+                return 404, {}, b""
+            if method == "PUT":
+                objects[rel_path] = body
+                return 200, {"etag": '"et"'}, b""
+            if method == "DELETE":
+                objects.pop(rel_path, None)
+                return 204, {}, b""
+            return 405, {}, b""
+
+        fake_stable = {
+            "tag_name": "v1.1.0",
+            "name": "OpenCELST v1.1.0",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/v1.1.0",
+            "published_at": "2026-12-29T08:00:00Z",
+            "body": "<!-- opencelst-app-version:1.1.0 -->\n<!-- opencelst-build-id:R20261229080000 -->",
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": len(exe_bytes),
+                    "digest": f"sha256:{exe_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.1.0/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+        fake_preview = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "prerelease": True,
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
+            "published_at": "2026-12-29T12:00:00Z",
+            "body": "<!-- opencelst-app-version:0.0.1-alpha -->\n<!-- opencelst-build-id:P20261229120000 -->",
+            "assets": [
+                {
+                    "name": "app-arm64-v8a-release.apk",
+                    "size": len(apk_bytes),
+                    "digest": f"sha256:{apk_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+                }
+            ],
+        }
+
+        def fake_fetch_channel(repo, channel, token=""):
+            return fake_stable if channel == "stable" else fake_preview
+
+        def fake_dl(url, dest, token=""):
+            download_calls.append(url)
+            Path(dest).write_bytes(apk_bytes if url.endswith(".apk") else exe_bytes)
+
+        fake_client = mr2.StdlibR2MirrorClient(
+            account_id="acct",
+            access_key_id="ak",
+            secret_access_key="sk",
+            bucket="rel-bkt",
+            public_base_url="https://dl.opencelst.cv",
+            requester=fake_req,
+            sleep_fn=lambda _: None,
+        )
+        env = {
+            "R2_ACCOUNT_ID": "acct",
+            "R2_ACCESS_KEY_ID": "ak",
+            "R2_SECRET_ACCESS_KEY": "sk",
+            "R2_BUCKET": "rel-bkt",
+            "R2_PUBLIC_BASE_URL": "https://dl.opencelst.cv",
+            "CF_API_TOKEN": "tok",
+            "CF_ZONE_ID": "zone",
+        }
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+            mr2.StdlibR2MirrorClient, "from_env", return_value=fake_client
+        ), mock.patch.object(mr2, "fetch_latest_channel_release", side_effect=fake_fetch_channel), mock.patch.object(
+            mr2, "_download_url_to_file", side_effect=fake_dl
+        ):
+            rc = mr2.main(["--sync-latest-both", "--prune-stale", "--no-verify-public"])
+
+        self.assertEqual(rc, 0)
+        # Stable v1.1.0 was already up to date, so only preview APK should be downloaded.
+        self.assertEqual(len(download_calls), 1)
+        self.assertTrue(download_calls[0].endswith("/app-arm64-v8a-release.apk"))
+        # Non-release prefix must NEVER be touched.
+        self.assertIn("exercises/2026-A.zip", objects)
+        # Old tags & stale files must be deleted.
+        self.assertNotIn("releases/v1.0.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertNotIn("releases/v1.0.0/manifest.json", objects)
+        self.assertNotIn("releases/latest/OpenCELST-Setup-x64.exe", objects)
+        self.assertNotIn("releases/v1.1.0/obsolete.exe", objects)
+        # Active stable + preview must remain.
+        self.assertIn("releases/v1.1.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertIn("releases/preview/app-arm64-v8a-release.apk", objects)
+        self.assertIn("releases/stable/latest.json", objects)
+        self.assertIn("releases/preview/latest.json", objects)
+
+    def test_dir_with_also_sync_other_channel_and_prune(self) -> None:
+        exe_bytes = b"stable-exe-v110"
+        exe_sha = hashlib.sha256(exe_bytes).hexdigest()
+        objects: dict[str, bytes] = {
+            "releases/v1.0.0/OpenCELST-Setup-x64.exe": b"old-v100",
+            "releases/v1.0.0/manifest.json": b"{}",
+        }
+
+        def fake_req(method, url, *, body=b"", headers=None, timeout=60.0):
+            from urllib.parse import parse_qs, urlparse
+            u = urlparse(url)
+            rel_path = u.path.split("/rel-bkt/", 1)[-1]
+            if method == "GET" and rel_path == "":
+                qs = parse_qs(u.query)
+                prefix = (qs.get("prefix") or [""])[0]
+                matched = sorted(k for k in objects if k.startswith(prefix))
+                items = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in matched)
+                xml = (
+                    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                    f'<IsTruncated>false</IsTruncated>{items}</ListBucketResult>'
+                ).encode("utf-8")
+                return 200, {}, xml
+            if method == "GET":
+                if rel_path in objects:
+                    return 200, {}, objects[rel_path]
+                return 404, {}, b""
+            if method == "HEAD":
+                if rel_path in objects:
+                    return 200, {"content-length": str(len(objects[rel_path]))}, b""
+                return 404, {}, b""
+            if method == "PUT":
+                objects[rel_path] = body
+                return 200, {"etag": '"et"'}, b""
+            if method == "DELETE":
+                objects.pop(rel_path, None)
+                return 204, {}, b""
+            return 405, {}, b""
+
+        fake_client = mr2.StdlibR2MirrorClient(
+            account_id="acct",
+            access_key_id="ak",
+            secret_access_key="sk",
+            bucket="rel-bkt",
+            public_base_url="https://dl.opencelst.cv",
+            requester=fake_req,
+            sleep_fn=lambda _: None,
+        )
+        fake_stable = {
+            "tag_name": "v1.1.0",
+            "name": "OpenCELST v1.1.0",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/v1.1.0",
+            "published_at": "2026-12-29T08:00:00Z",
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": len(exe_bytes),
+                    "digest": f"sha256:{exe_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.1.0/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "app-arm64-v8a-release.apk").write_bytes(b"preview-apk")
+            with mock.patch.object(
+                mr2.StdlibR2MirrorClient, "from_env", return_value=fake_client
+            ), mock.patch.object(
+                mr2, "fetch_latest_channel_release", return_value=fake_stable
+            ), mock.patch.object(
+                mr2, "_download_url_to_file", side_effect=lambda url, dest, token="": Path(dest).write_bytes(exe_bytes)
+            ):
+                rc = mr2.main([
+                    "--dir", str(d),
+                    "--tag", "preview",
+                    "--channel", "preview",
+                    "--also-sync-other-channel",
+                    "--prune-stale",
+                    "--no-verify-public",
+                ])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("releases/v1.0.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertNotIn("releases/v1.0.0/manifest.json", objects)
+        self.assertIn("releases/preview/app-arm64-v8a-release.apk", objects)
+        self.assertIn("releases/v1.1.0/OpenCELST-Setup-x64.exe", objects)
+
 
 if __name__ == "__main__":
     unittest.main()

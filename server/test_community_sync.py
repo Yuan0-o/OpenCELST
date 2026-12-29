@@ -70,16 +70,16 @@ class _StubRouter:
         self.prefix = prefix
         self.tags = tags
 
-    def get(self, _path: str):
+    def get(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 
-    def head(self, _path: str):
+    def head(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 
-    def post(self, _path: str):
+    def post(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 
-    def delete(self, _path: str):
+    def delete(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 
 
@@ -880,6 +880,227 @@ class CommunitySyncTests(unittest.TestCase):
             self.assertFalse((mirror_root / "0.0.1").exists())
             self.assertTrue((mirror_root / "v1.0.0").exists())
             self.assertTrue((mirror_root / "preview").exists())
+
+    def test_sync_release_mirrors_updates_skips_and_prunes_old_tags(self) -> None:
+        c = self.community
+        exe_bytes = b"stable-exe-v110"
+        exe_sha = hashlib.sha256(exe_bytes).hexdigest()
+        apk_bytes = b"preview-apk-bytes"
+        apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+        downloads: list[str] = []
+
+        stable_rel = {
+            "tag_name": "v1.1.0",
+            "name": "OpenCELST v1.1.0",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/v1.1.0",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-12-29T08:00:00Z",
+            "body": "<!-- opencelst-app-version:1.1.0 -->\n<!-- opencelst-build-id:R20261229080000 -->",
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": len(exe_bytes),
+                    "digest": f"sha256:{exe_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.1.0/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+        preview_rel = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
+            "draft": False,
+            "prerelease": True,
+            "published_at": "2026-12-29T12:00:00Z",
+            "body": "<!-- opencelst-app-version:0.0.1-alpha -->\n<!-- opencelst-build-id:P20261229120000 -->",
+            "assets": [
+                {
+                    "name": "app-arm64-v8a-release.apk",
+                    "size": len(apk_bytes),
+                    "digest": f"sha256:{apk_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+                }
+            ],
+        }
+
+        async def fake_gh(method, path, **_kwargs):
+            if path.endswith("/releases/latest"):
+                return _StubResponse(200, stable_rel)
+            if path.endswith("/releases/tags/preview"):
+                return _StubResponse(200, preview_rel)
+            return _StubResponse(404, {})
+
+        class _FakeStreamResp:
+            def __init__(self, payload: bytes, status_code: int = 200) -> None:
+                self._payload = payload
+                self.status_code = status_code
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def aiter_bytes(self, chunk_size: int = 262144):
+                yield self._payload
+
+        class _FakeAsyncClient:
+            def __init__(self, **_kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            def stream(self, _method: str, url: str, headers=None):
+                downloads.append(url)
+                return _FakeStreamResp(apk_bytes if url.endswith(".apk") else exe_bytes)
+
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                mirror_root = Path(td)
+                (mirror_root / "0.0.1").mkdir()
+                (mirror_root / "0.0.1" / "old.exe").write_bytes(b"old")
+                (mirror_root / "v1.0.0").mkdir()
+                (mirror_root / "v1.0.0" / "old.exe").write_bytes(b"old")
+                (mirror_root / "v1.1.0").mkdir()
+                (mirror_root / "v1.1.0" / "stale.exe").write_bytes(b"stale")
+                with (
+                    mock.patch.object(c, "RELEASES_MIRROR_DIR", mirror_root),
+                    mock.patch.object(c, "gh", side_effect=fake_gh),
+                    mock.patch.object(c, "_resolve_release_mirror_base", return_value=""),
+                    mock.patch.object(c.httpx, "AsyncClient", _FakeAsyncClient),
+                ):
+                    res1 = await c.sync_release_mirrors(force=False)
+                    self.assertTrue(res1["ok"])
+                    self.assertEqual(sorted(res1["pruned_tags"]), ["0.0.1", "v1.0.0"])
+                    self.assertEqual(res1["pruned_files"], ["v1.1.0/stale.exe"])
+                    self.assertEqual(len(downloads), 2)
+                    self.assertFalse((mirror_root / "0.0.1").exists())
+                    self.assertFalse((mirror_root / "v1.0.0").exists())
+                    self.assertFalse((mirror_root / "v1.1.0" / "stale.exe").exists())
+                    self.assertTrue((mirror_root / "v1.1.0" / "OpenCELST-Setup-x64.exe").is_file())
+                    self.assertTrue((mirror_root / "preview" / "app-arm64-v8a-release.apk").is_file())
+                    self.assertEqual(
+                        c._release_cache["stable"]["data"]["assets"]["windows"],
+                        "https://api.opencelst.cv/releases/v1.1.0/OpenCELST-Setup-x64.exe",
+                    )
+
+                    # Second sync must skip downloading already-synced files
+                    res2 = await c.sync_release_mirrors(force=False)
+                    self.assertTrue(res2["ok"])
+                    self.assertEqual(res2["downloaded"], [])
+                    self.assertEqual(len(downloads), 2)
+
+        asyncio.run(run())
+
+    def test_sync_release_mirrors_does_not_prune_on_partial_failure(self) -> None:
+        c = self.community
+        exe_bytes = b"stable-exe-v110"
+        exe_sha = hashlib.sha256(exe_bytes).hexdigest()
+
+        stable_rel = {
+            "tag_name": "v1.1.0",
+            "name": "OpenCELST v1.1.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": len(exe_bytes),
+                    "digest": f"sha256:{exe_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.1.0/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+        preview_rel = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {
+                    "name": "app-arm64-v8a-release.apk",
+                    "size": 100,
+                    "digest": "",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+                }
+            ],
+        }
+
+        async def fake_gh(_method, path, **_kwargs):
+            if path.endswith("/releases/latest"):
+                return _StubResponse(200, stable_rel)
+            if path.endswith("/releases/tags/preview"):
+                return _StubResponse(200, preview_rel)
+            return _StubResponse(404, {})
+
+        class _FakeStreamResp:
+            def __init__(self, payload: bytes, status_code: int) -> None:
+                self._payload = payload
+                self.status_code = status_code
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def aiter_bytes(self, chunk_size: int = 262144):
+                yield self._payload
+
+        class _PartialFailClient:
+            def __init__(self, **_kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            def stream(self, _method: str, url: str, headers=None):
+                if url.endswith(".apk"):
+                    return _FakeStreamResp(b"", status_code=503)
+                return _FakeStreamResp(exe_bytes, status_code=200)
+
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                mirror_root = Path(td)
+                (mirror_root / "v1.0.0").mkdir()
+                (mirror_root / "v1.0.0" / "old.exe").write_bytes(b"old")
+                with (
+                    mock.patch.object(c, "RELEASES_MIRROR_DIR", mirror_root),
+                    mock.patch.object(c, "gh", side_effect=fake_gh),
+                    mock.patch.object(c, "_resolve_release_mirror_base", return_value=""),
+                    mock.patch.object(c.httpx, "AsyncClient", _PartialFailClient),
+                ):
+                    res = await c.sync_release_mirrors(force=False)
+                    self.assertFalse(res["ok"])
+                    self.assertEqual(res["pruned_tags"], [])
+                    self.assertTrue((mirror_root / "v1.0.0").exists())
+
+        asyncio.run(run())
+
+    def test_release_webhook_schedules_mirror_sync(self) -> None:
+        c = self.community
+
+        async def run():
+            headers = {"x-github-event": "release", "x-hub-signature-256": "sig"}
+            req = _StubRequest(json_data={"action": "published"}, headers=headers)
+            with (
+                mock.patch.dict(os.environ, {"GH_WEBHOOK_SECRET": "sec"}, clear=False),
+                mock.patch.object(core, "verify_github_signature", return_value=True),
+                mock.patch.object(c, "_schedule_release_mirror_sync") as sched_mock,
+            ):
+                resp = await c.github_webhook(req)
+                self.assertEqual(resp.status_code, 200)
+                sched_mock.assert_called_once_with(force=True)
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

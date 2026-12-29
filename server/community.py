@@ -52,12 +52,29 @@ GH_API = "https://api.github.com"
 CHANGELOG_TTL = 600.0
 RELEASE_TTL = 1800.0
 FORCE_RELEASE_COOLDOWN = 60.0
+RELEASE_SYNC_INTERVAL = float(os.environ.get("RELEASE_SYNC_INTERVAL_SEC", "900") or 900)
 THREAD_TTL = 30.0
 PRIVACY_TTL = 600.0
 PRIVACY_FAIL_TTL = 30.0
 PENDING_SYNC_INTERVAL = 60.0
 SPARK_BATCH = 12
 SPARK_MAX_ATTEMPTS = 3
+
+_release_mirror_sync_lock = asyncio.Lock()
+_release_mirror_sync_task: Optional[asyncio.Task] = None
+_release_sync_loop_task: Optional[asyncio.Task] = None
+_release_mirror_state: dict[str, Any] = {
+    "last_sync_at": "",
+    "stable_tag": "",
+    "preview_tag": "",
+    "pruned_tags": [],
+    "pruned_files": [],
+    "last_error": "",
+}
+
+
+def _autosync_enabled() -> bool:
+    return os.environ.get("RELEASE_MIRROR_AUTOSYNC", "1").strip().lower() not in ("0", "false", "no")
 
 
 def _env(key: str, default: str = "") -> str:
@@ -344,6 +361,27 @@ def _resolve_release_mirror_base() -> str:
     return ""
 
 
+def _sha256_file_sync(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _list_disk_release_tags() -> list[str]:
+    if not RELEASES_MIRROR_DIR.is_dir():
+        return []
+    return sorted(
+        child.name
+        for child in RELEASES_MIRROR_DIR.iterdir()
+        if child.is_dir() and _SAFE_RELEASE_SEG_RE.match(child.name)
+    )
+
+
 def _prune_stale_release_mirror_dirs() -> list[str]:
     """Keep only the active stable and preview tag directories in RELEASES_MIRROR_DIR."""
     stable_info = _release_cache["stable"].get("data")
@@ -364,6 +402,360 @@ def _prune_stale_release_mirror_dirs() -> list[str]:
     return removed
 
 
+def _release_mirror_needs_sync(channel: str) -> bool:
+    if not _autosync_enabled() or not RELEASES_MIRROR_DIR.is_dir():
+        return False
+    info = _release_cache.get(channel, {}).get("data")
+    if not isinstance(info, dict):
+        return False
+    tag = str(info.get("tag_name") or "").strip()
+    if not tag or not _SAFE_RELEASE_SEG_RE.match(tag):
+        return False
+    tag_dir = RELEASES_MIRROR_DIR / tag
+    for item in info.get("assets_list") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name or not _SAFE_RELEASE_SEG_RE.match(name):
+            continue
+        dest = tag_dir / name
+        expected_size = int(item.get("size") or 0)
+        if not dest.is_file() or (expected_size > 0 and dest.stat().st_size != expected_size):
+            return True
+    stable_info = _release_cache["stable"].get("data")
+    preview_info = _release_cache["preview"].get("data")
+    s_tag = str(stable_info.get("tag_name") or "").strip() if isinstance(stable_info, dict) else ""
+    p_tag = str(preview_info.get("tag_name") or "").strip() if isinstance(preview_info, dict) else ""
+    if s_tag and p_tag:
+        keep = {s_tag, p_tag}
+        if any(t not in keep for t in _list_disk_release_tags()):
+            return True
+    return False
+
+
+async def _fetch_channel_release_raw(channel: str, token: Optional[str]) -> Optional[dict[str, Any]]:
+    repo = public_repo()
+    if channel == "preview":
+        r = await gh("GET", f"/repos/{repo}/releases/tags/preview", token=token)
+        if r.status_code == 200:
+            cand = r.json()
+            if core.is_preview_release(cand):
+                return cand
+        if r.status_code in (200, 404):
+            r2 = await gh("GET", f"/repos/{repo}/releases", token=token, params={"per_page": 30})
+            if r2.status_code == 200:
+                picked = core.pick_latest_preview_release(r2.json())
+                return dict(picked) if isinstance(picked, dict) else None
+        return None
+
+    r = await gh("GET", f"/repos/{repo}/releases/latest", token=token)
+    if r.status_code == 200:
+        cand = r.json()
+        if core.is_stable_release(cand) and core._has_native_asset(cand):
+            return cand
+    if r.status_code in (200, 404):
+        r2 = await gh("GET", f"/repos/{repo}/releases", token=token, params={"per_page": 30})
+        if r2.status_code == 200:
+            picked = core.pick_latest_stable_release(r2.json())
+            return dict(picked) if isinstance(picked, dict) else None
+    return None
+
+
+async def _purge_cf_release_urls(urls: list[str]) -> bool:
+    cf_token = _env("CF_API_TOKEN")
+    cf_zone = _env("CF_ZONE_ID")
+    clean = [u for u in dict.fromkeys(urls) if u.startswith("https://")]
+    if not clean or not cf_token or not cf_zone:
+        return False
+    ok = True
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            for i in range(0, len(clean), 30):
+                batch = clean[i : i + 30]
+                resp = await client.post(
+                    f"https://api.cloudflare.com/client/v4/zones/{cf_zone}/purge_cache",
+                    headers={"Authorization": f"Bearer {cf_token}", "Content-Type": "application/json"},
+                    json={"files": batch},
+                )
+                if resp.status_code != 200 or not (resp.json() or {}).get("success"):
+                    log.warning("CF release purge failed: status=%s", resp.status_code)
+                    ok = False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("CF release purge error: %s", exc)
+        ok = False
+    return ok
+
+
+def _sync_r2_release_mirrors_sync(force: bool = False) -> None:
+    tools_dir = ROOT_DIR / "tools"
+    if not (tools_dir / "mirror_release_to_r2.py").is_file():
+        return
+    import sys
+
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import mirror_release_to_r2 as mr2  # type: ignore
+
+    r2_client = mr2.StdlibR2MirrorClient.from_env()
+    if not r2_client.is_configured():
+        return
+    gh_token = _pat_token() or ""
+    cf_token = _env("CF_API_TOKEN")
+    cf_zone = _env("CF_ZONE_ID")
+    repo = public_repo()
+    manifests: dict[str, dict[str, Any]] = {}
+    tags: dict[str, str] = {}
+    for ch in ("stable", "preview"):
+        try:
+            m = mr2.sync_github_release(
+                client=r2_client,
+                repo=repo,
+                channel=ch,
+                gh_token=gh_token,
+                verify_public=bool(r2_client.public_base_url),
+                purge_cf=bool(cf_token and cf_zone),
+                cf_api_token=cf_token,
+                cf_zone_id=cf_zone,
+                prune_stale=False,
+                skip_unchanged=not force,
+            )
+            manifests[ch] = m
+            t = str(m.get("tag_name") or "").strip()
+            if t:
+                tags[ch] = t
+        except Exception as exc:  # noqa: BLE001
+            log.warning("R2 release sync failed for %s: %s", ch, exc)
+    if "stable" in tags and "preview" in tags:
+        for ch in ("stable", "preview"):
+            other_ch = "preview" if ch == "stable" else "stable"
+            uploaded = [
+                str(a.get("name") or "").strip()
+                for a in (manifests[ch].get("assets") or [])
+                if isinstance(a, dict) and a.get("name")
+            ]
+            mr2.prune_release_mirror(
+                r2_client,
+                current_tag=tags[ch],
+                current_channel=ch,
+                uploaded_names=uploaded,
+                keep_tags=[tags[other_ch]],
+                purge_cf=bool(cf_token and cf_zone),
+                cf_api_token=cf_token,
+                cf_zone_id=cf_zone,
+            )
+
+
+async def sync_release_mirrors(force: bool = False) -> dict[str, Any]:
+    """Serialize low-memory sync of latest official stable + latest preview installers and prune old tags."""
+    async with _release_mirror_sync_lock:
+        now = time.time()
+        token = await _read_token()
+        downloaded: list[str] = []
+        pruned_files: list[str] = []
+        pruned_tags: list[str] = []
+        resolved_tags: dict[str, str] = {}
+        channel_ok: dict[str, bool] = {"stable": False, "preview": False}
+        purge_urls: list[str] = []
+        errors: list[str] = []
+
+        try:
+            RELEASES_MIRROR_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            msg = f"mkdir failed: {exc}"
+            _release_mirror_state["last_error"] = msg
+            return {
+                "ok": False,
+                "stable_tag": "",
+                "preview_tag": "",
+                "downloaded": [],
+                "pruned_files": [],
+                "pruned_tags": [],
+                "error": msg,
+            }
+
+        for ch in ("stable", "preview"):
+            try:
+                rel = await _fetch_channel_release_raw(ch, token)
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"fetch {ch} failed: {type(exc).__name__}"
+                log.warning("release mirror %s", err_msg)
+                errors.append(err_msg)
+                continue
+            if not isinstance(rel, dict):
+                continue
+            tag = str(rel.get("tag_name") or "").strip()
+            if not tag or not _SAFE_RELEASE_SEG_RE.match(tag) or ".." in tag:
+                errors.append(f"invalid {ch} tag: {tag!r}")
+                continue
+            resolved_tags[ch] = tag
+            tag_dir = RELEASES_MIRROR_DIR / tag
+            tag_dir.mkdir(parents=True, exist_ok=True)
+            keep_names: set[str] = set()
+            ok = True
+
+            for asset in rel.get("assets") or []:
+                if not isinstance(asset, dict):
+                    continue
+                name = str(asset.get("name") or "").strip()
+                url = str(asset.get("browser_download_url") or "").strip()
+                if (
+                    not name
+                    or not url.startswith("https://")
+                    or not core._NATIVE_ASSET_EXT_RE.search(name)
+                    or not _SAFE_RELEASE_SEG_RE.match(name)
+                    or ".." in name
+                ):
+                    continue
+                keep_names.add(name)
+                dest = tag_dir / name
+                expected_size = int(asset.get("size") or 0)
+                digest_raw = str(asset.get("digest") or "").strip()
+                expected_sha = digest_raw[7:].lower() if digest_raw.lower().startswith("sha256:") else ""
+
+                up_to_date = False
+                if dest.is_file() and (expected_size <= 0 or dest.stat().st_size == expected_size):
+                    if expected_sha:
+                        actual_sha = await asyncio.to_thread(_sha256_file_sync, dest)
+                        up_to_date = actual_sha.lower() == expected_sha
+                    else:
+                        up_to_date = True
+                if up_to_date:
+                    continue
+
+                tmp_path = dest.with_suffix(dest.suffix + ".part")
+                try:
+                    hasher = hashlib.sha256()
+                    dl_headers = {"User-Agent": "OpenCELST-Release-Mirror/1.0"}
+                    if token:
+                        dl_headers["Authorization"] = f"Bearer {token}"
+                    async with httpx.AsyncClient(follow_redirects=True, timeout=180.0) as client:
+                        async with client.stream("GET", url, headers=dl_headers) as resp:
+                            if resp.status_code != 200:
+                                raise RuntimeError(f"upstream HTTP {resp.status_code}")
+                            with tmp_path.open("wb") as fh:
+                                async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                                    hasher.update(chunk)
+                                    fh.write(chunk)
+                    actual_size = tmp_path.stat().st_size
+                    if actual_size <= 0:
+                        raise RuntimeError("downloaded empty file")
+                    if expected_sha and hasher.hexdigest().lower() != expected_sha:
+                        raise RuntimeError("sha256 mismatch")
+                    os.replace(tmp_path, dest)
+                    try:
+                        os.chmod(dest, 0o644)
+                    except OSError:
+                        pass
+                    downloaded.append(f"{tag}/{name}")
+                    q_tag = quote(tag, safe="-_.~")
+                    q_name = quote(name, safe="-_.~")
+                    purge_urls.append(f"https://api.opencelst.cv/releases/{q_tag}/{q_name}")
+                    purge_urls.append(f"https://opencelst.cv/releases/{q_tag}/{q_name}")
+                    log.info("release mirror synced %s/%s (%d bytes)", tag, name, actual_size)
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    errors.append(f"{tag}/{name}: {exc}")
+                    log.warning("release mirror download failed (%s/%s): %s", tag, name, exc)
+                    try:
+                        if tmp_path.exists():
+                            tmp_path.unlink()
+                    except OSError:
+                        pass
+
+            channel_ok[ch] = ok and bool(keep_names)
+            if channel_ok[ch]:
+                for existing in list(tag_dir.iterdir()):
+                    if existing.is_file() and existing.name not in keep_names:
+                        try:
+                            existing.unlink(missing_ok=True)
+                            pruned_files.append(f"{tag}/{existing.name}")
+                            log.info("release mirror pruned stale file %s/%s", tag, existing.name)
+                        except OSError:
+                            pass
+                if ch == "stable":
+                    _cl["release_at"] = core.effective_release_time(rel)
+                    _cl["release_fetched"] = now
+                _release_cache[ch] = {
+                    "data": core.summarize_release(
+                        rel,
+                        channel=ch,
+                        mirror_base_url=_resolve_release_mirror_base(),
+                        local_mirror_root=RELEASES_MIRROR_DIR,
+                    ),
+                    "fetched": now,
+                }
+                purge_urls.append(f"https://api.opencelst.cv/api/community/release?channel={ch}")
+
+        # Strictly keep ONLY latest stable + latest preview when BOTH channels succeeded cleanly
+        if channel_ok["stable"] and channel_ok["preview"]:
+            keep_dirs = {resolved_tags["stable"], resolved_tags["preview"]}
+            for child in list(RELEASES_MIRROR_DIR.iterdir()):
+                if child.is_dir() and child.name not in keep_dirs:
+                    shutil.rmtree(child, ignore_errors=True)
+                    pruned_tags.append(child.name)
+                    log.info("release mirror pruned old tag dir: %s", child.name)
+
+        # Optional R2 mirror sync when R2 release mirror is configured
+        try:
+            r2_cli = r2_storage.R2StorageClient.from_env_for_releases()
+            if r2_cli.has_public_mirror() and (force or downloaded or pruned_files or pruned_tags):
+                await asyncio.to_thread(_sync_r2_release_mirrors_sync, force)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("optional R2 mirror sync error: %s", exc)
+
+        if (downloaded or pruned_files or pruned_tags) and purge_urls:
+            await _purge_cf_release_urls(purge_urls)
+
+        _release_mirror_state.update(
+            {
+                "last_sync_at": _now_iso(),
+                "stable_tag": resolved_tags.get("stable", ""),
+                "preview_tag": resolved_tags.get("preview", ""),
+                "pruned_tags": pruned_tags,
+                "pruned_files": pruned_files,
+                "last_error": "; ".join(errors[:5]),
+            }
+        )
+        return {
+            "ok": channel_ok["stable"] and channel_ok["preview"],
+            "stable_tag": resolved_tags.get("stable", ""),
+            "preview_tag": resolved_tags.get("preview", ""),
+            "downloaded": downloaded,
+            "pruned_files": pruned_files,
+            "pruned_tags": pruned_tags,
+            "errors": errors,
+        }
+
+
+def _schedule_release_mirror_sync(*, force: bool = False) -> None:
+    global _release_mirror_sync_task
+    if _release_mirror_sync_task is not None and not _release_mirror_sync_task.done():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(sync_release_mirrors(force=force))
+    _release_mirror_sync_task = task
+    _webhook_tasks.add(task)
+    task.add_done_callback(_webhook_tasks.discard)
+
+
+async def _release_mirror_sync_loop() -> None:
+    try:
+        await asyncio.sleep(15.0)
+        while True:
+            try:
+                res = await sync_release_mirrors(force=False)
+                if res.get("downloaded") or res.get("pruned_tags") or res.get("pruned_files"):
+                    log.info("release mirror auto-sync: %s", res)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("release mirror auto-sync error: %s", type(exc).__name__)
+            await asyncio.sleep(max(60.0, RELEASE_SYNC_INTERVAL))
+    except asyncio.CancelledError:
+        return
+
+
 async def _refresh_release(force: bool = False) -> None:
     now = time.time()
     cached = _release_cache["stable"]
@@ -373,21 +765,7 @@ async def _refresh_release(force: bool = False) -> None:
         return
     try:
         token = await _read_token()
-        chosen = None
-        r = await gh("GET", f"/repos/{public_repo()}/releases/latest", token=token)
-        if r.status_code == 200:
-            cand = r.json()
-            if core.is_stable_release(cand):
-                chosen = cand
-        if chosen is None and r.status_code in (200, 404):
-            r2 = await gh(
-                "GET",
-                f"/repos/{public_repo()}/releases",
-                token=token,
-                params={"per_page": 30},
-            )
-            if r2.status_code == 200:
-                chosen = core.pick_latest_stable_release(r2.json())
+        chosen = await _fetch_channel_release_raw("stable", token)
         if chosen is not None:
             _cl["release_at"] = core.effective_release_time(chosen)
             _release_cache["stable"] = {
@@ -399,7 +777,8 @@ async def _refresh_release(force: bool = False) -> None:
                 ),
                 "fetched": now,
             }
-            _prune_stale_release_mirror_dirs()
+            if _release_mirror_needs_sync("stable"):
+                _schedule_release_mirror_sync(force=False)
         _cl["release_fetched"] = now
     except Exception:  # noqa: BLE001
         _cl["release_fetched"] = now - RELEASE_TTL + 120
@@ -414,21 +793,7 @@ async def _refresh_preview_release(force: bool = False) -> None:
         return
     try:
         token = await _read_token()
-        chosen = None
-        r = await gh("GET", f"/repos/{public_repo()}/releases/tags/preview", token=token)
-        if r.status_code == 200:
-            cand = r.json()
-            if core.is_preview_release(cand):
-                chosen = cand
-        if chosen is None and r.status_code in (200, 404):
-            r2 = await gh(
-                "GET",
-                f"/repos/{public_repo()}/releases",
-                token=token,
-                params={"per_page": 30},
-            )
-            if r2.status_code == 200:
-                chosen = core.pick_latest_preview_release(r2.json())
+        chosen = await _fetch_channel_release_raw("preview", token)
         if chosen is not None:
             _release_cache["preview"] = {
                 "data": core.summarize_release(
@@ -439,7 +804,8 @@ async def _refresh_preview_release(force: bool = False) -> None:
                 ),
                 "fetched": now,
             }
-            _prune_stale_release_mirror_dirs()
+            if _release_mirror_needs_sync("preview"):
+                _schedule_release_mirror_sync(force=False)
     except Exception:  # noqa: BLE001
         if cached["data"] is not None:
             _release_cache["preview"]["fetched"] = now - RELEASE_TTL + 120
@@ -928,23 +1294,28 @@ async def _pending_sync_loop() -> None:
 
 
 def start_background_sync() -> asyncio.Task:
-    global _bg_sync_task
+    global _bg_sync_task, _release_sync_loop_task
+    loop = asyncio.get_running_loop()
+    if _autosync_enabled() and (_release_sync_loop_task is None or _release_sync_loop_task.done()):
+        _release_sync_loop_task = loop.create_task(_release_mirror_sync_loop())
     if _bg_sync_task is not None and not _bg_sync_task.done():
         return _bg_sync_task
-    _bg_sync_task = asyncio.get_running_loop().create_task(_pending_sync_loop())
+    _bg_sync_task = loop.create_task(_pending_sync_loop())
     return _bg_sync_task
 
 
 async def stop_background_sync() -> None:
-    global _bg_sync_task
-    task = _bg_sync_task
+    global _bg_sync_task, _release_sync_loop_task, _release_mirror_sync_task
+    for task in (_bg_sync_task, _release_sync_loop_task, _release_mirror_sync_task):
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     _bg_sync_task = None
-    if task is not None and not task.done():
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    _release_sync_loop_task = None
+    _release_mirror_sync_task = None
     for wt in list(_webhook_tasks):
         if not wt.done():
             wt.cancel()
@@ -962,6 +1333,13 @@ async def feedback_health_status() -> dict[str, Any]:
                 sync_ready = bool(await asyncio.wait_for(feedback_repo_is_private(token), timeout=5.0))
         except Exception:  # noqa: BLE001
             sync_ready = False
+    stable_info = _release_cache["stable"].get("data")
+    preview_info = _release_cache["preview"].get("data")
+    r2_enabled = False
+    try:
+        r2_enabled = bool(r2_storage.R2StorageClient.from_env_for_releases().has_public_mirror())
+    except Exception:  # noqa: BLE001
+        r2_enabled = False
     return {
         "changelog_rewrite": bool(llm_failover.resolve_spark_provider()),
         "feedback_private_repo": repo_set,
@@ -970,6 +1348,14 @@ async def feedback_health_status() -> dict[str, Any]:
         "feedback_webhook_configured": webhook_configured(),
         "feedback_pending_count": count_pending_feedback(),
         "turnstile": bool(_env("TURNSTILE_SECRET")),
+        "release_mirror": {
+            "stable_tag": str(stable_info.get("tag_name") or "").strip() if isinstance(stable_info, dict) else _release_mirror_state.get("stable_tag", ""),
+            "preview_tag": str(preview_info.get("tag_name") or "").strip() if isinstance(preview_info, dict) else _release_mirror_state.get("preview_tag", ""),
+            "disk_tags": _list_disk_release_tags(),
+            "autosync_enabled": _autosync_enabled(),
+            "r2_enabled": r2_enabled,
+            "last_sync_at": _release_mirror_state.get("last_sync_at", ""),
+        },
     }
 
 
@@ -1295,6 +1681,7 @@ async def github_webhook(request: Request):
         _cl["release_fetched"] = 0.0
         _release_cache["stable"]["fetched"] = 0.0
         _release_cache["preview"]["fetched"] = 0.0
+        _schedule_release_mirror_sync(force=True)
     elif event in ("issues", "issue_comment"):
         _thread_cache.clear()
         try:

@@ -1430,7 +1430,7 @@ jobs:
           HAS_VAULT: ${{ secrets.OPENCELST_VAULT_KEY != '' }}
           OPENCELST_VAULT_KEY: ${{ secrets.OPENCELST_VAULT_KEY }}
         run: |
-          python3 tools/fetch_ci_secrets.py --scope r2_mirror || echo "[r2 mirror] optional vault scope unavailable; continuing with VPS mirror"
+          python3 tools/fetch_ci_secrets.py --scope r2_mirror --optional || echo "[r2 mirror] optional vault scope unavailable; continuing with VPS mirror"
       - name: Mirror native installers to Cloudflare R2 (optional)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1443,7 +1443,7 @@ jobs:
             --version "${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
             --build-id "${{ needs.lint-and-test.outputs.build_id }}" \
-            --verify-public --purge-cf --prune-stale --optional
+            --verify-public --purge-cf --prune-stale --also-sync-other-channel --optional
 
   deploy-vps:
     name: 8. Auto-Deploy to VPS (App + API + Sites)
@@ -1608,6 +1608,11 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          R2_RELEASE_ACCOUNT_ID: ${{ secrets.R2_RELEASE_ACCOUNT_ID }}
+          R2_RELEASE_ACCESS_KEY_ID: ${{ secrets.R2_RELEASE_ACCESS_KEY_ID }}
+          R2_RELEASE_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASE_SECRET_ACCESS_KEY }}
+          R2_RELEASE_BUCKET: ${{ secrets.R2_RELEASE_BUCKET }}
+          R2_RELEASE_PUBLIC_BASE_URL: ${{ secrets.R2_RELEASE_PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1682,6 +1687,11 @@ jobs:
             [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && printf 'R2_SECRET_ACCESS_KEY=%s\n' "$R2_SECRET_ACCESS_KEY"
             [ -n "${R2_BUCKET:-}" ] && printf 'R2_BUCKET=%s\n' "$R2_BUCKET"
             [ -n "${R2_PUBLIC_BASE_URL:-}" ] && printf 'R2_PUBLIC_BASE_URL=%s\n' "$R2_PUBLIC_BASE_URL"
+            [ -n "${R2_RELEASE_ACCOUNT_ID:-}" ] && printf 'R2_RELEASE_ACCOUNT_ID=%s\n' "$R2_RELEASE_ACCOUNT_ID"
+            [ -n "${R2_RELEASE_ACCESS_KEY_ID:-}" ] && printf 'R2_RELEASE_ACCESS_KEY_ID=%s\n' "$R2_RELEASE_ACCESS_KEY_ID"
+            [ -n "${R2_RELEASE_SECRET_ACCESS_KEY:-}" ] && printf 'R2_RELEASE_SECRET_ACCESS_KEY=%s\n' "$R2_RELEASE_SECRET_ACCESS_KEY"
+            [ -n "${R2_RELEASE_BUCKET:-}" ] && printf 'R2_RELEASE_BUCKET=%s\n' "$R2_RELEASE_BUCKET"
+            [ -n "${R2_RELEASE_PUBLIC_BASE_URL:-}" ] && printf 'R2_RELEASE_PUBLIC_BASE_URL=%s\n' "$R2_RELEASE_PUBLIC_BASE_URL"
             true
           } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
             "set -euo pipefail; \
@@ -1901,6 +1911,30 @@ jobs:
               assert comm.get("feedback_sync_ready") is True, f"feedback_sync_ready not True: {comm!r}"
               assert comm.get("feedback_pending_count") == 0, f"feedback_pending_count != 0: {comm!r}"
               assert comm.get("feedback_webhook_configured") is True, f"feedback_webhook_configured not True: {comm!r}"
+
+          preview_tag_re = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)", re.I)
+          rel_tags = {}
+          for rel_ch in ("stable", "preview"):
+              st_rel, _hdr_rel, body_rel = fetch(f"https://api.opencelst.cv/api/community/release?channel={rel_ch}")
+              assert st_rel == 200, f"release API {rel_ch} status={st_rel}"
+              rel_data = json.loads(body_rel)
+              assert rel_data.get("ok") is True, f"release API {rel_ch} ok!=True: {rel_data!r}"
+              rel_tag = str(rel_data.get("tag_name") or "").strip()
+              assert rel_tag, f"release API {rel_ch} empty tag_name"
+              if rel_ch == "stable":
+                  assert not preview_tag_re.search(rel_tag), f"stable tag looks like prerelease: {rel_tag!r}"
+              rel_assets = rel_data.get("assets") or {}
+              assert rel_assets, f"release API {rel_ch} empty assets"
+              for _rp, _ru in rel_assets.items():
+                  assert "github.com/" not in str(_ru), f"release API {rel_ch}/{_rp} expected mirror URL, got {_ru!r}"
+              rel_tags[rel_ch] = rel_tag
+          rel_mirror_health = comm.get("release_mirror")
+          if isinstance(rel_mirror_health, dict) and isinstance(rel_mirror_health.get("disk_tags"), list):
+              allowed_disk_tags = {rel_tags["stable"], rel_tags["preview"]}
+              disk_tags = [str(t) for t in rel_mirror_health.get("disk_tags") or []]
+              extra_tags = [t for t in disk_tags if t not in allowed_disk_tags]
+              assert not extra_tags, f"release mirror disk_tags has stale tags: {extra_tags} (allowed={sorted(allowed_disk_tags)})"
+          print(f"[release mirror API OK] stable={rel_tags['stable']} preview={rel_tags['preview']}")
 
           st, _hdr, body = fetch("https://app.opencelst.cv/version.json")
           assert st == 200, f"app version.json status={st}"

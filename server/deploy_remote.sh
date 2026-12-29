@@ -219,6 +219,11 @@ for opt_key in (
     "R2_SECRET_ACCESS_KEY",
     "R2_BUCKET",
     "R2_PUBLIC_BASE_URL",
+    "R2_RELEASE_ACCOUNT_ID",
+    "R2_RELEASE_ACCESS_KEY_ID",
+    "R2_RELEASE_SECRET_ACCESS_KEY",
+    "R2_RELEASE_BUCKET",
+    "R2_RELEASE_PUBLIC_BASE_URL",
 ):
     if incoming.get(opt_key):
         updates[opt_key] = incoming[opt_key]
@@ -673,14 +678,23 @@ PY_TOK
 )"
 fi
 run_priv mkdir -p "$RELEASES_ROOT"
-run_priv env RELEASES_ROOT="$RELEASES_ROOT" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY' || echo "[warn] release mirror pre-sync skipped/partial (on-demand API mirror remains active)"
-import hashlib, json, os, re, shutil, urllib.request
+run_priv env RELEASES_ROOT="$RELEASES_ROOT" REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY' || echo "[warn] release mirror pre-sync skipped/partial (on-demand API mirror remains active)"
+import hashlib, json, os, re, shutil, sys, urllib.request
 from pathlib import Path
 
 root = Path(os.environ.get("RELEASES_ROOT", "/var/www/opencelst-releases"))
+repo_dir = Path(os.environ.get("REPO_DIR", "/opt/opencelst"))
 repo = "Yuan0-o/OpenCELST"
 token = (os.environ.get("GH_TOKEN") or "").strip()
 ext_re = re.compile(r"\.(?:apk|ipa|exe|msi|dmg|AppImage|appimage)$")
+
+core = None
+if (repo_dir / "server" / "community_core.py").is_file():
+    sys.path.insert(0, str(repo_dir))
+    try:
+        from server import community_core as core  # type: ignore
+    except Exception:
+        core = None
 
 def _req(url):
     headers = {"User-Agent": "OpenCELST-VPS-Release-Sync/1.0", "Accept": "application/vnd.github+json"}
@@ -701,7 +715,14 @@ def _sha256_file(p: Path) -> str:
 preview_tag_re = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)", re.I)
 preview_name_re = re.compile(r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)", re.I)
 
+def _has_native_asset(rel: dict) -> bool:
+    if core is not None:
+        return bool(core._has_native_asset(rel))
+    return any(isinstance(a, dict) and ext_re.search(str(a.get("name") or "")) for a in (rel.get("assets") or []))
+
 def _is_stable(rel: dict) -> bool:
+    if core is not None:
+        return bool(core.is_stable_release(rel))
     if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
         return False
     tag = str(rel.get("tag_name") or "").strip()
@@ -712,26 +733,54 @@ def _is_stable(rel: dict) -> bool:
         return False
     return True
 
+def _is_preview(rel: dict) -> bool:
+    if core is not None:
+        return bool(core.is_preview_release(rel))
+    if not isinstance(rel, dict) or rel.get("draft") or not _has_native_asset(rel):
+        return False
+    tag = str(rel.get("tag_name") or "").strip()
+    name = str(rel.get("name") or "").strip()
+    return bool(rel.get("prerelease") or (tag and preview_tag_re.search(tag)) or (name and preview_name_re.search(name)))
+
 def _fetch_channel_release(channel: str):
     if channel == "preview":
-        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases/tags/preview"), timeout=20) as r:
-            return json.loads(r.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases/tags/preview"), timeout=20) as r:
+                cand = json.loads(r.read().decode("utf-8"))
+                if _is_preview(cand):
+                    return cand
+        except Exception:
+            pass
+        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases?per_page=30"), timeout=20) as r2:
+            items = json.loads(r2.read().decode("utf-8"))
+        if core is not None:
+            picked = core.pick_latest_preview_release(items if isinstance(items, list) else [])
+            if picked is not None:
+                return dict(picked)
+        for cand in items if isinstance(items, list) else []:
+            if _is_preview(cand):
+                return cand
+        raise RuntimeError("no preview release found")
     try:
         with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases/latest"), timeout=20) as r:
             cand = json.loads(r.read().decode("utf-8"))
-            if _is_stable(cand):
+            if _is_stable(cand) and _has_native_asset(cand):
                 return cand
     except Exception:
         pass
     with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases?per_page=30"), timeout=20) as r2:
         items = json.loads(r2.read().decode("utf-8"))
+    if core is not None:
+        picked = core.pick_latest_stable_release(items if isinstance(items, list) else [])
+        if picked is not None:
+            return dict(picked)
     for cand in items if isinstance(items, list) else []:
-        if _is_stable(cand):
+        if _is_stable(cand) and _has_native_asset(cand):
             return cand
     raise RuntimeError("no stable release found")
 
 keep_tags = set()
-resolved_channels = 0
+channel_ok = {"preview": False, "stable": False}
 for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
     try:
         rel = _fetch_channel_release(channel)
@@ -741,11 +790,10 @@ for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
     tag = str(rel.get("tag_name") or fallback_tag).strip()
     if not tag:
         continue
-    keep_tags.add(tag)
-    resolved_channels += 1
     tag_dir = root / tag
     tag_dir.mkdir(parents=True, exist_ok=True)
     keep_names = set()
+    ok = True
     for asset in rel.get("assets") or []:
         if not isinstance(asset, dict):
             continue
@@ -763,32 +811,85 @@ for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
                 print(f"[releases OK] {tag}/{name} up-to-date", flush=True)
                 continue
         tmp = dest.with_suffix(dest.suffix + ".part")
-        print(f"[releases sync] downloading {tag}/{name} ...", flush=True)
-        h = hashlib.sha256()
-        with urllib.request.urlopen(_req(url), timeout=180) as resp, tmp.open("wb") as fh:
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                h.update(chunk)
-                fh.write(chunk)
-        if expected_sha and h.hexdigest().lower() != expected_sha:
+        try:
+            print(f"[releases sync] downloading {tag}/{name} ...", flush=True)
+            h = hashlib.sha256()
+            with urllib.request.urlopen(_req(url), timeout=180) as resp, tmp.open("wb") as fh:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                    fh.write(chunk)
+            if expected_sha and h.hexdigest().lower() != expected_sha:
+                raise RuntimeError(f"SHA-256 mismatch for {tag}/{name}")
+            if tmp.stat().st_size <= 0:
+                raise RuntimeError(f"empty download for {tag}/{name}")
+            os.replace(tmp, dest)
+            os.chmod(dest, 0o644)
+            print(f"[releases synced] {tag}/{name} ({dest.stat().st_size} bytes)", flush=True)
+        except Exception as exc:
+            ok = False
             tmp.unlink(missing_ok=True)
-            raise RuntimeError(f"SHA-256 mismatch for {tag}/{name}")
-        os.replace(tmp, dest)
-        os.chmod(dest, 0o644)
-        print(f"[releases synced] {tag}/{name} ({dest.stat().st_size} bytes)", flush=True)
-    for existing in list(tag_dir.iterdir()):
-        if existing.is_file() and existing.name not in keep_names and not existing.name.endswith(".part"):
-            existing.unlink(missing_ok=True)
+            print(f"[warn] sync {tag}/{name} failed: {exc}", flush=True)
+    if ok and keep_names:
+        channel_ok[channel] = True
+        keep_tags.add(tag)
+        for existing in list(tag_dir.iterdir()):
+            if existing.is_file() and existing.name not in keep_names:
+                existing.unlink(missing_ok=True)
+                print(f"[releases pruned file] removed stale {tag}/{existing.name}", flush=True)
 
-if resolved_channels == 2 and keep_tags:
+if channel_ok["preview"] and channel_ok["stable"] and keep_tags:
     for child in list(root.iterdir()):
         if child.is_dir() and child.name not in keep_tags:
             shutil.rmtree(child, ignore_errors=True)
             print(f"[releases pruned] removed old tag dir {child.name}", flush=True)
 PY
 run_priv chmod -R a+rX "$RELEASES_ROOT"
+
+if [ -f "${REPO_DIR}/tools/mirror_release_to_r2.py" ]; then
+  run_priv env REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY_R2' || echo "[warn] optional R2 mirror sync skipped/partial"
+import os, subprocess, sys
+from pathlib import Path
+
+repo_dir = Path(os.environ.get("REPO_DIR", "/opt/opencelst"))
+env = dict(os.environ)
+for env_file in (Path("/etc/opencelst/secrets.env"), repo_dir / "server" / ".env"):
+    if not env_file.is_file():
+        continue
+    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip()
+        if k.startswith(("R2_", "CF_API_TOKEN", "CF_ZONE_ID", "GH_TOKEN")) and not env.get(k):
+            env[k] = v.strip().strip('"').strip("'")
+
+has_r2 = bool(
+    (env.get("R2_RELEASE_ACCOUNT_ID") or env.get("R2_ACCOUNT_ID"))
+    and (env.get("R2_RELEASE_ACCESS_KEY_ID") or env.get("R2_ACCESS_KEY_ID"))
+    and (env.get("R2_RELEASE_SECRET_ACCESS_KEY") or env.get("R2_SECRET_ACCESS_KEY"))
+    and (env.get("R2_RELEASE_BUCKET") or env.get("R2_BUCKET"))
+)
+if not has_r2:
+    print("[r2 mirror] R2 credentials not configured on VPS; skipping R2 sync", flush=True)
+    sys.exit(0)
+
+cmd = [
+    sys.executable,
+    str(repo_dir / "tools" / "mirror_release_to_r2.py"),
+    "--sync-latest-both",
+    "--prune-stale",
+    "--purge-cf",
+    "--optional",
+]
+res = subprocess.run(cmd, env=env, check=False)
+if res.returncode != 0:
+    print(f"[warn] R2 mirror sync exited with code {res.returncode}", flush=True)
+PY_R2
+fi
 
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
@@ -1494,13 +1595,22 @@ PY
 )
 
 echo "=== Verify China Release Mirror Endpoints ==="
-python3 - <<'PY'
-import json, urllib.request
+RELEASES_ROOT="${VPS_RELEASES_ROOT:-/var/www/opencelst-releases}" python3 - <<'PY'
+import json, os, re, urllib.request
+from pathlib import Path
+
+preview_tag_re = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)", re.I)
+resolved = {}
 for ch in ("preview", "stable"):
     url = f"https://api.opencelst.cv/api/community/release?channel={ch}&force=1"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"}), timeout=20) as r:
         data = json.loads(r.read().decode("utf-8"))
     assert data.get("ok") is True, f"{ch}: ok != True"
+    tag = str(data.get("tag_name") or "").strip()
+    assert tag, f"{ch}: empty tag_name"
+    if ch == "stable":
+        assert not preview_tag_re.search(tag), f"stable tag looks like prerelease: {tag!r}"
+    resolved[ch] = tag
     assets = data.get("assets") or {}
     assert assets, f"{ch}: empty assets"
     for plat, asset_url in assets.items():
@@ -1509,7 +1619,15 @@ for ch in ("preview", "stable"):
     req = urllib.request.Request(sample_url, method="HEAD", headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"})
     with urllib.request.urlopen(req, timeout=20) as hr:
         assert hr.status in (200, 302), f"{ch}: mirror HEAD returned {hr.status} for {sample_url}"
-    print(f"[release mirror OK] channel={ch} sample={sample_url}", flush=True)
+    print(f"[release mirror OK] channel={ch} tag={tag} sample={sample_url}", flush=True)
+
+root = Path(os.environ.get("RELEASES_ROOT", "/var/www/opencelst-releases"))
+if root.is_dir():
+    allowed = {resolved["stable"], resolved["preview"]}
+    disk_tags = sorted(c.name for c in root.iterdir() if c.is_dir())
+    stale = [t for t in disk_tags if t not in allowed]
+    assert not stale, f"stale release dirs remain in {root}: {stale} (allowed={sorted(allowed)})"
+    print(f"[release retention OK] disk_tags={disk_tags} allowed={sorted(allowed)}", flush=True)
 PY
 
 echo "=== Deploy Complete ==="

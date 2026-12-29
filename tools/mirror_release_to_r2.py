@@ -36,10 +36,182 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote, urlparse
 
 NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|dmg|AppImage|appimage)$")
+PREVIEW_TAG_RE = re.compile(
+    r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)",
+    re.I,
+)
+PREVIEW_NAME_RE = re.compile(
+    r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)",
+    re.I,
+)
+_BUILD_ID_MARKER_RE = re.compile(r"<!--\s*opencelst-build-id:([RP]\d{12,14})\s*-->")
+_BUILD_ID_FALLBACK_RE = re.compile(r"\b([RP]\d{12,14})\b")
+_BUILD_ID_PARSE_RE = re.compile(r"^([RP])(\d{12}|\d{14})$")
+_BUILD_NUMBER_MARKER_RE = re.compile(r"<!--\s*opencelst-build-number:(\d+)\s*-->")
+_SEMVER_EXTRACT_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?")
 MUTABLE_TAGS = frozenset({"latest", "preview"})
 DEFAULT_MULTIPART_THRESHOLD = 50 * 1024 * 1024
 DEFAULT_PART_SIZE = 16 * 1024 * 1024
 SHA256_DIGEST_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
+
+
+def _parse_iso_ts(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    try:
+        dt = _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_dt.timezone.utc)
+        return dt.astimezone(_dt.timezone.utc).strftime("%Y%m%d%H%M%S")
+    except ValueError:
+        return ""
+
+
+def _effective_release_time(rel: dict[str, Any]) -> str:
+    best = ""
+    best_key = ""
+    has_asset_ts = False
+    for a in rel.get("assets") or []:
+        if not isinstance(a, dict):
+            continue
+        ts = str(a.get("updated_at") or a.get("created_at") or "").strip()
+        key = _parse_iso_ts(ts)
+        if key:
+            has_asset_ts = True
+            if key > best_key:
+                best_key = key
+                best = ts
+    for field in ("published_at", "created_at") if has_asset_ts else ("updated_at", "published_at", "created_at"):
+        ts = str(rel.get(field) or "").strip()
+        key = _parse_iso_ts(ts)
+        if key and key > best_key:
+            best_key = key
+            best = ts
+    return best
+
+
+def _extract_explicit_build_id(rel: Optional[dict[str, Any]]) -> str:
+    if not isinstance(rel, dict):
+        return ""
+    body = str(rel.get("body") or "")
+    if not body:
+        return ""
+    matches = _BUILD_ID_MARKER_RE.findall(body) or _BUILD_ID_FALLBACK_RE.findall(body)
+    best = ""
+    best_digits = ""
+    for cand in matches:
+        m = _BUILD_ID_PARSE_RE.match(cand)
+        if not m:
+            continue
+        digits = m.group(2).ljust(14, "0")
+        if digits > best_digits:
+            best = cand
+            best_digits = digits
+    return best
+
+
+def _extract_build_id_ts(rel: dict[str, Any]) -> str:
+    bid = _extract_explicit_build_id(rel)
+    m = _BUILD_ID_PARSE_RE.match(bid) if bid else None
+    if m:
+        return m.group(2).ljust(14, "0")
+    return _parse_iso_ts(_effective_release_time(rel))
+
+
+def _extract_build_number(rel: dict[str, Any]) -> int:
+    body = str(rel.get("body") or "")
+    if not body:
+        return 0
+    matches = [int(x) for x in _BUILD_NUMBER_MARKER_RE.findall(body)]
+    return max(matches) if matches else 0
+
+
+def _extract_semver_tuple(rel: dict[str, Any]) -> tuple[int, int, int]:
+    body = str(rel.get("body") or "")
+    m_ver = re.search(r"<!--\s*opencelst-app-version:([^\s>]+)\s*-->", body)
+    if m_ver:
+        m = _SEMVER_EXTRACT_RE.search(m_ver.group(1))
+        if m:
+            return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    for field in ("name", "tag_name"):
+        m = _SEMVER_EXTRACT_RE.search(str(rel.get(field) or ""))
+        if m:
+            return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return (0, 0, 0)
+
+
+def has_native_asset(rel: Optional[dict[str, Any]]) -> bool:
+    if not isinstance(rel, dict):
+        return False
+    for asset in rel.get("assets") or []:
+        if isinstance(asset, dict) and NATIVE_ASSET_EXT_RE.search(str(asset.get("name") or "")):
+            return True
+    return False
+
+
+def is_stable_release(rel: Optional[dict[str, Any]]) -> bool:
+    if not isinstance(rel, dict):
+        return False
+    if rel.get("draft") or rel.get("prerelease"):
+        return False
+    if _extract_explicit_build_id(rel).startswith("P"):
+        return False
+    tag = str(rel.get("tag_name") or "").strip()
+    name = str(rel.get("name") or "").strip()
+    if tag and PREVIEW_TAG_RE.search(tag):
+        return False
+    if name and PREVIEW_NAME_RE.search(name):
+        return False
+    return True
+
+
+def is_preview_release(rel: Optional[dict[str, Any]]) -> bool:
+    if not isinstance(rel, dict):
+        return False
+    if rel.get("draft"):
+        return False
+    if not has_native_asset(rel):
+        return False
+    explicit_bid = _extract_explicit_build_id(rel)
+    if explicit_bid.startswith("R"):
+        return False
+    tag = str(rel.get("tag_name") or "").strip()
+    name = str(rel.get("name") or "").strip()
+    return bool(
+        explicit_bid.startswith("P")
+        or rel.get("prerelease")
+        or (tag and PREVIEW_TAG_RE.search(tag))
+        or (name and PREVIEW_NAME_RE.search(name))
+    )
+
+
+def _release_sort_key(rel: dict[str, Any]) -> tuple[str, int, tuple[int, int, int], str]:
+    return (
+        _extract_build_id_ts(rel),
+        _extract_build_number(rel),
+        _extract_semver_tuple(rel),
+        _parse_iso_ts(_effective_release_time(rel)),
+    )
+
+
+def pick_latest_stable_release(releases: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    stable = [rel for rel in (releases or []) if is_stable_release(rel)]
+    if not stable:
+        return None
+    with_assets = [rel for rel in stable if has_native_asset(rel)]
+    pool = with_assets or stable
+    return max(pool, key=_release_sort_key)
+
+
+def pick_latest_preview_release(releases: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    previews = [rel for rel in (releases or []) if is_preview_release(rel)]
+    if not previews:
+        return None
+    for rel in previews:
+        if str(rel.get("tag_name") or "").strip() == "preview":
+            return rel
+    return max(previews, key=_release_sort_key)
 
 
 def guess_content_type(filename: str) -> str:
@@ -431,6 +603,26 @@ class StdlibR2MirrorClient:
                 pass
             raise
 
+    def head_object(self, key: str, *, timeout: float = 20.0) -> Optional[dict[str, Any]]:
+        url, headers = build_signed_request(
+            account_id=self.account_id,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            bucket=self.bucket,
+            method="HEAD",
+            key=key,
+            payload=b"",
+        )
+        st, rh, _body = self._request("HEAD", url, body=b"", headers=headers, timeout=timeout)
+        if st == 404:
+            return None
+        if not (200 <= st < 300):
+            raise RuntimeError(f"R2 HEAD failed for {key}: HTTP {st}")
+        raw_len = rh.get("content-length") or "0"
+        size = int(raw_len) if raw_len.isdigit() else 0
+        etag = (rh.get("etag") or "").strip('"')
+        return {"exists": True, "size": size, "etag": etag}
+
     def get_bytes(self, key: str, *, timeout: float = 30.0) -> Optional[bytes]:
         url, headers = build_signed_request(
             account_id=self.account_id,
@@ -509,13 +701,20 @@ def prune_release_mirror(
     current_channel: str,
     uploaded_names: list[str],
     keep_tags: Optional[list[str]] = None,
+    purge_cf: bool = False,
+    cf_api_token: str = "",
+    cf_zone_id: str = "",
 ) -> list[str]:
     """Delete stale assets under releases/{current_tag}/ and old tags beyond latest stable + preview."""
     deleted: list[str] = []
     clean_tag = current_tag.strip()
     keep_files = set(uploaded_names) | {"manifest.json"}
+    if clean_tag in ("stable", "preview"):
+        keep_files.add("latest.json")
     tag_prefix = f"releases/{clean_tag}/"
     for obj_key in client.list_objects(tag_prefix):
+        if not obj_key.startswith("releases/"):
+            continue
         rel = obj_key[len(tag_prefix):]
         if rel and "/" not in rel and rel not in keep_files:
             client.delete_object(obj_key)
@@ -541,6 +740,8 @@ def prune_release_mirror(
     if other_tag_known:
         allowed_roots = resolved_keep | {"stable", "preview"}
         for obj_key in client.list_objects("releases/"):
+            if not obj_key.startswith("releases/"):
+                continue
             parts = obj_key.split("/")
             if len(parts) < 3 or parts[0] != "releases":
                 continue
@@ -549,6 +750,16 @@ def prune_release_mirror(
                 client.delete_object(obj_key)
                 deleted.append(obj_key)
                 print(f"[r2 pruned old tag] {obj_key}")
+
+    if deleted and purge_cf and cf_api_token and cf_zone_id and client.public_base_url:
+        purge_urls = [client.public_url_for(k) for k in deleted]
+        ok = purge_cloudflare_urls(
+            purge_urls,
+            cf_api_token=cf_api_token,
+            cf_zone_id=cf_zone_id,
+            requester=client._request,
+        )
+        print(f"[cf purge pruned] ok={ok} count={len(purge_urls)}")
     return deleted
 
 
@@ -654,10 +865,53 @@ def _fetch_github_release(repo: str, tag: str, token: str = "") -> dict[str, Any
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    api_path = f"releases/latest" if tag == "latest" else f"releases/tags/{quote(tag, safe='-_.~')}"
+    api_path = "releases/latest" if tag == "latest" else f"releases/tags/{quote(tag, safe='-_.~')}"
     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/{api_path}", headers=headers)
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _fetch_github_releases_list(repo: str, token: str = "") -> list[dict[str, Any]]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "OpenCELST-R2-Mirror/1.0",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/releases?per_page=30",
+        headers=headers,
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+
+def fetch_latest_channel_release(repo: str, channel: str, token: str = "") -> dict[str, Any]:
+    norm = (channel or "").strip().lower()
+    if norm == "preview":
+        try:
+            cand = _fetch_github_release(repo, "preview", token=token)
+            if is_preview_release(cand) and has_native_asset(cand):
+                return cand
+        except Exception:  # noqa: BLE001
+            pass
+        picked = pick_latest_preview_release(_fetch_github_releases_list(repo, token=token))
+        if picked is not None:
+            return picked
+        raise RuntimeError(f"No preview release with native assets found for {repo}")
+
+    try:
+        cand = _fetch_github_release(repo, "latest", token=token)
+        if is_stable_release(cand) and has_native_asset(cand):
+            return cand
+    except Exception:  # noqa: BLE001
+        pass
+    picked = pick_latest_stable_release(_fetch_github_releases_list(repo, token=token))
+    if picked is not None:
+        return picked
+    raise RuntimeError(f"No stable release with native assets found for {repo}")
 
 
 def _download_url_to_file(url: str, dest: Path, token: str = "") -> None:
@@ -784,9 +1038,164 @@ def mirror_directory(
             current_channel=channel,
             uploaded_names=[fp.name for fp in files],
             keep_tags=keep_tags,
+            purge_cf=purge_cf,
+            cf_api_token=cf_api_token,
+            cf_zone_id=cf_zone_id,
         )
 
     return manifest
+
+
+def _is_remote_manifest_up_to_date(
+    client: StdlibR2MirrorClient,
+    *,
+    channel: str,
+    target_tag: str,
+    gh_assets: list[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    try:
+        raw_latest = client.get_bytes(f"releases/{channel}/latest.json")
+        raw_tag_m = client.get_bytes(f"releases/{target_tag}/manifest.json")
+        if not raw_latest or not raw_tag_m:
+            return None
+        latest_m = json.loads(raw_latest.decode("utf-8"))
+        tag_m = json.loads(raw_tag_m.decode("utf-8"))
+        if not isinstance(latest_m, dict) or not isinstance(tag_m, dict):
+            return None
+        if str(latest_m.get("tag_name") or "").strip() != target_tag:
+            return None
+        remote_assets = tag_m.get("assets")
+        if not isinstance(remote_assets, list):
+            return None
+        remote_map: dict[str, dict[str, Any]] = {}
+        for item in remote_assets:
+            if isinstance(item, dict) and item.get("name"):
+                remote_map[str(item["name"]).strip()] = item
+        expected_names = {str(a.get("name") or "").strip() for a in gh_assets}
+        if set(remote_map.keys()) != expected_names:
+            return None
+        for a in gh_assets:
+            name = str(a.get("name") or "").strip()
+            exp_size = int(a.get("size") or 0)
+            exp_digest = str(a.get("digest") or "").strip().lower()
+            rem = remote_map.get(name) or {}
+            rem_size = int(rem.get("size") or 0)
+            rem_digest = str(rem.get("digest") or "").strip().lower()
+            if exp_size > 0 and rem_size != exp_size:
+                return None
+            if not exp_digest or not rem_digest or rem_digest != exp_digest:
+                return None
+            head = client.head_object(f"releases/{target_tag}/{name}")
+            if not head or (exp_size > 0 and int(head.get("size") or 0) != exp_size):
+                return None
+        return tag_m
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def sync_github_release(
+    *,
+    client: StdlibR2MirrorClient,
+    repo: str,
+    channel: str,
+    tag: str = "",
+    gh_token: str = "",
+    release_name: str = "",
+    version: str = "",
+    build_number: int = 0,
+    build_id: str = "",
+    published_at: str = "",
+    html_url: str = "",
+    verify_public: bool = True,
+    purge_cf: bool = False,
+    cf_api_token: str = "",
+    cf_zone_id: str = "",
+    prune_stale: bool = False,
+    keep_tags: Optional[list[str]] = None,
+    skip_unchanged: bool = True,
+) -> dict[str, Any]:
+    if tag.strip():
+        rel = _fetch_github_release(repo, tag.strip(), token=gh_token)
+    else:
+        rel = fetch_latest_channel_release(repo, channel, token=gh_token)
+    meta = _extract_release_meta_from_github(rel)
+    target_tag = tag.strip() or meta["tag_name"]
+    if not target_tag:
+        raise RuntimeError(f"Could not determine release tag for channel '{channel}'")
+    assets = [
+        a for a in (rel.get("assets") or [])
+        if isinstance(a, dict) and NATIVE_ASSET_EXT_RE.search(str(a.get("name") or ""))
+    ]
+    if not assets:
+        raise RuntimeError(f"No native installer assets found on GitHub Release '{target_tag}'.")
+
+    asset_names = [str(a.get("name") or "").strip() for a in assets if str(a.get("name") or "").strip()]
+    if skip_unchanged:
+        existing_manifest = _is_remote_manifest_up_to_date(
+            client,
+            channel=channel,
+            target_tag=target_tag,
+            gh_assets=assets,
+        )
+        if existing_manifest is not None:
+            print(f"[r2 skip] channel={channel} tag={target_tag} already up-to-date ({len(asset_names)} assets)")
+            if prune_stale:
+                prune_release_mirror(
+                    client,
+                    current_tag=target_tag,
+                    current_channel=channel,
+                    uploaded_names=asset_names,
+                    keep_tags=keep_tags,
+                    purge_cf=purge_cf,
+                    cf_api_token=cf_api_token,
+                    cf_zone_id=cf_zone_id,
+                )
+            return existing_manifest
+
+    with tempfile.TemporaryDirectory(prefix="opencelst-r2-sync-") as td:
+        tmp_dir = Path(td)
+        overrides: dict[str, dict[str, Any]] = {}
+        for a in assets:
+            name = str(a.get("name") or "").strip()
+            url = str(a.get("browser_download_url") or "").strip()
+            if not name or not url.startswith("https://"):
+                continue
+            dest = tmp_dir / name
+            print(f"[github download] {name} ...")
+            _download_url_to_file(url, dest, token=gh_token)
+            raw_digest = str(a.get("digest") or "").strip()
+            dm = SHA256_DIGEST_RE.match(raw_digest)
+            if dm:
+                expected_sha = dm.group(1).lower()
+                actual_sha = compute_sha256_file(dest)
+                if actual_sha != expected_sha:
+                    raise RuntimeError(
+                        f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
+                    )
+            overrides[name] = {
+                "github_url": url,
+                "updated_at": str(a.get("updated_at") or a.get("created_at") or ""),
+            }
+        return mirror_directory(
+            client=client,
+            artifact_dir=tmp_dir,
+            tag=target_tag,
+            channel=channel,
+            repo=repo,
+            release_name=release_name or meta["name"],
+            version=version or meta["version"],
+            build_number=build_number or meta["build_number"],
+            build_id=build_id or meta["build_id"],
+            published_at=published_at or meta["published_at"],
+            html_url=html_url or meta["html_url"],
+            verify_public=verify_public,
+            purge_cf=purge_cf,
+            cf_api_token=cf_api_token,
+            cf_zone_id=cf_zone_id,
+            asset_overrides=overrides,
+            prune_stale=prune_stale,
+            keep_tags=keep_tags,
+        )
 
 
 def _extract_release_meta_from_github(rel: dict[str, Any]) -> dict[str, Any]:
@@ -836,6 +1245,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     src_group = parser.add_mutually_exclusive_group(required=True)
     src_group.add_argument("--dir", help="Local directory containing release installer files")
     src_group.add_argument("--sync-github-tag", help="Backfill from a GitHub Release tag (e.g. latest, preview, v1.0.0)")
+    src_group.add_argument("--sync-latest-stable", action="store_true", help="Auto-fetch latest official stable release from GitHub into R2")
+    src_group.add_argument("--sync-latest-both", action="store_true", help="Auto-fetch both latest official stable and latest preview releases, then prune all old versions")
     parser.add_argument("--tag", default="", help="Target release tag under releases/{tag}/ (required with --dir)")
     parser.add_argument("--channel", choices=("stable", "preview"), default="stable")
     parser.add_argument("--repo", default="Yuan0-o/OpenCELST")
@@ -851,6 +1262,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--purge-cf", action="store_true", help="Purge Cloudflare cache for updated manifest/mutable URLs")
     parser.add_argument("--prune-stale", action="store_true", help="Delete stale assets and old release tags beyond latest stable + preview")
     parser.add_argument("--keep-tag", action="append", default=[], help="Additional release tag to retain during --prune-stale")
+    parser.add_argument("--also-sync-other-channel", action="store_true", help="After syncing the primary channel, auto-sync the other channel (skipping unchanged) before pruning")
+    parser.add_argument("--force", action="store_true", help="Force re-download/re-upload even when remote manifest and sizes match")
     args = parser.parse_args(argv)
 
     client = StdlibR2MirrorClient.from_env()
@@ -875,17 +1288,58 @@ def main(argv: Optional[list[str]] = None) -> int:
     should_verify = (not args.no_verify_public) and (args.verify_public or bool(client.public_base_url))
     cf_token = (os.environ.get("CF_API_TOKEN") or "").strip()
     cf_zone = (os.environ.get("CF_ZONE_ID") or "").strip()
+    gh_token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
 
-    if args.dir:
-        if not args.tag.strip():
-            sys.stderr.write("ERROR: --tag is required with --dir.\n")
-            return 1
-        mirror_directory(
+    if args.sync_latest_both:
+        manifests: dict[str, dict[str, Any]] = {}
+        resolved_tags: dict[str, str] = {}
+        for ch in ("stable", "preview"):
+            try:
+                m = sync_github_release(
+                    client=client,
+                    repo=args.repo,
+                    channel=ch,
+                    gh_token=gh_token,
+                    verify_public=should_verify,
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                    prune_stale=False,
+                    skip_unchanged=not args.force,
+                )
+                manifests[ch] = m
+                t = str(m.get("tag_name") or "").strip()
+                if t:
+                    resolved_tags[ch] = t
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"[r2 sync warn] channel={ch} failed: {exc}\n")
+        if args.prune_stale and "stable" in resolved_tags and "preview" in resolved_tags:
+            for ch in ("stable", "preview"):
+                t = resolved_tags[ch]
+                uploaded = [
+                    str(a.get("name") or "").strip()
+                    for a in (manifests[ch].get("assets") or [])
+                    if isinstance(a, dict) and a.get("name")
+                ]
+                other_ch = "preview" if ch == "stable" else "stable"
+                prune_release_mirror(
+                    client,
+                    current_tag=t,
+                    current_channel=ch,
+                    uploaded_names=uploaded,
+                    keep_tags=[resolved_tags[other_ch], *args.keep_tag],
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                )
+        return 0 if resolved_tags else 1
+
+    if args.sync_latest_stable:
+        sync_github_release(
             client=client,
-            artifact_dir=Path(args.dir),
-            tag=args.tag.strip(),
-            channel=args.channel,
             repo=args.repo,
+            channel="stable",
+            gh_token=gh_token,
             release_name=args.release_name,
             version=args.version,
             build_number=args.build_number,
@@ -898,10 +1352,72 @@ def main(argv: Optional[list[str]] = None) -> int:
             cf_zone_id=cf_zone,
             prune_stale=args.prune_stale,
             keep_tags=args.keep_tag,
+            skip_unchanged=not args.force,
         )
         return 0
 
-    gh_token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    if args.dir:
+        if not args.tag.strip():
+            sys.stderr.write("ERROR: --tag is required with --dir.\n")
+            return 1
+        primary_tag = args.tag.strip()
+        keep_tags = list(args.keep_tag)
+        mirror_directory(
+            client=client,
+            artifact_dir=Path(args.dir),
+            tag=primary_tag,
+            channel=args.channel,
+            repo=args.repo,
+            release_name=args.release_name,
+            version=args.version,
+            build_number=args.build_number,
+            build_id=args.build_id,
+            published_at=args.published_at,
+            html_url=args.html_url,
+            verify_public=should_verify,
+            purge_cf=args.purge_cf,
+            cf_api_token=cf_token,
+            cf_zone_id=cf_zone,
+            prune_stale=args.prune_stale and not args.also_sync_other_channel,
+            keep_tags=keep_tags,
+        )
+        if args.also_sync_other_channel:
+            other_ch = "preview" if args.channel == "stable" else "stable"
+            try:
+                other_m = sync_github_release(
+                    client=client,
+                    repo=args.repo,
+                    channel=other_ch,
+                    gh_token=gh_token,
+                    verify_public=should_verify,
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                    prune_stale=False,
+                    skip_unchanged=not args.force,
+                )
+                other_tag = str(other_m.get("tag_name") or "").strip()
+                if other_tag:
+                    keep_tags.append(other_tag)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[r2 sync warn] optional other channel ({other_ch}) sync failed: {exc}")
+            if args.prune_stale:
+                uploaded_names = [
+                    p.name for p in sorted(Path(args.dir).iterdir())
+                    if p.is_file() and NATIVE_ASSET_EXT_RE.search(p.name)
+                ]
+                prune_release_mirror(
+                    client,
+                    current_tag=primary_tag,
+                    current_channel=args.channel,
+                    uploaded_names=uploaded_names,
+                    keep_tags=keep_tags,
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                )
+        return 0
+
     rel = _fetch_github_release(args.repo, args.sync_github_tag.strip(), token=gh_token)
     meta = _extract_release_meta_from_github(rel)
     target_tag = args.tag.strip() or meta["tag_name"] or args.sync_github_tag.strip()
@@ -913,6 +1429,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write(f"ERROR: No native installer assets found on GitHub Release '{target_tag}'.\n")
         return 1
 
+    keep_tags = list(args.keep_tag)
     with tempfile.TemporaryDirectory(prefix="opencelst-r2-sync-") as td:
         tmp_dir = Path(td)
         overrides: dict[str, dict[str, Any]] = {}
@@ -954,9 +1471,40 @@ def main(argv: Optional[list[str]] = None) -> int:
             cf_api_token=cf_token,
             cf_zone_id=cf_zone,
             asset_overrides=overrides,
-            prune_stale=args.prune_stale,
-            keep_tags=args.keep_tag,
+            prune_stale=args.prune_stale and not args.also_sync_other_channel,
+            keep_tags=keep_tags,
         )
+        if args.also_sync_other_channel:
+            other_ch = "preview" if args.channel == "stable" else "stable"
+            try:
+                other_m = sync_github_release(
+                    client=client,
+                    repo=args.repo,
+                    channel=other_ch,
+                    gh_token=gh_token,
+                    verify_public=should_verify,
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                    prune_stale=False,
+                    skip_unchanged=not args.force,
+                )
+                other_tag = str(other_m.get("tag_name") or "").strip()
+                if other_tag:
+                    keep_tags.append(other_tag)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[r2 sync warn] optional other channel ({other_ch}) sync failed: {exc}")
+            if args.prune_stale:
+                prune_release_mirror(
+                    client,
+                    current_tag=target_tag,
+                    current_channel=args.channel,
+                    uploaded_names=[str(a.get("name") or "").strip() for a in assets if str(a.get("name") or "").strip()],
+                    keep_tags=keep_tags,
+                    purge_cf=args.purge_cf,
+                    cf_api_token=cf_token,
+                    cf_zone_id=cf_zone,
+                )
     return 0
 
 
