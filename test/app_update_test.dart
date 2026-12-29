@@ -358,6 +358,9 @@ void main() {
               ),
             ),
           );
+          if (theme.brightness == Brightness.dark) {
+            expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsOneWidget);
+          }
           await tester.tap(find.text('OPEN'));
           await tester.pumpAndSettle();
 
@@ -379,7 +382,7 @@ void main() {
             expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsOneWidget);
             expect(find.textContaining('65%'), findsOneWidget);
           } else {
-            expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsOneWidget);
+            expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsNothing);
             await tester.tap(find.byKey(AppUpdateDialog.cancelDownloadButtonKey));
             await tester.pumpAndSettle();
           }
