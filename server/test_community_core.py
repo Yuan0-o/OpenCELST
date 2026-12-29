@@ -543,6 +543,9 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertIsNone(core.pick_latest_preview_release([media_rel, stable_rel]))
 
     def test_pick_platform_download_urls_and_summarize_release(self):
+        sha_arm64 = "a" * 64
+        sha_v7a = "b" * 64
+        sha_exe = "c" * 64
         rel = {
             "tag_name": "latest",
             "name": "OpenCELST v1.0.0",
@@ -554,27 +557,36 @@ class ReleaseSummaryTests(unittest.TestCase):
                     "name": "app-armeabi-v7a-release.apk",
                     "browser_download_url": "https://example.com/v7a.apk",
                     "updated_at": "2026-12-27T02:00:00Z",
+                    "size": 28000000,
+                    "digest": f"sha256:{sha_v7a}",
                 },
                 {
                     "name": "app-arm64-v8a-release.apk",
                     "browser_download_url": "https://example.com/arm64.apk",
                     "updated_at": "2026-12-27T02:00:00Z",
+                    "size": 29000000,
+                    "digest": f"sha256:{sha_arm64}",
                 },
                 {
                     "name": "OpenCELST-iOS-unsigned.ipa",
                     "browser_download_url": "https://example.com/app.ipa",
+                    "size": 27000000,
                 },
                 {
                     "name": "OpenCELST-Setup-x64.exe",
                     "browser_download_url": "https://example.com/setup.exe",
+                    "size": 36000000,
+                    "digest": f"sha256:{sha_exe}",
                 },
                 {
                     "name": "OpenCELST-macOS-Universal.dmg",
                     "browser_download_url": "https://example.com/app.dmg",
+                    "size": 42000000,
                 },
                 {
                     "name": "OpenCELST-x86_64.AppImage",
                     "browser_download_url": "https://example.com/app.AppImage",
+                    "size": 105000000,
                 },
                 {
                     "name": "insecure.exe",
@@ -603,6 +615,28 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(summary["download_page_url"], "https://opencelst.cv/download")
         self.assertEqual(summary["changelog_url"], "https://opencelst.cv/changelog")
         self.assertEqual(summary["assets"]["android"], "https://example.com/arm64.apk")
+        self.assertEqual(
+            summary["android_abis"],
+            {
+                "armeabi-v7a": "https://example.com/v7a.apk",
+                "arm64-v8a": "https://example.com/arm64.apk",
+            },
+        )
+        self.assertEqual(summary["asset_sizes"]["android"], 29000000)
+        self.assertEqual(summary["asset_sizes"]["android_armeabi-v7a"], 28000000)
+        self.assertEqual(summary["asset_sizes"]["windows"], 36000000)
+        self.assertEqual(summary["asset_sha256"]["android"], sha_arm64)
+        self.assertEqual(summary["asset_sha256"]["android_armeabi-v7a"], sha_v7a)
+        self.assertEqual(summary["asset_sha256"]["windows"], sha_exe)
+        self.assertEqual(summary["asset_names"]["android"], "app-arm64-v8a-release.apk")
+        self.assertEqual(summary["asset_names"]["windows"], "OpenCELST-Setup-x64.exe")
+
+        generic_preview = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview 预览版（测试通道）",
+            "body": "唯一测试预览版发布通道。\n<!-- opencelst-app-version:1.2.3-alpha -->\n<!-- opencelst-build-id:P20261229120000 -->",
+        }
+        self.assertEqual(core.extract_release_version(generic_preview), "1.2.3-alpha")
 
     def test_build_id_parsing_comparison_and_track_isolation(self):
         self.assertEqual(core.parse_build_id("P20261229051234"), ("P", "20261229051234"))

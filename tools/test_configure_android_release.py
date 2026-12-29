@@ -50,6 +50,7 @@ class ConfigureAndroidReleaseTests(unittest.TestCase):
             self.assertIn("webviewflutter", pg_text)
             self.assertIn("media_kit_video", pg_text)
             self.assertIn("-keep class in.alexmercerind.** { *; }", pg_text)
+            self.assertIn("-keep class rikka.shizuku.** { *; }", pg_text)
             self.assertNotIn("`", pg_text)
 
     def test_hardens_android_manifest(self) -> None:

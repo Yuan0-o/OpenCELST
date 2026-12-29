@@ -5,11 +5,14 @@ import 'package:flutter/services.dart';
 import '../../core/app_version.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
+import '../../core/update/app_update_manager.dart';
+import '../../core/update/app_update_types.dart';
 import '../../core/update/update_channel_store.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../widgets/app_update_dialog.dart';
 import 'in_app_browser_screen.dart';
 
 /// Client-only About & Update screen styled with modern iOS Liquid Glass.
@@ -21,9 +24,13 @@ class AboutScreen extends StatefulWidget {
   static const Key checkUpdateRowKey = ValueKey('about-check-update-row');
   static const Key updateChannelRowKey = ValueKey('about-update-channel-row');
   static const Key versionBadgeKey = ValueKey('about-version-badge');
+  static const Key autoUpdateSwitchKey = ValueKey('about-auto-update-switch');
+  static const Key shizukuSwitchKey = ValueKey('about-shizuku-switch');
 
   final AuthController authController;
+  final AppUpdateManager? updateManager;
   final bool? isWebOverride;
+  final bool? isAndroidOverride;
   final String currentVersion;
   final int currentBuildNumber;
   final String currentBuildId;
@@ -34,7 +41,9 @@ class AboutScreen extends StatefulWidget {
   const AboutScreen({
     super.key,
     required this.authController,
+    this.updateManager,
     this.isWebOverride,
+    this.isAndroidOverride,
     this.currentVersion = kAppVersion,
     this.currentBuildNumber = kAppBuildNumber,
     this.currentBuildId = kAppBuildId,
@@ -61,6 +70,12 @@ class _AboutScreenState extends State<AboutScreen> {
 
   bool get _isWeb => widget.isWebOverride ?? kIsWeb;
 
+  AppUpdateManager get _manager =>
+      widget.updateManager ?? AppUpdateManager.shared;
+
+  bool get _isAndroid =>
+      !_isWeb && (widget.isAndroidOverride ?? _manager.isAndroid);
+
   bool get _isPreviewBuild {
     if (normalizeReleaseChannel(widget.releaseChannel) ==
         kReleaseChannelPreview) {
@@ -86,6 +101,11 @@ class _AboutScreenState extends State<AboutScreen> {
     );
     if (!_isWeb && widget.initialUpdateChannel == null) {
       _loadUpdateChannel();
+    }
+    if (!_isWeb && !_manager.initialized) {
+      _manager.initialize();
+    } else if (_isAndroid) {
+      _manager.refreshShizukuStatus();
     }
   }
 
@@ -134,88 +154,37 @@ class _AboutScreenState extends State<AboutScreen> {
   }
 
   Future<void> _showUpdateDialog(AppReleaseInfo info) async {
-    final latestLabel = formatAppVersionLabel(version: info.version);
-    final sameLabel = latestLabel == _currentLabel;
-    final publishedDate = info.formattedPublishedDate;
-    final downloadUrl = info.recommendedDownloadUrl;
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final p = CelstColors.of(ctx);
-        return CelstAlertDialog(
-          title: Text('发现新版本', style: IosText.headline(color: p.label)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (sameLabel) ...[
-                Text(
-                  '可用更新：$latestLabel',
-                  textAlign: TextAlign.center,
-                  style: IosText.subheadline(color: p.accent).copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: IosText.tabular,
-                  ),
-                ),
-              ] else ...[
-                Text(
-                  '当前版本：$_currentLabel',
-                  textAlign: TextAlign.center,
-                  style: IosText.footnote(color: p.secondaryLabel).copyWith(
-                    fontFeatures: IosText.tabular,
-                  ),
-                ),
-                const SizedBox(height: IosSpacing.s4),
-                Text(
-                  '最新版本：$latestLabel',
-                  textAlign: TextAlign.center,
-                  style: IosText.subheadline(color: p.accent).copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: IosText.tabular,
-                  ),
-                ),
-              ],
-              if (publishedDate.isNotEmpty) ...[
-                const SizedBox(height: IosSpacing.s4),
-                Text(
-                  '发布日期：$publishedDate',
-                  textAlign: TextAlign.center,
-                  style: IosText.caption1(color: p.secondaryLabel).copyWith(
-                    fontFeatures: IosText.tabular,
-                  ),
-                ),
-              ],
-              const SizedBox(height: IosSpacing.s12),
-              Text(
-                '覆盖安装不会丢失本地记录与登录状态。',
-                textAlign: TextAlign.center,
-                style: IosText.caption1(color: p.secondaryLabel),
-              ),
-            ],
-          ),
-          actions: [
-            CelstAlertAction(
-              label: const Text('稍后'),
-              onPressed: () => Navigator.of(ctx).pop(),
-            ),
-            CelstAlertAction(
-              label: const Text('复制链接'),
-              onPressed: () => Navigator.of(ctx).pop('copy'),
-            ),
-            CelstAlertAction(
-              label: const Text('前往下载'),
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop('download'),
-            ),
-          ],
-        );
-      },
-    );
+    await _manager.setCandidateRelease(info);
     if (!mounted) return;
-    if (action == 'download') {
-      await _openOrCopyUrl(downloadUrl);
-    } else if (action == 'copy') {
-      await _copyUrl(downloadUrl);
+    await showAppUpdateDialog(
+      context,
+      manager: _manager,
+      onOpenExternalUrl: (url) => _openOrCopyUrl(url),
+      onCopyUrl: (url) => _copyUrl(url),
+    );
+  }
+
+  Future<void> _toggleShizuku(bool enabled) async {
+    final status = await _manager.setShizukuEnabled(enabled);
+    if (!mounted) return;
+    if (!enabled) {
+      CelstToast.show(context, '已关闭 Shizuku 静默安装，将使用系统安装器');
+      return;
+    }
+    switch (status) {
+      case ShizukuStatus.ready:
+        CelstToast.show(context, 'Shizuku 已授权，更新将静默安装升级');
+        break;
+      case ShizukuStatus.permissionRequired:
+        CelstToast.show(context, '未授予 Shizuku 权限，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notRunning:
+        CelstToast.show(context, 'Shizuku 未启动，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notInstalled:
+      case ShizukuStatus.unsupported:
+        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
+        break;
     }
   }
 
@@ -507,51 +476,121 @@ class _AboutScreenState extends State<AboutScreen> {
                     ),
                     if (!_isWeb) ...[
                       SizedBox(height: desktop ? 16 : 14),
-                      CelstGroupedList(
-                        children: [
-                          CelstGroupedRow(
-                            icon: Icons.verified_rounded,
-                            iconBg: p.accent,
-                            title: '当前版本',
-                            trailing: Text(
-                              _currentLabel,
-                              style: IosText.footnote(color: p.secondaryLabel)
-                                  .copyWith(fontFeatures: IosText.tabular),
+                      AnimatedBuilder(
+                        animation: _manager,
+                        builder: (context, _) => CelstGroupedList(
+                          children: [
+                            CelstGroupedRow(
+                              icon: Icons.verified_rounded,
+                              iconBg: p.accent,
+                              title: '当前版本',
+                              trailing: Text(
+                                _currentLabel,
+                                style: IosText.footnote(color: p.secondaryLabel)
+                                    .copyWith(fontFeatures: IosText.tabular),
+                              ),
                             ),
-                          ),
-                          CelstGroupedRow(
-                            key: AboutScreen.updateChannelRowKey,
-                            icon: Icons.track_changes_rounded,
-                            iconBg: _isPreviewChannel ? p.orange : p.indigo,
-                            title: '更新通道',
-                            trailing: Text(
-                              releaseChannelDisplayName(_updateChannel),
-                              style: IosText.footnote(color: p.secondaryLabel),
+                            CelstGroupedRow(
+                              key: AboutScreen.updateChannelRowKey,
+                              icon: Icons.track_changes_rounded,
+                              iconBg: _isPreviewChannel ? p.orange : p.indigo,
+                              title: '更新通道',
+                              trailing: Text(
+                                releaseChannelDisplayName(_updateChannel),
+                                style:
+                                    IosText.footnote(color: p.secondaryLabel),
+                              ),
+                              showChevron: true,
+                              onTap: _checking ? null : _confirmSwitchChannel,
                             ),
-                            showChevron: true,
-                            onTap: _checking ? null : _confirmSwitchChannel,
-                          ),
-                          CelstGroupedRow(
-                            key: AboutScreen.checkUpdateRowKey,
-                            icon: Icons.system_update_alt_rounded,
-                            iconBg: p.green,
-                            title: '检查新版本',
-                            trailing: _updateRowTrailing(p),
-                            showChevron: showChevron,
-                            onTap: _checking ? null : _checkForUpdates,
-                          ),
-                        ],
+                            CelstGroupedRow(
+                              key: AboutScreen.checkUpdateRowKey,
+                              icon: Icons.system_update_alt_rounded,
+                              iconBg: p.green,
+                              title: '检查新版本',
+                              trailing: _updateRowTrailing(p),
+                              showChevron: showChevron,
+                              onTap: _checking ? null : _checkForUpdates,
+                            ),
+                            CelstGroupedRow(
+                              icon: Icons.autorenew_rounded,
+                              iconBg: p.teal,
+                              title: '自动检测更新',
+                              showChevron: false,
+                              trailing: Switch.adaptive(
+                                key: AboutScreen.autoUpdateSwitchKey,
+                                value: _manager.autoUpdateEnabled,
+                                onChanged: (val) =>
+                                    _manager.setAutoUpdateEnabled(val),
+                              ),
+                              onTap: () => _manager.setAutoUpdateEnabled(
+                                !_manager.autoUpdateEnabled,
+                              ),
+                            ),
+                            if (_isAndroid)
+                              CelstGroupedRow(
+                                icon: Icons.security_rounded,
+                                iconBg: p.indigo,
+                                title: 'Shizuku 静默安装',
+                                subtitle: _manager.shizukuStatusSubtitle(),
+                                showChevron: false,
+                                trailing: Switch.adaptive(
+                                  key: AboutScreen.shizukuSwitchKey,
+                                  value: _manager.shizukuEnabled,
+                                  onChanged: _toggleShizuku,
+                                ),
+                                onTap: () =>
+                                    _toggleShizuku(!_manager.shizukuEnabled),
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                     if (!_isWeb && _updateAvailable && _latest != null) ...[
                       SizedBox(height: desktop ? 16 : 14),
-                      _UpdateAvailableCard(
-                        info: _latest!,
-                        currentLabel: _currentLabel,
-                        onOpenDownload: () =>
-                            _openOrCopyUrl(_latest!.recommendedDownloadUrl),
-                        onCopyLink: () =>
-                            _copyUrl(_latest!.recommendedDownloadUrl),
+                      AnimatedBuilder(
+                        animation: _manager,
+                        builder: (context, _) {
+                          final directReady =
+                              _manager.canDirectDownloadActiveRelease;
+                          final isBusy = _manager.isBusyDownloading;
+                          final isReadyToInstall =
+                              _manager.phase == AppUpdatePhase.readyToInstall;
+                          return _UpdateAvailableCard(
+                            info: _latest!,
+                            currentLabel: _currentLabel,
+                            primaryLabel: isBusy
+                                ? '查看进度'
+                                : (isReadyToInstall
+                                    ? '立即安装'
+                                    : (directReady ? '立即更新' : '前往下载')),
+                            statusSubtitle: isBusy
+                                ? (() {
+                                    final ratio = _manager.progress;
+                                    final pct = ratio != null
+                                        ? '${(ratio * 100).round()}%'
+                                        : '下载中';
+                                    final spd = formatTransferSpeed(
+                                      _manager.bytesPerSecond,
+                                    );
+                                    return spd.isNotEmpty
+                                        ? '正在后台下载 $pct · $spd'
+                                        : '正在后台下载 $pct';
+                                  })()
+                                : (isReadyToInstall ? '安装包已就绪，点击即可安装' : null),
+                            onOpenDownload: () {
+                              if (directReady || isBusy || isReadyToInstall) {
+                                _showUpdateDialog(_latest!);
+                              } else {
+                                _openOrCopyUrl(
+                                  _latest!.recommendedDownloadUrl,
+                                );
+                              }
+                            },
+                            onCopyLink: () =>
+                                _copyUrl(_latest!.recommendedDownloadUrl),
+                          );
+                        },
                       ),
                     ],
                     SizedBox(height: desktop ? 16 : 14),
@@ -632,12 +671,16 @@ class _StatusPill extends StatelessWidget {
 class _UpdateAvailableCard extends StatelessWidget {
   final AppReleaseInfo info;
   final String currentLabel;
+  final String primaryLabel;
+  final String? statusSubtitle;
   final VoidCallback onOpenDownload;
   final VoidCallback onCopyLink;
 
   const _UpdateAvailableCard({
     required this.info,
     required this.currentLabel,
+    this.primaryLabel = '前往下载',
+    this.statusSubtitle,
     required this.onOpenDownload,
     required this.onCopyLink,
   });
@@ -701,8 +744,12 @@ class _UpdateAvailableCard extends StatelessWidget {
           ),
           const SizedBox(height: IosSpacing.s4),
           Text(
-            '覆盖安装不会丢失本地记录与登录状态。',
-            style: IosText.caption1(color: p.secondaryLabel),
+            statusSubtitle ?? '覆盖安装不会丢失本地记录与登录状态。',
+            style: IosText.caption1(
+              color: statusSubtitle != null ? p.accent : p.secondaryLabel,
+            ).copyWith(
+              fontFeatures: IosText.tabular,
+            ),
           ),
           const SizedBox(height: IosSpacing.s12),
           Row(
@@ -711,7 +758,7 @@ class _UpdateAvailableCard extends StatelessWidget {
                 child: GlassButton(
                   variant: GlassButtonVariant.filled,
                   onPressed: onOpenDownload,
-                  child: const Text('前往下载'),
+                  child: Text(primaryLabel),
                 ),
               ),
               const SizedBox(width: IosSpacing.s8),

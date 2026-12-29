@@ -21,11 +21,14 @@ import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/navigation/online_assessment_router.dart';
 import '../../core/papers/paper_repository.dart';
+import '../../core/update/app_update_manager.dart';
+import '../../core/update/external_url_opener.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
+import '../widgets/app_update_dialog.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/pro_redeem_dialog.dart';
@@ -93,6 +96,7 @@ class HomeScreen extends StatefulWidget {
   final BackgroundPaperJobManager? backgroundJobManager;
   final AuthController? authController;
   final ExamHistoryStore? historyStore;
+  final AppUpdateManager? updateManager;
   final AssistantStore? assistantStore;
   final AssistantConversation? initialAssistantConversation;
   final ValueChanged<AssistantConversation>? onAssistantConversationChanged;
@@ -114,6 +118,7 @@ class HomeScreen extends StatefulWidget {
     this.backgroundJobManager,
     this.authController,
     this.historyStore,
+    this.updateManager,
     this.assistantStore,
     this.initialAssistantConversation,
     this.onAssistantConversationChanged,
@@ -1605,6 +1610,7 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (_) => SettingsPage(
                 authController: widget.authController!,
                 historyStore: _effectiveHistoryStore,
+                updateManager: widget.updateManager,
               ),
             ),
           );
@@ -1686,6 +1692,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               scrollController:
                                   _tabScrollCtrls[HomeTab.account.index],
                               historyStore: _effectiveHistoryStore,
+                              updateManager: widget.updateManager,
+                              onGoHome: () => _switchTab(HomeTab.home),
                             )
                           : AccountPlaceholderView(
                               scrollController:
@@ -1695,6 +1703,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              if (!kIsWeb && widget.updateManager != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 92 + MediaQuery.paddingOf(context).bottom,
+                  child: AppUpdateFloatingBanner(
+                    manager: widget.updateManager!,
+                    onTap: () {
+                      showAppUpdateDialog(
+                        context,
+                        manager: widget.updateManager!,
+                        onOpenExternalUrl: (url) async {
+                          final ok = await openExternalUrl(url);
+                          if (!ok && mounted) {
+                            await Clipboard.setData(ClipboardData(text: url));
+                            if (mounted) {
+                              CelstToast.show(context, '已复制链接，请在浏览器中打开：$url');
+                            }
+                          }
+                        },
+                        onCopyUrl: (url) async {
+                          await Clipboard.setData(ClipboardData(text: url));
+                          if (mounted) {
+                            CelstToast.show(context, '已复制下载链接');
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
               Positioned(
                 left: 0,
                 right: 0,

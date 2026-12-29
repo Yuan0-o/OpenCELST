@@ -150,6 +150,10 @@ _PREVIEW_TAG_RE = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canar
 _PREVIEW_NAME_RE = re.compile(r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)", re.I)
 _NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|msix|dmg|pkg|AppImage|deb|rpm|tar\.gz)$", re.I)
 _RELEASE_SEMVER_RE = re.compile(r"\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b")
+_APP_VERSION_MARKER_RE = re.compile(
+    r"<!--\s*opencelst-app-version:v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*-->"
+)
+_SHA256_DIGEST_RE = re.compile(r"^(?:sha256:)?([0-9a-fA-F]{64})$")
 _BUILD_MARKER_RE = re.compile(r"<!--\s*opencelst-build-number:(\d+)\s*-->")
 _BUILD_FALLBACK_RE = re.compile(r"\bBuild\s*#(\d+)\b", re.I)
 _BUILD_ID_MARKER_RE = re.compile(r"<!--\s*opencelst-build-id:([RP]\d{12,14})\s*-->")
@@ -237,14 +241,23 @@ def extract_release_build_id(release: Optional[Mapping[str, Any]], *, channel: s
 
 
 def extract_release_version(release: Optional[Mapping[str, Any]]) -> str:
-    """从 GitHub Release 的 name 或 tag_name 中提取语义化版本号。"""
+    """从 GitHub Release 正文标记、name 或 tag_name 中提取语义化版本号。"""
     if not isinstance(release, Mapping):
         return ""
+    body = str(release.get("body") or "")
+    if body:
+        marker_matches = _APP_VERSION_MARKER_RE.findall(body)
+        if marker_matches:
+            return marker_matches[-1].strip()
     for field in ("name", "tag_name"):
         raw = str(release.get(field) or "").strip()
         if not raw:
             continue
         m = _RELEASE_SEMVER_RE.search(raw)
+        if m:
+            return m.group(1)
+    if body:
+        m = _RELEASE_SEMVER_RE.search(body)
         if m:
             return m.group(1)
     return ""
@@ -345,8 +358,92 @@ def pick_platform_download_urls(release: Optional[Mapping[str, Any]]) -> dict[st
     return urls
 
 
+def pick_release_asset_metadata(release: Optional[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """从 Release assets 中提取 ABI 分包 URL、文件大小、SHA-256 与文件名。"""
+    empty: dict[str, dict[str, Any]] = {
+        "android_abis": {},
+        "asset_sizes": {},
+        "asset_sha256": {},
+        "asset_names": {},
+    }
+    if not isinstance(release, Mapping):
+        return empty
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return empty
+
+    android_abis: dict[str, str] = {}
+    asset_sizes: dict[str, int] = {}
+    asset_sha256: dict[str, str] = {}
+    asset_names: dict[str, str] = {}
+
+    fallback_apk_meta: Optional[tuple[str, int, str]] = None
+    primary_apk_meta: Optional[tuple[str, int, str]] = None
+
+    def _record_meta(key: str, name: str, size: int, sha: str) -> None:
+        if key not in asset_names and name:
+            asset_names[key] = name
+        if key not in asset_sizes and size > 0:
+            asset_sizes[key] = size
+        if key not in asset_sha256 and sha:
+            asset_sha256[key] = sha
+
+    for asset in assets:
+        if not isinstance(asset, Mapping):
+            continue
+        name = str(asset.get("name") or "").strip()
+        url = str(asset.get("browser_download_url") or "").strip()
+        if not name or not url.startswith("https://"):
+            continue
+        raw_size = asset.get("size")
+        size = int(raw_size) if isinstance(raw_size, (int, float)) and raw_size > 0 else 0
+        raw_digest = str(asset.get("digest") or "").strip()
+        dm = _SHA256_DIGEST_RE.match(raw_digest)
+        sha = dm.group(1).lower() if dm else ""
+
+        low = name.lower()
+        if low.endswith(".apk"):
+            if "arm64-v8a" in low:
+                android_abis.setdefault("arm64-v8a", url)
+                _record_meta("android_arm64-v8a", name, size, sha)
+                if primary_apk_meta is None:
+                    primary_apk_meta = (name, size, sha)
+            elif "armeabi-v7a" in low:
+                android_abis.setdefault("armeabi-v7a", url)
+                _record_meta("android_armeabi-v7a", name, size, sha)
+                if fallback_apk_meta is None:
+                    fallback_apk_meta = (name, size, sha)
+            elif "x86_64" in low or "x64" in low:
+                android_abis.setdefault("x86_64", url)
+                _record_meta("android_x86_64", name, size, sha)
+                if fallback_apk_meta is None:
+                    fallback_apk_meta = (name, size, sha)
+            elif fallback_apk_meta is None:
+                fallback_apk_meta = (name, size, sha)
+        elif low.endswith(".ipa"):
+            _record_meta("ios", name, size, sha)
+        elif low.endswith(".exe") or low.endswith(".msi"):
+            _record_meta("windows", name, size, sha)
+        elif low.endswith(".dmg"):
+            _record_meta("macos", name, size, sha)
+        elif name.endswith(".AppImage") or low.endswith(".appimage"):
+            _record_meta("linux", name, size, sha)
+
+    chosen_apk = primary_apk_meta or fallback_apk_meta
+    if chosen_apk is not None:
+        _record_meta("android", chosen_apk[0], chosen_apk[1], chosen_apk[2])
+
+    return {
+        "android_abis": android_abis,
+        "asset_sizes": asset_sizes,
+        "asset_sha256": asset_sha256,
+        "asset_names": asset_names,
+    }
+
+
 def summarize_release(release: Mapping[str, Any], *, channel: str = "stable") -> dict[str, Any]:
     """构造 /api/community/release 返回的精简版本元数据。"""
+    meta = pick_release_asset_metadata(release)
     return {
         "channel": channel,
         "version": extract_release_version(release),
@@ -359,6 +456,10 @@ def summarize_release(release: Mapping[str, Any], *, channel: str = "stable") ->
         "download_page_url": "https://opencelst.cv/download",
         "changelog_url": "https://opencelst.cv/changelog",
         "assets": pick_platform_download_urls(release),
+        "android_abis": meta["android_abis"],
+        "asset_sizes": meta["asset_sizes"],
+        "asset_sha256": meta["asset_sha256"],
+        "asset_names": meta["asset_names"],
     }
 
 

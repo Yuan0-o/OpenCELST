@@ -1,0 +1,467 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:opencelst/core/app_version.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
+import 'package:opencelst/core/update/app_update_manager.dart';
+import 'package:opencelst/core/update/app_update_platform.dart';
+import 'package:opencelst/core/update/update_channel_store.dart';
+import 'package:opencelst/ui/screens/about_screen.dart';
+import 'package:opencelst/ui/screens/settings_pages.dart';
+import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/widgets/app_update_dialog.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+AuthController _makeAuthController({
+  required Map<String, dynamic> releaseJson,
+  VoidCallback? onReleaseRequested,
+}) {
+  return AuthController(
+    apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+    client: MockClient((req) async {
+      if (req.url.path == '/api/community/release') {
+        onReleaseRequested?.call();
+        return http.Response(
+          jsonEncode({'ok': true, ...releaseJson}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    }),
+  );
+}
+
+Map<String, dynamic> _sampleRelease({
+  String channel = 'preview',
+  String version = '1.2.0-alpha',
+  int buildNumber = 300,
+  String buildId = 'P20261229120000',
+  String tagName = 'preview',
+}) {
+  return {
+    'channel': channel,
+    'version': version,
+    'build_number': buildNumber,
+    'build_id': buildId,
+    'tag_name': tagName,
+    'name': 'OpenCELST Preview 预览版（测试通道）',
+    'published_at': '2026-12-29T12:00:00Z',
+    'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/$tagName',
+    'download_page_url': 'https://opencelst.cv/download',
+    'changelog_url': 'https://opencelst.cv/changelog',
+    'assets': {
+      'android': 'https://example.com/app-arm64-v8a-release.apk',
+      'windows': 'https://example.com/OpenCELST-Setup-x64.exe',
+      'macos': 'https://example.com/OpenCELST-macOS-Universal.dmg',
+      'linux': 'https://example.com/OpenCELST-x86_64.AppImage',
+      'ios': 'https://example.com/OpenCELST-iOS-unsigned.ipa',
+    },
+    'android_abis': {
+      'arm64-v8a': 'https://example.com/app-arm64-v8a-release.apk',
+      'armeabi-v7a': 'https://example.com/app-armeabi-v7a-release.apk',
+      'x86_64': 'https://example.com/app-x86_64-release.apk',
+    },
+    'asset_sizes': {
+      'android': 29000000,
+      'android_arm64-v8a': 29000000,
+      'android_armeabi-v7a': 28000000,
+      'windows': 36000000,
+      'macos': 42000000,
+      'linux': 105000000,
+    },
+    'asset_sha256': {
+      'android_arm64-v8a': 'a' * 64,
+      'android_armeabi-v7a': 'b' * 64,
+      'windows': 'c' * 64,
+    },
+    'asset_names': {
+      'android': 'app-arm64-v8a-release.apk',
+      'android_arm64-v8a': 'app-arm64-v8a-release.apk',
+      'android_armeabi-v7a': 'app-armeabi-v7a-release.apk',
+      'windows': 'OpenCELST-Setup-x64.exe',
+      'macos': 'OpenCELST-macOS-Universal.dmg',
+      'linux': 'OpenCELST-x86_64.AppImage',
+    },
+  };
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('AppReleaseInfo & resolveDirectPackage', () {
+    test('parses metadata and selects matching ABI and platform', () {
+      final info = AppReleaseInfo.fromJson(_sampleRelease());
+
+      final v7a = info.resolveDirectPackage(
+        platform: 'android',
+        androidSupportedAbis: const ['armeabi-v7a', 'arm64-v8a'],
+      );
+      expect(v7a, isNotNull);
+      expect(v7a!.url, 'https://example.com/app-armeabi-v7a-release.apk');
+      expect(v7a.expectedBytes, 28000000);
+      expect(v7a.expectedSha256, 'b' * 64);
+      expect(v7a.fileName, 'app-armeabi-v7a-release.apk');
+
+      final arm64 = info.resolveDirectPackage(
+        platform: 'android',
+        androidSupportedAbis: const ['arm64-v8a'],
+      );
+      expect(arm64, isNotNull);
+      expect(arm64!.url, 'https://example.com/app-arm64-v8a-release.apk');
+      expect(arm64.expectedBytes, 29000000);
+
+      final win = info.resolveDirectPackage(platform: 'windows');
+      expect(win?.fileName, 'OpenCELST-Setup-x64.exe');
+      expect(win?.expectedSha256, 'c' * 64);
+
+      final mac = info.resolveDirectPackage(platform: 'macos');
+      expect(mac?.fileName, 'OpenCELST-macOS-Universal.dmg');
+
+      final linux = info.resolveDirectPackage(platform: 'linux');
+      expect(linux?.fileName, 'OpenCELST-x86_64.AppImage');
+
+      expect(info.resolveDirectPackage(platform: 'ios'), isNull);
+      expect(info.resolveDirectPackage(platform: 'web'), isNull);
+    });
+  });
+
+  group('AppUpdateSettingsStore', () {
+    test('persists auto-update and Shizuku preferences', () async {
+      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isTrue);
+      expect(await AppUpdateSettingsStore.loadShizukuEnabled(), isFalse);
+
+      await AppUpdateSettingsStore.saveAutoUpdateEnabled(false);
+      await AppUpdateSettingsStore.saveShizukuEnabled(true);
+
+      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isFalse);
+      expect(await AppUpdateSettingsStore.loadShizukuEnabled(), isTrue);
+    });
+  });
+
+  group('AppUpdateManager', () {
+    test('startup auto-check respects autoUpdateEnabled toggle', () async {
+      var requests = 0;
+      final auth = _makeAuthController(
+        releaseJson: _sampleRelease(),
+        onReleaseRequested: () => requests++,
+      );
+      addTearDown(auth.dispose);
+
+      final disabledMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        platformKeyOverride: 'android',
+        isAndroidOverride: true,
+        initialAutoUpdateEnabled: false,
+      );
+      addTearDown(disabledMgr.dispose);
+
+      final resDisabled = await disabledMgr.checkForUpdates(
+        authController: auth,
+        isStartupAutoCheck: true,
+      );
+      expect(resDisabled, isNull);
+      expect(requests, 0);
+
+      await disabledMgr.setAutoUpdateEnabled(true);
+      final resEnabled = await disabledMgr.checkForUpdates(
+        authController: auth,
+        isStartupAutoCheck: true,
+      );
+      expect(resEnabled, isNotNull);
+      expect(requests, 1);
+      expect(disabledMgr.activeTarget?.url, contains('arm64-v8a'));
+    });
+
+    test('downloadUpdatePackage verifies SHA-256 mismatch and deletes part',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_upd_t');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final payload = utf8.encode('fake-apk-bytes');
+      final goodSha = sha256.convert(payload).toString();
+      final client = MockClient.streaming((req, body) async {
+        return http.StreamedResponse(
+          Stream<List<int>>.value(payload),
+          200,
+          contentLength: payload.length,
+        );
+      });
+
+      final okPath = await downloadUpdatePackage(
+        url: 'https://example.com/ok.apk',
+        fileName: 'ok.apk',
+        expectedBytes: payload.length,
+        expectedSha256: goodSha,
+        onProgress: (_, __, ___) {},
+        client: client,
+        directoryOverride: tmpDir.path,
+      );
+      expect(await File(okPath).exists(), isTrue);
+
+      await expectLater(
+        () => downloadUpdatePackage(
+          url: 'https://example.com/bad.apk',
+          fileName: 'bad.apk',
+          expectedBytes: payload.length,
+          expectedSha256: '0' * 64,
+          onProgress: (_, __, ___) {},
+          client: client,
+          directoryOverride: tmpDir.path,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('${tmpDir.path}/bad.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/bad.apk').exists(), isFalse);
+    });
+
+    test('background continuation, cancel, and deferred mid-exam install',
+        () async {
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      final dlCompleter = Completer<String>();
+      bool? installedWithShizuku;
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        initialShizukuEnabled: true,
+        shizukuStatusOverride: () async => ShizukuStatus.ready,
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          onProgress(500, 1000, 250000);
+          return dlCompleter.future;
+        },
+        installOverride: ({required filePath, required preferShizuku}) async {
+          installedWithShizuku = preferShizuku;
+          return const UpdateInstallResult(
+            ok: true,
+            usedShizuku: true,
+            message: '已通过 Shizuku 静默安装更新',
+          );
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.initialize();
+      final found = await mgr.checkForUpdates(authController: auth, force: true);
+      expect(found, isNotNull);
+
+      final dlFuture = mgr.startDownload(canAutoInstallNow: () => false);
+      expect(mgr.phase, AppUpdatePhase.downloading);
+      expect(mgr.progress, 0.5);
+
+      mgr.continueInBackground();
+      expect(mgr.showBackgroundBanner, isTrue);
+
+      dlCompleter.complete('/tmp/fake-update.apk');
+      await dlFuture;
+      expect(mgr.phase, AppUpdatePhase.readyToInstall);
+      expect(installedWithShizuku, isNull);
+
+      final installRes = await mgr.installDownloadedPackage();
+      expect(installRes.ok, isTrue);
+      expect(installedWithShizuku, isTrue);
+      expect(mgr.phase, AppUpdatePhase.installed);
+    });
+  });
+
+  group('Update UI widgets', () {
+    testWidgets(
+      'AppUpdateDialog downloads with live progress and moves to background banner',
+      (tester) async {
+        final dlCompleter = Completer<String>();
+        UpdateProgressCallback? emitProgress;
+        final auth = _makeAuthController(releaseJson: _sampleRelease());
+        addTearDown(auth.dispose);
+
+        final mgr = AppUpdateManager(
+          currentVersion: '1.0.0-alpha',
+          currentBuildNumber: 200,
+          currentBuildId: 'P20261229080000',
+          releaseChannel: 'preview',
+          isWebOverride: false,
+          isAndroidOverride: true,
+          platformKeyOverride: 'android',
+          supportedAbisOverride: () async => const ['arm64-v8a'],
+          downloadOverride: ({
+            required target,
+            required onProgress,
+            required cancelToken,
+          }) async {
+            emitProgress = onProgress;
+            onProgress(300, 1000, 1024 * 1024);
+            return dlCompleter.future;
+          },
+          installOverride: ({required filePath, required preferShizuku}) async {
+            return const UpdateInstallResult(ok: true);
+          },
+        );
+        addTearDown(mgr.dispose);
+        await mgr.checkForUpdates(authController: auth, force: true);
+
+        for (final theme in [CelstColors.theme(), CelstColors.darkTheme()]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey(theme.brightness),
+              theme: theme,
+              home: Scaffold(
+                body: Stack(
+                  children: [
+                    Builder(
+                      builder: (ctx) => Center(
+                        child: TextButton(
+                          onPressed: () => showAppUpdateDialog(
+                            ctx,
+                            manager: mgr,
+                            onOpenExternalUrl: (_) async {},
+                            onCopyUrl: (_) async {},
+                          ),
+                          child: const Text('OPEN'),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 20,
+                      child: AppUpdateFloatingBanner(
+                        manager: mgr,
+                        onTap: () {},
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('OPEN'));
+          await tester.pumpAndSettle();
+
+          if (theme.brightness == Brightness.light) {
+            expect(find.text('发现新版本'), findsOneWidget);
+            expect(find.text('立即更新'), findsOneWidget);
+            await tester.tap(find.byKey(AppUpdateDialog.installNowButtonKey));
+            await tester.pump();
+            expect(find.text('正在下载更新'), findsOneWidget);
+            expect(find.text('30%'), findsOneWidget);
+            expect(find.text('后台继续'), findsOneWidget);
+
+            emitProgress?.call(650, 1000, 2 * 1024 * 1024);
+            await tester.pump();
+            expect(find.text('65%'), findsOneWidget);
+
+            await tester.tap(find.byKey(AppUpdateDialog.backgroundButtonKey));
+            await tester.pumpAndSettle();
+            expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsOneWidget);
+            expect(find.textContaining('65%'), findsOneWidget);
+          } else {
+            expect(find.byKey(AppUpdateFloatingBanner.bannerKey), findsOneWidget);
+            await tester.tap(find.byKey(AppUpdateDialog.cancelDownloadButtonKey));
+            await tester.pumpAndSettle();
+          }
+          expect(tester.takeException(), isNull);
+        }
+        if (!dlCompleter.isCompleted) {
+          dlCompleter.complete('/tmp/done.apk');
+        }
+      },
+    );
+
+    testWidgets(
+      'AboutScreen and SettingsPage show auto-update and Android-only Shizuku switch',
+      (tester) async {
+        final auth = _makeAuthController(releaseJson: _sampleRelease());
+        addTearDown(auth.dispose);
+
+        final androidMgr = AppUpdateManager(
+          isWebOverride: false,
+          isAndroidOverride: true,
+          platformKeyOverride: 'android',
+          shizukuStatusOverride: () async => ShizukuStatus.notInstalled,
+        );
+        addTearDown(androidMgr.dispose);
+        await androidMgr.initialize();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: AboutScreen(
+              authController: auth,
+              updateManager: androidMgr,
+              isWebOverride: false,
+              isAndroidOverride: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(AboutScreen.autoUpdateSwitchKey), findsOneWidget);
+        expect(find.byKey(AboutScreen.shizukuSwitchKey), findsOneWidget);
+
+        await tester.tap(find.byKey(AboutScreen.autoUpdateSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.autoUpdateEnabled, isFalse);
+
+        await tester.tap(find.byKey(AboutScreen.shizukuSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isTrue);
+
+        // Non-Android native hides Shizuku switch, keeps auto-update switch.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.darkTheme(),
+            home: SettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: false,
+              isAndroidOverride: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
+        expect(find.byKey(SettingsPage.shizukuSwitchKey), findsNothing);
+
+        // Android shows both toggles in SettingsPage.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: SettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: false,
+              isAndroidOverride: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
+        expect(find.byKey(SettingsPage.shizukuSwitchKey), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+}

@@ -81,6 +81,35 @@ def _configure_android(root: Path, app_id: str) -> None:
         for line in matched_ns + matched_id:
             print(f"  {line}")
 
+        # 1b. Inject Shizuku API + Provider dependencies idempotently
+        is_kts = gf.suffix == ".kts"
+        shizuku_deps = (
+            [
+                'implementation("dev.rikka.shizuku:api:13.1.5")',
+                'implementation("dev.rikka.shizuku:provider:13.1.5")',
+            ]
+            if is_kts
+            else [
+                "implementation 'dev.rikka.shizuku:api:13.1.5'",
+                "implementation 'dev.rikka.shizuku:provider:13.1.5'",
+            ]
+        )
+        missing_deps = [
+            dep
+            for dep in shizuku_deps
+            if (dep.split(":")[0] + ":" + dep.split(":")[1]) not in new_txt
+        ]
+        if missing_deps:
+            dep_lines = "\n".join(f"    {d}" for d in missing_deps)
+            m_deps = re.search(r"(\bdependencies\s*\{)", new_txt)
+            if m_deps:
+                insert_at = m_deps.end()
+                new_txt = new_txt[:insert_at] + "\n" + dep_lines + new_txt[insert_at:]
+            else:
+                new_txt = new_txt.rstrip() + f"\n\ndependencies {{\n{dep_lines}\n}}\n"
+            gf.write_text(new_txt, encoding="utf-8")
+            print(f"[Android] {gf.relative_to(root)} added Shizuku dependencies")
+
     # 2. Rewrite MainActivity.{kt,java} package and move to new path
     pkg_rel = Path(*app_id.split("."))
     for lang in ("kotlin", "java"):
@@ -107,6 +136,8 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "setDecorFitsSystemWindows" not in new_content
                         or "cv.opencelst.app/browser" not in new_content
                         or "cv.opencelst.app/notifications" not in new_content
+                        or "cv.opencelst.app/updater" not in new_content
+                        or "saveFileToDownloads" not in new_content
                     )
                 ):
                     new_content = (
@@ -121,29 +152,63 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "import android.content.Intent\n"
                         "import android.content.pm.PackageManager\n"
                         "import android.graphics.Color\n"
+                        "import android.media.MediaScannerConnection\n"
                         "import android.net.Uri\n"
                         "import android.os.Build\n"
                         "import android.os.Bundle\n"
                         "import android.os.Environment\n"
                         "import android.provider.MediaStore\n"
+                        "import android.provider.Settings\n"
                         "import android.webkit.CookieManager\n"
+                        "import android.webkit.MimeTypeMap\n"
                         "import androidx.core.app.ActivityCompat\n"
                         "import androidx.core.app.NotificationCompat\n"
                         "import androidx.core.app.NotificationManagerCompat\n"
                         "import androidx.core.content.ContextCompat\n"
+                        "import androidx.core.content.FileProvider\n"
                         "import androidx.core.view.WindowCompat\n"
                         "import io.flutter.embedding.android.FlutterActivity\n"
                         "import io.flutter.embedding.engine.FlutterEngine\n"
                         "import io.flutter.plugin.common.MethodChannel\n"
-                        "import java.io.File\n\n"
+                        "import rikka.shizuku.Shizuku\n"
+                        "import java.io.File\n"
+                        "import java.io.FileInputStream\n"
+                        "import java.io.FileOutputStream\n"
+                        "import java.util.concurrent.Executors\n\n"
                         "class MainActivity : FlutterActivity() {\n"
                         '    private val browserChannelName = "cv.opencelst.app/browser"\n'
                         '    private val notifyChannelName = "cv.opencelst.app/notifications"\n'
+                        '    private val updaterChannelName = "cv.opencelst.app/updater"\n'
                         '    private val notifyChanId = "opencelst_ai_jobs"\n'
                         '    private val notifyPayloadExtra = "opencelst_notify_payload"\n'
+                        '    private val shizukuPackage = "moe.shizuku.privileged.api"\n'
+                        "    private val shizukuRequestCode = 1043\n"
+                        "    private val ioExecutor = Executors.newSingleThreadExecutor()\n"
                         "    private var nextNotifyId = 2001\n"
                         "    private var pendingNotifyPayload: String? = null\n"
-                        "    private var notifyChannel: MethodChannel? = null\n\n"
+                        "    private var notifyChannel: MethodChannel? = null\n"
+                        "    private var pendingShizukuResult: MethodChannel.Result? = null\n\n"
+                        "    private val shizukuPermissionListener =\n"
+                        "        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->\n"
+                        "            if (requestCode == shizukuRequestCode) {\n"
+                        "                val cb = pendingShizukuResult\n"
+                        "                pendingShizukuResult = null\n"
+                        "                val status = if (grantResult == PackageManager.PERMISSION_GRANTED) {\n"
+                        '                    "ready"\n'
+                        "                } else {\n"
+                        '                    "permission_required"\n'
+                        "                }\n"
+                        "                runOnUiThread { cb?.success(status) }\n"
+                        "            }\n"
+                        "        }\n\n"
+                        "    override fun onDestroy() {\n"
+                        "        try {\n"
+                        "            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "        pendingShizukuResult = null\n"
+                        "        ioExecutor.shutdown()\n"
+                        "        super.onDestroy()\n"
+                        "    }\n\n"
                         "    override fun onCreate(savedInstanceState: Bundle?) {\n"
                         "        WindowCompat.setDecorFitsSystemWindows(window, false)\n"
                         '        @Suppress("DEPRECATION")\n'
@@ -155,6 +220,9 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            window.isNavigationBarContrastEnforced = false\n"
                         "        }\n"
                         "        super.onCreate(savedInstanceState)\n"
+                        "        try {\n"
+                        "            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)\n"
+                        "        } catch (_: Throwable) {}\n"
                         "        handleNotifyIntent(intent, emitToDart = false)\n"
                         "    }\n\n"
                         "    override fun onNewIntent(intent: Intent) {\n"
@@ -196,8 +264,36 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                        if (bytes == null) {\n"
                         "                            result.success(null)\n"
                         "                        } else {\n"
-                        "                            result.success(saveBytesToDownloads(filename, bytes, mimeType))\n"
+                        "                            try {\n"
+                        "                                ioExecutor.execute {\n"
+                        "                                    val saved = saveBytesToDownloads(filename, bytes, mimeType)\n"
+                        "                                    runOnUiThread { result.success(saved) }\n"
+                        "                                }\n"
+                        "                            } catch (_: Exception) {\n"
+                        "                                result.success(null)\n"
+                        "                            }\n"
                         "                        }\n"
+                        "                    }\n"
+                        '                    "saveFileToDownloads" -> {\n'
+                        '                        val sourcePath = call.argument<String>("sourcePath")?.trim().orEmpty()\n'
+                        '                        val filename = call.argument<String>("filename")?.trim().orEmpty()\n'
+                        '                        val mimeType = call.argument<String>("mimeType")\n'
+                        "                        if (sourcePath.isEmpty()) {\n"
+                        "                            result.success(null)\n"
+                        "                        } else {\n"
+                        "                            try {\n"
+                        "                                ioExecutor.execute {\n"
+                        "                                    val saved = saveFileToDownloads(sourcePath, filename, mimeType)\n"
+                        "                                    runOnUiThread { result.success(saved) }\n"
+                        "                                }\n"
+                        "                            } catch (_: Exception) {\n"
+                        "                                result.success(null)\n"
+                        "                            }\n"
+                        "                        }\n"
+                        "                    }\n"
+                        '                    "deleteDownloadedFile" -> {\n'
+                        '                        val raw = call.argument<String>("uri")?.trim().orEmpty()\n'
+                        "                        result.success(deleteDownloadedUri(raw))\n"
                         "                    }\n"
                         '                    "openDownloadsFolder" -> {\n'
                         "                        result.success(openDownloadsFolder())\n"
@@ -226,6 +322,179 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
                         "            }\n"
+                        "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)\n"
+                        "            .setMethodCallHandler { call, result ->\n"
+                        "                when (call.method) {\n"
+                        '                    "getSupportedAbis" -> {\n'
+                        "                        result.success(Build.SUPPORTED_ABIS.toList())\n"
+                        "                    }\n"
+                        '                    "getUpdateCacheDir" -> {\n'
+                        '                        val dir = File(cacheDir, "updates")\n'
+                        "                        if (!dir.exists()) dir.mkdirs()\n"
+                        "                        result.success(dir.absolutePath)\n"
+                        "                    }\n"
+                        '                    "getShizukuStatus" -> {\n'
+                        "                        result.success(queryShizukuStatus())\n"
+                        "                    }\n"
+                        '                    "requestShizukuPermission" -> {\n'
+                        "                        val status = queryShizukuStatus()\n"
+                        '                        if (status == "permission_required") {\n'
+                        "                            try {\n"
+                        '                                pendingShizukuResult?.success("permission_required")\n'
+                        "                                pendingShizukuResult = result\n"
+                        "                                Shizuku.requestPermission(shizukuRequestCode)\n"
+                        "                            } catch (_: Throwable) {\n"
+                        "                                pendingShizukuResult = null\n"
+                        '                                result.success("not_running")\n'
+                        "                            }\n"
+                        "                        } else {\n"
+                        "                            result.success(status)\n"
+                        "                        }\n"
+                        "                    }\n"
+                        '                    "installApk" -> {\n'
+                        '                        val filePath = call.argument<String>("filePath")?.trim().orEmpty()\n'
+                        '                        val preferShizuku = call.argument<Boolean>("preferShizuku") ?: false\n'
+                        "                        handleInstallApk(filePath, preferShizuku, result)\n"
+                        "                    }\n"
+                        "                    else -> result.notImplemented()\n"
+                        "                }\n"
+                        "            }\n"
+                        "    }\n\n"
+                        "    private fun queryShizukuStatus(): String {\n"
+                        "        try {\n"
+                        "            if (Shizuku.pingBinder()) {\n"
+                        "                if (Shizuku.isPreV11()) {\n"
+                        '                    return "not_running"\n'
+                        "                }\n"
+                        "                return if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {\n"
+                        '                    "ready"\n'
+                        "                } else {\n"
+                        '                    "permission_required"\n'
+                        "                }\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "        return try {\n"
+                        '            @Suppress("DEPRECATION")\n'
+                        "            packageManager.getPackageInfo(shizukuPackage, 0)\n"
+                        '            "not_running"\n'
+                        "        } catch (_: PackageManager.NameNotFoundException) {\n"
+                        '            "not_installed"\n'
+                        "        } catch (_: Throwable) {\n"
+                        '            "not_installed"\n'
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun handleInstallApk(\n"
+                        "        filePath: String,\n"
+                        "        preferShizuku: Boolean,\n"
+                        "        result: MethodChannel.Result\n"
+                        "    ) {\n"
+                        "        val apkFile = File(filePath)\n"
+                        "        if (!apkFile.isFile || apkFile.length() <= 0L) {\n"
+                        "            result.success(\n"
+                        "                mapOf(\n"
+                        '                    "ok" to false,\n'
+                        '                    "usedShizuku" to false,\n'
+                        '                    "needsPermission" to false,\n'
+                        '                    "needsUserAction" to false,\n'
+                        '                    "message" to "安装包文件不存在或已损坏"\n'
+                        "                )\n"
+                        "            )\n"
+                        "            return\n"
+                        "        }\n"
+                        '        if (preferShizuku && queryShizukuStatus() == "ready") {\n'
+                        "            Thread {\n"
+                        "                val ok = trySilentInstallViaShizuku(apkFile)\n"
+                        "                runOnUiThread {\n"
+                        "                    if (ok) {\n"
+                        "                        result.success(\n"
+                        "                            mapOf(\n"
+                        '                                "ok" to true,\n'
+                        '                                "usedShizuku" to true,\n'
+                        '                                "needsPermission" to false,\n'
+                        '                                "needsUserAction" to false,\n'
+                        '                                "message" to "已通过 Shizuku 静默安装更新"\n'
+                        "                            )\n"
+                        "                        )\n"
+                        "                    } else {\n"
+                        "                        result.success(launchSystemInstaller(apkFile))\n"
+                        "                    }\n"
+                        "                }\n"
+                        "            }.start()\n"
+                        "            return\n"
+                        "        }\n"
+                        "        result.success(launchSystemInstaller(apkFile))\n"
+                        "    }\n\n"
+                        "    private fun trySilentInstallViaShizuku(apkFile: File): Boolean {\n"
+                        "        return try {\n"
+                        "            val size = apkFile.length()\n"
+                        '            val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")\n'
+                        '            val cmdStr = "pm install -r -S $size && am start -n $safePkg/$safePkg.MainActivity"\n'
+                        '            val method = Shizuku::class.java.getDeclaredMethod(\n'
+                        '                "newProcess",\n'
+                        "                Array<String>::class.java,\n"
+                        "                Array<String>::class.java,\n"
+                        "                String::class.java\n"
+                        "            )\n"
+                        "            method.isAccessible = true\n"
+                        '            val cmd = arrayOf("sh", "-c", cmdStr)\n'
+                        "            val proc = method.invoke(null, cmd, null, null) as? Process ?: return false\n"
+                        "            apkFile.inputStream().use { input ->\n"
+                        "                proc.outputStream.use { out ->\n"
+                        "                    input.copyTo(out)\n"
+                        "                    out.flush()\n"
+                        "                }\n"
+                        "            }\n"
+                        "            val stdout = proc.inputStream.bufferedReader().use { it.readText() }\n"
+                        "            val exitCode = proc.waitFor()\n"
+                        '            exitCode == 0 || stdout.contains("Success")\n'
+                        "        } catch (_: Throwable) {\n"
+                        "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun launchSystemInstaller(apkFile: File): Map<String, Any> {\n"
+                        "        return try {\n"
+                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {\n"
+                        '                val permIntent = Intent(\n'
+                        "                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,\n"
+                        '                    Uri.parse("package:$packageName")\n'
+                        "                ).apply {\n"
+                        "                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "                }\n"
+                        "                startActivity(permIntent)\n"
+                        "                return mapOf(\n"
+                        '                    "ok" to false,\n'
+                        '                    "usedShizuku" to false,\n'
+                        '                    "needsPermission" to true,\n'
+                        '                    "needsUserAction" to true,\n'
+                        '                    "message" to "请先在系统设置中允许 OpenCELST 安装未知应用，授权后返回点击「立即安装」"\n'
+                        "                )\n"
+                        "            }\n"
+                        "            val uri = FileProvider.getUriForFile(\n"
+                        "                this,\n"
+                        '                "$packageName.update_fileprovider",\n'
+                        "                apkFile\n"
+                        "            )\n"
+                        "            val intent = Intent(Intent.ACTION_VIEW).apply {\n"
+                        '                setDataAndType(uri, "application/vnd.android.package-archive")\n'
+                        "                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)\n"
+                        "            }\n"
+                        "            startActivity(intent)\n"
+                        "            mapOf(\n"
+                        '                "ok" to true,\n'
+                        '                "usedShizuku" to false,\n'
+                        '                "needsPermission" to false,\n'
+                        '                "needsUserAction" to true,\n'
+                        '                "message" to "已调起系统安装器，请按提示完成覆盖安装"\n'
+                        "            )\n"
+                        "        } catch (_: Throwable) {\n"
+                        "            mapOf(\n"
+                        '                "ok" to false,\n'
+                        '                "usedShizuku" to false,\n'
+                        '                "needsPermission" to false,\n'
+                        '                "needsUserAction" to false,\n'
+                        '                "message" to "无法调起系统安装器，请手动前往下载目录安装"\n'
+                        "            )\n"
+                        "        }\n"
                         "    }\n\n"
                         "    private fun ensureNotifyChannel() {\n"
                         "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
@@ -328,33 +597,250 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            false\n"
                         "        }\n"
                         "    }\n\n"
-                        "    private fun saveBytesToDownloads(filename: String, bytes: ByteArray, mimeType: String?): String? {\n"
+                        "    private fun resolveMimeType(filename: String, rawMime: String?): String {\n"
+                        '        val cleanRaw = (rawMime ?: "").substringBefore(";").trim().lowercase()\n'
+                        '        if (cleanRaw.isNotEmpty() && cleanRaw != "application/octet-stream") {\n'
+                        "            return cleanRaw\n"
+                        "        }\n"
+                        '        val ext = filename.substringAfterLast(\'.\', "").trim().lowercase()\n'
+                        "        val mapped = when (ext) {\n"
+                        '            "apk" -> "application/vnd.android.package-archive"\n'
+                        '            "zip" -> "application/zip"\n'
+                        '            "pdf" -> "application/pdf"\n'
+                        '            "mp3" -> "audio/mpeg"\n'
+                        '            "mp4" -> "video/mp4"\n'
+                        '            "wav" -> "audio/wav"\n'
+                        '            "m4a" -> "audio/mp4"\n'
+                        '            "png" -> "image/png"\n'
+                        '            "jpg", "jpeg" -> "image/jpeg"\n'
+                        '            "webp" -> "image/webp"\n'
+                        '            "txt" -> "text/plain"\n'
+                        '            "csv" -> "text/csv"\n'
+                        '            "json" -> "application/json"\n'
+                        "            else -> if (ext.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) else null\n"
+                        "        }\n"
+                        "        return when {\n"
+                        "            !mapped.isNullOrBlank() -> mapped\n"
+                        "            cleanRaw.isNotEmpty() -> cleanRaw\n"
+                        '            else -> "application/octet-stream"\n'
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun allocateUniqueFile(dir: File, filename: String): File {\n"
+                        "        var candidate = File(dir, filename)\n"
+                        "        if (!candidate.exists()) return candidate\n"
+                        "        val dotIdx = filename.lastIndexOf(\'.\')\n"
+                        "        val hasExt = dotIdx > 0 && dotIdx < filename.length - 1\n"
+                        "        val stem = if (hasExt) filename.substring(0, dotIdx) else filename\n"
+                        '        val ext = if (hasExt) filename.substring(dotIdx) else ""\n'
+                        "        for (i in 1..999) {\n"
+                        '            candidate = File(dir, "$stem ($i)$ext")\n'
+                        "            if (!candidate.exists()) return candidate\n"
+                        "        }\n"
+                        '        return File(dir, "${stem}_${System.currentTimeMillis()}$ext")\n'
+                        "    }\n\n"
+                        "    private fun saveFileToDownloads(sourcePath: String, filename: String, mimeType: String?): Map<String, Any>? {\n"
+                        "        val src = File(sourcePath)\n"
+                        "        if (!src.isFile || !src.canRead()) return null\n"
+                        "        val expectedSize = src.length()\n"
                         "        val safeName = sanitizeFilename(filename)\n"
-                        '        val resolvedMime = if (mimeType.isNullOrBlank()) "application/octet-stream" else mimeType\n'
-                        "        return try {\n"
-                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "        val resolvedMime = resolveMimeType(safeName, mimeType)\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "            var itemUri: Uri? = null\n"
+                        "            return try {\n"
                         "                val values = ContentValues().apply {\n"
                         "                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)\n"
                         "                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)\n"
                         "                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)\n"
+                        "                    put(MediaStore.Downloads.IS_PENDING, 1)\n"
                         "                }\n"
-                        "                val itemUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)\n"
+                        "                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)\n"
                         "                    ?: return null\n"
-                        "                contentResolver.openOutputStream(itemUri)?.use { out ->\n"
-                        "                    out.write(bytes)\n"
-                        "                    out.flush()\n"
-                        "                } ?: return null\n"
-                        "                itemUri.toString()\n"
-                        "            } else {\n"
+                        "                itemUri = uri\n"
+                        "                var copiedBytes = 0L\n"
+                        "                val outStream = contentResolver.openOutputStream(uri)\n"
+                        "                if (outStream == null) {\n"
+                        "                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                FileInputStream(src).use { input ->\n"
+                        "                    outStream.use { out ->\n"
+                        "                        val buf = ByteArray(65536)\n"
+                        "                        while (true) {\n"
+                        "                            val read = input.read(buf)\n"
+                        "                            if (read < 0) break\n"
+                        "                            out.write(buf, 0, read)\n"
+                        "                            copiedBytes += read\n"
+                        "                        }\n"
+                        "                        out.flush()\n"
+                        "                    }\n"
+                        "                }\n"
+                        "                if (copiedBytes != expectedSize) {\n"
+                        "                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                val doneValues = ContentValues().apply {\n"
+                        "                    put(MediaStore.Downloads.IS_PENDING, 0)\n"
+                        "                }\n"
+                        "                val updated = contentResolver.update(uri, doneValues, null, null)\n"
+                        "                if (updated <= 0) {\n"
+                        "                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                var actualName = safeName\n"
+                        "                try {\n"
+                        "                    contentResolver.query(\n"
+                        "                        uri,\n"
+                        "                        arrayOf(MediaStore.Downloads.DISPLAY_NAME),\n"
+                        "                        null,\n"
+                        "                        null,\n"
+                        "                        null\n"
+                        "                    )?.use { cursor ->\n"
+                        "                        if (cursor.moveToFirst()) {\n"
+                        "                            val idx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)\n"
+                        "                            if (idx >= 0) {\n"
+                        "                                val queried = cursor.getString(idx)?.trim()\n"
+                        "                                if (!queried.isNullOrEmpty()) actualName = queried\n"
+                        "                            }\n"
+                        "                        }\n"
+                        "                    }\n"
+                        "                } catch (_: Exception) {}\n"
+                        '                mapOf("uri" to uri.toString(), "displayName" to actualName, "size" to copiedBytes)\n'
+                        "            } catch (_: Exception) {\n"
+                        "                val pending = itemUri\n"
+                        "                if (pending != null) {\n"
+                        "                    try { contentResolver.delete(pending, null, null) } catch (_: Exception) {}\n"
+                        "                }\n"
+                        "                null\n"
+                        "            }\n"
+                        "        } else {\n"
+                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&\n"
+                        "                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {\n"
+                        "                runOnUiThread {\n"
+                        "                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1043)\n"
+                        "                }\n"
+                        "                return null\n"
+                        "            }\n"
+                        "            return try {\n"
                         '                @Suppress("DEPRECATION")\n'
                         "                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)\n"
-                        "                if (!dir.exists()) dir.mkdirs()\n"
-                        "                val target = File(dir, safeName)\n"
+                        "                if (!dir.exists() && !dir.mkdirs()) return null\n"
+                        "                val target = allocateUniqueFile(dir, safeName)\n"
+                        "                var copiedBytes = 0L\n"
+                        "                FileInputStream(src).use { input ->\n"
+                        "                    FileOutputStream(target).use { out ->\n"
+                        "                        val buf = ByteArray(65536)\n"
+                        "                        while (true) {\n"
+                        "                            val read = input.read(buf)\n"
+                        "                            if (read < 0) break\n"
+                        "                            out.write(buf, 0, read)\n"
+                        "                            copiedBytes += read\n"
+                        "                        }\n"
+                        "                        out.flush()\n"
+                        "                    }\n"
+                        "                }\n"
+                        "                if (!target.isFile || target.length() != expectedSize) {\n"
+                        "                    try { if (target.exists()) target.delete() } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                try {\n"
+                        "                    MediaScannerConnection.scanFile(applicationContext, arrayOf(target.absolutePath), arrayOf(resolvedMime), null)\n"
+                        "                } catch (_: Exception) {}\n"
+                        "                try {\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    dm?.addCompletedDownload(target.name, target.name, true, resolvedMime, target.absolutePath, copiedBytes, true)\n"
+                        "                } catch (_: Exception) {}\n"
+                        '                mapOf("uri" to target.absolutePath, "displayName" to target.name, "size" to copiedBytes)\n'
+                        "            } catch (_: Exception) {\n"
+                        "                null\n"
+                        "            }\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun saveBytesToDownloads(filename: String, bytes: ByteArray, mimeType: String?): String? {\n"
+                        "        val safeName = sanitizeFilename(filename)\n"
+                        "        val resolvedMime = resolveMimeType(safeName, mimeType)\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "            var itemUri: Uri? = null\n"
+                        "            return try {\n"
+                        "                val values = ContentValues().apply {\n"
+                        "                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)\n"
+                        "                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)\n"
+                        "                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)\n"
+                        "                    put(MediaStore.Downloads.IS_PENDING, 1)\n"
+                        "                }\n"
+                        "                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)\n"
+                        "                    ?: return null\n"
+                        "                itemUri = uri\n"
+                        "                val outStream = contentResolver.openOutputStream(uri)\n"
+                        "                if (outStream == null) {\n"
+                        "                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                outStream.use { out ->\n"
+                        "                    out.write(bytes)\n"
+                        "                    out.flush()\n"
+                        "                }\n"
+                        "                val doneValues = ContentValues().apply {\n"
+                        "                    put(MediaStore.Downloads.IS_PENDING, 0)\n"
+                        "                }\n"
+                        "                val updated = contentResolver.update(uri, doneValues, null, null)\n"
+                        "                if (updated <= 0) {\n"
+                        "                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                uri.toString()\n"
+                        "            } catch (_: Exception) {\n"
+                        "                val pending = itemUri\n"
+                        "                if (pending != null) {\n"
+                        "                    try { contentResolver.delete(pending, null, null) } catch (_: Exception) {}\n"
+                        "                }\n"
+                        "                null\n"
+                        "            }\n"
+                        "        } else {\n"
+                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&\n"
+                        "                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {\n"
+                        "                runOnUiThread {\n"
+                        "                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1043)\n"
+                        "                }\n"
+                        "                return null\n"
+                        "            }\n"
+                        "            return try {\n"
+                        '                @Suppress("DEPRECATION")\n'
+                        "                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)\n"
+                        "                if (!dir.exists() && !dir.mkdirs()) return null\n"
+                        "                val target = allocateUniqueFile(dir, safeName)\n"
                         "                target.writeBytes(bytes)\n"
+                        "                if (!target.isFile || target.length() != bytes.size.toLong()) {\n"
+                        "                    try { if (target.exists()) target.delete() } catch (_: Exception) {}\n"
+                        "                    return null\n"
+                        "                }\n"
+                        "                try {\n"
+                        "                    MediaScannerConnection.scanFile(applicationContext, arrayOf(target.absolutePath), arrayOf(resolvedMime), null)\n"
+                        "                } catch (_: Exception) {}\n"
+                        "                try {\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    dm?.addCompletedDownload(target.name, target.name, true, resolvedMime, target.absolutePath, bytes.size.toLong(), true)\n"
+                        "                } catch (_: Exception) {}\n"
                         "                target.absolutePath\n"
+                        "            } catch (_: Exception) {\n"
+                        "                null\n"
+                        "            }\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun deleteDownloadedUri(raw: String): Boolean {\n"
+                        "        if (raw.isEmpty()) return false\n"
+                        "        return try {\n"
+                        '            if (raw.startsWith("content://")) {\n'
+                        "                contentResolver.delete(Uri.parse(raw), null, null) > 0\n"
+                        "            } else {\n"
+                        "                val f = File(raw)\n"
+                        "                if (f.exists()) f.delete() else false\n"
                         "            }\n"
                         "        } catch (_: Exception) {\n"
-                        "            null\n"
+                        "            false\n"
                         "        }\n"
                         "    }\n\n"
                         "    private fun openDownloadsFolder(): Boolean {\n"
@@ -365,7 +851,19 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            startActivity(intent)\n"
                         "            true\n"
                         "        } catch (_: Exception) {\n"
-                        "            false\n"
+                        "            try {\n"
+                        "                val fallback = Intent(Intent.ACTION_VIEW).apply {\n"
+                        "                    setDataAndType(\n"
+                        '                        Uri.parse("content://com.android.externalstorage.documents/document/primary:Download"),\n'
+                        '                        "vnd.android.document/directory"\n'
+                        "                    )\n"
+                        "                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "                }\n"
+                        "                startActivity(fallback)\n"
+                        "                true\n"
+                        "            } catch (_: Exception) {\n"
+                        "                false\n"
+                        "            }\n"
                         "        }\n"
                         "    }\n"
                         "}\n"
@@ -428,9 +926,18 @@ def _configure_android(root: Path, app_id: str) -> None:
                 stxt = _patch_style_block(stxt, "LaunchTheme")
                 stxt = _patch_style_block(stxt, "NormalTheme", bg_color=bg_hex)
                 styles_path.write_text(stxt, encoding="utf-8")
-        print("[Android] Launch backgrounds & transparent system bar styles updated")
+        xml_dir = res_dir / "xml"
+        xml_dir.mkdir(parents=True, exist_ok=True)
+        (xml_dir / "opencelst_update_paths.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<paths>\n"
+            '    <cache-path name="opencelst_updates" path="updates/" />\n'
+            "</paths>\n",
+            encoding="utf-8",
+        )
+        print("[Android] Launch backgrounds, transparent system bar styles & update FileProvider paths updated")
 
-    # 4. Patch AndroidManifest.xml (permissions, label, stale package attribute)
+    # 4. Patch AndroidManifest.xml (permissions, FileProvider, ShizukuProvider, queries, label, stale package attribute)
     manifest = android_dir / "app" / "src" / "main" / "AndroidManifest.xml"
     if manifest.exists():
         mtxt = manifest.read_text(encoding="utf-8")
@@ -449,13 +956,58 @@ def _configure_android(root: Path, app_id: str) -> None:
             "android.permission.INTERNET",
             "android.permission.RECORD_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
         ):
             if perm not in mtxt:
                 perms_to_add.append(f'    <uses-permission android:name="{perm}"/>\n')
+        if "android.permission.WRITE_EXTERNAL_STORAGE" not in mtxt:
+            perms_to_add.append(
+                '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n'
+            )
         if perms_to_add:
             mtxt = mtxt.replace("<application", "".join(perms_to_add) + "    <application", 1)
+        if "moe.shizuku.privileged.api" not in mtxt:
+            shizuku_query = '        <package android:name="moe.shizuku.privileged.api"/>\n'
+            if "<queries>" in mtxt:
+                mtxt = mtxt.replace("<queries>", "<queries>\n" + shizuku_query, 1)
+            else:
+                queries_block = (
+                    "    <queries>\n"
+                    f"{shizuku_query}"
+                    "    </queries>\n"
+                )
+                mtxt = mtxt.replace("<application", queries_block + "    <application", 1)
+        providers_to_add = []
+        if "update_fileprovider" not in mtxt:
+            providers_to_add.append(
+                "        <provider\n"
+                '            android:name="androidx.core.content.FileProvider"\n'
+                '            android:authorities="${applicationId}.update_fileprovider"\n'
+                '            android:exported="false"\n'
+                '            android:grantUriPermissions="true">\n'
+                "            <meta-data\n"
+                '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                '                android:resource="@xml/opencelst_update_paths" />\n'
+                "        </provider>\n"
+            )
+        if "rikka.shizuku.ShizukuProvider" not in mtxt:
+            providers_to_add.append(
+                "        <provider\n"
+                '            android:name="rikka.shizuku.ShizukuProvider"\n'
+                '            android:authorities="${applicationId}.shizuku"\n'
+                '            android:enabled="true"\n'
+                '            android:exported="true"\n'
+                '            android:multiprocess="false"\n'
+                '            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />\n'
+            )
+        if providers_to_add and "</application>" in mtxt:
+            mtxt = mtxt.replace(
+                "</application>",
+                "".join(providers_to_add) + "    </application>",
+                1,
+            )
         manifest.write_text(mtxt, encoding="utf-8")
-        print(f"[Android] AndroidManifest.xml updated (permissions + label)")
+        print("[Android] AndroidManifest.xml updated (permissions + FileProvider + ShizukuProvider + label)")
 
 
 def _configure_ios(root: Path, app_id: str) -> None:

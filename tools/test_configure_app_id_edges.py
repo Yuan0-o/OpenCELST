@@ -64,6 +64,9 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             gtxt = gradle.read_text(encoding="utf-8")
             self.assertIn('namespace "cv.opencelst.app"', gtxt)
             self.assertIn('applicationId "cv.opencelst.app"', gtxt)
+            self.assertIn("dev.rikka.shizuku:api:13.1.5", gtxt)
+            self.assertIn("dev.rikka.shizuku:provider:13.1.5", gtxt)
+            self.assertEqual(gtxt.count("dev.rikka.shizuku:api"), 1)
             new_java = root / "android" / "app" / "src" / "main" / "java" / "cv" / "opencelst" / "app" / "MainActivity.java"
             self.assertTrue(new_java.is_file())
             self.assertIn("package cv.opencelst.app;", new_java.read_text(encoding="utf-8"))
@@ -84,8 +87,23 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
                 "package com.example.old\n\nimport io.flutter.embedding.android.FlutterActivity\nclass MainActivity : FlutterActivity()\n",
                 encoding="utf-8",
             )
+            res_dir = root / "android" / "app" / "src" / "main" / "res"
+            res_dir.mkdir(parents=True)
+            manifest = root / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <application android:label="opencelst">\n'
+                '    </application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
             cai._configure_android(root, "cv.opencelst.app")
             cai._configure_android(root, "cv.opencelst.app")
+
+            gtxt = gradle.read_text(encoding="utf-8")
+            self.assertIn('implementation("dev.rikka.shizuku:api:13.1.5")', gtxt)
+            self.assertIn('implementation("dev.rikka.shizuku:provider:13.1.5")', gtxt)
+            self.assertEqual(gtxt.count("dev.rikka.shizuku:api"), 1)
 
             new_kt = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "MainActivity.kt"
             self.assertTrue(new_kt.is_file())
@@ -93,6 +111,22 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertTrue(txt.startswith("package cv.opencelst.app"))
             self.assertIn("cv.opencelst.app/browser", txt)
             self.assertIn("cv.opencelst.app/notifications", txt)
+            self.assertIn("cv.opencelst.app/updater", txt)
+            self.assertIn("Shizuku", txt)
+            self.assertIn("FileProvider", txt)
+            self.assertIn("pm install -r -S", txt)
+
+            paths_xml = res_dir / "xml" / "opencelst_update_paths.xml"
+            self.assertTrue(paths_xml.is_file())
+            self.assertIn("opencelst_updates", paths_xml.read_text(encoding="utf-8"))
+
+            mtxt = manifest.read_text(encoding="utf-8")
+            self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", mtxt)
+            self.assertIn("update_fileprovider", mtxt)
+            self.assertIn("rikka.shizuku.ShizukuProvider", mtxt)
+            self.assertIn("moe.shizuku.privileged.api", mtxt)
+            self.assertEqual(mtxt.count("rikka.shizuku.ShizukuProvider"), 1)
+            self.assertEqual(mtxt.count("update_fileprovider"), 1)
 
     def test_configure_ios_macos_linux_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as td:

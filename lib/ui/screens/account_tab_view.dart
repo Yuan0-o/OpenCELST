@@ -9,6 +9,7 @@ import '../../core/app_version.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/history/exam_history_store.dart';
+import '../../core/update/app_update_manager.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -109,7 +110,9 @@ class AccountTabView extends StatelessWidget {
   final ScrollController? scrollController;
   final bool? isWebOverride;
   final ExamHistoryStore? historyStore;
+  final AppUpdateManager? updateManager;
   final ThemeController? themeController;
+  final VoidCallback? onGoHome;
 
   const AccountTabView({
     super.key,
@@ -117,7 +120,9 @@ class AccountTabView extends StatelessWidget {
     this.scrollController,
     this.isWebOverride,
     this.historyStore,
+    this.updateManager,
     this.themeController,
+    this.onGoHome,
   });
 
   bool get _isWeb => isWebOverride ?? kIsWeb;
@@ -287,6 +292,7 @@ class AccountTabView extends StatelessWidget {
                                 MaterialPageRoute<void>(
                                   builder: (_) => ProMembershipPage(
                                     authController: authController,
+                                    onStartPractice: onGoHome,
                                   ),
                                 ),
                               );
@@ -340,6 +346,7 @@ class AccountTabView extends StatelessWidget {
                                 builder: (_) => SettingsPage(
                                   authController: authController,
                                   historyStore: historyStore,
+                                  updateManager: updateManager,
                                   themeController: themeController,
                                   isWeb: _isWeb,
                                 ),
@@ -383,6 +390,7 @@ class AccountTabView extends StatelessWidget {
                                 MaterialPageRoute<void>(
                                   builder: (_) => AboutScreen(
                                     authController: authController,
+                                    updateManager: updateManager,
                                     isWebOverride: isWebOverride,
                                   ),
                                 ),
@@ -422,6 +430,23 @@ class AccountTabView extends StatelessWidget {
   }
 }
 
+String _formatEmailCooldownDate(int epochSec) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: true)
+      .add(const Duration(hours: 8));
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+}
+
+String _formatEmailCooldownRemaining(int targetEpochSec) {
+  final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final diff = targetEpochSec > nowSec ? targetEpochSec - nowSec : 0;
+  final days = diff ~/ 86400;
+  final hours = (diff % 86400 + 3599) ~/ 3600;
+  if (days >= 1) return '$days 天';
+  if (hours >= 1) return '$hours 小时';
+  return '不到 1 小时';
+}
+
 /// Secondary settings page for nickname, email binding, and password management.
 class AccountSecurityPage extends StatelessWidget {
   final AuthController authController;
@@ -449,6 +474,47 @@ class AccountSecurityPage extends StatelessWidget {
   Future<void> _openBindEmailDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null) return;
+    if (user.isEmailInCooldown) {
+      try {
+        await authController.refreshMe();
+      } catch (_) {}
+      if (!context.mounted) return;
+      final latest = authController.user;
+      if (latest == null) return;
+      if (latest.isEmailInCooldown && latest.emailRebindAvailableAt != null) {
+        final avail = latest.emailRebindAvailableAt!;
+        final rem = _formatEmailCooldownRemaining(avail);
+        final dateLabel = _formatEmailCooldownDate(avail);
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) {
+            final p = CelstColors.of(ctx);
+            return CelstAlertDialog(
+              title: Text(
+                latest.hasEmail ? '暂不可换绑邮箱' : '暂不可重新绑定邮箱',
+                style: IosText.headline(color: p.label),
+              ),
+              content: Text(
+                latest.hasEmail
+                    ? '当前处于 15 天邮箱冷却期内，暂不可换绑邮箱，还需等待 $rem（$dateLabel 后可操作）。如需解绑可先解绑当前邮箱，但解绑后在冷却期结束前将无法重新绑定。'
+                    : '当前处于 15 天邮箱冷却期内，解绑后暂不可重新绑定邮箱，还需等待 $rem（$dateLabel 后可操作）。',
+                style: IosText.footnote(color: p.secondaryLabel)
+                    .copyWith(height: 1.5),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('我知道了'),
+                  isDefault: true,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            );
+          },
+        );
+        return;
+      }
+    }
+    final activeUser = authController.user ?? user;
     final emailCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
     String? err;
@@ -462,7 +528,7 @@ class AccountSecurityPage extends StatelessWidget {
           final p = CelstColors.of(ctx);
           return CelstAlertDialog(
             title: Text(
-              user.hasEmail ? '换绑邮箱' : '绑定邮箱',
+              activeUser.hasEmail ? '换绑邮箱' : '绑定邮箱',
               style: IosText.headline(color: p.label),
             ),
             content: Column(
@@ -497,7 +563,8 @@ class AccountSecurityPage extends StatelessWidget {
                     const SizedBox(width: 8),
                     VerificationCodeButton(
                       authController: authController,
-                      purpose: user.hasEmail ? 'change_email' : 'bind_account',
+                      purpose:
+                          activeUser.hasEmail ? 'change_email' : 'bind_account',
                       emailProvider: () => emailCtrl.text,
                       onBeforeSend: () => setLocal(() {
                         err = null;
@@ -579,12 +646,72 @@ class AccountSecurityPage extends StatelessWidget {
   Future<void> _openUnbindEmailDialog(BuildContext context) async {
     final user = authController.user;
     if (user == null || !user.hasEmail) return;
+    if (user.isEmailInCooldown) {
+      try {
+        await authController.refreshMe();
+      } catch (_) {}
+      if (!context.mounted) return;
+      final latest = authController.user;
+      if (latest == null || !latest.hasEmail) return;
+      if (latest.isEmailInCooldown && latest.emailRebindAvailableAt != null) {
+        final avail = latest.emailRebindAvailableAt!;
+        final rem = _formatEmailCooldownRemaining(avail);
+        final dateLabel = _formatEmailCooldownDate(avail);
+        final confirmed = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) {
+            final p = CelstColors.of(ctx);
+            return CelstAlertDialog(
+              title: Text(
+                '冷却期内解绑提醒',
+                style: IosText.headline(color: p.label),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(IosSpacing.s12),
+                    decoration: CelstShape.squircleDecoration(
+                      radius: IosRadius.sm,
+                      color: p.redBg,
+                      side: BorderSide(color: p.redBorder, width: 0.8),
+                    ),
+                    child: Text(
+                      '当前账号正处于 15 天邮箱冷却期内（还需等待 $rem，预计 $dateLabel 后恢复）。\n\n你可以立刻解绑当前邮箱，但解绑后在冷却期结束前将无法重新绑定任何邮箱（包括原邮箱），期间无法通过邮箱登录或找回密码。确定要继续解绑吗？',
+                      style: IosText.caption1(color: p.redText)
+                          .copyWith(height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('取消'),
+                  isDefault: true,
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                ),
+                CelstAlertAction(
+                  label: const Text('仍要解绑'),
+                  isDestructive: true,
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ],
+            );
+          },
+        );
+        if (confirmed != true || !context.mounted) return;
+      }
+    }
+    final activeUser = authController.user ?? user;
+    if (!activeUser.hasEmail) return;
     final unbound = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _UnbindEmailDialog(
         authController: authController,
-        user: user,
+        user: activeUser,
       ),
     );
     if (unbound == true && context.mounted) {
@@ -1062,6 +1189,14 @@ class AccountSecurityPage extends StatelessWidget {
                               icon: Icons.alternate_email_rounded,
                               iconBg: p.accent,
                               title: user?.hasEmail == true ? '换绑邮箱' : '绑定邮箱',
+                              trailing: user?.isEmailInCooldown == true
+                                  ? Text(
+                                      '冷却中',
+                                      style: IosText.footnote(
+                                        color: p.secondaryLabel,
+                                      ),
+                                    )
+                                  : null,
                               showChevron: true,
                               onTap: () => _openBindEmailDialog(context),
                             ),
@@ -1661,13 +1796,28 @@ class _UnbindEmailDialogState extends State<_UnbindEmailDialog> {
             padding: const EdgeInsets.all(IosSpacing.s12),
             decoration: CelstShape.squircleDecoration(
               radius: IosRadius.sm,
-              color: p.orangeBg,
-              side: BorderSide(color: p.orangeBorder, width: 0.8),
+              color: (user.isEmailInCooldown &&
+                      user.emailRebindAvailableAt != null)
+                  ? p.redBg
+                  : p.orangeBg,
+              side: BorderSide(
+                color: (user.isEmailInCooldown &&
+                        user.emailRebindAvailableAt != null)
+                    ? p.redBorder
+                    : p.orangeBorder,
+                width: 0.8,
+              ),
             ),
             child: Text(
-              '解绑后将无法使用此邮箱登录或找回密码；若忘记密码，将无法通过邮箱重置。你的账号、成绩记录与 Premium 权益不受影响。',
-              style: IosText.caption1(color: p.orangeText)
-                  .copyWith(height: 1.45),
+              (user.isEmailInCooldown && user.emailRebindAvailableAt != null)
+                  ? '当前处于 15 天邮箱冷却期：解绑后在 ${_formatEmailCooldownDate(user.emailRebindAvailableAt!)} 前将无法重新绑定任何邮箱，也无法通过邮箱登录或找回密码。你的账号、成绩记录与 Premium 权益不受影响。'
+                  : '解绑后将无法使用此邮箱登录或找回密码；若忘记密码，将无法通过邮箱重置。你的账号、成绩记录与 Premium 权益不受影响。',
+              style: IosText.caption1(
+                color: (user.isEmailInCooldown &&
+                        user.emailRebindAvailableAt != null)
+                    ? p.redText
+                    : p.orangeText,
+              ).copyWith(height: 1.45),
             ),
           ),
           const SizedBox(height: IosSpacing.s12),

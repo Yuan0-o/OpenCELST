@@ -45,6 +45,13 @@ PROGUARD_RULES = """# OpenCELST R8 / ProGuard keep rules
 -keep class com.llfbandit.record.** { *; }
 -keep class xyz.luan.audioplayers.** { *; }
 -keep class com.mr.flutter.plugin.filepicker.** { *; }
+
+# Shizuku API (binder IPC + reflection for newProcess)
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-dontwarn moe.shizuku.**
+
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
 -dontwarn com.google.android.play.core.**

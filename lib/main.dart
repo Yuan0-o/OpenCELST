@@ -21,6 +21,8 @@ import 'core/models/celst_paper.dart';
 import 'core/models/exam_result.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
+import 'core/update/app_update_manager.dart';
+import 'core/update/external_url_opener.dart';
 import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'core/xfyun/xf_spark_grader.dart';
@@ -33,6 +35,7 @@ import 'ui/screens/sound_check_screen.dart';
 import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
+import 'ui/widgets/app_update_dialog.dart';
 import 'ui/widgets/pro_redeem_dialog.dart';
 import 'ui/widgets/server_announcement_dialog.dart';
 
@@ -65,8 +68,13 @@ Future<void> main() async {
 
 class OpenCelstApp extends StatefulWidget {
   final AnnouncementService? announcementService;
+  final AppUpdateManager? updateManager;
 
-  const OpenCelstApp({super.key, this.announcementService});
+  const OpenCelstApp({
+    super.key,
+    this.announcementService,
+    this.updateManager,
+  });
 
   @override
   State<OpenCelstApp> createState() => _OpenCelstAppState();
@@ -82,6 +90,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   final ThemeController _themeController = ThemeController();
   late final AnnouncementService _announcementService =
       widget.announcementService ?? AnnouncementService();
+  late final AppUpdateManager _updateManager =
+      widget.updateManager ?? AppUpdateManager();
+  late final bool _ownsUpdateManager = widget.updateManager == null;
   final AssistantStore _assistantStore = AssistantStore();
   AssistantConversation? _activeAssistantConversation;
   final ValueNotifier<String?> _notificationPayloadNotifier =
@@ -135,6 +146,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _announcementFetching = false;
   bool _announcementDialogShowing = false;
   DateTime? _lastAnnouncementCheckAt;
+  bool _updateCheckStarted = false;
+  bool _updateDialogShowing = false;
+  bool _pendingUpdatePrompt = false;
 
   @override
   void initState() {
@@ -155,11 +169,15 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),
       _themeController.load(),
+      _updateManager.initialize(),
     ]).then((_) async {
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
         unawaited(_themeController.refreshFeaturedTheme(apiBase));
         unawaited(_checkServerAnnouncement(apiBase, force: true));
+        if (!kIsWeb) {
+          unawaited(_checkAppUpdateOnStartup());
+        }
       }
       await _authController.initialize();
       if (mounted) setState(() {});
@@ -167,8 +185,15 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   }
 
   void _handleNotificationPayload(String payload) {
-    if (payload.trim().isEmpty) return;
-    _notificationPayloadNotifier.value = payload.trim();
+    final trimmed = payload.trim();
+    if (trimmed.isEmpty) return;
+    if (trimmed == 'app_update_ready') {
+      if (mounted && _route == _AppRoute.home) {
+        _openPendingUpdateDialogNow();
+      }
+      return;
+    }
+    _notificationPayloadNotifier.value = trimmed;
     if (mounted && _route != _AppRoute.home) {
       setState(() {
         _route = _AppRoute.home;
@@ -280,7 +305,110 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         }
       } finally {
         _announcementDialogShowing = false;
+        _maybeShowPendingUpdateDialog();
       }
+    });
+  }
+
+  Future<void> _checkAppUpdateOnStartup() async {
+    if (kIsWeb || _updateCheckStarted || !_updateManager.autoUpdateEnabled) {
+      return;
+    }
+    _updateCheckStarted = true;
+    final info = await _updateManager.checkForUpdates(
+      authController: _authController,
+      force: false,
+      isStartupAutoCheck: true,
+    );
+    if (!mounted || info == null) return;
+    final id = info.promptIdentity;
+    if (_updateManager.hasHandledStartupPrompt(id)) return;
+    _pendingUpdatePrompt = true;
+    _maybeShowPendingUpdateDialog();
+  }
+
+  bool _canShowUpdateDialogNow() {
+    return mounted &&
+        !kIsWeb &&
+        _pendingUpdatePrompt &&
+        !_updateDialogShowing &&
+        !_announcementDialogShowing &&
+        _pendingAnnouncement == null &&
+        _route == _AppRoute.home &&
+        !_showWelcome &&
+        _authController.status != AuthStatus.checking;
+  }
+
+  void _openPendingUpdateDialogNow() {
+    final ctx = _navigatorKey.currentContext;
+    if (!mounted || _updateDialogShowing || ctx == null || !ctx.mounted) return;
+    _updateDialogShowing = true;
+    showAppUpdateDialog(
+      ctx,
+      manager: _updateManager,
+      onOpenExternalUrl: (url) async {
+        final ok = await openExternalUrl(url);
+        if (!ok && ctx.mounted) {
+          await Clipboard.setData(ClipboardData(text: url));
+          CelstToast.show(ctx, '已复制链接，请在浏览器中打开：$url');
+        }
+      },
+      onCopyUrl: (url) async {
+        await Clipboard.setData(ClipboardData(text: url));
+        if (ctx.mounted) {
+          CelstToast.show(ctx, '已复制下载链接');
+        }
+      },
+      canAutoInstallNow: () => mounted && _route != _AppRoute.exam,
+    ).whenComplete(() {
+      _updateDialogShowing = false;
+    });
+  }
+
+  void _maybeShowPendingUpdateDialog() {
+    if (!_canShowUpdateDialogNow()) return;
+    final info = _updateManager.availableRelease;
+    if (info == null) {
+      _pendingUpdatePrompt = false;
+      return;
+    }
+    _updateDialogShowing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _navigatorKey.currentContext;
+      if (!mounted ||
+          !_pendingUpdatePrompt ||
+          _announcementDialogShowing ||
+          _pendingAnnouncement != null ||
+          _route != _AppRoute.home ||
+          _showWelcome ||
+          _authController.status == AuthStatus.checking ||
+          ctx == null ||
+          !ctx.mounted) {
+        _updateDialogShowing = false;
+        return;
+      }
+      _pendingUpdatePrompt = false;
+      _updateManager.markStartupPromptHandled(info.promptIdentity);
+      showAppUpdateDialog(
+        ctx,
+        manager: _updateManager,
+        onOpenExternalUrl: (url) async {
+          final ok = await openExternalUrl(url);
+          if (!ok && ctx.mounted) {
+            await Clipboard.setData(ClipboardData(text: url));
+            CelstToast.show(ctx, '已复制链接，请在浏览器中打开：$url');
+          }
+        },
+        onCopyUrl: (url) async {
+          await Clipboard.setData(ClipboardData(text: url));
+          if (ctx.mounted) {
+            CelstToast.show(ctx, '已复制下载链接');
+          }
+        },
+        canAutoInstallNow: () => mounted && _route != _AppRoute.exam,
+      ).whenComplete(() {
+        _updateDialogShowing = false;
+      });
     });
   }
   void _onAuthChanged() {
@@ -327,6 +455,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
     }
     _maybeShowPendingAnnouncement();
+    _maybeShowPendingUpdateDialog();
     if (mounted) setState(() {});
   }
 
@@ -340,6 +469,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _historyStore.dispose();
     _authController.dispose();
     _themeController.dispose();
+    if (_ownsUpdateManager) {
+      _updateManager.dispose();
+    }
     super.dispose();
   }
 
@@ -463,6 +595,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
             unawaited(_authController.markWelcomeSeen(user.userId));
             setState(() => _showWelcome = false);
             _maybeShowPendingAnnouncement();
+            _maybeShowPendingUpdateDialog();
           },
         ),
       );
@@ -487,6 +620,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 backgroundJobManager: _backgroundJobManager,
                 authController: _authController,
                 historyStore: _historyStore,
+                updateManager: _updateManager,
                 assistantStore: _assistantStore,
                 initialAssistantConversation: _activeAssistantConversation,
                 onAssistantConversationChanged: (c) =>

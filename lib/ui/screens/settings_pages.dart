@@ -13,6 +13,8 @@ import '../../core/auth/auth_http_client.dart';
 import '../../core/browser/in_app_browser_store.dart';
 import '../../core/history/exam_history_store.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/update/app_update_manager.dart';
+import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -23,24 +25,60 @@ import 'pro_membership_page.dart';
 
 class SettingsPage extends StatelessWidget {
   static const Key featuredThemeSwitchKey = ValueKey('settings-featured-theme-switch');
+  static const Key autoUpdateSwitchKey = ValueKey('settings-auto-update-switch');
+  static const Key shizukuSwitchKey = ValueKey('settings-shizuku-switch');
 
   final AuthController authController;
   final ExamHistoryStore? historyStore;
+  final AppUpdateManager? updateManager;
   final ThemeController? themeController;
   final bool isWeb;
+  final bool? isAndroidOverride;
 
   const SettingsPage({
     super.key,
     required this.authController,
     this.historyStore,
+    this.updateManager,
     this.themeController,
     this.isWeb = kIsWeb,
+    this.isAndroidOverride,
   });
+
+  Future<void> _toggleShizuku(
+    BuildContext context,
+    AppUpdateManager manager,
+    bool enabled,
+  ) async {
+    final status = await manager.setShizukuEnabled(enabled);
+    if (!context.mounted) return;
+    if (!enabled) {
+      CelstToast.show(context, '已关闭 Shizuku 静默安装，将使用系统安装器');
+      return;
+    }
+    switch (status) {
+      case ShizukuStatus.ready:
+        CelstToast.show(context, 'Shizuku 已授权，更新将静默安装升级');
+        break;
+      case ShizukuStatus.permissionRequired:
+        CelstToast.show(context, '未授予 Shizuku 权限，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notRunning:
+        CelstToast.show(context, 'Shizuku 未启动，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notInstalled:
+      case ShizukuStatus.unsupported:
+        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
+        break;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     final tc = themeController ?? ThemeControllerScope.maybeOf(context);
+    final um = updateManager ?? AppUpdateManager.shared;
+    final showAndroidShizuku = !isWeb && (isAndroidOverride ?? um.isAndroid);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -61,19 +99,20 @@ class SettingsPage extends StatelessWidget {
                         AnimatedBuilder(
                           animation: tc,
                           builder: (context, _) {
-                            final activeName = tc.featuredTheme?.name;
+                            final themeLabel =
+                                tc.featuredTheme?.displayLabel ?? '';
+                            final rowTitle = themeLabel.isNotEmpty
+                                ? '特色主题•$themeLabel'
+                                : '特色主题';
                             return CelstGroupedList(
                               header: '外观',
                               children: [
                                 CelstGroupedRow(
                                   icon: Icons.palette_rounded,
                                   iconBg: p.accent,
-                                  title: '特色主题',
-                                  subtitle: (tc.featuredThemeEnabled &&
-                                          activeName != null &&
-                                          activeName.isNotEmpty)
-                                      ? activeName
-                                      : null,
+                                  title: rowTitle,
+                                  titleMaxLines: 1,
+                                  titleOverflow: TextOverflow.ellipsis,
                                   showChevron: false,
                                   trailing: Switch.adaptive(
                                     key: featuredThemeSwitchKey,
@@ -120,7 +159,6 @@ class SettingsPage extends StatelessWidget {
                               icon: Icons.public_rounded,
                               iconBg: p.accent,
                               title: '内置浏览器',
-                              subtitle: '打开网页、数据保留与清理',
                               showChevron: true,
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
@@ -132,6 +170,49 @@ class SettingsPage extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 18),
+                        AnimatedBuilder(
+                          animation: um,
+                          builder: (context, _) => CelstGroupedList(
+                            header: '软件更新',
+                            children: [
+                              CelstGroupedRow(
+                                icon: Icons.autorenew_rounded,
+                                iconBg: p.green,
+                                title: '启动时自动检查更新',
+                                showChevron: false,
+                                trailing: Switch.adaptive(
+                                  key: autoUpdateSwitchKey,
+                                  value: um.autoUpdateEnabled,
+                                  onChanged: (val) =>
+                                      um.setAutoUpdateEnabled(val),
+                                ),
+                                onTap: () => um.setAutoUpdateEnabled(
+                                  !um.autoUpdateEnabled,
+                                ),
+                              ),
+                              if (showAndroidShizuku)
+                                CelstGroupedRow(
+                                  icon: Icons.security_rounded,
+                                  iconBg: p.indigo,
+                                  title: 'Shizuku 静默安装',
+                                  subtitle: um.shizukuStatusSubtitle(),
+                                  showChevron: false,
+                                  trailing: Switch.adaptive(
+                                    key: shizukuSwitchKey,
+                                    value: um.shizukuEnabled,
+                                    onChanged: (val) =>
+                                        _toggleShizuku(context, um, val),
+                                  ),
+                                  onTap: () => _toggleShizuku(
+                                    context,
+                                    um,
+                                    !um.shizukuEnabled,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
                       ],
                       CelstGroupedList(
                         header: '高级',
@@ -140,7 +221,6 @@ class SettingsPage extends StatelessWidget {
                             icon: Icons.tune_rounded,
                             iconBg: p.teal,
                             title: '高级设置',
-                            subtitle: '底层模型、评分占比与自定义接口',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(

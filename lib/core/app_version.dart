@@ -222,6 +222,25 @@ bool hasNewerVersion({
       0;
 }
 
+/// Direct downloadable native installer package resolved for the current OS/ABI.
+class ReleaseAssetTarget {
+  final String platform;
+  final String key;
+  final String url;
+  final String fileName;
+  final int? expectedBytes;
+  final String? expectedSha256;
+
+  const ReleaseAssetTarget({
+    required this.platform,
+    required this.key,
+    required this.url,
+    required this.fileName,
+    this.expectedBytes,
+    this.expectedSha256,
+  });
+}
+
 /// Release metadata returned by `GET /api/community/release`.
 class AppReleaseInfo {
   static const String defaultDownloadPageUrl = 'https://opencelst.cv/download';
@@ -238,6 +257,10 @@ class AppReleaseInfo {
   final String downloadPageUrl;
   final String changelogUrl;
   final Map<String, String> assets;
+  final Map<String, String> androidAbis;
+  final Map<String, int> assetSizes;
+  final Map<String, String> assetSha256;
+  final Map<String, String> assetNames;
 
   const AppReleaseInfo({
     required this.channel,
@@ -251,17 +274,37 @@ class AppReleaseInfo {
     required this.downloadPageUrl,
     required this.changelogUrl,
     this.assets = const {},
+    this.androidAbis = const {},
+    this.assetSizes = const {},
+    this.assetSha256 = const {},
+    this.assetNames = const {},
   });
 
   factory AppReleaseInfo.fromJson(Map<String, dynamic> json) {
-    final parsedAssets = <String, String>{};
-    final rawAssets = json['assets'];
-    if (rawAssets is Map) {
-      rawAssets.forEach((key, value) {
+    Map<String, String> parseStringMap(dynamic raw) {
+      final out = <String, String>{};
+      if (raw is Map) {
+        raw.forEach((key, value) {
+          final k = key.toString().trim();
+          final v = value?.toString().trim() ?? '';
+          if (k.isNotEmpty && v.isNotEmpty) {
+            out[k] = v;
+          }
+        });
+      }
+      return out;
+    }
+
+    final parsedSizes = <String, int>{};
+    final rawSizes = json['asset_sizes'];
+    if (rawSizes is Map) {
+      rawSizes.forEach((key, value) {
         final k = key.toString().trim();
-        final v = value?.toString().trim() ?? '';
-        if (k.isNotEmpty && v.isNotEmpty) {
-          parsedAssets[k] = v;
+        final v = value is num
+            ? value.toInt()
+            : int.tryParse(value?.toString() ?? '');
+        if (k.isNotEmpty && v != null && v > 0) {
+          parsedSizes[k] = v;
         }
       });
     }
@@ -288,7 +331,13 @@ class AppReleaseInfo {
       changelogUrl: (json['changelog_url'] ?? defaultChangelogUrl)
           .toString()
           .trim(),
-      assets: parsedAssets,
+      assets: parseStringMap(json['assets']),
+      androidAbis: parseStringMap(json['android_abis']),
+      assetSizes: parsedSizes,
+      assetSha256: parseStringMap(json['asset_sha256']).map(
+        (k, v) => MapEntry(k, v.toLowerCase()),
+      ),
+      assetNames: parseStringMap(json['asset_names']),
     );
   }
 
@@ -321,6 +370,96 @@ class AppReleaseInfo {
     final url = assets[platform];
     if (url == null || url.isEmpty) return null;
     return url;
+  }
+
+  static bool _isHttpsUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+  }
+
+  static String _fileNameFromUrl(String url, String fallback) {
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.pathSegments.isNotEmpty) {
+      final last = uri.pathSegments.last.trim();
+      if (last.isNotEmpty) return last;
+    }
+    return fallback;
+  }
+
+  /// Resolves a direct HTTPS installer URL for in-app download on native
+  /// platforms that support installing or launching local packages.
+  /// Returns `null` on iOS, Web, or when no matching HTTPS asset is published.
+  ReleaseAssetTarget? resolveDirectPackage({
+    required String platform,
+    List<String> androidSupportedAbis = const [],
+  }) {
+    final plat = platform.trim().toLowerCase();
+    if (plat == 'android') {
+      String? chosenKey;
+      String? chosenUrl;
+      for (final rawAbi in androidSupportedAbis) {
+        final abi = rawAbi.trim();
+        final candidate = androidAbis[abi];
+        if (candidate != null && _isHttpsUrl(candidate)) {
+          chosenKey = 'android_$abi';
+          chosenUrl = candidate;
+          break;
+        }
+      }
+      if (chosenUrl == null) {
+        final fallback = assets['android'];
+        if (fallback != null && _isHttpsUrl(fallback)) {
+          chosenUrl = fallback;
+          if (fallback.contains('arm64-v8a') &&
+              assetSizes.containsKey('android_arm64-v8a')) {
+            chosenKey = 'android_arm64-v8a';
+          } else {
+            chosenKey = 'android';
+          }
+        }
+      }
+      if (chosenUrl == null || chosenKey == null) return null;
+      final size = assetSizes[chosenKey] ?? assetSizes['android'];
+      final sha = assetSha256[chosenKey] ?? assetSha256['android'];
+      final name = assetNames[chosenKey] ??
+          assetNames['android'] ??
+          _fileNameFromUrl(chosenUrl, 'OpenCELST-update.apk');
+      return ReleaseAssetTarget(
+        platform: 'android',
+        key: chosenKey,
+        url: chosenUrl,
+        fileName: name,
+        expectedBytes: size,
+        expectedSha256: sha,
+      );
+    }
+
+    if (plat == 'windows' || plat == 'macos' || plat == 'linux') {
+      final url = assets[plat];
+      if (url == null || !_isHttpsUrl(url)) return null;
+      final defaultName = switch (plat) {
+        'windows' => 'OpenCELST-Setup-x64.exe',
+        'macos' => 'OpenCELST-macOS-Universal.dmg',
+        _ => 'OpenCELST-x86_64.AppImage',
+      };
+      return ReleaseAssetTarget(
+        platform: plat,
+        key: plat,
+        url: url,
+        fileName: assetNames[plat] ?? _fileNameFromUrl(url, defaultName),
+        expectedBytes: assetSizes[plat],
+        expectedSha256: assetSha256[plat],
+      );
+    }
+
+    return null;
+  }
+
+  /// Stable identifier for deduplicating startup update prompts within a session.
+  String get promptIdentity {
+    if (buildId.isNotEmpty) return '$channel:$buildId';
+    if (buildNumber > 0) return '$channel:$version+$buildNumber';
+    return '$channel:$tagName:$version';
   }
 
   String get formattedPublishedDate {

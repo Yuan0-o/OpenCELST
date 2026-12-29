@@ -1,0 +1,583 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../app_version.dart';
+import '../auth/auth_controller.dart';
+import '../fonts/glyph_guard.dart';
+import '../notifications/local_notification_service.dart';
+import 'app_update_platform.dart';
+import 'update_channel_store.dart';
+
+/// Lifecycle phase of the in-app update controller.
+enum AppUpdatePhase {
+  idle,
+  checking,
+  available,
+  downloading,
+  verifying,
+  readyToInstall,
+  installing,
+  installed,
+  upToDate,
+  error,
+}
+
+/// Formats byte sizes concisely for tabular display (e.g. `28.4 MB`).
+String formatByteSize(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+/// Formats transfer speed concisely for tabular display (e.g. `3.2 MB/s`).
+String formatTransferSpeed(double bytesPerSecond) {
+  if (!bytesPerSecond.isFinite || bytesPerSecond <= 0) return '';
+  return '${formatByteSize(bytesPerSecond.round())}/s';
+}
+
+/// Coordinates auto-update preferences, startup/manual update checks,
+/// streaming in-app package downloads with background continuation, and
+/// Android Shizuku silent install / native installer handoff.
+class AppUpdateManager extends ChangeNotifier {
+  static final AppUpdateManager shared = AppUpdateManager();
+
+  final String currentVersion;
+  final int currentBuildNumber;
+  final String currentBuildId;
+  final String releaseChannel;
+  final bool? isWebOverride;
+  final bool? isAndroidOverride;
+  final String? platformKeyOverride;
+  final http.Client Function()? httpClientFactory;
+  final Future<String> Function({
+    required ReleaseAssetTarget target,
+    required UpdateProgressCallback onProgress,
+    required UpdateCancelToken cancelToken,
+  })? downloadOverride;
+  final Future<UpdateInstallResult> Function({
+    required String filePath,
+    required bool preferShizuku,
+  })? installOverride;
+  final Future<ShizukuStatus> Function()? shizukuStatusOverride;
+  final Future<ShizukuStatus> Function()? shizukuRequestOverride;
+  final Future<List<String>> Function()? supportedAbisOverride;
+
+  bool _initialized = false;
+  bool _disposed = false;
+  bool _autoUpdateEnabled = true;
+  bool _shizukuEnabled = false;
+  ShizukuStatus _shizukuStatus = ShizukuStatus.unsupported;
+  String _updateChannel;
+
+  AppUpdatePhase _phase = AppUpdatePhase.idle;
+  AppReleaseInfo? _availableRelease;
+  ReleaseAssetTarget? _activeTarget;
+  int _receivedBytes = 0;
+  int _totalBytes = 0;
+  double _bytesPerSecond = 0;
+  String? _downloadedFilePath;
+  String _statusMessage = '';
+  String? _errorMessage;
+  bool _runningInBackground = false;
+  UpdateCancelToken? _cancelToken;
+  final Set<String> _handledStartupPrompts = <String>{};
+  bool Function()? _activeCanAutoInstallNow;
+  bool _lastAutoInstallWhenDone = true;
+
+  AppUpdateManager({
+    this.currentVersion = kAppVersion,
+    this.currentBuildNumber = kAppBuildNumber,
+    this.currentBuildId = kAppBuildId,
+    this.releaseChannel = kAppReleaseChannel,
+    this.isWebOverride,
+    this.isAndroidOverride,
+    this.platformKeyOverride,
+    this.httpClientFactory,
+    this.downloadOverride,
+    this.installOverride,
+    this.shizukuStatusOverride,
+    this.shizukuRequestOverride,
+    this.supportedAbisOverride,
+    bool initialAutoUpdateEnabled = true,
+    bool initialShizukuEnabled = false,
+    String? initialUpdateChannel,
+  })  : _autoUpdateEnabled = initialAutoUpdateEnabled,
+        _shizukuEnabled = initialShizukuEnabled,
+        _updateChannel =
+            normalizeReleaseChannel(initialUpdateChannel ?? releaseChannel);
+
+  bool get isWeb => isWebOverride ?? kIsWeb;
+
+  bool get isAndroid =>
+      !isWeb && (isAndroidOverride ?? isAndroidUpdatePlatform());
+
+  String get platformKey =>
+      platformKeyOverride ?? currentUpdatePlatformKey();
+
+  bool get initialized => _initialized;
+  bool get autoUpdateEnabled => _autoUpdateEnabled;
+  bool get shizukuEnabled => _shizukuEnabled;
+  ShizukuStatus get shizukuStatus => _shizukuStatus;
+  String get updateChannel => _updateChannel;
+
+  AppUpdatePhase get phase => _phase;
+  AppReleaseInfo? get availableRelease => _availableRelease;
+  ReleaseAssetTarget? get activeTarget => _activeTarget;
+  int get receivedBytes => _receivedBytes;
+  int get totalBytes => _totalBytes;
+  double get bytesPerSecond => _bytesPerSecond;
+  String? get downloadedFilePath => _downloadedFilePath;
+  String get statusMessage => _statusMessage;
+  String? get errorMessage => _errorMessage;
+  bool get runningInBackground => _runningInBackground;
+
+  double? get progress {
+    if (_totalBytes <= 0) return null;
+    final ratio = _receivedBytes / _totalBytes;
+    if (ratio < 0) return 0;
+    if (ratio > 1) return 1;
+    return ratio;
+  }
+
+  bool get isBusyDownloading =>
+      _phase == AppUpdatePhase.downloading ||
+      _phase == AppUpdatePhase.verifying;
+
+  bool get canDirectDownloadActiveRelease =>
+      !isWeb && _activeTarget != null;
+
+  bool get showBackgroundBanner =>
+      !isWeb &&
+      _runningInBackground &&
+      (_phase == AppUpdatePhase.downloading ||
+          _phase == AppUpdatePhase.verifying ||
+          _phase == AppUpdatePhase.readyToInstall ||
+          _phase == AppUpdatePhase.error);
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    super.dispose();
+  }
+
+  Future<void> initialize() async {
+    if (isWeb) {
+      _initialized = true;
+      return;
+    }
+    final results = await Future.wait<Object>([
+      AppUpdateSettingsStore.loadAutoUpdateEnabled(defaultValue: true),
+      AppUpdateSettingsStore.loadShizukuEnabled(defaultValue: false),
+      AppUpdateChannelStore.load(defaultChannel: releaseChannel),
+    ]);
+    _autoUpdateEnabled = results[0] as bool;
+    _shizukuEnabled = results[1] as bool;
+    _updateChannel = normalizeReleaseChannel(results[2] as String);
+    if (isAndroid) {
+      await refreshShizukuStatus(notify: false);
+    }
+    _initialized = true;
+    _safeNotify();
+  }
+
+  Future<void> refreshShizukuStatus({bool notify = true}) async {
+    if (!isAndroid) {
+      _shizukuStatus = ShizukuStatus.unsupported;
+      if (notify) _safeNotify();
+      return;
+    }
+    try {
+      final status = shizukuStatusOverride != null
+          ? await shizukuStatusOverride!()
+          : await getShizukuStatus();
+      _shizukuStatus = status;
+    } catch (_) {
+      _shizukuStatus = ShizukuStatus.unsupported;
+    }
+    if (notify) _safeNotify();
+  }
+
+  Future<void> setAutoUpdateEnabled(bool enabled) async {
+    if (_autoUpdateEnabled == enabled) return;
+    _autoUpdateEnabled = enabled;
+    _safeNotify();
+    await AppUpdateSettingsStore.saveAutoUpdateEnabled(enabled);
+  }
+
+  Future<ShizukuStatus> setShizukuEnabled(bool enabled) async {
+    _shizukuEnabled = enabled;
+    _safeNotify();
+    await AppUpdateSettingsStore.saveShizukuEnabled(enabled);
+    if (!isAndroid) {
+      return ShizukuStatus.unsupported;
+    }
+    await refreshShizukuStatus(notify: false);
+    if (enabled && _shizukuStatus == ShizukuStatus.permissionRequired) {
+      try {
+        _shizukuStatus = shizukuRequestOverride != null
+            ? await shizukuRequestOverride!()
+            : await requestShizukuPermission();
+      } catch (_) {}
+    }
+    _safeNotify();
+    return _shizukuStatus;
+  }
+
+  Future<void> setUpdateChannel(String channel) async {
+    final normalized = normalizeReleaseChannel(channel);
+    _updateChannel = normalized;
+    _safeNotify();
+    await AppUpdateChannelStore.save(normalized);
+  }
+
+  String shizukuStatusSubtitle() {
+    if (!_shizukuEnabled) {
+      return '开启后若已授权 Shizuku，更新将静默安装升级';
+    }
+    return switch (_shizukuStatus) {
+      ShizukuStatus.ready => '已授权，更新将通过 Shizuku 静默安装',
+      ShizukuStatus.permissionRequired => '点击开关重新请求 Shizuku 授权，未授权时回退系统安装器',
+      ShizukuStatus.notRunning => 'Shizuku 未运行，更新将自动回退系统安装器',
+      ShizukuStatus.notInstalled => '未检测到 Shizuku，更新将自动回退系统安装器',
+      ShizukuStatus.unsupported => '当前设备不支持 Shizuku，将使用系统安装器',
+    };
+  }
+
+  bool hasHandledStartupPrompt(String identity) =>
+      _handledStartupPrompts.contains(identity);
+
+  void markStartupPromptHandled(String identity) {
+    _handledStartupPrompts.add(identity);
+  }
+
+  /// Prepares an already-fetched release for confirmation / download UI.
+  Future<void> setCandidateRelease(AppReleaseInfo info) async {
+    final abis = isAndroid ? await _loadSupportedAbis() : const <String>[];
+    final target = info.resolveDirectPackage(
+      platform: platformKey,
+      androidSupportedAbis: abis,
+    );
+    _availableRelease = info;
+    _activeTarget = target;
+    if (!isBusyDownloading) {
+      _phase = AppUpdatePhase.available;
+      _errorMessage = null;
+      _statusMessage = '';
+      _runningInBackground = false;
+    }
+    _safeNotify();
+  }
+
+  Future<List<String>> _loadSupportedAbis() async {
+    try {
+      if (supportedAbisOverride != null) {
+        return await supportedAbisOverride!();
+      }
+      return await getAndroidSupportedAbis();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Checks for updates against `/api/community/release`.
+  ///
+  /// When [isStartupAutoCheck] is true, returns `null` immediately if
+  /// [autoUpdateEnabled] is false or a download is already in progress.
+  Future<AppReleaseInfo?> checkForUpdates({
+    required AuthController authController,
+    bool force = false,
+    bool isStartupAutoCheck = false,
+    String? channelOverride,
+  }) async {
+    if (isWeb) return null;
+    if (isStartupAutoCheck && !_autoUpdateEnabled) {
+      return null;
+    }
+    if (isBusyDownloading || _phase == AppUpdatePhase.installing) {
+      return _availableRelease;
+    }
+
+    final targetChannel = normalizeReleaseChannel(
+      channelOverride ?? _updateChannel,
+    );
+    if (!isStartupAutoCheck) {
+      _phase = AppUpdatePhase.checking;
+      _errorMessage = null;
+      _safeNotify();
+    }
+
+    try {
+      final info = await authController.checkLatestRelease(
+        channel: targetChannel,
+        force: force,
+      );
+      if (info.name.isNotEmpty) {
+        await GlyphGuard.ensure(info.name);
+      }
+      final newer = info.matchesChannel(targetChannel) &&
+          hasNewerVersion(
+            currentVersion: currentVersion,
+            currentBuild: currentBuildNumber,
+            latestVersion: info.version,
+            latestBuild: info.buildNumber,
+            currentBuildId: currentBuildId,
+            latestBuildId: info.buildId,
+          );
+      if (newer) {
+        final abis = isAndroid ? await _loadSupportedAbis() : const <String>[];
+        _availableRelease = info;
+        _activeTarget = info.resolveDirectPackage(
+          platform: platformKey,
+          androidSupportedAbis: abis,
+        );
+        _phase = AppUpdatePhase.available;
+        _errorMessage = null;
+        _statusMessage = '';
+        _safeNotify();
+        return info;
+      }
+
+      _availableRelease = null;
+      _activeTarget = null;
+      _phase = AppUpdatePhase.upToDate;
+      _errorMessage = null;
+      _statusMessage = '当前已是最新版本';
+      _safeNotify();
+      return null;
+    } on AuthApiException catch (e) {
+      if (!isStartupAutoCheck) {
+        _phase = AppUpdatePhase.error;
+        _errorMessage = e.message;
+        _safeNotify();
+      }
+      return null;
+    } catch (_) {
+      if (!isStartupAutoCheck) {
+        _phase = AppUpdatePhase.error;
+        _errorMessage = '检查更新失败，请稍后重试';
+        _safeNotify();
+      }
+      return null;
+    }
+  }
+
+  /// Starts direct in-app streaming download for [activeTarget].
+  Future<void> startDownload({
+    bool autoInstallWhenDone = true,
+    bool Function()? canAutoInstallNow,
+  }) async {
+    final target = _activeTarget;
+    if (isWeb || target == null) return;
+    if (isBusyDownloading) return;
+
+    _lastAutoInstallWhenDone = autoInstallWhenDone;
+    _activeCanAutoInstallNow = canAutoInstallNow;
+
+    final token = UpdateCancelToken();
+    _cancelToken = token;
+    _phase = AppUpdatePhase.downloading;
+    _receivedBytes = 0;
+    _totalBytes = target.expectedBytes ?? 0;
+    _bytesPerSecond = 0;
+    _errorMessage = null;
+    _downloadedFilePath = null;
+    _statusMessage = '正在连接下载服务器…';
+    _safeNotify();
+
+    http.Client? ownedClient;
+    try {
+      final String path;
+      if (downloadOverride != null) {
+        path = await downloadOverride!(
+          target: target,
+          cancelToken: token,
+          onProgress: (received, total, speed) {
+            if (token.isCancelled || _disposed) return;
+            _receivedBytes = received;
+            if (total > 0) _totalBytes = total;
+            _bytesPerSecond = speed;
+            _statusMessage = '正在下载更新…';
+            _safeNotify();
+          },
+        );
+      } else {
+        ownedClient = httpClientFactory?.call();
+        path = await downloadUpdatePackage(
+          url: target.url,
+          fileName: target.fileName,
+          expectedBytes: target.expectedBytes,
+          expectedSha256: target.expectedSha256,
+          cancelToken: token,
+          client: ownedClient,
+          onProgress: (received, total, speed) {
+            if (token.isCancelled || _disposed) return;
+            _receivedBytes = received;
+            if (total > 0) _totalBytes = total;
+            _bytesPerSecond = speed;
+            _statusMessage = '正在下载更新…';
+            _safeNotify();
+          },
+        );
+      }
+
+      if (token.isCancelled || _disposed) return;
+      _downloadedFilePath = path;
+      _cancelToken = null;
+      _bytesPerSecond = 0;
+      if (_totalBytes > 0 && _receivedBytes < _totalBytes) {
+        _receivedBytes = _totalBytes;
+      }
+
+      final canInstall = _activeCanAutoInstallNow?.call() ?? true;
+      if (_lastAutoInstallWhenDone && canInstall) {
+        _runningInBackground = false;
+        await installDownloadedPackage();
+      } else {
+        _phase = AppUpdatePhase.readyToInstall;
+        _statusMessage = '安装包已下载完成，点击「立即安装」完成升级';
+        _safeNotify();
+        unawaited(
+          showLocalSystemNotification(
+            title: 'OpenCELST 更新已就绪',
+            body: '新版本安装包已下载完成，点击返回应用即可安装升级。',
+            payload: 'app_update_ready',
+          ),
+        );
+      }
+    } on UpdateDownloadCancelledException {
+      _cancelToken = null;
+      _bytesPerSecond = 0;
+      _runningInBackground = false;
+      _phase =
+          _availableRelease != null ? AppUpdatePhase.available : AppUpdatePhase.idle;
+      _statusMessage = '';
+      _errorMessage = null;
+      _safeNotify();
+    } catch (e) {
+      if (token.isCancelled) return;
+      _cancelToken = null;
+      _bytesPerSecond = 0;
+      _phase = AppUpdatePhase.error;
+      _errorMessage = e is FormatException
+          ? e.message
+          : '下载安装包失败，请检查网络后重试';
+      _statusMessage = '';
+      _safeNotify();
+    } finally {
+      ownedClient?.close();
+    }
+  }
+
+  void continueInBackground() {
+    if (!isBusyDownloading && _phase != AppUpdatePhase.readyToInstall) return;
+    _runningInBackground = true;
+    _safeNotify();
+  }
+
+  void markDialogOpened() {
+    if (_runningInBackground) {
+      _runningInBackground = false;
+      _safeNotify();
+    }
+  }
+
+  void cancelDownload() {
+    final token = _cancelToken;
+    _cancelToken = null;
+    token?.cancel();
+    _runningInBackground = false;
+    _bytesPerSecond = 0;
+    _phase =
+        _availableRelease != null ? AppUpdatePhase.available : AppUpdatePhase.idle;
+    _statusMessage = '';
+    _errorMessage = null;
+    _safeNotify();
+  }
+
+  void dismissError() {
+    _runningInBackground = false;
+    _errorMessage = null;
+    _phase =
+        _availableRelease != null ? AppUpdatePhase.available : AppUpdatePhase.idle;
+    _safeNotify();
+  }
+
+  Future<UpdateInstallResult> installDownloadedPackage() async {
+    final path = _downloadedFilePath;
+    if (path == null || path.isEmpty) {
+      const res = UpdateInstallResult(
+        ok: false,
+        message: '安装包不存在，请重新下载',
+      );
+      _phase = AppUpdatePhase.error;
+      _errorMessage = res.message;
+      _safeNotify();
+      return res;
+    }
+
+    _phase = AppUpdatePhase.installing;
+    _statusMessage = (_shizukuEnabled && isAndroid && _shizukuStatus == ShizukuStatus.ready)
+        ? '正在通过 Shizuku 静默安装…'
+        : '正在启动安装程序…';
+    _errorMessage = null;
+    _safeNotify();
+
+    UpdateInstallResult result;
+    try {
+      if (installOverride != null) {
+        result = await installOverride!(
+          filePath: path,
+          preferShizuku: _shizukuEnabled,
+        );
+      } else {
+        result = await installDownloadedUpdate(
+          filePath: path,
+          preferShizuku: _shizukuEnabled,
+        );
+      }
+    } catch (_) {
+      result = const UpdateInstallResult(
+        ok: false,
+        message: '启动安装程序失败，请重试',
+      );
+    }
+
+    if (result.needsPermission) {
+      _phase = AppUpdatePhase.readyToInstall;
+      _statusMessage = result.message.isNotEmpty
+          ? result.message
+          : '请允许安装未知应用后点击「立即安装」';
+      _errorMessage = null;
+    } else if (result.ok) {
+      _phase = AppUpdatePhase.installed;
+      _runningInBackground = false;
+      _statusMessage = result.message.isNotEmpty
+          ? result.message
+          : (result.usedShizuku ? '已通过 Shizuku 静默安装更新' : '已调起安装程序');
+      _errorMessage = null;
+    } else {
+      _phase = AppUpdatePhase.error;
+      _errorMessage =
+          result.message.isNotEmpty ? result.message : '安装失败，请重试';
+      _statusMessage = '';
+    }
+    _safeNotify();
+    return result;
+  }
+}
