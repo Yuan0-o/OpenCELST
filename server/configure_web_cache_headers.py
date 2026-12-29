@@ -625,9 +625,10 @@ def inject_nginx_snippet_into_text(
     if not blocks:
         return text, []
 
-    edits: list[tuple[int, str]] = []
+    block_edits: list[tuple[int, int, str]] = []
     injected_domains: list[str] = []
     canonical_set = set(CANONICAL_DOMAINS)
+    legacy_set = set(LEGACY_REDIRECT_MAP)
 
     for block in blocks:
         has_root = bool(block.root)
@@ -635,6 +636,13 @@ def inject_nginx_snippet_into_text(
         if not has_root and not has_proxy:
             continue
         block_has_canonical = any(n in canonical_set for n in block.server_names)
+        block_has_legacy = any(n in legacy_set for n in block.server_names)
+        orig_block = text[block.start : block.end]
+        repaired_block = orig_block
+        if not block_has_legacy:
+            stripped_block = _LEGACY_REDIRECT_INCLUDE_RE.sub("", orig_block)
+            if stripped_block != orig_block:
+                repaired_block = stripped_block
         snippets_to_add: list[str] = []
         matched_domains: list[str] = []
         for name in block.server_names:
@@ -652,25 +660,26 @@ def inject_nginx_snippet_into_text(
                         matched_domains.append(name)
                     if extra not in snippets_to_add:
                         snippets_to_add.append(extra)
-        if not snippets_to_add:
+        missing = [s for s in snippets_to_add if not _has_include(repaired_block, s)]
+        if not missing and repaired_block == orig_block:
             continue
-        missing = [s for s in snippets_to_add if not _has_include(block.body, s)]
-        if not missing:
-            continue
-        close_pos = block.end - 1
-        prefix_nl = "" if close_pos > 0 and text[close_pos - 1] == "\n" else "\n"
-        insert_text = prefix_nl + "".join(f"    include {s};\n" for s in missing)
-        edits.append((close_pos, insert_text))
+        new_block = repaired_block
+        if missing:
+            close_pos = len(new_block) - 1
+            prefix_nl = "" if close_pos > 0 and new_block[close_pos - 1] == "\n" else "\n"
+            insert_text = prefix_nl + "".join(f"    include {s};\n" for s in missing)
+            new_block = new_block[:close_pos] + insert_text + new_block[close_pos:]
+        block_edits.append((block.start, block.end, new_block))
         for dom in matched_domains:
             if dom not in injected_domains:
                 injected_domains.append(dom)
 
-    if not edits:
+    if not block_edits:
         return text, []
 
     new_text = text
-    for pos, insert_text in sorted(edits, key=lambda item: item[0], reverse=True):
-        new_text = new_text[:pos] + insert_text + new_text[pos:]
+    for start, end, replacement in sorted(block_edits, key=lambda item: item[0], reverse=True):
+        new_text = new_text[:start] + replacement + new_text[end:]
     return new_text, injected_domains
 
 
@@ -695,6 +704,12 @@ def apply_nginx_cache_headers(
                     EXERCISE_DOMAIN,
                     root_override=ex_root,
                     nginx_root=nginx_root,
+                    template_domains=(
+                        LANDING_DOMAIN,
+                        CHANGELOG_DOMAIN,
+                        ISSUE_DOMAIN,
+                        DOWNLOAD_DOMAIN,
+                    ),
                     validate_cmd=validate_cmd,
                     reload_cmd=reload_cmd,
                 )
@@ -910,6 +925,10 @@ def apply_caddy_cache_headers(
 _SSL_DIRECTIVE_RE = re.compile(
     r"^(\s*(?:ssl_certificate|ssl_certificate_key|ssl_trusted_certificate)\s+)(\S+)(\s*;.*)$"
 )
+_LEGACY_REDIRECT_INCLUDE_RE = re.compile(
+    r"^[ \t]*include[ \t]+[^;]*opencelst-legacy-redirect-[^;]*\.conf[ \t]*;[ \t]*(?:\r?\n|$)",
+    re.MULTILINE,
+)
 
 
 def _derive_cloned_webroot(template_root: str, template_domain: str, domain: str) -> str:
@@ -935,6 +954,8 @@ def _rewrite_cloned_nginx_block(
     root_re = re.compile(rf"(?<!\S){re.escape(t_root)}(?=$|[;\s/])")
     out_lines: list[str] = []
     for line in raw_block.splitlines(keepends=True):
+        if _LEGACY_REDIRECT_INCLUDE_RE.match(line):
+            continue
         m = _SSL_DIRECTIVE_RE.match(line.rstrip("\r\n"))
         if m:
             prefix, raw_cert, suffix = m.groups()

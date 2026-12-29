@@ -1204,6 +1204,86 @@ server {
             self.assertIn(f"root {ex_root};", cfg_text)
             self.assertIn(cwch.EXERCISE_DOMAIN, res["injected_domains"])
 
+        # (a) Cloning changelog vhost with legacy redirect snippet must NOT copy the 301 include
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            avail = nginx_root / "sites-available"
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            avail.mkdir()
+            enabled.mkdir()
+            ex_root = nginx_root / "www" / "opencelst-exercise"
+            ex_root.mkdir(parents=True)
+            (ex_root / "index.html").write_text("<html>exercise</html>", encoding="utf-8")
+            tpl = avail / "opencelst-changelog.conf"
+            tpl.write_text(
+                """
+server {
+    listen 443 ssl;
+    server_name changelog.opencelst.cv;
+    root /var/www/opencelst-changelog;
+    index index.html;
+    include /etc/nginx/snippets/opencelst-legacy-redirect-changelog.conf;
+}
+""",
+                encoding="utf-8",
+            )
+            (enabled / "opencelst-changelog.conf").symlink_to(tpl)
+
+            with mock.patch.dict(os.environ, {"VPS_EXERCISE_ROOT": str(ex_root)}):
+                res = cwch.apply_nginx_cache_headers(
+                    nginx_root=nginx_root,
+                    snippet_dir=snippets,
+                    validate_cmd=[sys.executable, "-c", "pass"],
+                    reload_cmd=[sys.executable, "-c", "pass"],
+                )
+
+            ex_cfg = avail / "opencelst-exercise.conf"
+            cfg_text = ex_cfg.read_text(encoding="utf-8")
+            self.assertNotIn("opencelst-legacy-redirect-changelog.conf", cfg_text)
+            self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, cfg_text)
+            self.assertIn(cwch.EXERCISE_DOMAIN, res["injected_domains"])
+
+        # (b) Existing opencelst-exercise.conf with stray legacy redirect include is repaired automatically
+        with tempfile.TemporaryDirectory() as td:
+            nginx_root = Path(td)
+            avail = nginx_root / "sites-available"
+            enabled = nginx_root / "sites-enabled"
+            snippets = nginx_root / "snippets"
+            avail.mkdir()
+            enabled.mkdir()
+            ex_root = nginx_root / "www" / "opencelst-exercise"
+            ex_root.mkdir(parents=True)
+            (ex_root / "index.html").write_text("<html>exercise</html>", encoding="utf-8")
+            ex_cfg = avail / "opencelst-exercise.conf"
+            ex_cfg.write_text(
+                f"""
+server {{
+    listen 443 ssl;
+    server_name exercise.opencelst.cv;
+    root {ex_root};
+    index index.html;
+    include /etc/nginx/snippets/opencelst-legacy-redirect-changelog.conf;
+}}
+""",
+                encoding="utf-8",
+            )
+            (enabled / "opencelst-exercise.conf").symlink_to(ex_cfg)
+
+            with mock.patch.dict(os.environ, {"VPS_EXERCISE_ROOT": str(ex_root)}):
+                res = cwch.apply_nginx_cache_headers(
+                    nginx_root=nginx_root,
+                    snippet_dir=snippets,
+                    validate_cmd=[sys.executable, "-c", "pass"],
+                    reload_cmd=[sys.executable, "-c", "pass"],
+                )
+
+            self.assertTrue(res["reloaded"])
+            repaired_text = ex_cfg.read_text(encoding="utf-8")
+            self.assertNotIn("opencelst-legacy-redirect-changelog.conf", repaired_text)
+            self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, repaired_text)
+            self.assertIn(cwch.EXERCISE_DOMAIN, res["injected_domains"])
+
 
 if __name__ == "__main__":
     unittest.main()
