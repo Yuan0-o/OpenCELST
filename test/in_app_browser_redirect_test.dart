@@ -9,13 +9,30 @@ import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/browser/in_app_browser_download.dart';
 import 'package:opencelst/core/navigation/online_assessment_router.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
+import 'package:opencelst/ui/ios/celst_toast.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/in_app_browser_screen.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  Future<void> settleBounded(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
+  }
+
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    CelstToast.clearAll();
     OnlineAssessmentRouter.instance.reset();
+  });
+
+  tearDown(() {
+    CelstToast.clearAll();
   });
 
   group('isOnlineAssessmentUrl', () {
@@ -132,11 +149,11 @@ void main() {
     );
 
     await tester.tap(find.text('go-sub'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     expect(find.text('open-online'), findsOneWidget);
 
     await tester.tap(find.text('open-online'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
 
     expect(find.byType(InAppBrowserScreen), findsNothing);
     expect(find.text('go-sub'), findsOneWidget);
@@ -180,7 +197,7 @@ void main() {
 
     await tester.tap(find.text('push-browser'));
     await tester.pump();
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
 
     expect(find.byType(InAppBrowserScreen), findsNothing);
     expect(find.text('push-browser'), findsOneWidget);
@@ -244,17 +261,17 @@ void main() {
     );
 
     await tester.tap(find.text('root-home'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     expect(find.byType(InAppBrowserScreen), findsOneWidget);
     expect(find.text('下载'), findsOneWidget);
 
     await tester.tap(find.text('下载'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     expect(find.byType(InAppBrowserScreen), findsOneWidget);
     expect(find.text('在线测评'), findsOneWidget);
 
     await tester.tap(find.text('在线测评'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     expect(find.byType(InAppBrowserScreen), findsNothing);
     expect(find.text('root-home'), findsOneWidget);
     expect(
@@ -316,9 +333,9 @@ void main() {
     );
 
     await tester.tap(find.text('root-meta'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     await tester.tap(find.text('跳转到测评'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
 
     expect(find.byType(InAppBrowserScreen), findsNothing);
     expect(find.text('root-meta'), findsOneWidget);
@@ -373,9 +390,9 @@ void main() {
     );
 
     await tester.tap(find.text('root-http'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
     await tester.tap(find.text('跳转'));
-    await tester.pumpAndSettle();
+    await settleBounded(tester);
 
     expect(find.byType(InAppBrowserScreen), findsNothing);
     expect(find.text('root-http'), findsOneWidget);
