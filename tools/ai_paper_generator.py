@@ -137,7 +137,7 @@ JSON 结构（字段名必须完全一致）：
 2. 【Part B 角色扮演】：
    - 角色固定 Mary（提问方/女声）与 Tom（受访方/男声），话题必须具体鲜活（如“拍摄鱼尾照片”“舞狮”“维修咖啡馆”“老年时装模特”“古扇展览”等，避免空泛口号）。
    - 情景对话严格 85~115 词（中位数 98 词，6~8 轮自然交流，绝不冗长），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致。
-   - threeQuestions 正好 3 题，computerReplyAudio 依次为 media/partB/reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高。
+   - threeQuestions 正好 3 题（上方 JSON 模板仅展示 1 个示例元素，实际输出时 threeQuestions 必须完整包含 3 个对象，fiveAnswers 必须完整包含 5 个对象，严禁只写 1~2 题），computerReplyAudio 依次为 media/partB/reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高。
    - fiveAnswers 正好 5 题，questionAudio 依次为 media/partB/question1.mp3 ~ question5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）。
 3. 【Part C 故事复述】：
    - 主角使用 Tom / Mary（符合广东高考传统）；第三人称过去时；词数严格 **185~210 词（中位数 198 词，约 90~100 秒）**；具备清晰“背景起因 → 意外转折 → 行动选择 → 温暖/反转结局”四段叙事弧线；禁止出现 ( ) [ ]。

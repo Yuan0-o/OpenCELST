@@ -585,6 +585,19 @@ def _normalize_str_list(raw: Any) -> list[str]:
     return out
 
 
+def _coerce_dict_list(raw_val) -> list[dict]:
+    if isinstance(raw_val, list):
+        return [item for item in raw_val if isinstance(item, dict)]
+    if isinstance(raw_val, dict):
+        def _sort_key(k):
+            sk = str(k)
+            m = re.search(r"(\d+)", sk)
+            return (0, int(m.group(1)), sk) if m else (1, 0, sk)
+
+        return [v for _, v in sorted(raw_val.items(), key=lambda kv: _sort_key(kv[0])) if isinstance(v, dict)]
+    return []
+
+
 def _normalize_part_b(part_b: dict) -> None:
     _pick_alias(part_b, "scenarioZh", ("scenario_zh",))
     _pick_alias(part_b, "vocabHints", ("vocab_hints",))
@@ -592,44 +605,71 @@ def _normalize_part_b(part_b: dict) -> None:
     _pick_alias(part_b, "dialoguePlayCount", ("dialogue_play_count",))
     _pick_alias(part_b, "dialogueTranscript", ("dialogue_transcript",))
     _pick_alias(part_b, "dialogueLines", ("dialogue_lines", "DialogueLines"))
-    _pick_alias(part_b, "threeQuestions", ("three_questions", "ThreeQuestions"))
-    _pick_alias(part_b, "fiveAnswers", ("five_answers", "FiveAnswers"))
+    _pick_alias(
+        part_b,
+        "threeQuestions",
+        ("three_questions", "ThreeQuestions", "questions", "askQuestions", "ask_questions"),
+    )
+    _pick_alias(
+        part_b,
+        "fiveAnswers",
+        ("five_answers", "FiveAnswers", "answers", "answerQuestions", "answer_questions"),
+    )
     part_b.setdefault("title", "Part B Role Play（角色扮演）")
     part_b.setdefault("fullScore", 16)
     part_b["scenarioZh"] = str(part_b.get("scenarioZh") or "").strip()
     if not isinstance(part_b.get("vocabHints"), list):
         part_b["vocabHints"] = []
-    three_q = part_b.get("threeQuestions")
-    if isinstance(three_q, list):
+    raw_three_q = part_b.get("threeQuestions")
+    if isinstance(raw_three_q, (list, dict)):
+        three_q = _coerce_dict_list(raw_three_q)
         for q in three_q:
-            if isinstance(q, dict):
-                _pick_alias(q, "promptZh", ("prompt_zh",))
-                _pick_alias(q, "computerReplyTranscript", ("computer_reply_transcript",))
-                _pick_alias(q, "computerReplyAudio", ("computer_reply_audio",))
-                _pick_alias(q, "keyPoints", ("key_points",))
-                _pick_alias(q, "prepareSec", ("prepare_sec",))
-                _pick_alias(q, "recordSec", ("record_sec",))
-                q.setdefault("prepareSec", 20)
-                q.setdefault("recordSec", 10)
-                if not isinstance(q.get("keyPoints"), list):
-                    q["keyPoints"] = []
-                if not isinstance(q.get("references"), list):
-                    q["references"] = []
-    five_a = part_b.get("fiveAnswers")
-    if isinstance(five_a, list):
+            _pick_alias(q, "promptZh", ("prompt_zh", "questionZh", "question_zh", "prompt"))
+            _pick_alias(
+                q,
+                "computerReplyTranscript",
+                (
+                    "computer_reply_transcript",
+                    "computerReply",
+                    "computer_reply",
+                    "replyTranscript",
+                    "reply_transcript",
+                    "reply",
+                ),
+            )
+            _pick_alias(q, "computerReplyAudio", ("computer_reply_audio",))
+            _pick_alias(q, "keyPoints", ("key_points",))
+            _pick_alias(q, "prepareSec", ("prepare_sec",))
+            _pick_alias(q, "recordSec", ("record_sec",))
+            q.setdefault("prepareSec", 20)
+            q.setdefault("recordSec", 10)
+            if not isinstance(q.get("keyPoints"), list):
+                q["keyPoints"] = []
+            if not isinstance(q.get("references"), list):
+                q["references"] = []
+        valid_three = [
+            q
+            for q in three_q
+            if str(q.get("promptZh") or "").strip() and str(q.get("computerReplyTranscript") or "").strip()
+        ]
+        part_b["threeQuestions"] = valid_three[:3] if len(valid_three) >= 3 else three_q
+    raw_five_a = part_b.get("fiveAnswers")
+    if isinstance(raw_five_a, (list, dict)):
+        five_a = _coerce_dict_list(raw_five_a)
         for q in five_a:
-            if isinstance(q, dict):
-                _pick_alias(q, "questionEn", ("question_en",))
-                _pick_alias(q, "questionAudio", ("question_audio",))
-                _pick_alias(q, "keyPoints", ("key_points",))
-                _pick_alias(q, "prepareSec", ("prepare_sec",))
-                _pick_alias(q, "recordSec", ("record_sec",))
-                q.setdefault("prepareSec", 10)
-                q.setdefault("recordSec", 10)
-                if not isinstance(q.get("keyPoints"), list):
-                    q["keyPoints"] = []
-                if not isinstance(q.get("references"), list):
-                    q["references"] = []
+            _pick_alias(q, "questionEn", ("question_en", "question", "promptEn", "prompt_en"))
+            _pick_alias(q, "questionAudio", ("question_audio",))
+            _pick_alias(q, "keyPoints", ("key_points",))
+            _pick_alias(q, "prepareSec", ("prepare_sec",))
+            _pick_alias(q, "recordSec", ("record_sec",))
+            q.setdefault("prepareSec", 10)
+            q.setdefault("recordSec", 10)
+            if not isinstance(q.get("keyPoints"), list):
+                q["keyPoints"] = []
+            if not isinstance(q.get("references"), list):
+                q["references"] = []
+        valid_five = [q for q in five_a if str(q.get("questionEn") or "").strip()]
+        part_b["fiveAnswers"] = valid_five[:5] if len(valid_five) >= 5 else five_a
 
 
 def _normalize_part_c(part_c: dict) -> None:
@@ -704,12 +744,12 @@ def _parse_paper_response(raw: str) -> tuple[dict, list]:
     three_q = part_b.get("threeQuestions") or []
     five_a = part_b.get("fiveAnswers") or []
     if len(three_q) != 3:
-        raise ValueError("partB.threeQuestions 必须正好 3 题")
+        raise ValueError(f"partB.threeQuestions 必须正好 3 题（当前 {len(three_q)} 题）")
     for idx, q in enumerate(three_q, 1):
         if not isinstance(q, dict) or not str(q.get("promptZh") or "").strip() or not str(q.get("computerReplyTranscript") or "").strip():
             raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
     if len(five_a) != 5:
-        raise ValueError("partB.fiveAnswers 必须正好 5 题")
+        raise ValueError(f"partB.fiveAnswers 必须正好 5 题（当前 {len(five_a)} 题）")
     for idx, q in enumerate(five_a, 1):
         if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
             raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")
@@ -1753,7 +1793,7 @@ _SECTION_SYSTEM_PROMPTS = {
         '"questionEn":"具体事实细节英文提问","prepareSec":10,"recordSec":10,'
         '"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"]}]},'
         '"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}\n'
-        "要求：threeQuestions 正好 3 题，fiveAnswers 正好 5 题（第1~2题考对话，第3~5题考三问回答）。"
+        "要求：上方模板仅展示了 1 个示例元素，实际输出时 threeQuestions 数组必须完整包含正好 3 个对象（reply1.mp3、reply2.mp3、reply3.mp3，严禁只写 1~2 题），fiveAnswers 数组必须完整包含正好 5 个对象（question1.mp3~question5.mp3，第1~2题考对话，第3~5题考三问回答）。"
     ),
     "part_c": (
         "你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part C 故事复述专项题目，"
@@ -1845,7 +1885,7 @@ def _parse_section_response(raw: str, section: str) -> tuple[dict, list]:
         three_q = pb.get("threeQuestions") or []
         five_a = pb.get("fiveAnswers") or []
         if len(three_q) != 3:
-            raise ValueError("partB.threeQuestions 必须正好 3 题")
+            raise ValueError(f"partB.threeQuestions 必须正好 3 题（当前 {len(three_q)} 题）")
         for idx, q in enumerate(three_q, 1):
             if (
                 not isinstance(q, dict)
@@ -1854,7 +1894,7 @@ def _parse_section_response(raw: str, section: str) -> tuple[dict, list]:
             ):
                 raise ValueError(f"partB.threeQuestions[{idx}] 缺少 promptZh 或 computerReplyTranscript")
         if len(five_a) != 5:
-            raise ValueError("partB.fiveAnswers 必须正好 5 题")
+            raise ValueError(f"partB.fiveAnswers 必须正好 5 题（当前 {len(five_a)} 题）")
         for idx, q in enumerate(five_a, 1):
             if not isinstance(q, dict) or not str(q.get("questionEn") or "").strip():
                 raise ValueError(f"partB.fiveAnswers[{idx}] 缺少 questionEn")

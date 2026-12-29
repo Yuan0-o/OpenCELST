@@ -2,7 +2,9 @@
 """Edge-case unit tests for server/llm_failover.py pure helpers."""
 from __future__ import annotations
 
+import asyncio
 import unittest
+from unittest import mock
 
 from server import llm_failover as lf
 
@@ -97,6 +99,68 @@ class LlmFailoverEdgeTests(unittest.TestCase):
         self.assertEqual(lf._lower_headers({"X-Test": 1}), {"x-test": "1"})
         self.assertEqual(lf._lower_headers(None), {})
         self.assertEqual(lf._dedupe_str_list(["a", " ", "a", "b"]), ["a", "b"])
+
+    def test_parse_error_retry_feedback_and_temperature_schedule(self) -> None:
+        calls: list[tuple[str, float]] = []
+        raw_responses = ['{"n": 1}', '{"n": 2}', '{"n": 3}']
+
+        async def fake_call_openai_compat(
+            _spec,
+            *,
+            prompt_text: str,
+            system_text: str,
+            messages=None,
+            temperature: float,
+            timeout: float,
+            json_mode: bool = True,
+            on_progress=None,
+        ) -> str:
+            calls.append((prompt_text, temperature))
+            return raw_responses[len(calls) - 1]
+
+        def strict_parse(raw: str) -> dict:
+            if '"n": 1' in raw:
+                raise ValueError("partB.threeQuestions 必须正好 3 题（当前 1 题）")
+            if '"n": 2' in raw:
+                raise ValueError("partB.threeQuestions 必须正好 3 题（当前 2 题）")
+            return {"ok": True}
+
+        spec = lf.ProviderSpec(
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
+            kind="openai_compat",
+            api_key="sk-test-secret",
+            model="spark-x2.6-4b",
+            base_url="https://example.invalid/v2/chat/completions",
+            provider_id="spark",
+        )
+        logs: list[str] = []
+        with mock.patch.object(lf, "call_openai_compat", side_effect=fake_call_openai_compat):
+            res, errs, quota = asyncio.run(
+                lf._try_openai_compat_group(
+                    specs=[spec],
+                    prompt_text="BASE PROMPT",
+                    system_text="SYS",
+                    parse_fn=strict_parse,
+                    temperature=0.7,
+                    all_secrets=("sk-test-secret",),
+                    logger=logs.append,
+                    json_mode=True,
+                )
+            )
+
+        self.assertIsNotNone(res)
+        self.assertEqual(res.parsed, {"ok": True})
+        self.assertEqual(errs, [])
+        self.assertFalse(quota)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([t for _, t in calls], [0.7, 0.3, 0.2])
+        self.assertEqual(calls[0][0], "BASE PROMPT")
+        self.assertIn("partB.threeQuestions 必须正好 3 题（当前 1 题）", calls[1][0])
+        self.assertIn("threeQuestions 必须正好 3 题", calls[1][0])
+        self.assertIn("partB.threeQuestions 必须正好 3 题（当前 2 题）", calls[2][0])
+        self.assertTrue(any("retrying (1/2)" in m for m in logs))
+        self.assertTrue(any("retrying (2/2)" in m for m in logs))
 
 
 if __name__ == "__main__":

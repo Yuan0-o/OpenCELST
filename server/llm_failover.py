@@ -2088,14 +2088,23 @@ async def _try_openai_compat_group(
                 call_spec = base_spec
             else:
                 call_spec = _spec_with_model(base_spec, model_id)
-            parse_retried = False
+            parse_retries = 0
+            max_parse_retries = 2
+            last_parse_error = ""
             try_next_key = False
             while True:
-                attempt_temp = min(temperature, 0.3) if parse_retried else temperature
+                attempt_temp = (
+                    temperature
+                    if parse_retries == 0
+                    else (min(temperature, 0.3) if parse_retries == 1 else min(temperature, 0.2))
+                )
                 attempt_prompt = (
                     prompt_text
-                    + "\n注意：必须严格按照系统提示词要求的 JSON 结构输出一个完整合法的 JSON 对象，不要包含 Markdown 代码块或多余说明。"
-                    if (parse_retried and json_mode)
+                    + f"\n注意：上次输出未通过结构校验（原因：{last_parse_error}）。"
+                    "请严格修正该错误并按照系统提示词要求的 JSON 结构输出一个完整合法的 JSON 对象"
+                    "（特别核对数组题数：threeQuestions 必须正好 3 题、fiveAnswers 必须正好 5 题、keywords 必须正好 5 个），"
+                    "不要包含 Markdown 代码块或多余说明。"
+                    if (parse_retries > 0 and json_mode)
                     else prompt_text
                 )
                 try:
@@ -2112,15 +2121,16 @@ async def _try_openai_compat_group(
                     try:
                         parsed = parse_fn(raw) if parse_fn is not None else None
                     except ValueError as parse_exc:
-                        if not parse_retried and json_mode:
-                            parse_retried = True
-                            sanitized_parse = sanitize_error_text(
+                        if parse_retries < max_parse_retries and json_mode:
+                            parse_retries += 1
+                            last_parse_error = sanitize_error_text(
                                 str(parse_exc).strip() or type(parse_exc).__name__,
                                 all_secrets,
                             )
+                            next_temp = min(temperature, 0.3) if parse_retries == 1 else min(temperature, 0.2)
                             logger(
-                                f"[OpenCELST] Provider '{call_spec.name}' parse failed ({sanitized_parse}); "
-                                f"retrying once with temperature={min(temperature, 0.3)}"
+                                f"[OpenCELST] Provider '{call_spec.name}' parse failed ({last_parse_error}); "
+                                f"retrying ({parse_retries}/{max_parse_retries}) with temperature={next_temp}"
                             )
                             continue
                         raise

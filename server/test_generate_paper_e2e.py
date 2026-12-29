@@ -1171,6 +1171,7 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
             "_sanitize_dialogue_lines",
             "_pick_alias",
             "_normalize_str_list",
+            "_coerce_dict_list",
             "_normalize_part_b",
             "_normalize_part_c",
             "_parse_paper_response",
@@ -1229,6 +1230,85 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
         bad_pb2["manifest"]["part_b"]["five_answers"][2]["question_en"] = ""
         with self.assertRaises(ValueError):
             parse_sec(json.dumps(bad_pb2), "part_b")
+
+        # part_b trims >3 valid threeQuestions and >5 valid fiveAnswers
+        over_pb = {
+            "partB": {
+                "scenarioZh": "角色：Mary。任务：与Tom对话。",
+                "dialogueTranscript": "M: Hi Mary.\nW: Hello Tom.",
+                "threeQuestions": [
+                    {"promptZh": f"问题{i}", "computerReplyTranscript": f"Reply {i}."}
+                    for i in range(1, 5)
+                ],
+                "fiveAnswers": [
+                    {"questionEn": f"Question {i}?"}
+                    for i in range(1, 8)
+                ],
+            }
+        }
+        over_sec_b, _ = parse_sec(json.dumps(over_pb), "part_b")
+        self.assertEqual(len(over_sec_b["partB"]["threeQuestions"]), 3)
+        self.assertEqual(over_sec_b["partB"]["threeQuestions"][0]["promptZh"], "问题1")
+        self.assertEqual(over_sec_b["partB"]["threeQuestions"][2]["promptZh"], "问题3")
+        self.assertEqual(len(over_sec_b["partB"]["fiveAnswers"]), 5)
+        self.assertEqual(over_sec_b["partB"]["fiveAnswers"][4]["questionEn"], "Question 5?")
+
+        # part_b normalizes dict-keyed threeQuestions/fiveAnswers and alias keys
+        dict_pb = {
+            "partB": {
+                "scenarioZh": "角色：Mary。任务：与Tom对话。",
+                "dialogueTranscript": "M: Hi Mary.\nW: Hello Tom.",
+                "threeQuestions": {
+                    "3": {"prompt": "第三问", "reply": "Reply 3."},
+                    "1": {"prompt": "第一问", "reply": "Reply 1."},
+                    "2": {"prompt": "第二问", "reply": "Reply 2."},
+                },
+                "fiveAnswers": {
+                    f"q{i}": {"question": f"Q{i}?"}
+                    for i in (5, 2, 1, 4, 3)
+                },
+            }
+        }
+        dict_sec_b, _ = parse_sec(json.dumps(dict_pb), "part_b")
+        self.assertEqual(
+            [q["promptZh"] for q in dict_sec_b["partB"]["threeQuestions"]],
+            ["第一问", "第二问", "第三问"],
+        )
+        self.assertEqual(
+            [q["computerReplyTranscript"] for q in dict_sec_b["partB"]["threeQuestions"]],
+            ["Reply 1.", "Reply 2.", "Reply 3."],
+        )
+        self.assertEqual(
+            [q["questionEn"] for q in dict_sec_b["partB"]["fiveAnswers"]],
+            ["Q1?", "Q2?", "Q3?", "Q4?", "Q5?"],
+        )
+
+        # part_b < 3 valid threeQuestions raises ValueError with actual count
+        under_pb = json.loads(json.dumps(pb_raw))
+        under_pb["manifest"]["part_b"]["three_questions"] = under_pb["manifest"]["part_b"]["three_questions"][:2]
+        with self.assertRaises(ValueError) as ctx_under:
+            parse_sec(json.dumps(under_pb), "part_b")
+        self.assertIn("partB.threeQuestions 必须正好 3 题", str(ctx_under.exception))
+        self.assertIn("2", str(ctx_under.exception))
+
+        # full paper also trims >3 threeQuestions and reports actual count when <3
+        valid_full_over = json.loads(_build_valid_llm_payload("celst-val-over"))
+        valid_full_over["manifest"]["partB"]["threeQuestions"].append(
+            {"promptZh": "多余问题", "computerReplyTranscript": "Extra reply."}
+        )
+        valid_full_over["manifest"]["partB"]["fiveAnswers"].append({"questionEn": "Extra Q?"})
+        norm_over, _ = parse_full(json.dumps(valid_full_over))
+        self.assertEqual(len(norm_over["partB"]["threeQuestions"]), 3)
+        self.assertEqual(len(norm_over["partB"]["fiveAnswers"]), 5)
+
+        valid_full_under = json.loads(_build_valid_llm_payload("celst-val-under"))
+        valid_full_under["manifest"]["partB"]["threeQuestions"] = (
+            valid_full_under["manifest"]["partB"]["threeQuestions"][:1]
+        )
+        with self.assertRaises(ValueError) as ctx_full_under:
+            parse_full(json.dumps(valid_full_under))
+        self.assertIn("partB.threeQuestions 必须正好 3 题", str(ctx_full_under.exception))
+        self.assertIn("1", str(ctx_full_under.exception))
 
         # part_c with snake_case aliases
         pc_raw = {
