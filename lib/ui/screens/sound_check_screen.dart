@@ -956,7 +956,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
                   levels: _waveLevels,
                   barCount: desktop ? 28 : 20,
                   height: desktop ? 36 : 30,
-                  active: isRecording || _isPlayingBack,
+                  active: (isRecording || _isPlayingBack) && !_isPaused,
                   isRecording: isRecording,
                 ),
               ),

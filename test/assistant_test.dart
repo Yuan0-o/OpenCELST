@@ -275,6 +275,20 @@ void main() {
       // Short single sentence stays in one bubble.
       expect(collectBubbles(['这是一段流式回复']), ['这是一段流式回复']);
     });
+
+    test('preserves leading [[split]] when seeded from recovered bubble', () {
+      final parser = AssistantReplyStreamParser(
+        initialHasEmittedText: true,
+        initialBubbleCount: 1,
+      );
+      final events = [
+        ...parser.feed('[[split]]下一段内容'),
+        ...parser.flush(),
+      ];
+      expect(events.first, isA<AssistantReplySplit>());
+      expect(events.last, isA<AssistantReplyText>());
+      expect((events.last as AssistantReplyText).text, '下一段内容');
+    });
   });
 
   group('AssistantService multi-bubble & run APIs', () {

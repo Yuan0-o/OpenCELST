@@ -619,10 +619,12 @@ document.addEventListener('keydown', function(e){
       }
     }
   } catch (e) {}
+  window.__ocHostOrigin = ocHostOrigin;
   window.addEventListener('message', function(ev){
     try {
       if (ev && ev.data && ev.data.type === 'oc-in-app-browser-host' && isAllowedHostOrigin(ev.origin)) {
         ocHostOrigin = ev.origin;
+        window.__ocHostOrigin = ocHostOrigin;
       } else if (ev && ev.data && ev.data.type === 'oc-in-app-browser-theme' && isAllowedHostOrigin(ev.origin)) {
         if (typeof window.__ocApplyHostTheme === 'function' && (ev.data.theme === 'dark' || ev.data.theme === 'light')) {
           window.__ocApplyHostTheme(ev.data.theme);
@@ -721,8 +723,9 @@ function triggerDownload(url){
     }
   } catch (e) {}
   try {
-    if (window.self !== window.top && ocHostOrigin) {
-      window.parent.postMessage({ type: 'oc-in-app-browser-download', url: url }, ocHostOrigin);
+    var hostOrigin = window.__ocHostOrigin || '';
+    if (window.self !== window.top && hostOrigin) {
+      window.parent.postMessage({ type: 'oc-in-app-browser-download', url: url }, hostOrigin);
       return;
     }
   } catch (e) {}

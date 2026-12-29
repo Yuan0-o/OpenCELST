@@ -39,7 +39,7 @@ class _ActiveReplyTask {
   final List<String> attachmentIds;
   final DateTime createdAt;
 
-  final AssistantReplyStreamParser parser = AssistantReplyStreamParser();
+  final AssistantReplyStreamParser parser;
   final List<_RevealOp> queue = [];
 
   String? requestId;
@@ -77,7 +77,8 @@ class _ActiveReplyTask {
     this.runId,
     this.serverOffset = 0,
     this.serverOffsetSeen = false,
-  });
+    AssistantReplyStreamParser? parser,
+  }) : parser = parser ?? AssistantReplyStreamParser();
 
   bool get hasPendingWork => queue.isNotEmpty || pauseTicks > 0;
 }
@@ -330,6 +331,11 @@ class AssistantChatController extends ChangeNotifier {
         } else {
           activeMsgId = bubbleIds.last;
         }
+        final nonEmptyCount = bubbleIds
+            .where((id) => conv.messages.any(
+                  (m) => m.id == id && m.content.trim().isNotEmpty,
+                ))
+            .length;
         final task = _ActiveReplyTask(
           conversationId: convId,
           conversation: conv,
@@ -342,6 +348,10 @@ class AssistantChatController extends ChangeNotifier {
           runId: runId,
           serverOffset: math.max(0, offset),
           serverOffsetSeen: true,
+          parser: AssistantReplyStreamParser(
+            initialHasEmittedText: nonEmptyCount > 0,
+            initialBubbleCount: nonEmptyCount,
+          ),
         )..fastCatchUp = true;
         _tasks[convId] = task;
         kept.add(Map<String, dynamic>.from(item));
@@ -839,6 +849,7 @@ class AssistantChatController extends ChangeNotifier {
             now.difference(task.lastPersistAt!) >= const Duration(seconds: 2)) {
           task.lastPersistAt = now;
           unawaited(store.save(task.conversation));
+          unawaited(_persistInflightRuns());
         }
       }
     }

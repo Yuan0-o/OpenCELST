@@ -297,19 +297,21 @@ class XfKeyPoolRotator:
         if not available:
             # All cooling down: pick the one expiring earliest.
             return min(creds, key=lambda c: self._cooldown_until.get(_cred_slot_key(c), current))
+        healthy_available = [c for c in available if not _looks_like_malformed_32_xf_pair(c)]
+        pool = healthy_available if healthy_available else available
+        pool_slots = {_cred_slot_key(c) for c in pool}
         if self._rust is not None:
-            idx = self._rust.next_available_index([_cred_slot_key(c) for c in available], now)
+            idx = self._rust.next_available_index([_cred_slot_key(c) for c in pool], now)
             if idx is not None:
-                return available[int(idx)]
+                return pool[int(idx)]
         n = len(creds)
         for offset in range(n):
             idx = (self._cursor + offset) % n
             cred = creds[idx]
-            until = self._cooldown_until.get(_cred_slot_key(cred))
-            if until is None or current >= until:
+            if _cred_slot_key(cred) in pool_slots:
                 self._cursor = (idx + 1) % n
                 return cred
-        return available[0]
+        return pool[0]
 
     def mark_error(
         self,

@@ -861,6 +861,26 @@ class CommunitySyncTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_prune_stale_release_mirror_dirs_keeps_stable_and_preview_only(self) -> None:
+        c = self.community
+        with tempfile.TemporaryDirectory() as td:
+            mirror_root = Path(td)
+            (mirror_root / "0.0.1").mkdir()
+            (mirror_root / "v1.0.0").mkdir()
+            (mirror_root / "preview").mkdir()
+            (mirror_root / "0.0.1" / "old.exe").write_bytes(b"old")
+            (mirror_root / "v1.0.0" / "new.exe").write_bytes(b"new")
+            (mirror_root / "preview" / "prev.apk").write_bytes(b"prev")
+
+            c._release_cache["stable"] = {"data": {"tag_name": "v1.0.0"}, "fetched": 9999999999.0}
+            c._release_cache["preview"] = {"data": {"tag_name": "preview"}, "fetched": 9999999999.0}
+            with mock.patch.object(c, "RELEASES_MIRROR_DIR", mirror_root):
+                removed = c._prune_stale_release_mirror_dirs()
+            self.assertEqual(removed, ["0.0.1"])
+            self.assertFalse((mirror_root / "0.0.1").exists())
+            self.assertTrue((mirror_root / "v1.0.0").exists())
+            self.assertTrue((mirror_root / "preview").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

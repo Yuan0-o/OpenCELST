@@ -679,14 +679,51 @@ def _sha256_file(p: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-for api_path, fallback_tag in (("releases/tags/preview", "preview"), ("releases/latest", "latest")):
+preview_tag_re = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)", re.I)
+preview_name_re = re.compile(r"(?:\bv?\d+\.\d+\.\d+-(?:alpha|beta|rc|pre|preview|dev)\b|预览版|\bpreview\b)", re.I)
+
+def _is_stable(rel: dict) -> bool:
+    if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
+        return False
+    tag = str(rel.get("tag_name") or "").strip()
+    name = str(rel.get("name") or "").strip()
+    if tag and preview_tag_re.search(tag):
+        return False
+    if name and preview_name_re.search(name):
+        return False
+    return True
+
+def _fetch_channel_release(channel: str):
+    if channel == "preview":
+        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases/tags/preview"), timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
     try:
-        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/{api_path}"), timeout=20) as r:
-            rel = json.loads(r.read().decode("utf-8"))
+        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases/latest"), timeout=20) as r:
+            cand = json.loads(r.read().decode("utf-8"))
+            if _is_stable(cand):
+                return cand
+    except Exception:
+        pass
+    with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/releases?per_page=30"), timeout=20) as r2:
+        items = json.loads(r2.read().decode("utf-8"))
+    for cand in items if isinstance(items, list) else []:
+        if _is_stable(cand):
+            return cand
+    raise RuntimeError("no stable release found")
+
+keep_tags = set()
+resolved_channels = 0
+for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
+    try:
+        rel = _fetch_channel_release(channel)
     except Exception as exc:
-        print(f"[warn] fetch {api_path} failed: {exc}", flush=True)
+        print(f"[warn] fetch {channel} release failed: {exc}", flush=True)
         continue
     tag = str(rel.get("tag_name") or fallback_tag).strip()
+    if not tag:
+        continue
+    keep_tags.add(tag)
+    resolved_channels += 1
     tag_dir = root / tag
     tag_dir.mkdir(parents=True, exist_ok=True)
     keep_names = set()
@@ -725,6 +762,12 @@ for api_path, fallback_tag in (("releases/tags/preview", "preview"), ("releases/
     for existing in list(tag_dir.iterdir()):
         if existing.is_file() and existing.name not in keep_names and not existing.name.endswith(".part"):
             existing.unlink(missing_ok=True)
+
+if resolved_channels == 2 and keep_tags:
+    for child in list(root.iterdir()):
+        if child.is_dir() and child.name not in keep_tags:
+            shutil.rmtree(child, ignore_errors=True)
+            print(f"[releases pruned] removed old tag dir {child.name}", flush=True)
 PY
 run_priv chmod -R a+rX "$RELEASES_ROOT"
 

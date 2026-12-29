@@ -198,6 +198,72 @@ class MirrorReleaseToR2Tests(unittest.TestCase):
         self.assertEqual(captured["build_id"], "R20261229080000")
         self.assertEqual(captured["published_at"], "2026-12-29T08:05:00Z")
 
+    def test_list_delete_and_prune_release_mirror(self) -> None:
+        objects: dict[str, bytes] = {
+            "releases/v1.0.0/OpenCELST-Setup-x64.exe": b"old-exe",
+            "releases/v1.0.0/manifest.json": b"{}",
+            "releases/v1.1.0/OpenCELST-Setup-x64.exe": b"new-exe",
+            "releases/v1.1.0/obsolete-old.exe": b"stale-exe",
+            "releases/v1.1.0/manifest.json": b"{}",
+            "releases/preview/app-arm64-v8a-release.apk": b"prev-apk",
+            "releases/preview/manifest.json": b"{}",
+            "releases/stable/latest.json": json.dumps({"tag_name": "v1.1.0"}).encode("utf-8"),
+            "releases/preview/latest.json": json.dumps({"tag_name": "preview"}).encode("utf-8"),
+        }
+        deleted_keys: list[str] = []
+
+        def fake_req(method, url, *, body=b"", headers=None, timeout=60.0):
+            from urllib.parse import parse_qs, urlparse
+            u = urlparse(url)
+            rel_path = u.path.split("/rel-bkt/", 1)[-1]
+            if method == "GET" and rel_path == "":
+                qs = parse_qs(u.query)
+                prefix = (qs.get("prefix") or [""])[0]
+                matched = sorted(k for k in objects if k.startswith(prefix))
+                items = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in matched)
+                xml = (
+                    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                    f'<IsTruncated>false</IsTruncated>{items}</ListBucketResult>'
+                ).encode("utf-8")
+                return 200, {}, xml
+            if method == "GET":
+                if rel_path in objects:
+                    return 200, {}, objects[rel_path]
+                return 404, {}, b""
+            if method == "DELETE":
+                deleted_keys.append(rel_path)
+                objects.pop(rel_path, None)
+                return 204, {}, b""
+            return 405, {}, b""
+
+        client = mr2.StdlibR2MirrorClient(
+            account_id="acct",
+            access_key_id="ak",
+            secret_access_key="sk",
+            bucket="rel-bkt",
+            public_base_url="https://dl.opencelst.cv",
+            requester=fake_req,
+        )
+        pruned = mr2.prune_release_mirror(
+            client,
+            current_tag="v1.1.0",
+            current_channel="stable",
+            uploaded_names=["OpenCELST-Setup-x64.exe"],
+        )
+        self.assertEqual(
+            sorted(pruned),
+            [
+                "releases/v1.0.0/OpenCELST-Setup-x64.exe",
+                "releases/v1.0.0/manifest.json",
+                "releases/v1.1.0/obsolete-old.exe",
+            ],
+        )
+        self.assertEqual(sorted(deleted_keys), sorted(pruned))
+        self.assertIn("releases/v1.1.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertIn("releases/preview/app-arm64-v8a-release.apk", objects)
+        self.assertIn("releases/stable/latest.json", objects)
+        self.assertIn("releases/preview/latest.json", objects)
+
 
 if __name__ == "__main__":
     unittest.main()

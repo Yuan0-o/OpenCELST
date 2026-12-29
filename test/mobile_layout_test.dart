@@ -3894,13 +3894,13 @@ void main() {
           return http.Response(
             jsonEncode({
               'ok': true,
-              'channel': 'stable',
+              'channel': 'preview',
               'version': hasUpdate ? '0.0.2' : '0.0.1',
               'build_number': hasUpdate ? 12 : 1,
-              'tag_name': 'latest',
+              'tag_name': 'preview',
               'name': hasUpdate ? 'OpenCELST v0.0.2' : 'OpenCELST v0.0.1',
               'published_at': '2026-12-27T08:00:00Z',
-              'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/latest',
+              'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview',
               'download_page_url': 'https://opencelst.cv/download',
               'changelog_url': 'https://opencelst.cv/changelog',
               'assets': const {},

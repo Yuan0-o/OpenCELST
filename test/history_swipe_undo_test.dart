@@ -74,6 +74,10 @@ void main() {
 
   testWidgets('left swipe archives entry and supports 3s bottom undo',
       (tester) async {
+    tester.view.physicalSize = const Size(430, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final store = ExamHistoryStore();
     addTearDown(store.dispose);
     await store.bindUser('local', syncRemote: false);
@@ -96,6 +100,8 @@ void main() {
     final itemFinder = find.byKey(ValueKey('history-entry-${entry.id}'));
     expect(itemFinder, findsOneWidget);
 
+    await tester.ensureVisible(itemFinder);
+    await tester.pumpAndSettle();
     await tester.drag(itemFinder, const Offset(-450, 0));
     await tester.pumpAndSettle();
 
@@ -112,8 +118,11 @@ void main() {
     expect(find.text('撤销'), findsNothing);
 
     // Swipe again and verify auto-dismiss after 3 seconds.
+    final archiveAgainFinder = find.byKey(ValueKey('history-entry-${entry.id}'));
+    await tester.ensureVisible(archiveAgainFinder);
+    await tester.pumpAndSettle();
     await tester.drag(
-      find.byKey(ValueKey('history-entry-${entry.id}')),
+      archiveAgainFinder,
       const Offset(-450, 0),
     );
     await tester.pumpAndSettle();
@@ -131,6 +140,10 @@ void main() {
   testWidgets(
       'right swipe deletes entry with deferred remote delete and 3s bottom undo',
       (tester) async {
+    tester.view.physicalSize = const Size(430, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final calls = <String>[];
     final auth = await _buildAuthedController(calls);
     final store = ExamHistoryStore(authController: auth);
@@ -153,8 +166,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Swipe right and undo before 3s: remote DELETE must not fire.
+    final deleteFinder = find.byKey(ValueKey('history-entry-${entry.id}'));
+    await tester.ensureVisible(deleteFinder);
+    await tester.pumpAndSettle();
     await tester.drag(
-      find.byKey(ValueKey('history-entry-${entry.id}')),
+      deleteFinder,
       const Offset(450, 0),
     );
     await tester.pumpAndSettle();
@@ -179,8 +195,11 @@ void main() {
     );
 
     // Swipe right and wait >3s: toast disappears and remote DELETE commits.
+    final deleteAgainFinder = find.byKey(ValueKey('history-entry-${entry.id}'));
+    await tester.ensureVisible(deleteAgainFinder);
+    await tester.pumpAndSettle();
     await tester.drag(
-      find.byKey(ValueKey('history-entry-${entry.id}')),
+      deleteAgainFinder,
       const Offset(450, 0),
     );
     await tester.pumpAndSettle();

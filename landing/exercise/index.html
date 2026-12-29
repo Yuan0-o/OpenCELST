@@ -605,10 +605,12 @@ document.addEventListener('keydown', function(e){
       }
     }
   } catch (e) {}
+  window.__ocHostOrigin = ocHostOrigin;
   window.addEventListener('message', function(ev){
     try {
       if (ev && ev.data && ev.data.type === 'oc-in-app-browser-host' && isAllowedHostOrigin(ev.origin)) {
         ocHostOrigin = ev.origin;
+        window.__ocHostOrigin = ocHostOrigin;
       } else if (ev && ev.data && ev.data.type === 'oc-in-app-browser-theme' && isAllowedHostOrigin(ev.origin)) {
         if (typeof window.__ocApplyHostTheme === 'function' && (ev.data.theme === 'dark' || ev.data.theme === 'light')) {
           window.__ocApplyHostTheme(ev.data.theme);

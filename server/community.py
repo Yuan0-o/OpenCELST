@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -343,6 +344,26 @@ def _resolve_release_mirror_base() -> str:
     return ""
 
 
+def _prune_stale_release_mirror_dirs() -> list[str]:
+    """Keep only the active stable and preview tag directories in RELEASES_MIRROR_DIR."""
+    stable_info = _release_cache["stable"].get("data")
+    preview_info = _release_cache["preview"].get("data")
+    stable_tag = str(stable_info.get("tag_name") or "").strip() if isinstance(stable_info, dict) else ""
+    preview_tag = str(preview_info.get("tag_name") or "").strip() if isinstance(preview_info, dict) else ""
+    if not stable_tag or not preview_tag:
+        return []
+    keep = {stable_tag, preview_tag}
+    removed: list[str] = []
+    if not RELEASES_MIRROR_DIR.is_dir():
+        return removed
+    for child in list(RELEASES_MIRROR_DIR.iterdir()):
+        if child.is_dir() and child.name not in keep:
+            shutil.rmtree(child, ignore_errors=True)
+            removed.append(child.name)
+            log.info("pruned stale release mirror dir: %s", child.name)
+    return removed
+
+
 async def _refresh_release(force: bool = False) -> None:
     now = time.time()
     cached = _release_cache["stable"]
@@ -378,6 +399,7 @@ async def _refresh_release(force: bool = False) -> None:
                 ),
                 "fetched": now,
             }
+            _prune_stale_release_mirror_dirs()
         _cl["release_fetched"] = now
     except Exception:  # noqa: BLE001
         _cl["release_fetched"] = now - RELEASE_TTL + 120
@@ -417,6 +439,7 @@ async def _refresh_preview_release(force: bool = False) -> None:
                 ),
                 "fetched": now,
             }
+            _prune_stale_release_mirror_dirs()
     except Exception:  # noqa: BLE001
         if cached["data"] is not None:
             _release_cache["preview"]["fetched"] = now - RELEASE_TTL + 120
@@ -531,6 +554,7 @@ async def download_release_mirror(tag: str, filename: str, request: Request):
                 os.chmod(dest, 0o644)
             except OSError:
                 pass
+            _prune_stale_release_mirror_dirs()
             return FileResponse(path=str(dest), filename=clean_name, headers=_headers())
         except Exception as exc:  # noqa: BLE001
             log.warning("release mirror cache fallback to GitHub (%s/%s): %s", clean_tag, clean_name, exc)

@@ -481,7 +481,11 @@ class _HomeScreenState extends State<HomeScreen> {
           section: ExamSection.full,
         ),
       );
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        _showFailureNotice('AI 生成卷加载失败，请稍后重试');
+      }
+    }
   }
 
   @override

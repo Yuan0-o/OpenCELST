@@ -431,6 +431,126 @@ class StdlibR2MirrorClient:
                 pass
             raise
 
+    def get_bytes(self, key: str, *, timeout: float = 30.0) -> Optional[bytes]:
+        url, headers = build_signed_request(
+            account_id=self.account_id,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            bucket=self.bucket,
+            method="GET",
+            key=key,
+            payload=b"",
+        )
+        st, _rh, body = self._request("GET", url, body=b"", headers=headers, timeout=timeout)
+        if st == 404:
+            return None
+        if not (200 <= st < 300):
+            raise RuntimeError(f"R2 GET failed for {key}: HTTP {st}")
+        return body
+
+    def list_objects(self, prefix: str = "", *, timeout: float = 60.0) -> list[str]:
+        keys: list[str] = []
+        token = ""
+        for _ in range(100):
+            q: dict[str, str] = {"list-type": "2"}
+            if prefix:
+                q["prefix"] = prefix
+            if token:
+                q["continuation-token"] = token
+            url, headers = build_signed_request(
+                account_id=self.account_id,
+                access_key_id=self.access_key_id,
+                secret_access_key=self.secret_access_key,
+                bucket=self.bucket,
+                method="GET",
+                key="",
+                payload=b"",
+                query_params=q,
+            )
+            st, _rh, body = self._request("GET", url, body=b"", headers=headers, timeout=timeout)
+            if not (200 <= st < 300):
+                raise RuntimeError(f"R2 ListObjectsV2 failed for prefix '{prefix}': HTTP {st}")
+            root = ET.fromstring(body)
+            is_truncated = False
+            next_token = ""
+            for elem in root.iter():
+                local = elem.tag.rsplit("}", 1)[-1]
+                if local == "Key" and elem.text:
+                    keys.append(elem.text)
+                elif local == "IsTruncated" and elem.text:
+                    is_truncated = elem.text.strip().lower() == "true"
+                elif local == "NextContinuationToken" and elem.text:
+                    next_token = elem.text.strip()
+            if not is_truncated or not next_token:
+                break
+            token = next_token
+        return keys
+
+    def delete_object(self, key: str, *, timeout: float = 30.0) -> bool:
+        url, headers = build_signed_request(
+            account_id=self.account_id,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            bucket=self.bucket,
+            method="DELETE",
+            key=key,
+            payload=b"",
+        )
+        st, _rh, _body = self._request("DELETE", url, body=b"", headers=headers, timeout=timeout)
+        if st in (200, 204, 404):
+            return True
+        raise RuntimeError(f"R2 DELETE failed for {key}: HTTP {st}")
+
+
+def prune_release_mirror(
+    client: StdlibR2MirrorClient,
+    *,
+    current_tag: str,
+    current_channel: str,
+    uploaded_names: list[str],
+    keep_tags: Optional[list[str]] = None,
+) -> list[str]:
+    """Delete stale assets under releases/{current_tag}/ and old tags beyond latest stable + preview."""
+    deleted: list[str] = []
+    clean_tag = current_tag.strip()
+    keep_files = set(uploaded_names) | {"manifest.json"}
+    tag_prefix = f"releases/{clean_tag}/"
+    for obj_key in client.list_objects(tag_prefix):
+        rel = obj_key[len(tag_prefix):]
+        if rel and "/" not in rel and rel not in keep_files:
+            client.delete_object(obj_key)
+            deleted.append(obj_key)
+            print(f"[r2 pruned asset] {obj_key}")
+
+    resolved_keep = {clean_tag}
+    explicit_keep = {t.strip() for t in (keep_tags or []) if t and t.strip()}
+    resolved_keep.update(explicit_keep)
+    other_channel = "preview" if current_channel == "stable" else "stable"
+    other_tag_known = bool(explicit_keep - {clean_tag})
+    try:
+        raw_other = client.get_bytes(f"releases/{other_channel}/latest.json")
+        if raw_other:
+            meta = json.loads(raw_other.decode("utf-8"))
+            ot = str(meta.get("tag_name") or "").strip() if isinstance(meta, dict) else ""
+            if ot:
+                resolved_keep.add(ot)
+                other_tag_known = True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[r2 prune warn] could not read releases/{other_channel}/latest.json: {exc}")
+
+    if other_tag_known:
+        allowed_roots = resolved_keep | {"stable", "preview"}
+        for obj_key in client.list_objects("releases/"):
+            parts = obj_key.split("/")
+            if len(parts) < 3 or parts[0] != "releases":
+                continue
+            seg = parts[1]
+            if seg and seg not in allowed_roots:
+                client.delete_object(obj_key)
+                deleted.append(obj_key)
+                print(f"[r2 pruned old tag] {obj_key}")
+    return deleted
+
 
 def build_manifest(
     *,
@@ -571,6 +691,8 @@ def mirror_directory(
     cf_api_token: str = "",
     cf_zone_id: str = "",
     asset_overrides: Optional[dict[str, dict[str, Any]]] = None,
+    prune_stale: bool = False,
+    keep_tags: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     files = sorted(
         p for p in Path(artifact_dir).iterdir() if p.is_file() and NATIVE_ASSET_EXT_RE.search(p.name)
@@ -655,6 +777,15 @@ def mirror_directory(
         ok = purge_cloudflare_urls(purge_urls, cf_api_token=cf_api_token, cf_zone_id=cf_zone_id, requester=client._request)
         print(f"[cf purge] ok={ok} count={len(purge_urls)}")
 
+    if prune_stale:
+        prune_release_mirror(
+            client,
+            current_tag=tag,
+            current_channel=channel,
+            uploaded_names=[fp.name for fp in files],
+            keep_tags=keep_tags,
+        )
+
     return manifest
 
 
@@ -718,6 +849,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--verify-public", action="store_true", help="HEAD-verify public URLs and Content-Length")
     parser.add_argument("--no-verify-public", action="store_true", help="Disable public URL verification")
     parser.add_argument("--purge-cf", action="store_true", help="Purge Cloudflare cache for updated manifest/mutable URLs")
+    parser.add_argument("--prune-stale", action="store_true", help="Delete stale assets and old release tags beyond latest stable + preview")
+    parser.add_argument("--keep-tag", action="append", default=[], help="Additional release tag to retain during --prune-stale")
     args = parser.parse_args(argv)
 
     client = StdlibR2MirrorClient.from_env()
@@ -763,6 +896,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             purge_cf=args.purge_cf,
             cf_api_token=cf_token,
             cf_zone_id=cf_zone,
+            prune_stale=args.prune_stale,
+            keep_tags=args.keep_tag,
         )
         return 0
 
@@ -819,6 +954,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             cf_api_token=cf_token,
             cf_zone_id=cf_zone,
             asset_overrides=overrides,
+            prune_stale=args.prune_stale,
+            keep_tags=args.keep_tag,
         )
     return 0
 

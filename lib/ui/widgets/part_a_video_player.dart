@@ -1379,9 +1379,6 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         );
       }
 
-      final activeCtrl = _clipControllers[_activeSlot];
-      final standbySlot = 1 - _activeSlot;
-      final standbyCtrl = _clipControllers[standbySlot];
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -1393,29 +1390,23 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
             )
           else
             gradientBackdrop,
-          if (standbyCtrl != null)
-            IgnorePointer(
-              child: Opacity(
-                opacity: 0.001,
-                child: Video(
-                  key: ValueKey('clip_slot_$standbySlot'),
-                  controller: standbyCtrl,
-                  controls: NoVideoControls,
-                  fill: Colors.transparent,
+          for (var slot = 0; slot < 2; slot++)
+            if (_clipControllers[slot] case final ctrl?)
+              IgnorePointer(
+                ignoring: slot != _activeSlot,
+                child: AnimatedOpacity(
+                  opacity: slot == _activeSlot
+                      ? (_slotHasFrame[slot] ? 1.0 : 0.0)
+                      : 0.001,
+                  duration: const Duration(milliseconds: 160),
+                  child: Video(
+                    key: ValueKey('clip_slot_$slot'),
+                    controller: ctrl,
+                    controls: NoVideoControls,
+                    fill: Colors.transparent,
+                  ),
                 ),
               ),
-            ),
-          if (activeCtrl != null)
-            AnimatedOpacity(
-              opacity: _slotHasFrame[_activeSlot] ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 160),
-              child: Video(
-                key: ValueKey('clip_slot_$_activeSlot'),
-                controller: activeCtrl,
-                controls: NoVideoControls,
-                fill: Colors.transparent,
-              ),
-            ),
         ],
       );
     }

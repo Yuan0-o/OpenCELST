@@ -43,7 +43,10 @@ class AssistantReplyStreamParser {
   AssistantReplyStreamParser({
     this.maxBubbles = 5,
     this.enableFallbackSplit = true,
-  });
+    bool initialHasEmittedText = false,
+    int initialBubbleCount = 0,
+  })  : _hasEmittedText = initialHasEmittedText,
+        _bubbleCount = initialBubbleCount;
 
   List<AssistantReplyEvent> feed(String chunk) {
     if (chunk.isEmpty) return const [];
@@ -80,7 +83,6 @@ class AssistantReplyStreamParser {
       // 2) Smart paragraph fallback when model didn't emit explicit [[split]].
       if (enableFallbackSplit &&
           !_explicitSplitSeen &&
-          _hasEmittedText &&
           _bubbleCount < (maxBubbles < 4 ? maxBubbles : 4) &&
           !_inCodeFence) {
         final paraIdx = _buffer.indexOf('\n\n');
@@ -90,8 +92,10 @@ class AssistantReplyStreamParser {
           final after = _buffer.substring(paraIdx + 2);
           final afterTrimmed = after.trimLeft();
           final nonWsCount = afterTrimmed.replaceAll(RegExp(r'\s+'), '').length;
+          final fenceOpenAtPara =
+              _inCodeFence ^ (_countCodeFences(before).isOdd);
 
-          if (_canSplitBeforePara(candidateBefore)) {
+          if (!fenceOpenAtPara && _canSplitBeforePara(candidateBefore)) {
             if (!flushAll && nonWsCount < 4) {
               // Wait for a few more characters to decide whether this is a list/continuation.
               _emitText(before, events);
@@ -140,6 +144,18 @@ class AssistantReplyStreamParser {
     }
 
     return events;
+  }
+
+  int _countCodeFences(String text) {
+    var count = 0;
+    var idx = 0;
+    while (true) {
+      final f = text.indexOf('```', idx);
+      if (f < 0) break;
+      count += 1;
+      idx = f + 3;
+    }
+    return count;
   }
 
   int _partialSplitHoldback(String s) {

@@ -375,6 +375,11 @@ class XfProxyUnitTests(unittest.TestCase):
         })
         self.assertEqual([c.name for c in equal_demoted], ["PoolKey", "default"])
 
+        # Rotator must never round-robin into a malformed fallback when a healthy credential exists.
+        rot = xp.XfKeyPoolRotator()
+        picked = [rot.next_available(demoted).name for _ in range(5)]
+        self.assertEqual(picked, ["PoolKey"] * 5)
+
     def test_ws_http_401_failover_and_cooldown_ise_and_iat(self) -> None:
         class _FakeInvalidStatus(Exception):
             def __init__(self, status_code: int, body: bytes) -> None:
