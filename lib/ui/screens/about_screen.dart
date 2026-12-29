@@ -116,7 +116,12 @@ class _AboutScreenState extends State<AboutScreen> {
       }
       return;
     }
-    await openInAppBrowser(context, url, title: title);
+    await openInAppBrowser(
+      context,
+      url,
+      title: title,
+      isWebOverride: _isWeb,
+    );
   }
 
   Future<void> _copyUrl(String url) async {

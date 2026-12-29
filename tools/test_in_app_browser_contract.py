@@ -146,6 +146,29 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("oc-in-app-browser-download", html)
         self.assertIn("data-retry-dl", html)
 
+    def test_web_disables_in_app_browser(self) -> None:
+        web_view = (ROOT / "lib/ui/widgets/in_app_web_view_web.dart").read_text(encoding="utf-8")
+        self.assertIn("bool get isNativeWebViewSupported => false;", web_view)
+        self.assertNotIn("HTMLIFrameElement", web_view)
+        self.assertNotIn("platformViewRegistry", web_view)
+
+        settings = (ROOT / "lib/ui/screens/settings_pages.dart").read_text(encoding="utf-8")
+        self.assertRegex(
+            settings,
+            r"if\s*\(!isWeb\)\s*\.\.\.\[[\s\S]*?title:\s*'内置浏览器'",
+            msg="settings_pages.dart must gate the 内置浏览器 section behind if (!isWeb)",
+        )
+
+        screen = (ROOT / "lib/ui/screens/in_app_browser_screen.dart").read_text(encoding="utf-8")
+        opener_match = re.search(
+            r"Future<void>\s+openInAppBrowser\s*\([\s\S]*?\)\s*async\s*\{[\s\S]*?\n\}",
+            screen,
+        )
+        self.assertIsNotNone(opener_match, "Could not locate openInAppBrowser()")
+        opener_body = opener_match.group(0)
+        self.assertIn("isWeb", opener_body)
+        self.assertIn("openExternalUrl", opener_body)
+
 
 if __name__ == "__main__":
     unittest.main()

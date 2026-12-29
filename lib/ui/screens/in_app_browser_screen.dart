@@ -82,17 +82,38 @@ void returnToAppFromOnlineAssessment(
   );
 }
 
-/// Opens [url] inside OpenCELST's Chrome-style single-process in-app browser.
+/// Opens [url] inside OpenCELST's Chrome-style single-process in-app browser on
+/// native platforms. Web builds never use the in-app browser and open external
+/// URLs in a new browser tab instead (falling back to copying the link).
 /// Online evaluation URLs jump straight back into the app instead.
 Future<void> openInAppBrowser(
   BuildContext context,
   String url, {
   String? title,
+  bool? isWebOverride,
+  Future<bool> Function(String url)? externalUrlOpener,
 }) async {
   final clean = url.trim();
   if (clean.isEmpty) return;
   if (isOnlineAssessmentUrl(clean)) {
     returnToAppFromOnlineAssessment(context, clean);
+    return;
+  }
+  final isWeb = isWebOverride ?? kIsWeb;
+  if (isWeb) {
+    var opened = false;
+    try {
+      opened = await (externalUrlOpener ?? openExternalUrl)(clean);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      try {
+        await Clipboard.setData(ClipboardData(text: clean));
+      } catch (_) {}
+      if (!context.mounted) return;
+      CelstToast.show(context, '已复制链接，请在浏览器中打开：$clean');
+    }
     return;
   }
   await Navigator.of(context).push(
@@ -108,9 +129,10 @@ Future<void> openInAppBrowser(
 /// Chrome-style single-process in-app browser screen:
 /// - Android / iOS / macOS: native `webview_flutter` with Chrome UA, JS download
 ///   bridge, and system/streaming download handling.
-/// - Web: sandboxed `HtmlElementView` iframe with host-level download handoff.
 /// - Windows / Linux: lightweight HTTP reader rendering headings, text & links
 ///   directly inside the app window, streaming binary/attachment responses to disk.
+/// - Web: does not use the in-app browser; opens external URLs in a new browser
+///   tab (or copies them) and exits immediately.
 class InAppBrowserScreen extends StatefulWidget {
   final String initialUrl;
   final String? initialTitle;
@@ -118,6 +140,8 @@ class InAppBrowserScreen extends StatefulWidget {
   final http.Client? httpClient;
   final bool? useWebViewOverride;
   final String? downloadDirectoryOverride;
+  final bool? isWebOverride;
+  final Future<bool> Function(String url)? externalUrlOpener;
 
   const InAppBrowserScreen({
     super.key,
@@ -127,6 +151,8 @@ class InAppBrowserScreen extends StatefulWidget {
     this.httpClient,
     this.useWebViewOverride,
     this.downloadDirectoryOverride,
+    this.isWebOverride,
+    this.externalUrlOpener,
   });
 
   @override
@@ -362,6 +388,8 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     );
   }
 
+  bool get _isWeb => widget.isWebOverride ?? kIsWeb;
+
   bool get _useWebView => widget.useWebViewOverride ?? isNativeWebViewSupported;
 
   bool get _isLoading =>
@@ -405,6 +433,25 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     );
   }
 
+  Future<void> _redirectToExternalBrowserAndExit() async {
+    if (_exiting || !mounted) return;
+    var opened = false;
+    try {
+      opened = await (widget.externalUrlOpener ?? openExternalUrl)(_currentUrl);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      try {
+        await Clipboard.setData(ClipboardData(text: _currentUrl));
+      } catch (_) {}
+      if (mounted) {
+        CelstToast.show(context, '已复制链接，请在浏览器中打开：$_currentUrl');
+      }
+    }
+    _exitBrowser();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -429,6 +476,12 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     if (isOnlineAssessmentUrl(_currentUrl)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _handleOnlineAssessmentUrl(_currentUrl);
+      });
+      return;
+    }
+    if (_isWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_redirectToExternalBrowserAndExit());
       });
       return;
     }
@@ -2261,7 +2314,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     final bannerItem = _activeOrBannerDownload;
 
     final Widget mainContent;
-    if (_returnedToApp || isOnlineAssessmentUrl(_currentUrl)) {
+    if (_returnedToApp || _isWeb || isOnlineAssessmentUrl(_currentUrl)) {
       mainContent = const Center(child: CircularProgressIndicator());
     } else if (_loadError) {
       mainContent = _buildErrorView(p);

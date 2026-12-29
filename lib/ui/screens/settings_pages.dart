@@ -112,24 +112,27 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                       ],
-                      CelstGroupedList(
-                        header: '工具',
-                        children: [
-                          CelstGroupedRow(
-                            icon: Icons.public_rounded,
-                            iconBg: p.accent,
-                            title: '内置浏览器',
-                            subtitle: '打开网页、数据保留与清理',
-                            showChevron: true,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const InAppBrowserSettingsPage(),
+                      if (!isWeb) ...[
+                        CelstGroupedList(
+                          header: '工具',
+                          children: [
+                            CelstGroupedRow(
+                              icon: Icons.public_rounded,
+                              iconBg: p.accent,
+                              title: '内置浏览器',
+                              subtitle: '打开网页、数据保留与清理',
+                              showChevron: true,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      const InAppBrowserSettingsPage(),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                      ],
                       CelstGroupedList(
                         header: '高级',
                         children: [
@@ -1539,7 +1542,12 @@ class _InviteCodesPageState extends State<InviteCodesPage> {
 }
 
 class InAppBrowserSettingsPage extends StatefulWidget {
-  const InAppBrowserSettingsPage({super.key});
+  final bool isWeb;
+
+  const InAppBrowserSettingsPage({
+    super.key,
+    this.isWeb = kIsWeb,
+  });
 
   @override
   State<InAppBrowserSettingsPage> createState() =>
@@ -1552,6 +1560,16 @@ class _InAppBrowserSettingsPageState extends State<InAppBrowserSettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.isWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final nav = Navigator.maybeOf(context);
+        if (nav != null && nav.canPop()) {
+          nav.pop();
+        }
+      });
+      return;
+    }
     unawaited(_store.ensureLoaded());
   }
 
@@ -1677,6 +1695,7 @@ class _InAppBrowserSettingsPageState extends State<InAppBrowserSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isWeb) return const SizedBox.shrink();
     final p = CelstColors.of(context);
     return Scaffold(
       backgroundColor: Colors.transparent,

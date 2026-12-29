@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/browser/in_app_browser_download.dart';
 import 'package:opencelst/core/browser/in_app_browser_store.dart';
@@ -14,6 +15,7 @@ import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/ui/ios/celst_toast.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/in_app_browser_screen.dart';
+import 'package:opencelst/ui/screens/settings_pages.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -981,5 +983,205 @@ void main() {
       expect(find.byType(InAppBrowserScreen), findsNothing);
       expect(find.text('launch-browser'), findsOneWidget);
     });
+  });
+
+  group('Web disables in-app browser', () {
+    testWidgets(
+      'openInAppBrowser uses external opener on Web and copies link on failure',
+      (tester) async {
+        final openedUrls = <String>[];
+        var shouldSucceed = true;
+        String? copiedText;
+
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            final args = call.arguments as Map<dynamic, dynamic>?;
+            copiedText = args?['text']?.toString();
+          }
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () => openInAppBrowser(
+                    ctx,
+                    'https://opencelst.cv/changelog',
+                    isWebOverride: true,
+                    externalUrlOpener: (url) async {
+                      openedUrls.add(url);
+                      return shouldSucceed;
+                    },
+                  ),
+                  child: const Text('open-changelog'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open-changelog'));
+        await settleBounded(tester);
+        expect(openedUrls, ['https://opencelst.cv/changelog']);
+        expect(find.byType(InAppBrowserScreen), findsNothing);
+        expect(copiedText, isNull);
+
+        shouldSucceed = false;
+        await tester.tap(find.text('open-changelog'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(openedUrls, [
+          'https://opencelst.cv/changelog',
+          'https://opencelst.cv/changelog',
+        ]);
+        expect(find.byType(InAppBrowserScreen), findsNothing);
+        expect(copiedText, 'https://opencelst.cv/changelog');
+        expect(
+          find.text('已复制链接，请在浏览器中打开：https://opencelst.cv/changelog'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'openInAppBrowser on Web still returns to root for online assessment URLs',
+      (tester) async {
+        final beforeSeq = OnlineAssessmentRouter.instance.seq;
+        var openerCalled = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (rootCtx) => ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(rootCtx).push(
+                      MaterialPageRoute<void>(
+                        builder: (subCtx) => Scaffold(
+                          body: ElevatedButton(
+                            onPressed: () => openInAppBrowser(
+                              subCtx,
+                              'https://app.opencelst.cv',
+                              isWebOverride: true,
+                              externalUrlOpener: (_) async {
+                                openerCalled = true;
+                                return true;
+                              },
+                            ),
+                            child: const Text('open-online-web'),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('go-sub-web'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('go-sub-web'));
+        await settleBounded(tester);
+        await tester.tap(find.text('open-online-web'));
+        await settleBounded(tester);
+
+        expect(openerCalled, isFalse);
+        expect(find.byType(InAppBrowserScreen), findsNothing);
+        expect(find.text('go-sub-web'), findsOneWidget);
+        expect(OnlineAssessmentRouter.instance.seq, greaterThan(beforeSeq));
+        expect(
+          OnlineAssessmentRouter.instance.lastEvent?.target,
+          OnlineAssessmentTarget.home,
+        );
+      },
+    );
+
+    testWidgets(
+      'direct InAppBrowserScreen on Web delegates externally and pops immediately',
+      (tester) async {
+        final openedUrls = <String>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => InAppBrowserScreen(
+                          initialUrl: 'https://opencelst.cv/changelog',
+                          isWebOverride: true,
+                          externalUrlOpener: (url) async {
+                            openedUrls.add(url);
+                            return true;
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('push-web-browser'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('push-web-browser'));
+        await tester.pump();
+        await settleBounded(tester);
+
+        expect(openedUrls, ['https://opencelst.cv/changelog']);
+        expect(find.byType(InAppBrowserScreen), findsNothing);
+        expect(find.text('push-web-browser'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'SettingsPage hides 内置浏览器 and 工具 on Web and shows them on native',
+      (tester) async {
+        final auth = AuthController(
+          apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+          client: MockClient((_) async => http.Response('{"ok":false}', 401)),
+        );
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: SettingsPage(
+              authController: auth,
+              isWeb: true,
+            ),
+          ),
+        );
+        await settleBounded(tester);
+        expect(find.text('工具'), findsNothing);
+        expect(find.text('内置浏览器'), findsNothing);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: SettingsPage(
+              authController: auth,
+              isWeb: false,
+            ),
+          ),
+        );
+        await settleBounded(tester);
+        expect(find.text('工具'), findsOneWidget);
+        expect(find.text('内置浏览器'), findsOneWidget);
+      },
+    );
   });
 }
