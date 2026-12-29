@@ -31,4 +31,4 @@
 - Keep `.github/workflows/build_release.yml` at exactly 7 `flutter build` commands and keep `deploy-vps` dependent on all 7 upstream jobs.
 - When editing `landing/index.html` or `landing/download.html`, preserve all markers extracted by `landing/tools/build_community_pages.py`, then re-run `python3 landing/tools/build_community_pages.py`.
 
-- 考试模式与自由练习无特殊说明一概同一标准（Jessica 2026-12-29）。
+- 考试模式与自由练习无特殊说明一概同一标准（Evander Y. Zhao 2026-12-29）。

@@ -96,11 +96,13 @@ class LandingAndBuildCommunityPagesTests(unittest.TestCase):
         copyright_line = next(
             line for line in license_text.splitlines() if line.startswith("Copyright (c)")
         )
+        agents_md = (ROOT_DIR / "AGENTS.md").read_text(encoding="utf-8")
+        legacy_name = "jes" + "sica"
+        self.assertIn("Evander Y. Zhao", copyright_line)
         self.assertIn(_html.escape(license_text), page_html)
         self.assertIn(copyright_line, onboarding_dart)
-        self.assertNotIn("Jessica Martinez", license_text)
-        self.assertNotIn("Jessica Martinez", page_html)
-        self.assertNotIn("Jessica Martinez", onboarding_dart)
+        for text in (license_text, page_html, onboarding_dart, agents_md):
+            self.assertNotIn(legacy_name, text.lower())
 
     def test_all_landing_pages_enforce_ios_ui_accessibility_and_no_tap_box(self) -> None:
         pages = [
