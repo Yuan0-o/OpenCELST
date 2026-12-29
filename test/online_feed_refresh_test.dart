@@ -109,8 +109,10 @@ void main() {
 
     final spinnerFinder = find.byKey(const Key('online-feed-refresh-spinner'));
     final refreshFinder = find.byKey(const Key('online-feed-refresh-button'));
+    final ringFinder = find.byKey(const Key('online-feed-refresh-ring'));
     expect(spinnerFinder, findsOneWidget);
     expect(refreshFinder, findsOneWidget);
+    expect(ringFinder, findsNothing);
 
     final beforeTurns = tester.widget<AnimatedRotation>(spinnerFinder).turns;
     await tester.ensureVisible(refreshFinder);
@@ -118,9 +120,16 @@ void main() {
     await tester.pump();
     final afterTurns = tester.widget<AnimatedRotation>(spinnerFinder).turns;
     expect(afterTurns, greaterThan(beforeTurns));
+    expect(ringFinder, findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 700));
+    // Minimum visible spin duration keeps the ring active even when network returns instantly.
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(ringFinder, findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 500));
     expect(repo.fetchCount, greaterThanOrEqualTo(2));
+    expect(ringFinder, findsNothing);
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
     // Reversed batch brings paper 20 into view.
     expect(find.text('Mock Bank Paper 20'), findsOneWidget);
   });
@@ -182,8 +191,11 @@ void main() {
         find.byKey(const Key('section-online-bank-refresh-spinner'));
     final refreshFinder =
         find.byKey(const Key('section-online-bank-refresh-button'));
+    final ringFinder =
+        find.byKey(const Key('section-online-bank-refresh-ring'));
     expect(spinnerFinder, findsOneWidget);
     expect(refreshFinder, findsOneWidget);
+    expect(ringFinder, findsNothing);
 
     final turns0 = tester.widget<AnimatedRotation>(spinnerFinder).turns;
     await tester.ensureVisible(refreshFinder);
@@ -191,17 +203,20 @@ void main() {
     await tester.pump();
     final turns1 = tester.widget<AnimatedRotation>(spinnerFinder).turns;
     expect(turns1, greaterThan(turns0));
+    expect(ringFinder, findsOneWidget);
 
     // Keep second fetch pending past the 600ms rotation cycle to verify onEnd continues spinning.
     await tester.pump(const Duration(milliseconds: 650));
     final turns2 = tester.widget<AnimatedRotation>(spinnerFinder).turns;
     expect(turns2, greaterThan(turns1));
+    expect(ringFinder, findsOneWidget);
 
     // Complete second fetch and verify refreshed batch renders and spinner stops cleanly.
     pendingSecondFetch.complete();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
     expect(repo.fetchCount, greaterThanOrEqualTo(2));
+    expect(ringFinder, findsNothing);
     expect(find.text('Mock Part A 20'), findsOneWidget);
 
     final settledTurns = tester.widget<AnimatedRotation>(spinnerFinder).turns;
@@ -210,5 +225,80 @@ void main() {
       tester.widget<AnimatedRotation>(spinnerFinder).turns,
       settledTurns,
     );
+  });
+
+  testWidgets(
+      'HomeScreen 换一批 shows static ring without infinite loop when disableAnimations is true',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final mockPapers = List<OnlinePaperEntry>.generate(
+      20,
+      (i) => OnlinePaperEntry(
+        id: 'mock-bank-da-${i + 1}',
+        title: 'Mock Bank Paper ${i + 1}',
+        url:
+            'https://api.opencelst.cv/api/exercises/mock-bank-da-${i + 1}/download',
+        category: 'online_bank',
+        sourceType: 'online_bank',
+        sourceLabel: 'Coverr',
+        createdAt: '2026-12-29',
+      ),
+    );
+    final pendingSecondFetch = Completer<void>();
+    final repo = _FakeOnlineBankRepository(
+      mockPapers,
+      pendingSecondFetch: pendingSecondFetch,
+    );
+    final keyPool = XfKeyPool();
+    final aiSvc = AiPaperService(keyPool);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 2200),
+            disableAnimations: true,
+          ),
+          child: HomeScreen(
+            keyPool: keyPool,
+            paperRepository: repo,
+            aiPaperService: aiSvc,
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final spinnerFinder = find.byKey(const Key('online-feed-refresh-spinner'));
+    final refreshFinder = find.byKey(const Key('online-feed-refresh-button'));
+    final ringFinder = find.byKey(const Key('online-feed-refresh-ring'));
+    expect(spinnerFinder, findsOneWidget);
+    expect(refreshFinder, findsOneWidget);
+    expect(ringFinder, findsNothing);
+
+    final turns0 = tester.widget<AnimatedRotation>(spinnerFinder).turns;
+    await tester.ensureVisible(refreshFinder);
+    await tester.tap(refreshFinder);
+    await tester.pump();
+    final turns1 = tester.widget<AnimatedRotation>(spinnerFinder).turns;
+    expect(turns1, turns0 + 1.0);
+    expect(ringFinder, findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(tester.widget<AnimatedRotation>(spinnerFinder).turns, turns1);
+    expect(ringFinder, findsOneWidget);
+
+    pendingSecondFetch.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(ringFinder, findsNothing);
+    expect(find.text('Mock Bank Paper 20'), findsOneWidget);
   });
 }

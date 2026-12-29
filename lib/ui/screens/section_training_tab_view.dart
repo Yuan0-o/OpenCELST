@@ -555,6 +555,8 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   bool _loadingCatalog = false;
   bool _loadingOnlineBank = false;
   double _onlineBankRefreshTurns = 0.0;
+  Timer? _onlineBankMinSpinTimer;
+  Completer<void>? _onlineBankMinSpinCompleter;
   String _selectedYear = 'all';
   String? _selectedPaperId;
   bool _loadingPaper = false;
@@ -598,22 +600,49 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     }
   }
 
+  Future<void> _startOnlineBankMinSpin(Duration duration) {
+    _cancelOnlineBankMinSpin();
+    final completer = Completer<void>();
+    _onlineBankMinSpinCompleter = completer;
+    _onlineBankMinSpinTimer = Timer(duration, () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    return completer.future;
+  }
+
+  void _cancelOnlineBankMinSpin() {
+    _onlineBankMinSpinTimer?.cancel();
+    _onlineBankMinSpinTimer = null;
+    final c = _onlineBankMinSpinCompleter;
+    _onlineBankMinSpinCompleter = null;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+  }
+
   Future<void> _loadOnlineBank({bool fromUserTap = false}) async {
     if (_loadingOnlineBank) return;
     final apiBase = widget.authController?.apiBaseUrl ??
         widget.aiPaperService?.config.apiBaseUrl ??
         '';
+    Future<void>? minSpinFuture;
     if (fromUserTap) {
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       triggerIosHaptic(selection: true);
       setState(() {
         _loadingOnlineBank = true;
         _onlineBankRefreshTurns += 1.0;
       });
+      if (!disableAnim) {
+        minSpinFuture =
+            _startOnlineBankMinSpin(const Duration(milliseconds: 520));
+      }
     } else {
       if (apiBase.trim().isEmpty) return;
       _loadingOnlineBank = true;
     }
     if (apiBase.trim().isEmpty) {
+      if (minSpinFuture != null) await minSpinFuture;
       if (mounted) {
         setState(() => _loadingOnlineBank = false);
       } else {
@@ -627,11 +656,13 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         kind: _onlineBankKind,
         limit: 20,
       );
+      if (minSpinFuture != null) await minSpinFuture;
       if (!mounted) return;
       if (items.isNotEmpty) {
         setState(() => _onlineBankEntries = items);
       }
     } catch (_) {
+      if (minSpinFuture != null) await minSpinFuture;
     } finally {
       if (mounted) {
         setState(() => _loadingOnlineBank = false);
@@ -645,6 +676,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   void dispose() {
     _cancelToken?.cancel();
     _cancelToken = null;
+    _cancelOnlineBankMinSpin();
     super.dispose();
   }
 
@@ -1465,62 +1497,19 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                   style: IosText.headline(color: p.label),
                 ),
               ),
-              Semantics(
-                button: true,
+              CelstRefreshPillButton(
+                buttonKey: const Key('section-online-bank-refresh-button'),
+                spinnerKey: const Key('section-online-bank-refresh-spinner'),
+                progressRingKey: const Key('section-online-bank-refresh-ring'),
                 label: '换一批',
-                child: PressableScale(
-                  child: GestureDetector(
-                    key: const Key('section-online-bank-refresh-button'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _loadingOnlineBank
-                        ? null
-                        : () => unawaited(_loadOnlineBank(fromUserTap: true)),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: IosSpacing.s44,
-                        minWidth: IosSpacing.s44,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedRotation(
-                              key: const Key(
-                                'section-online-bank-refresh-spinner',
-                              ),
-                              turns: _onlineBankRefreshTurns,
-                              duration: disableAnim
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 600),
-                              curve: Curves.easeInOutCubic,
-                              onEnd: () {
-                                if (_loadingOnlineBank && mounted) {
-                                  setState(
-                                    () => _onlineBankRefreshTurns += 1.0,
-                                  );
-                                }
-                              },
-                              child: Icon(
-                                Icons.refresh_rounded,
-                                size: 16,
-                                color: p.accent,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '换一批',
-                              style:
-                                  IosText.caption1(color: p.accent).copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                loading: _loadingOnlineBank,
+                turns: _onlineBankRefreshTurns,
+                onTap: () => unawaited(_loadOnlineBank(fromUserTap: true)),
+                onSpinEnd: () {
+                  if (_loadingOnlineBank && mounted) {
+                    setState(() => _onlineBankRefreshTurns += 1.0);
+                  }
+                },
               ),
             ],
           ),
@@ -1531,7 +1520,16 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
               child: Center(child: CircularProgressIndicator()),
             )
           else
-            ...rows,
+            AnimatedOpacity(
+              opacity: _loadingOnlineBank ? 0.56 : 1.0,
+              duration: disableAnim
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rows,
+              ),
+            ),
         ],
       ),
     );

@@ -194,6 +194,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int _feedOffset = 0;
   bool _refreshingFeed = false;
   double _feedRefreshTurns = 0.0;
+  Timer? _feedMinSpinTimer;
+  Completer<void>? _feedMinSpinCompleter;
   int _visibleFeedCount = _kDefaultOnlineFeedCards;
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
@@ -479,6 +481,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _localHistoryStore?.dispose();
     _aiCancelToken?.cancel();
     _aiCancelToken = null;
+    _cancelFeedMinSpin();
     _desktopListCtrl.dispose();
     for (final ctrl in _tabScrollCtrls) {
       ctrl.dispose();
@@ -514,22 +517,43 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(_loadOnlineScrapedFeed());
   }
 
+  Future<void> _startFeedMinSpin(Duration duration) {
+    _cancelFeedMinSpin();
+    final completer = Completer<void>();
+    _feedMinSpinCompleter = completer;
+    _feedMinSpinTimer = Timer(duration, () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    return completer.future;
+  }
+
+  void _cancelFeedMinSpin() {
+    _feedMinSpinTimer?.cancel();
+    _feedMinSpinTimer = null;
+    final c = _feedMinSpinCompleter;
+    _feedMinSpinCompleter = null;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+  }
+
   Future<void> _loadOnlineScrapedFeed({
     bool forceRemote = false,
     bool fromUserTap = false,
   }) async {
     if (_refreshingFeed) return;
+    Future<void>? minSpinFuture;
     if (fromUserTap) {
+      final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       triggerIosHaptic(selection: true);
       setState(() {
         _refreshingFeed = true;
         _feedRefreshTurns += 1.0;
         _visibleFeedCount = _kDefaultOnlineFeedCards;
-        if (_onlineFeedPapers.length > _kDefaultOnlineFeedCards) {
-          _feedOffset =
-              (_feedOffset + _kDefaultOnlineFeedCards) % _onlineFeedPapers.length;
-        }
       });
+      if (!disableAnim) {
+        minSpinFuture = _startFeedMinSpin(const Duration(milliseconds: 520));
+      }
     } else {
       _refreshingFeed = true;
     }
@@ -537,8 +561,16 @@ class _HomeScreenState extends State<HomeScreen> {
         widget.aiPaperService?.config.apiBaseUrl ??
         '';
     if (apiBase.trim().isEmpty) {
+      if (minSpinFuture != null) await minSpinFuture;
       if (mounted) {
-        setState(() => _refreshingFeed = false);
+        setState(() {
+          if (fromUserTap &&
+              _onlineFeedPapers.length > _kDefaultOnlineFeedCards) {
+            _feedOffset = (_feedOffset + _kDefaultOnlineFeedCards) %
+                _onlineFeedPapers.length;
+          }
+          _refreshingFeed = false;
+        });
       } else {
         _refreshingFeed = false;
       }
@@ -550,8 +582,9 @@ class _HomeScreenState extends State<HomeScreen> {
         kind: 'full',
         limit: 48,
       );
-      if (!mounted) return;
       if (bank.isNotEmpty) {
+        if (minSpinFuture != null) await minSpinFuture;
+        if (!mounted) return;
         setState(() {
           _onlineFeedPapers = bank;
           _feedOffset = fromUserTap ? 0 : (_feedOffset % bank.length);
@@ -560,13 +593,32 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
       final feed = await widget.paperRepository.fetchOnlineScrapedFeed(apiBase);
-      if (!mounted || feed.isEmpty) return;
-      final next = feed.take(48).toList();
-      setState(() {
-        _onlineFeedPapers = next;
-        _feedOffset = fromUserTap ? 0 : (_feedOffset % next.length);
-        _visibleFeedCount = _kDefaultOnlineFeedCards.clamp(1, next.length);
-      });
+      if (minSpinFuture != null) await minSpinFuture;
+      if (!mounted) return;
+      if (feed.isNotEmpty) {
+        final next = feed.take(48).toList();
+        setState(() {
+          _onlineFeedPapers = next;
+          _feedOffset = fromUserTap ? 0 : (_feedOffset % next.length);
+          _visibleFeedCount = _kDefaultOnlineFeedCards.clamp(1, next.length);
+        });
+      } else if (fromUserTap &&
+          _onlineFeedPapers.length > _kDefaultOnlineFeedCards) {
+        setState(() {
+          _feedOffset = (_feedOffset + _kDefaultOnlineFeedCards) %
+              _onlineFeedPapers.length;
+        });
+      }
+    } catch (_) {
+      if (minSpinFuture != null) await minSpinFuture;
+      if (mounted &&
+          fromUserTap &&
+          _onlineFeedPapers.length > _kDefaultOnlineFeedCards) {
+        setState(() {
+          _feedOffset = (_feedOffset + _kDefaultOnlineFeedCards) %
+              _onlineFeedPapers.length;
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _refreshingFeed = false);
@@ -838,67 +890,38 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: IosText.headline(color: p.label),
               ),
             ),
-            Semantics(
-              button: true,
+            CelstRefreshPillButton(
+              buttonKey: const Key('online-feed-refresh-button'),
+              spinnerKey: const Key('online-feed-refresh-spinner'),
+              progressRingKey: const Key('online-feed-refresh-ring'),
               label: '换一批',
-              child: PressableScale(
-                child: GestureDetector(
-                  key: const Key('online-feed-refresh-button'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _refreshingFeed
-                      ? null
-                      : () => unawaited(
-                            _loadOnlineScrapedFeed(
-                              forceRemote: true,
-                              fromUserTap: true,
-                            ),
-                          ),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: IosSpacing.s44,
-                      minWidth: IosSpacing.s44,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnimatedRotation(
-                            key: const Key('online-feed-refresh-spinner'),
-                            turns: _feedRefreshTurns,
-                            duration: disableAnim
-                                ? Duration.zero
-                                : const Duration(milliseconds: 600),
-                            curve: Curves.easeInOutCubic,
-                            onEnd: () {
-                              if (_refreshingFeed && mounted) {
-                                setState(() => _feedRefreshTurns += 1.0);
-                              }
-                            },
-                            child: Icon(
-                              Icons.refresh_rounded,
-                              size: 16,
-                              color: p.accent,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '换一批',
-                            style: IosText.caption1(color: p.accent).copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+              loading: _refreshingFeed,
+              turns: _feedRefreshTurns,
+              onTap: () => unawaited(
+                _loadOnlineScrapedFeed(
+                  forceRemote: true,
+                  fromUserTap: true,
                 ),
               ),
+              onSpinEnd: () {
+                if (_refreshingFeed && mounted) {
+                  setState(() => _feedRefreshTurns += 1.0);
+                }
+              },
             ),
           ],
         ),
         const SizedBox(height: IosSpacing.s12),
-        ...rows,
+        AnimatedOpacity(
+          opacity: _refreshingFeed ? 0.56 : 1.0,
+          duration: disableAnim
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
+        ),
       ],
     );
   }

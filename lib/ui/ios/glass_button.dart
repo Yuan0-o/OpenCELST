@@ -202,3 +202,142 @@ class GlassButton extends StatelessWidget {
     );
   }
 }
+
+/// Modern iOS Liquid Glass capsule refresh button with a visible spinning
+/// progress ring while [loading] is true.
+class CelstRefreshPillButton extends StatelessWidget {
+  final Key? buttonKey;
+  final Key? spinnerKey;
+  final Key? progressRingKey;
+  final String label;
+  final bool loading;
+  final double turns;
+  final VoidCallback? onTap;
+  final VoidCallback? onSpinEnd;
+
+  const CelstRefreshPillButton({
+    super.key,
+    this.buttonKey,
+    this.spinnerKey,
+    this.progressRingKey,
+    this.label = '换一批',
+    required this.loading,
+    required this.turns,
+    required this.onTap,
+    this.onSpinEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Semantics(
+      button: true,
+      label: label,
+      enabled: !loading,
+      child: MouseRegion(
+        cursor: loading ? SystemMouseCursors.basic : SystemMouseCursors.click,
+        child: PressableScale(
+          enabled: !loading,
+          haptic: false,
+          child: GestureDetector(
+            key: buttonKey,
+            behavior: HitTestBehavior.opaque,
+            onTap: loading ? null : onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: IosSpacing.s44,
+                minWidth: IosSpacing.s44,
+              ),
+              child: Center(
+                widthFactor: 1.0,
+                heightFactor: 1.0,
+                child: AnimatedContainer(
+                  duration: disableAnim
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: IosSpacing.s12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                    color: loading
+                        ? p.accent.withValues(alpha: p.isDark ? 0.24 : 0.14)
+                        : p.accentSoft,
+                    border: Border.all(
+                      color: p.accent.withValues(alpha: loading ? 0.55 : 0.22),
+                      width: 0.75,
+                    ),
+                    boxShadow: loading
+                        ? [
+                            BoxShadow(
+                              color: p.accent.withValues(
+                                alpha: p.isDark ? 0.24 : 0.16,
+                              ),
+                              blurRadius: 10,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: AnimatedRotation(
+                          key: spinnerKey,
+                          turns: turns,
+                          duration: disableAnim
+                              ? Duration.zero
+                              : const Duration(milliseconds: 600),
+                          curve: loading ? Curves.linear : Curves.easeOutCubic,
+                          onEnd: () {
+                            if (!disableAnim && loading) {
+                              onSpinEnd?.call();
+                            }
+                          },
+                          child: loading
+                              ? CircularProgressIndicator(
+                                  key: progressRingKey,
+                                  value: 0.72,
+                                  strokeWidth: 2.1,
+                                  strokeCap: StrokeCap.round,
+                                  color: p.accent,
+                                  backgroundColor:
+                                      p.accent.withValues(alpha: 0.20),
+                                )
+                              : Icon(
+                                  Icons.refresh_rounded,
+                                  size: 16,
+                                  color: p.accent,
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      DefaultTextHeightBehavior(
+                        textHeightBehavior: const TextHeightBehavior(
+                          applyHeightToFirstAscent: false,
+                          applyHeightToLastDescent: false,
+                          leadingDistribution: TextLeadingDistribution.even,
+                        ),
+                        child: Text(
+                          label,
+                          style: IosText.caption1(color: p.accent).copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
