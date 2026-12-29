@@ -865,11 +865,12 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
           ),
         ),
         const SizedBox(height: 8),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 292),
+        FittedBox(
+          fit: BoxFit.scaleDown,
           child: Text(
-            '你的每一份支持，都在守护这方安静、纯粹的\n听说考场长久亮灯。愿你备考顺利，从容开口。',
+            '你的每一份支持，都在守护这方安静、纯粹的听说考场长久亮灯。\n愿你备考顺利，从容开口。',
             textAlign: TextAlign.center,
+            maxLines: 2,
             style: IosText.footnote(color: secondaryText).copyWith(
               height: 1.6,
             ),

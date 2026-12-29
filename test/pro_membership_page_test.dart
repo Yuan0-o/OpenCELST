@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -116,9 +117,30 @@ void main() {
             : palette.secondaryLabel,
       );
 
-      // 2. Borderless thank-you hero with copy intact
+      // 2. Borderless thank-you hero with copy intact (strictly 2 lines, 1 sentence per line)
       expect(find.text('感谢支持 OpenCELST Premium'), findsOneWidget);
-      expect(find.textContaining('长久亮灯'), findsOneWidget);
+      const expectedThankYouCopy =
+          '你的每一份支持，都在守护这方安静、纯粹的听说考场长久亮灯。\n愿你备考顺利，从容开口。';
+      final thankYouCopyFinder = find.text(expectedThankYouCopy);
+      expect(thankYouCopyFinder, findsOneWidget);
+      final thankYouPara =
+          tester.renderObject<RenderParagraph>(thankYouCopyFinder);
+      final thankYouPainter = TextPainter(
+        text: thankYouPara.text,
+        textDirection: TextDirection.ltr,
+        textScaler: thankYouPara.textScaler,
+        maxLines: thankYouPara.maxLines,
+      )..layout(maxWidth: thankYouPara.size.width + 0.5);
+      expect(thankYouPainter.computeLineMetrics().length, 2);
+      final thankYouFittedBox = find.ancestor(
+        of: thankYouCopyFinder,
+        matching: find.byType(FittedBox),
+      );
+      expect(thankYouFittedBox, findsOneWidget);
+      expect(
+        tester.getSize(thankYouFittedBox).width,
+        lessThanOrEqualTo(spec.size.width - 40 + 0.5),
+      );
       expect(
         find.ancestor(
           of: find.text('感谢支持 OpenCELST Premium'),
