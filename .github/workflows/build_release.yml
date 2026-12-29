@@ -1767,6 +1767,13 @@ jobs:
           assert mr_senders.get("support") == "support@opencelst.cv", f"bad support sender: {mr_senders!r}"
           assert mr_senders.get("reply_to") == "support@opencelst.cv", f"bad reply_to: {mr_senders!r}"
           print(f"[mail three-mailbox OK] {json.dumps(mr_senders, ensure_ascii=False)}")
+          active_provs = mr_status.get("active_providers") or []
+          assert mr_status.get("routing_mode") == "priority", f"bad routing_mode: {mr_status!r}"
+          assert mr_status.get("primary_provider") == "brevo", f"bad primary_provider: {mr_status!r}"
+          assert active_provs[:3] == ["brevo", "resend", "smtp2go"], f"expected Brevo->Resend->SMTP2GO active order, got {active_provs!r}"
+          s2g_chan = (mr_status.get("channels") or {}).get("smtp2go") or {}
+          assert s2g_chan.get("configured") is True, f"smtp2go channel not configured: {s2g_chan!r}"
+          print(f"[mail 3-tier priority OK] active={active_provs} smtp2go_status={s2g_chan.get('status')}")
           st_cfg, _hdr_cfg, body_cfg = fetch("https://api.opencelst.cv/api/auth/config")
           assert st_cfg == 200, f"auth config status={st_cfg}"
           cfg_data = json.loads(body_cfg)

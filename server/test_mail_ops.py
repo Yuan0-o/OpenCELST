@@ -661,6 +661,194 @@ assert.ok(rUnknown.rejected);
         self.assertTrue(sm["ok"])
         self.assertTrue(all(c.get("provider") == "smtp2go" for c in sent_calls))
 
+    def test_smtp2go_nested_domain_schema_and_verify_retries(self) -> None:
+        nested_payload = {
+            "data": {
+                "domains": [
+                    {
+                        "domain": {
+                            "fulldomain": "opencelst.cv",
+                            "dkim_selector": "s999",
+                            "dkim_expected": "s999.dkim.smtp2go.net",
+                            "dkim_verified": False,
+                            "rpath_selector": "em999",
+                            "returnpath_expected": "return.smtp2go.net",
+                            "rpath_verified": False,
+                        },
+                        "trackers": [
+                            {"subdomain": "link", "cname_expected": "track.smtp2go.net"}
+                        ],
+                    }
+                ]
+            }
+        }
+        dom = mail_ops._find_smtp2go_domain(nested_payload, "opencelst.cv")
+        self.assertIsNotNone(dom)
+        assert dom is not None
+        self.assertFalse(mail_ops._is_smtp2go_domain_verified(dom))
+        cnames = mail_ops._smtp2go_domain_cnames(dom, "opencelst.cv")
+        self.assertEqual(
+            [(r["purpose"], r["name"], r["content"]) for r in cnames],
+            [
+                ("return_path_spf", "em999.opencelst.cv", "return.smtp2go.net"),
+                ("dkim", "s999._domainkey.opencelst.cv", "s999.dkim.smtp2go.net"),
+                ("tracking", "link.opencelst.cv", "track.smtp2go.net"),
+            ],
+        )
+
+        verify_attempts = 0
+        sleeps: list[float] = []
+
+        def fake_http(method, url, *, headers, body=None, timeout=20.0):
+            nonlocal verify_attempts
+            if "smtp2go.com/v3/domain/view" in url:
+                return 200, nested_payload
+            if "dns_records?per_page=100" in url and method == "GET":
+                return 200, {"success": True, "result": []}
+            if "smtp2go.com/v3/domain/verify" in url:
+                verify_attempts += 1
+                if verify_attempts < 3:
+                    return 200, {
+                        "data": {
+                            "domains": [
+                                {
+                                    "domain": {
+                                        "fulldomain": "opencelst.cv",
+                                        "dkim_verified": True,
+                                        "rpath_verified": False,
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                return 200, {
+                    "data": {
+                        "domains": [
+                            {
+                                "domain": {
+                                    "fulldomain": "opencelst.cv",
+                                    "dkim_verified": True,
+                                    "rpath_verified": True,
+                                }
+                            }
+                        ]
+                    }
+                }
+            return 200, {"success": True, "result": body or {}}
+
+        res = mail_ops.setup_smtp2go_dns(
+            {
+                "SMTP2GO_API_KEY": "api-s2g-nested-secret",
+                "CF_API_TOKEN": "cf_tok_nested",
+                "CF_ZONE_ID": "zone_nested",
+            },
+            verify_retries=3,
+            verify_delay_sec=1.0,
+            sleep_fn=sleeps.append,
+            http_fn=fake_http,
+        )
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["verified"])
+        self.assertEqual(verify_attempts, 3)
+        self.assertEqual(sleeps, [1.0, 1.0])
+        self.assertEqual(res["dns"]["s999._domainkey.opencelst.cv"], "created")
+        self.assertEqual(res["dns"]["em999.opencelst.cv"], "created")
+        self.assertEqual(res["dns"]["link.opencelst.cv"], "created")
+        self.assertNotIn("api-s2g-nested-secret", json.dumps(res))
+        self.assertNotIn("cf_tok_nested", json.dumps(res))
+
+    def test_setup_smtp2go_dns_returns_cnames_on_cf_403_without_leaking_secrets(self) -> None:
+        env = {
+            "SMTP2GO_API_KEY": "api-s2g-secret-403",
+            "CF_API_TOKEN": "cf_tok_secret_403",
+            "CF_ZONE_ID": "zone_403",
+        }
+
+        def fake_http(method, url, *, headers, body=None, timeout=20.0):
+            if "smtp2go.com/v3/domain/view" in url:
+                return 200, {
+                    "data": [
+                        {
+                            "domain": "opencelst.cv",
+                            "verified": False,
+                            "dkim_selector": "s403",
+                            "returnpath_subdomain": "em403",
+                        }
+                    ]
+                }
+            if "dns_records?per_page=100" in url:
+                return 403, {"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]}
+            return 500, {}
+
+        res = mail_ops.setup_smtp2go_dns(env, http_fn=fake_http)
+        self.assertFalse(res["ok"])
+        self.assertIn("http=403", res["error"])
+        self.assertEqual(
+            [r["name"] for r in res["cname_records"]],
+            ["em403.opencelst.cv", "s403._domainkey.opencelst.cv"],
+        )
+        self.assertEqual(res["cf_errors"], [{"code": 10000, "message": "Authentication error"}])
+        dumped = json.dumps(res)
+        self.assertNotIn("api-s2g-secret-403", dumped)
+        self.assertNotIn("cf_tok_secret_403", dumped)
+
+    def test_run_failover_test_full_chain(self) -> None:
+        env = {
+            "BREVO_API_KEY": "bv_dummy",
+            "RESEND_API_KEY": "rs_dummy",
+            "SMTP2GO_API_KEY": "api-s2g-dummy",
+        }
+        called_urls: list[str] = []
+
+        class _FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                called_urls.append(url)
+                if "api.smtp2go.com" in url:
+                    payload = {"data": {"succeeded": 1, "failed": 0, "failures": []}}
+                else:
+                    payload = {"id": "ok"}
+                return type(
+                    "_Resp",
+                    (),
+                    {
+                        "status_code": 200,
+                        "headers": {},
+                        "text": _json.dumps(payload),
+                        "json": lambda self, p=payload: p,
+                    },
+                )()
+
+        import types
+        _json = json
+
+        with mock.patch.object(mail_router, "httpx", types.SimpleNamespace(AsyncClient=_FakeClient)):
+            res = asyncio.run(
+                mail_ops.run_failover_test("tester@example.com", env=env, full_chain=True)
+            )
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["brevo_primary_ok"])
+        self.assertEqual(res["brevo_primary_provider"], "brevo")
+        self.assertTrue(res["failover_to_resend_ok"])
+        self.assertEqual(res["failover_to_resend_provider"], "resend")
+        self.assertTrue(res["failover_to_smtp2go_ok"])
+        self.assertEqual(res["failover_to_smtp2go_provider"], "smtp2go")
+        self.assertTrue(res["smtp2go_direct_ok"])
+        self.assertEqual(res["smtp2go_direct_provider"], "smtp2go")
+        self.assertEqual(len(called_urls), 4)
+        self.assertIn("api.brevo.com", called_urls[0])
+        self.assertIn("api.resend.com", called_urls[1])
+        self.assertIn("api.smtp2go.com", called_urls[2])
+        self.assertIn("api.smtp2go.com", called_urls[3])
+
     def test_setup_cloudflare_missing_creds_fails_cleanly_without_secrets(self) -> None:
         res = mail_ops.setup_cloudflare_routing({})
         self.assertFalse(res["ok"])

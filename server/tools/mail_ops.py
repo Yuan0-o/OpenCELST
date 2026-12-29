@@ -28,6 +28,7 @@ import getpass
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -668,24 +669,119 @@ def _strip_bearer(value: str) -> str:
     return s
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("true", "1", "yes", "verified", "pass")
+
+
+def _normalize_smtp2go_domain_entry(item: Mapping[str, Any]) -> dict[str, Any]:
+    inner = item.get("domain")
+    if isinstance(inner, dict):
+        merged = dict(inner)
+        if "trackers" in item and "trackers" not in merged:
+            merged["trackers"] = item["trackers"]
+        if "verified" in item and item["verified"] is not None and merged.get("verified") is None:
+            merged["verified"] = item["verified"]
+        return merged
+    return dict(item)
+
+
 def _smtp2go_domain_cnames(domain_obj: Mapping[str, Any], domain: str = TARGET_DOMAIN) -> list[dict[str, str]]:
     records: list[dict[str, str]] = []
-    rp_sub = str(domain_obj.get("returnpath_subdomain") or "").strip().strip(".")
-    dkim_sel = str(domain_obj.get("dkim_selector") or "").strip().strip(".")
-    trk_sub = str(domain_obj.get("tracking_subdomain") or "").strip().strip(".")
-    if rp_sub:
-        rp_name = rp_sub if rp_sub.lower().endswith(f".{domain.lower()}") else f"{rp_sub}.{domain}"
-        records.append({"purpose": "return_path_spf", "type": "CNAME", "name": rp_name, "content": "return.smtp2go.net"})
-    if dkim_sel:
-        dkim_name = (
-            dkim_sel
-            if "._domainkey." in dkim_sel.lower()
-            else f"{dkim_sel}._domainkey.{domain}"
-        )
-        records.append({"purpose": "dkim", "type": "CNAME", "name": dkim_name, "content": "dkim.smtp2go.net"})
-    if trk_sub:
-        trk_name = trk_sub if trk_sub.lower().endswith(f".{domain.lower()}") else f"{trk_sub}.{domain}"
-        records.append({"purpose": "tracking", "type": "CNAME", "name": trk_name, "content": "track.smtp2go.net"})
+    seen_names: set[str] = set()
+    dom_clean = domain.strip().strip(".")
+    dom_low = dom_clean.lower()
+
+    def _add(purpose: str, host: str, content: str) -> None:
+        h = host.strip().strip(".")
+        c = content.strip().strip(".")
+        if not h or not c:
+            return
+        h_low = h.lower()
+        if h_low in seen_names:
+            return
+        seen_names.add(h_low)
+        records.append({"purpose": purpose, "type": "CNAME", "name": h, "content": c})
+
+    def _qualify_host(raw_host: str) -> str:
+        h = raw_host.strip().strip(".")
+        if not h:
+            return ""
+        if h.lower() == dom_low or h.lower().endswith(f".{dom_low}"):
+            return h
+        return f"{h}.{dom_clean}"
+
+    spf_obj = domain_obj.get("spf") if isinstance(domain_obj.get("spf"), dict) else {}
+    rp_raw = str(
+        domain_obj.get("returnpath_subdomain")
+        or domain_obj.get("rpath_selector")
+        or domain_obj.get("subdomain")
+        or domain_obj.get("returnpath")
+        or domain_obj.get("cname_subdomain")
+        or spf_obj.get("host")
+        or ""
+    ).strip()
+    if rp_raw:
+        rp_target = str(
+            domain_obj.get("returnpath_expected")
+            or domain_obj.get("rpath_expected")
+            or domain_obj.get("cname_expected")
+            or spf_obj.get("value")
+            or "return.smtp2go.net"
+        ).strip()
+        _add("return_path_spf", _qualify_host(rp_raw), rp_target)
+
+    dkim_obj = domain_obj.get("dkim") if isinstance(domain_obj.get("dkim"), dict) else {}
+    dkim_raw = str(
+        domain_obj.get("dkim_record_name")
+        or dkim_obj.get("host")
+        or domain_obj.get("dkim_selector")
+        or ""
+    ).strip().strip(".")
+    if dkim_raw:
+        dkim_low = dkim_raw.lower()
+        if "._domainkey" not in dkim_low:
+            dkim_name = f"{dkim_raw}._domainkey.{dom_clean}"
+        elif dkim_low.endswith("._domainkey"):
+            dkim_name = f"{dkim_raw}.{dom_clean}"
+        elif not dkim_low.endswith(f".{dom_low}"):
+            dkim_name = f"{dkim_raw}.{dom_clean}"
+        else:
+            dkim_name = dkim_raw
+        dkim_target = str(
+            domain_obj.get("dkim_expected")
+            or domain_obj.get("dkim_record_value")
+            or dkim_obj.get("value")
+            or "dkim.smtp2go.net"
+        ).strip()
+        _add("dkim", dkim_name, dkim_target)
+
+    tracking_obj = domain_obj.get("tracking") if isinstance(domain_obj.get("tracking"), dict) else {}
+    trk_raw = str(
+        domain_obj.get("tracking_subdomain")
+        or tracking_obj.get("host")
+        or ""
+    ).strip()
+    if trk_raw:
+        trk_target = str(
+            domain_obj.get("tracking_expected")
+            or tracking_obj.get("value")
+            or "track.smtp2go.net"
+        ).strip()
+        _add("tracking", _qualify_host(trk_raw), trk_target)
+
+    trackers = domain_obj.get("trackers")
+    if isinstance(trackers, list):
+        for trk in trackers:
+            if not isinstance(trk, dict):
+                continue
+            thost = str(trk.get("full_domain") or trk.get("subdomain") or "").strip()
+            if not thost:
+                continue
+            ttarget = str(trk.get("cname_expected") or trk.get("target") or "track.smtp2go.net").strip()
+            _add("tracking", _qualify_host(thost), ttarget)
+
     return records
 
 
@@ -694,30 +790,78 @@ def _extract_smtp2go_domain_list(payload: Any) -> list[dict[str, Any]]:
         return []
     data = payload.get("data")
     if isinstance(data, list):
-        return [d for d in data if isinstance(d, dict)]
+        return [_normalize_smtp2go_domain_entry(d) for d in data if isinstance(d, dict)]
     if isinstance(data, dict):
         domains = data.get("domains")
         if isinstance(domains, list):
-            return [d for d in domains if isinstance(d, dict)]
-        if data.get("domain"):
-            return [data]
+            return [_normalize_smtp2go_domain_entry(d) for d in domains if isinstance(d, dict)]
+        if data.get("domain") or data.get("fulldomain"):
+            return [_normalize_smtp2go_domain_entry(data)]
     return []
 
 
 def _find_smtp2go_domain(payload: Any, target: str = TARGET_DOMAIN) -> Optional[dict[str, Any]]:
-    target_low = target.strip().lower()
+    target_low = target.strip().lower().rstrip(".")
     for item in _extract_smtp2go_domain_list(payload):
-        dom = str(item.get("domain") or "").strip().lower()
-        if dom == target_low:
-            return item
+        candidates: list[str] = []
+        if isinstance(item.get("fulldomain"), str):
+            candidates.append(item["fulldomain"])
+        if isinstance(item.get("domain"), str):
+            candidates.append(item["domain"])
+        if isinstance(item.get("name"), str):
+            candidates.append(item["name"])
+        dname = str(item.get("domain_name") or "").strip()
+        tld = str(item.get("tld") or "").strip()
+        if dname and tld:
+            candidates.append(f"{dname}.{tld}")
+        elif dname and "." in dname:
+            candidates.append(dname)
+        for cand in candidates:
+            if cand.strip().lower().rstrip(".") == target_low:
+                return item
     return None
 
 
 def _is_smtp2go_domain_verified(domain_obj: Mapping[str, Any]) -> bool:
-    raw = domain_obj.get("verified")
-    if isinstance(raw, bool):
-        return raw
-    return str(raw or "").strip().lower() in ("true", "1", "yes", "verified")
+    if "verified" in domain_obj and domain_obj.get("verified") is not None:
+        return _as_bool(domain_obj.get("verified"))
+    if "dkim_verified" in domain_obj:
+        if not _as_bool(domain_obj.get("dkim_verified")):
+            return False
+        rp_keys = [
+            k
+            for k in ("rpath_verified", "returnpath_verified", "cname_verified")
+            if k in domain_obj and domain_obj.get(k) is not None
+        ]
+        if rp_keys:
+            return any(_as_bool(domain_obj.get(k)) for k in rp_keys)
+        return True
+    dkim_obj = domain_obj.get("dkim")
+    spf_obj = domain_obj.get("spf")
+    if isinstance(dkim_obj, dict) and isinstance(spf_obj, dict):
+        return _as_bool(dkim_obj.get("status")) and _as_bool(spf_obj.get("status"))
+    return False
+
+
+def _smtp2go_view_domain(
+    http_fn: Callable[..., tuple[int, Any]],
+    headers: Mapping[str, str],
+    domain: str = TARGET_DOMAIN,
+) -> tuple[int, Any]:
+    st, data = http_fn(
+        "POST",
+        "https://api.smtp2go.com/v3/domain/view",
+        headers=headers,
+        body={"domain": domain},
+    )
+    if st == 400:
+        st, data = http_fn(
+            "POST",
+            "https://api.smtp2go.com/v3/domain/view",
+            headers=headers,
+            body={},
+        )
+    return st, data
 
 
 def _merge_spf_records(spf_values: list[str]) -> str:
@@ -839,12 +983,7 @@ def setup_providers(
         out["smtp2go"] = {"ok": True, "configured": False, "status": "not_configured"}
     else:
         s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
-        st, data = http_fn(
-            "POST",
-            "https://api.smtp2go.com/v3/domain/view",
-            headers=s2g_headers,
-            body={"domain": TARGET_DOMAIN},
-        )
+        st, data = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
         if not (200 <= st < 300):
             out["smtp2go"] = {
                 "ok": False,
@@ -886,12 +1025,7 @@ def setup_providers(
                     return out
                 dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
                 if dom_obj is None:
-                    _, rdata = http_fn(
-                        "POST",
-                        "https://api.smtp2go.com/v3/domain/view",
-                        headers=s2g_headers,
-                        body={"domain": TARGET_DOMAIN},
-                    )
+                    _, rdata = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
                     dom_obj = _find_smtp2go_domain(rdata, TARGET_DOMAIN) or {}
 
             is_verified = _is_smtp2go_domain_verified(dom_obj)
@@ -928,6 +1062,9 @@ def setup_smtp2go_dns(
     *,
     dry_run: bool = False,
     fix_duplicate_spf: bool = True,
+    verify_retries: int = 6,
+    verify_delay_sec: float = 5.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
     http_fn: Callable[..., tuple[int, Any]] = _http_json,
 ) -> dict[str, Any]:
     s2g_key = _strip_bearer(env.get("SMTP2GO_API_KEY") or "")
@@ -944,12 +1081,7 @@ def setup_smtp2go_dns(
         }
 
     s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
-    st, data = http_fn(
-        "POST",
-        "https://api.smtp2go.com/v3/domain/view",
-        headers=s2g_headers,
-        body={"domain": TARGET_DOMAIN},
-    )
+    st, data = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
     if not (200 <= st < 300):
         return {"ok": False, "error": f"smtp2go view domain failed (http={st})", "dns": {}, "spf": {}}
     dom_obj = _find_smtp2go_domain(data, TARGET_DOMAIN)
@@ -971,26 +1103,46 @@ def setup_smtp2go_dns(
             return {"ok": False, "error": f"smtp2go add domain failed (http={ast})", "dns": {}, "spf": {}}
         dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
         if dom_obj is None:
-            _, rdata = http_fn(
-                "POST",
-                "https://api.smtp2go.com/v3/domain/view",
-                headers=s2g_headers,
-                body={"domain": TARGET_DOMAIN},
-            )
+            _, rdata = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
             dom_obj = _find_smtp2go_domain(rdata, TARGET_DOMAIN) or {}
 
     cnames = _smtp2go_domain_cnames(dom_obj, TARGET_DOMAIN)
     if not cnames:
-        return {"ok": False, "error": "smtp2go did not return CNAME records for domain", "dns": {}, "spf": {}}
+        return {
+            "ok": False,
+            "error": "smtp2go did not return CNAME records for domain",
+            "domain_keys": sorted(dom_obj.keys()),
+            "dns": {},
+            "spf": {},
+        }
 
     cf_base = f"https://api.cloudflare.com/client/v4/zones/{cf_zone}/dns_records"
     cf_headers = {"Authorization": f"Bearer {cf_token}"}
     cst, cdata = http_fn("GET", f"{cf_base}?per_page=100", headers=cf_headers)
     if not (200 <= cst < 300) or not isinstance(cdata, dict) or not cdata.get("success", True):
-        return {"ok": False, "error": f"failed to list Cloudflare DNS records (http={cst})", "dns": {}, "spf": {}}
+        err_out: dict[str, Any] = {
+            "ok": False,
+            "error": f"failed to list Cloudflare DNS records (http={cst})",
+            "dns": {},
+            "spf": {},
+            "cname_records": cnames,
+        }
+        if isinstance(cdata, dict) and cdata.get("errors"):
+            err_out["cf_errors"] = [
+                {"code": e.get("code"), "message": str(e.get("message") or "")[:200]}
+                for e in (cdata.get("errors") or [])
+                if isinstance(e, dict)
+            ]
+        return err_out
     records = cdata.get("result")
     if not isinstance(records, list):
-        return {"ok": False, "error": "unexpected Cloudflare DNS records payload", "dns": {}, "spf": {}}
+        return {
+            "ok": False,
+            "error": "unexpected Cloudflare DNS records payload",
+            "dns": {},
+            "spf": {},
+            "cname_records": cnames,
+        }
 
     dns_results: dict[str, str] = {}
     all_ok = True
@@ -1100,19 +1252,30 @@ def setup_smtp2go_dns(
                 }
 
     verified = _is_smtp2go_domain_verified(dom_obj)
-    if not dry_run:
-        vst, vdata = http_fn(
-            "POST",
-            "https://api.smtp2go.com/v3/domain/verify",
-            headers=s2g_headers,
-            body={"domain": TARGET_DOMAIN},
-        )
-        if 200 <= vst < 300:
-            vdom = _find_smtp2go_domain(vdata, TARGET_DOMAIN)
+    latest_dom = dom_obj
+    if not dry_run and not verified:
+        attempts = max(1, int(verify_retries))
+        for attempt in range(attempts):
+            vst, vdata = http_fn(
+                "POST",
+                "https://api.smtp2go.com/v3/domain/verify",
+                headers=s2g_headers,
+                body={"domain": TARGET_DOMAIN},
+            )
+            vdom = _find_smtp2go_domain(vdata, TARGET_DOMAIN) if 200 <= vst < 300 else None
+            if vdom is None:
+                rst, rdata = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
+                if 200 <= rst < 300:
+                    vdom = _find_smtp2go_domain(rdata, TARGET_DOMAIN)
             if vdom is not None:
+                latest_dom = vdom
                 verified = _is_smtp2go_domain_verified(vdom)
+                if verified:
+                    break
+            if attempt + 1 < attempts and verify_delay_sec > 0:
+                sleep_fn(verify_delay_sec)
 
-    return {
+    result: dict[str, Any] = {
         "ok": bool(all_ok and (dry_run or verified)),
         "domain": TARGET_DOMAIN,
         "verified": verified,
@@ -1120,6 +1283,12 @@ def setup_smtp2go_dns(
         "spf": spf_info,
         "cname_records": cnames,
     }
+    if not verified and not dry_run:
+        result["domain_keys"] = sorted(latest_dom.keys())
+        result["dkim_verified"] = latest_dom.get("dkim_verified")
+        result["rpath_verified"] = latest_dom.get("rpath_verified")
+        result["cname_verified"] = latest_dom.get("cname_verified")
+    return result
 
 
 def save_smtp2go_key(api_key: str, *, target_path: Optional[Path] = None) -> dict[str, Any]:
@@ -1257,12 +1426,118 @@ async def send_announcement_cmd(
     }
 
 
+def _snapshot_provider_counts(target_router: mail_router.MailRouter) -> dict[str, int]:
+    return {
+        name: int((st or {}).get("day_count") or 0)
+        for name, st in target_router._providers.items()
+    }
+
+
+def _detect_used_provider(target_router: mail_router.MailRouter, before_counts: Mapping[str, int]) -> str:
+    for name, st in target_router._providers.items():
+        after = int((st or {}).get("day_count") or 0)
+        if after > int(before_counts.get(name, 0)):
+            return name
+    return ""
+
+
 async def run_failover_test(
     to_email: str,
     *,
     env: Mapping[str, str],
     router: Optional[mail_router.MailRouter] = None,
+    full_chain: bool = False,
 ) -> dict[str, Any]:
+    now_ts = time.time()
+    if full_chain:
+        meta_router = router if router is not None else mail_router.MailRouter(state_path=None)
+        hs = meta_router.health_status(env=env)
+
+        # 1. Tier 1: Brevo primary (all channels healthy)
+        r_brevo = router if router is not None else mail_router.MailRouter(state_path=None)
+        before = _snapshot_provider_counts(r_brevo)
+        brevo_ok = await r_brevo.send_email(
+            to_email,
+            "[实测 1/4] OpenCELST 邮件主通道 (Brevo)",
+            "<p>第一通道 <strong>Brevo</strong> 正常投递验证（Brevo→Resend→SMTP2GO）。</p>",
+            "第一通道 Brevo 正常投递验证（Brevo→Resend→SMTP2GO）。",
+            env=env,
+            sender="noreply",
+        )
+        brevo_prov = _detect_used_provider(r_brevo, before)
+
+        # 2. Tier 2: Brevo quota exhausted (402) -> Resend
+        r_resend = router if router is not None else mail_router.MailRouter(state_path=None)
+        r_resend._record_failure(
+            "brevo", "quota_daily", mail_router.next_utc_day_ts(now_ts), status_code=402, now=now_ts
+        )
+        before = _snapshot_provider_counts(r_resend)
+        resend_ok = await r_resend.send_email(
+            to_email,
+            "[实测 2/4] OpenCELST 故障切换 (Brevo→Resend)",
+            "<p>模拟 Brevo 日额度耗尽 (402)，本邮件已无缝切换至 <strong>Resend</strong>。</p>",
+            "模拟 Brevo 日额度耗尽 (402)，本邮件已无缝切换至 Resend。",
+            env=env,
+            sender="noreply",
+        )
+        resend_prov = _detect_used_provider(r_resend, before)
+
+        # 3. Tier 3: Brevo exhausted (402) + Resend failed (503) -> SMTP2GO
+        r_s2g_fo = router if router is not None else mail_router.MailRouter(state_path=None)
+        r_s2g_fo._record_failure(
+            "brevo", "quota_daily", mail_router.next_utc_day_ts(now_ts), status_code=402, now=now_ts
+        )
+        r_s2g_fo._record_failure("resend", "transient", now_ts + 300, status_code=503, now=now_ts)
+        before = _snapshot_provider_counts(r_s2g_fo)
+        s2g_fo_ok = await r_s2g_fo.send_email(
+            to_email,
+            "[实测 3/4] OpenCELST 故障切换 (Brevo→Resend→SMTP2GO)",
+            "<p>模拟 Brevo 耗尽 (402) 且 Resend 冷却 (503)，本邮件已无缝切换至 <strong>SMTP2GO</strong>。</p>",
+            "模拟 Brevo 耗尽 (402) 且 Resend 冷却 (503)，本邮件已无缝切换至 SMTP2GO。",
+            env=env,
+            sender="noreply",
+        )
+        s2g_fo_prov = _detect_used_provider(r_s2g_fo, before)
+
+        # 4. Direct SMTP2GO check
+        r_s2g_dir = router if router is not None else mail_router.MailRouter(state_path=None)
+        before = _snapshot_provider_counts(r_s2g_dir)
+        s2g_direct_ok = await r_s2g_dir.send_email(
+            to_email,
+            "[实测 4/4] OpenCELST SMTP2GO 第三通道直发验证",
+            "<p>这是一封通过 <strong>SMTP2GO</strong> 第三通道直接发出的测试邮件。</p>",
+            "这是一封通过 SMTP2GO 第三通道直接发出的测试邮件。",
+            env=env,
+            sender="noreply",
+            provider="smtp2go",
+        )
+        s2g_direct_prov = _detect_used_provider(r_s2g_dir, before)
+
+        return {
+            "ok": bool(
+                brevo_ok
+                and brevo_prov == "brevo"
+                and resend_ok
+                and resend_prov == "resend"
+                and s2g_fo_ok
+                and s2g_fo_prov == "smtp2go"
+                and s2g_direct_ok
+                and s2g_direct_prov == "smtp2go"
+            ),
+            "to": to_email,
+            "provider_order": hs.get("provider_order", []),
+            "active_providers": hs.get("active_providers", []),
+            "routing_mode": hs.get("routing_mode", "priority"),
+            "brevo_primary_ok": bool(brevo_ok and brevo_prov == "brevo"),
+            "brevo_primary_provider": brevo_prov,
+            "failover_to_resend_ok": bool(resend_ok and resend_prov == "resend"),
+            "failover_to_resend_provider": resend_prov,
+            "failover_to_smtp2go_ok": bool(s2g_fo_ok and s2g_fo_prov == "smtp2go"),
+            "failover_to_smtp2go_provider": s2g_fo_prov,
+            "smtp2go_direct_ok": bool(s2g_direct_ok and s2g_direct_prov == "smtp2go"),
+            "smtp2go_direct_provider": s2g_direct_prov,
+        }
+
     direct_router = router if router is not None else mail_router.MailRouter(state_path=None)
     hs = direct_router.health_status(env=env)
     s2g_direct_ok = await direct_router.send_email(
@@ -1276,7 +1551,6 @@ async def run_failover_test(
     )
 
     failover_router = router if router is not None else mail_router.MailRouter(state_path=None)
-    now_ts = __import__("time").time()
     failover_router._record_failure("brevo", "transient", now_ts + 300, status_code=503, now=now_ts)
     failover_router._record_failure("resend", "transient", now_ts + 300, status_code=503, now=now_ts)
     failover_to_s2g_ok = await failover_router.send_email(
@@ -1325,6 +1599,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ft = sub.add_parser("failover-test", help="Test SMTP2GO direct send and Brevo->Resend->SMTP2GO failover")
     p_ft.add_argument("--to", required=True, help="Recipient email address")
+    p_ft.add_argument("--full-chain", action="store_true", help="Verify all 3 tiers (Brevo, Brevo->Resend, Brevo+Resend->SMTP2GO, direct SMTP2GO)")
 
     p_sm = sub.add_parser("smoke-test", help="Send 3 test emails (noreply, hello, support)")
     p_sm.add_argument("--to", required=True, help="Recipient email address")
@@ -1388,7 +1663,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0 if res.get("ok") else 1
 
     if args.command == "failover-test":
-        res = asyncio.run(run_failover_test(args.to, env=env))
+        res = asyncio.run(run_failover_test(args.to, env=env, full_chain=bool(args.full_chain)))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 

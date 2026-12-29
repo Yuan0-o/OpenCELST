@@ -962,8 +962,12 @@ server {{
             'senders.get("support") == "support@opencelst.cv"',
             'senders.get("reply_to") == "support@opencelst.cv"',
             "mail_ops.setup_cloudflare_routing(env)",
+            "mail_ops.load_env()",
+            "mail_ops.setup_smtp2go_dns(env)",
             "mail_ops.setup_providers(env)",
             "mail_ops.run_smoke_test(",
+            "mail_ops.run_failover_test(",
+            '["brevo", "resend", "smtp2go"]',
         ):
             self.assertIn(needle, deploy_src, f"deploy_remote.sh missing {needle}")
 

@@ -349,6 +349,9 @@ assert mode == "priority", f"unexpected mail routing_mode: {mode!r}"
 if "brevo" in active:
     assert providers and providers[0] == "brevo", f"mail_providers[0] != brevo: {providers!r}"
     assert primary == "brevo", f"primary_provider != brevo: {primary!r}"
+if "smtp2go" in active:
+    assert active[:3] == ["brevo", "resend", "smtp2go"], f"unexpected active order: {active!r}"
+    assert providers[:3] == ["brevo", "resend", "smtp2go"], f"unexpected providers order: {providers!r}"
 senders = mr.get("senders") or {}
 assert senders.get("noreply") == "noreply@opencelst.cv", f"bad noreply sender: {senders!r}"
 assert senders.get("hello") == "hello@opencelst.cv", f"bad hello sender: {senders!r}"
@@ -727,6 +730,35 @@ if "brevo" in configured and "resend" in configured:
     assert cands_503 and cands_503[0] == "resend", f"503 failover failed: {cands_503!r}"
     assert "brevo" in cands_503 and cands_503.index("brevo") > cands_503.index("resend"), f"503 tier order wrong: {cands_503!r}"
 
+if {"brevo", "resend", "smtp2go"} <= set(configured):
+    r_3 = mail_router.MailRouter(state_path=None)
+    cands_3 = r_3._select_candidates(env=env, now=ts)
+    assert cands_3[:3] == ["brevo", "resend", "smtp2go"], f"3-tier priority check failed: {cands_3!r}"
+
+    # Simulate Brevo remote 402 + Resend 503 transient -> SMTP2GO moves to front
+    r_3_fail = mail_router.MailRouter(state_path=None)
+    k1, u1 = mail_router.classify_http_failure(
+        402, '{"code":"not_enough_credits","message":"Not enough credits"}', None, env=env, now=ts
+    )
+    r_3_fail._record_failure("brevo", k1, u1, status_code=402, now=ts)
+    k2, u2 = mail_router.classify_http_failure(503, "service unavailable", None, env=env, now=ts)
+    r_3_fail._record_failure("resend", k2, u2, status_code=503, now=ts)
+    cands_3_fail = r_3_fail._select_candidates(env=env, now=ts)
+    assert cands_3_fail and cands_3_fail[0] == "smtp2go", f"3-tier remote failover to smtp2go failed: {cands_3_fail!r}"
+
+    # Simulate Brevo local daily full + Resend local daily full -> SMTP2GO moves to front
+    r_3_local = mail_router.MailRouter(state_path=None)
+    b_limit, _ = r_3_local._limits("brevo", env)
+    rs_limit, _ = r_3_local._limits("resend", env)
+    with r_3_local._lock:
+        b_st = r_3_local._ensure_state_locked("brevo", ts)
+        b_st["day_count"] = max(1, b_limit) if b_limit > 0 else 1
+        rs_st = r_3_local._ensure_state_locked("resend", ts)
+        rs_st["day_count"] = max(1, rs_limit) if rs_limit > 0 else 1
+    if b_limit > 0 and rs_limit > 0:
+        cands_3_local = r_3_local._select_candidates(env=env, now=ts)
+        assert cands_3_local and cands_3_local[0] == "smtp2go", f"3-tier local quota failover to smtp2go failed: {cands_3_local!r}"
+
 print("[mail failover self-check OK]")
 PY
 )
@@ -746,7 +778,9 @@ from server import secret_vault
 secret_vault.load_runtime_env()
 from server.tools import mail_ops
 
-env = dict(os.environ)
+# Read full vault env directly so CI_CF_API_TOKEN / CI_CF_ZONE_ID are available to mail_ops
+# (load_runtime_env intentionally omits CI_* keys from the API runtime process environment).
+env = mail_ops.load_env()
 
 # 1. Cloudflare Email Routing (noreply@ -> drop; support@/hello@ -> 3 recipients via Worker when permitted)
 try:
@@ -755,14 +789,27 @@ try:
 except Exception as exc:
     print(f"[mail-ops cloudflare] WARN exception={type(exc).__name__}: {exc}", flush=True)
 
-# 2. Provider sync (Resend domain check + Brevo 3-sender registration + optional SMTP2GO)
+# 2. SMTP2GO DNS & domain verification (when SMTP2GO_API_KEY is configured)
+if (env.get("SMTP2GO_API_KEY") or "").strip():
+    try:
+        dns_res = mail_ops.setup_smtp2go_dns(env)
+        print("[mail-ops smtp2go-dns] " + json.dumps(dns_res, ensure_ascii=False), flush=True)
+    except Exception as exc:
+        print(f"[mail-ops smtp2go-dns] WARN exception={type(exc).__name__}: {exc}", flush=True)
+
+# 3. Provider sync (Resend domain check + Brevo 3-sender registration + optional SMTP2GO)
+pv_res = {}
 try:
     pv_res = mail_ops.setup_providers(env)
     print("[mail-ops providers] " + json.dumps(pv_res, ensure_ascii=False), flush=True)
 except Exception as exc:
     print(f"[mail-ops providers] WARN exception={type(exc).__name__}: {exc}", flush=True)
+if (env.get("SMTP2GO_API_KEY") or "").strip():
+    assert pv_res.get("smtp2go", {}).get("verified") is True, (
+        f"SMTP2GO domain verification failed: {pv_res.get('smtp2go')!r}"
+    )
 
-# 3. One-shot 3-mailbox real smoke-test (stamp prevents spamming on future deploys)
+# 4. One-shot 3-mailbox real smoke-test (stamp prevents spamming on future deploys)
 stamp_path = repo_dir / "server" / "data" / ".mail_three_mailbox_smoke_v1.json"
 if stamp_path.is_file():
     print("[mail-ops smoke-test] already verified (stamp present)", flush=True)
@@ -775,6 +822,27 @@ else:
     tmp_stamp.write_text(json.dumps(sm_res, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(tmp_stamp, 0o644)
     os.replace(tmp_stamp, stamp_path)
+
+# 5. One-shot live 3-tier failover test (Brevo -> Resend -> SMTP2GO + direct SMTP2GO)
+failover_stamp = repo_dir / "server" / "data" / ".mail_failover_3tier_v1.json"
+if (
+    (env.get("BREVO_API_KEY") or "").strip()
+    and (env.get("RESEND_API_KEY") or "").strip()
+    and (env.get("SMTP2GO_API_KEY") or "").strip()
+):
+    if failover_stamp.is_file():
+        print("[mail-ops failover-3tier] already verified (stamp present)", flush=True)
+    else:
+        ft_res = asyncio.run(
+            mail_ops.run_failover_test("yuan47578@gmail.com", env=env, full_chain=True)
+        )
+        print("[mail-ops failover-3tier] " + json.dumps(ft_res, ensure_ascii=False), flush=True)
+        assert ft_res.get("ok") is True, f"3-tier mail failover test failed: {ft_res!r}"
+        failover_stamp.parent.mkdir(parents=True, exist_ok=True)
+        tmp_ft = failover_stamp.with_suffix(".json.tmp")
+        tmp_ft.write_text(json.dumps(ft_res, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.chmod(tmp_ft, 0o644)
+        os.replace(tmp_ft, failover_stamp)
 PY
 )
 (cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
