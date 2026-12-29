@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
+import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/ui/ios/celst_pill_badge.dart';
 import 'package:opencelst/ui/screens/home_screen.dart';
