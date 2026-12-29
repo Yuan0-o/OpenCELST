@@ -49,6 +49,48 @@ Future<bool> showExamExitConfirmDialog(
   }
 }
 
+/// Displays a non-dismissible iOS frosted-glass dialog after returning to an
+/// exam that was automatically paused when switching apps or browser tabs.
+/// Returns `true` to continue the exam, or `false` to exit back to Home.
+Future<bool> showExamResumeAfterPauseDialog(
+  BuildContext context, {
+  ValueChanged<BuildContext?>? onDialogContextChanged,
+}) async {
+  try {
+    final shouldContinue = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        onDialogContextChanged?.call(ctx);
+        return PopScope<Object?>(
+          canPop: false,
+          child: CelstAlertDialog(
+            title: const Text('考试已暂停'),
+            content: const Text(
+              '检测到您切换了应用或页面，考试已自动暂停。是否继续当前考试？退出后本次考试进度和未提交录音将不会保留。',
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('退出考试'),
+                isDestructive: true,
+                onPressed: () => Navigator.of(ctx).pop(false),
+              ),
+              CelstAlertAction(
+                label: const Text('继续考试'),
+                isDefault: true,
+                onPressed: () => Navigator.of(ctx).pop(true),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    return shouldContinue != false;
+  } finally {
+    onDialogContextChanged?.call(null);
+  }
+}
+
 /// Cross-platform back navigation / gesture / shortcut / window-exit guard.
 ///
 /// Intercepts:

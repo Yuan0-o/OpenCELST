@@ -214,7 +214,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     _watchdogTimer?.cancel();
     if (!isRemote) return;
     _watchdogTimer = Timer(const Duration(seconds: 15), () {
-      if (!mounted || _hasProgressed || _completedReported) return;
+      if (!mounted || !widget.playing || _hasProgressed || _completedReported) {
+        return;
+      }
       if (_activeBackupIdx + 1 < (_resolved?.backupUris.length ?? 0)) {
         _tryNextBackupUri();
         return;
@@ -371,13 +373,19 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     try {
       await player.setRate(widget.playbackRate);
     } catch (_) {}
+    if (!mounted || _player != player) return;
     if (_startMs > 0) {
       await player.seek(Duration(milliseconds: _startMs));
       _seekingToStart = false;
-      if (mounted) setState(() => _positionMs = _startMs);
+      if (!mounted || _player != player) return;
+      setState(() => _positionMs = _startMs);
       if (widget.playing) {
         await player.play();
+      } else {
+        await player.pause();
       }
+    } else if (!widget.playing) {
+      await player.pause();
     }
     if (mounted && !widget.playing) {
       setState(() => _loading = false);
@@ -483,6 +491,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
           await player.setVolume(0.0);
           await player.setRate(widget.playbackRate);
+          if (!widget.playing) {
+            await player.pause();
+          }
         })
         .catchError((Object _) {
           if (!mounted || _openedClipUri != uri || !_isClipPlaylist) return;
@@ -517,6 +528,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     try {
       final dur = await audio.playBytes(audioBytes, mimeType: 'audio/mpeg');
       if (!mounted || token != _playlistRunToken || !_isClipPlaylist) return;
+      if (!widget.playing) {
+        await audio.pause();
+      }
       if (dur != null && dur.inMilliseconds >= 1000) {
         _durationReported = true;
         widget.onDurationMs?.call(dur.inMilliseconds);
@@ -716,6 +730,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
     if (oldWidget.playing != widget.playing) {
       if (widget.playing) {
+        if (_loading && !_hasProgressed && !_completedReported) {
+          _armWatchdog(isRemote: !(_resolved?.isLocalCache ?? true));
+        }
         player.setVolume(_targetVolume()).then((_) async {
           if (mounted && _player == player && widget.playing) {
             await player.setRate(widget.playbackRate);

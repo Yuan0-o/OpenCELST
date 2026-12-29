@@ -64,5 +64,55 @@ class TestWebBackGuardContract(unittest.TestCase):
         self.assertIn("PopScope<Object?>", code)
 
 
+class TestWebFocusGuardContract(unittest.TestCase):
+    def test_web_focus_guard_api_matches_stub(self) -> None:
+        stub = (ROOT / "lib" / "core" / "navigation" / "web_focus_guard_stub.dart").read_text(
+            encoding="utf-8"
+        )
+        web = (ROOT / "lib" / "core" / "navigation" / "web_focus_guard_web.dart").read_text(
+            encoding="utf-8"
+        )
+        for signature in (
+            "typedef FocusLostCallback = void Function();",
+            "typedef FocusRegainedCallback = void Function();",
+            "abstract class WebFocusGuardHandle",
+            "WebFocusGuardHandle installWebFocusGuard(",
+            "bool isWebFocusInsideIframe()",
+        ):
+            self.assertIn(signature, stub)
+            self.assertIn(signature, web)
+
+    def test_web_focus_guard_registers_and_cleans_up_events(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "core" / "navigation" / "web_focus_guard_web.dart").read_text(
+                encoding="utf-8"
+            )
+        )
+        for event_name in (
+            "visibilitychange",
+            "blur",
+            "focus",
+            "pagehide",
+            "pageshow",
+        ):
+            self.assertIn(f"addEventListener('{event_name}'", code)
+            self.assertIn(f"removeEventListener('{event_name}'", code)
+        self.assertIn("IFRAME", code)
+
+    def test_exam_flow_wires_auto_pause_and_resume_prompt(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "ui" / "screens" / "exam_flow_screen.dart").read_text(
+                encoding="utf-8"
+            )
+        )
+        for symbol in (
+            "AppLifecycleListener(",
+            "installWebFocusGuard(",
+            "showExamResumeAfterPauseDialog(",
+            "unlockAudioOnUserGesture();",
+        ):
+            self.assertIn(symbol, code)
+
+
 if __name__ == "__main__":
     unittest.main()

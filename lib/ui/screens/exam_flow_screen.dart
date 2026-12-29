@@ -9,6 +9,7 @@ import '../../core/audio/dual_track_recorder.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/navigation/web_focus_guard.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -208,6 +209,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   bool _exitDialogOpen = false;
   bool _exiting = false;
   BuildContext? _exitDialogContext;
+  AppLifecycleListener? _lifecycleListener;
+  WebFocusGuardHandle? _webFocusGuard;
+  bool _leftExamForeground = false;
+  bool _resumeDialogOpen = false;
+  bool _resumeDialogScheduled = false;
+  BuildContext? _resumeDialogContext;
 
   // Local audio buffers: uploaded in one batch after the entire exam ends.
   RecordedAudio? _partAAudio;
@@ -286,6 +293,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _recorder.recordVolume = widget.config.recordVolume;
     _startedAt = DateTime.now();
     _beepWav = generateBeepWav();
+    _lifecycleListener = AppLifecycleListener(
+      onStateChange: _handleAppLifecycleStateChanged,
+    );
+    _webFocusGuard = installWebFocusGuard(
+      onFocusLost: () => _handleExamFocusLost(fromInactiveOnly: false),
+      onFocusRegained: _handleExamFocusRegained,
+    );
     _levelSub = _recorder.levelStream.listen((lvl) {
       if (!mounted || _isPaused) return;
       setState(() {
@@ -363,6 +377,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   @override
   void dispose() {
     _stageEpoch += 1;
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    _webFocusGuard?.dispose();
+    _webFocusGuard = null;
     _clockTimer?.cancel();
     _beepWaitTimer?.cancel();
     _subtitleTicker?.cancel();
@@ -373,8 +391,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     super.dispose();
   }
 
-  void _setPaused(bool nextPaused) {
-    if (widget.config.strictExamMode ||
+  void _setPaused(bool nextPaused, {bool force = false}) {
+    if ((!force && widget.config.strictExamMode) ||
         _stage == _Stage.grading ||
         _isPaused == nextPaused) {
       return;
@@ -396,6 +414,82 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (_isRecordingStage && _recorder.isRecording) {
         unawaited(_recorder.resume());
       }
+    }
+  }
+
+  void _handleAppLifecycleStateChanged(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.inactive:
+        _handleExamFocusLost(fromInactiveOnly: true);
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _handleExamFocusLost(fromInactiveOnly: false);
+      case AppLifecycleState.resumed:
+        _handleExamFocusRegained();
+    }
+  }
+
+  void _handleExamFocusLost({required bool fromInactiveOnly}) {
+    if (!mounted || _exiting || _stage == _Stage.grading) return;
+    if (fromInactiveOnly && isWebFocusInsideIframe()) return;
+    if (!_isPaused) {
+      _setPaused(true, force: true);
+    }
+    if (_exitDialogOpen || _resumeDialogOpen) return;
+    _leftExamForeground = true;
+  }
+
+  void _handleExamFocusRegained() {
+    if (!mounted || _exiting || _stage == _Stage.grading) return;
+    if (!_leftExamForeground) return;
+    if (_resumeDialogOpen || _resumeDialogScheduled || _exitDialogOpen) return;
+    _leftExamForeground = false;
+    _resumeDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resumeDialogScheduled = false;
+      if (!mounted ||
+          _exiting ||
+          _stage == _Stage.grading ||
+          _resumeDialogOpen ||
+          _exitDialogOpen ||
+          _leftExamForeground) {
+        return;
+      }
+      unawaited(_promptResumeAfterBackgroundPause());
+    });
+  }
+
+  Future<void> _promptResumeAfterBackgroundPause() async {
+    if (!mounted ||
+        _exiting ||
+        _resumeDialogOpen ||
+        _exitDialogOpen ||
+        _stage == _Stage.grading) {
+      return;
+    }
+    _resumeDialogOpen = true;
+    var shouldContinue = true;
+    try {
+      shouldContinue = await showExamResumeAfterPauseDialog(
+        context,
+        onDialogContextChanged: (ctx) => _resumeDialogContext = ctx,
+      );
+    } finally {
+      _resumeDialogOpen = false;
+      _resumeDialogContext = null;
+    }
+    if (!mounted || _exiting) return;
+    if (shouldContinue) {
+      unlockAudioOnUserGesture();
+      if (_stage != _Stage.grading && _isPaused) {
+        _setPaused(false, force: true);
+      }
+    } else {
+      _exiting = true;
+      await _stopAllExamMedia();
+      if (!mounted) return;
+      widget.onExit();
     }
   }
 
@@ -1392,6 +1486,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         Navigator.of(dlgCtx).pop(false);
       }
     }
+    if (_resumeDialogOpen) {
+      final dlgCtx = _resumeDialogContext;
+      if (dlgCtx != null && dlgCtx.mounted) {
+        Navigator.of(dlgCtx).pop(true);
+      }
+    }
     widget.onFinished(record);
   }
 
@@ -1412,7 +1512,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _exitDialogOpen = true;
     final autoPaused = _stage != _Stage.grading && !_isPaused;
     if (autoPaused) {
-      _setPaused(true);
+      _setPaused(true, force: true);
     }
     var confirmed = false;
     try {
@@ -1430,8 +1530,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           mounted &&
           !_exiting &&
           _isPaused &&
-          _stage != _Stage.grading) {
-        _setPaused(false);
+          _stage != _Stage.grading &&
+          !_resumeDialogOpen &&
+          !_leftExamForeground) {
+        _setPaused(false, force: true);
       }
     }
   }
