@@ -1296,7 +1296,7 @@ void main() {
 
         // Start page: light -> dark -> light without recreating screen.
         final startScaffoldLight = tester.widget<Scaffold>(find.byType(Scaffold));
-        expect(startScaffoldLight.backgroundColor, CelstPalette.light.canvasBg);
+        expect(startScaffoldLight.backgroundColor, Colors.transparent);
         expect(
           CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
           isFalse,
@@ -1305,7 +1305,7 @@ void main() {
         themeMode.value = ThemeMode.dark;
         await settleBounded(tester);
         final startScaffoldDark = tester.widget<Scaffold>(find.byType(Scaffold));
-        expect(startScaffoldDark.backgroundColor, CelstPalette.dark.canvasBg);
+        expect(startScaffoldDark.backgroundColor, Colors.transparent);
         expect(
           CelstColors.of(tester.element(find.byType(Scaffold))).isDark,
           isTrue,
@@ -1315,7 +1315,7 @@ void main() {
         await settleBounded(tester);
         expect(
           tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-          CelstPalette.light.canvasBg,
+          Colors.transparent,
         );
         expect(
           CelstColors.of(tester.element(find.byType(Scaffold))).isDark,

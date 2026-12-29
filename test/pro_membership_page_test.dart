@@ -181,6 +181,7 @@ void main() {
 
       // Contact developer opens bottom sheet with support email
       await tester.ensureVisible(find.text('联系开发者'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('联系开发者'));
       await tester.pumpAndSettle();
       expect(find.text('support@opencelst.cv'), findsOneWidget);
@@ -232,7 +233,10 @@ void main() {
     expect(find.text('·'), findsNothing);
     expect(find.text('已解锁'), findsNWidgets(3));
 
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('联系开发者'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('联系开发者'));
     await tester.pumpAndSettle();
     expect(find.text('support@opencelst.cv'), findsOneWidget);
