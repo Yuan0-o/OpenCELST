@@ -849,6 +849,37 @@ assert.ok(rUnknown.rejected);
         self.assertIn("api.smtp2go.com", called_urls[2])
         self.assertIn("api.smtp2go.com", called_urls[3])
 
+    def test_setup_providers_surfaces_smtp2go_api_error_without_secrets(self) -> None:
+        env = {
+            "RESEND_API_KEY": "rs_dummy",
+            "BREVO_API_KEY": "bv_dummy",
+            "SMTP2GO_API_KEY": "api-s2g-secret-400",
+        }
+
+        def fake_http(method, url, *, headers, body=None, timeout=20.0):
+            if "api.resend.com/domains" in url:
+                return 403, {}
+            if "api.brevo.com/v3/senders" in url:
+                return 200, {"senders": [{"email": m, "active": True} for m in mail_ops.ALL_MAILBOXES]}
+            if "smtp2go.com/v3/domain/view" in url:
+                return 400, {
+                    "data": {
+                        "error_code": "E_ApiResponseCodes_PERMISSION_DENIED",
+                        "error": "Permission denied",
+                    }
+                }
+            return 500, {}
+
+        res = mail_ops.setup_providers(env, http_fn=fake_http)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["smtp2go"]["status"], "view_domain_http_400")
+        self.assertEqual(res["smtp2go"]["api_error_code"], "E_ApiResponseCodes_PERMISSION_DENIED")
+        self.assertEqual(res["smtp2go"]["api_error"], "Permission denied")
+        dumped = json.dumps(res)
+        self.assertNotIn("api-s2g-secret-400", dumped)
+        self.assertNotIn("rs_dummy", dumped)
+        self.assertNotIn("bv_dummy", dumped)
+
     def test_setup_cloudflare_missing_creds_fails_cleanly_without_secrets(self) -> None:
         res = mail_ops.setup_cloudflare_routing({})
         self.assertFalse(res["ok"])

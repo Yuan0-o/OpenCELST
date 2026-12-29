@@ -843,6 +843,21 @@ def _is_smtp2go_domain_verified(domain_obj: Mapping[str, Any]) -> bool:
     return False
 
 
+def _extract_smtp2go_error_info(payload: Any) -> dict[str, str]:
+    info: dict[str, str] = {}
+    if not isinstance(payload, dict):
+        return info
+    data = payload.get("data")
+    data_dict = data if isinstance(data, dict) else {}
+    code = str(data_dict.get("error_code") or payload.get("error_code") or "").strip()[:200]
+    err = str(data_dict.get("error") or payload.get("error") or "").strip()[:200]
+    if code:
+        info["api_error_code"] = code
+    if err:
+        info["api_error"] = err
+    return info
+
+
 def _smtp2go_view_domain(
     http_fn: Callable[..., tuple[int, Any]],
     headers: Mapping[str, str],
@@ -985,13 +1000,15 @@ def setup_providers(
         s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
         st, data = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
         if not (200 <= st < 300):
-            out["smtp2go"] = {
+            s2g_err = {
                 "ok": False,
                 "configured": True,
                 "domain": TARGET_DOMAIN,
                 "verified": False,
                 "status": f"view_domain_http_{st}",
             }
+            s2g_err.update(_extract_smtp2go_error_info(data))
+            out["smtp2go"] = s2g_err
             out["ok"] = False
         else:
             dom_obj = _find_smtp2go_domain(data, TARGET_DOMAIN)
@@ -1014,13 +1031,15 @@ def setup_providers(
                     body={"domain": TARGET_DOMAIN, "auto_verify": True},
                 )
                 if not (200 <= ast < 300):
-                    out["smtp2go"] = {
+                    s2g_add_err = {
                         "ok": False,
                         "configured": True,
                         "domain": TARGET_DOMAIN,
                         "verified": False,
                         "status": f"add_domain_http_{ast}",
                     }
+                    s2g_add_err.update(_extract_smtp2go_error_info(adata))
+                    out["smtp2go"] = s2g_add_err
                     out["ok"] = False
                     return out
                 dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
@@ -1083,7 +1102,9 @@ def setup_smtp2go_dns(
     s2g_headers = {"X-Smtp2go-Api-Key": s2g_key}
     st, data = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
     if not (200 <= st < 300):
-        return {"ok": False, "error": f"smtp2go view domain failed (http={st})", "dns": {}, "spf": {}}
+        err_res = {"ok": False, "error": f"smtp2go view domain failed (http={st})", "dns": {}, "spf": {}}
+        err_res.update(_extract_smtp2go_error_info(data))
+        return err_res
     dom_obj = _find_smtp2go_domain(data, TARGET_DOMAIN)
     if dom_obj is None:
         if dry_run:
@@ -1100,7 +1121,9 @@ def setup_smtp2go_dns(
             body={"domain": TARGET_DOMAIN, "auto_verify": True},
         )
         if not (200 <= ast < 300):
-            return {"ok": False, "error": f"smtp2go add domain failed (http={ast})", "dns": {}, "spf": {}}
+            err_res = {"ok": False, "error": f"smtp2go add domain failed (http={ast})", "dns": {}, "spf": {}}
+            err_res.update(_extract_smtp2go_error_info(adata))
+            return err_res
         dom_obj = _find_smtp2go_domain(adata, TARGET_DOMAIN)
         if dom_obj is None:
             _, rdata = _smtp2go_view_domain(http_fn, s2g_headers, TARGET_DOMAIN)
@@ -1513,7 +1536,21 @@ async def run_failover_test(
         )
         s2g_direct_prov = _detect_used_provider(r_s2g_dir, before)
 
-        return {
+        diagnostics: dict[str, dict[str, Any]] = {}
+        for stage_name, stage_ok, stage_prov, expected_prov, stage_router in (
+            ("brevo_primary", brevo_ok, brevo_prov, "brevo", r_brevo),
+            ("failover_to_resend", resend_ok, resend_prov, "resend", r_resend),
+            ("failover_to_smtp2go", s2g_fo_ok, s2g_fo_prov, "smtp2go", r_s2g_fo),
+            ("smtp2go_direct", s2g_direct_ok, s2g_direct_prov, "smtp2go", r_s2g_dir),
+        ):
+            if not (stage_ok and stage_prov == expected_prov):
+                st_entry = stage_router._providers.get(expected_prov) or {}
+                diagnostics[stage_name] = {
+                    "last_status": int(st_entry.get("last_status") or 0),
+                    "last_error_kind": str(st_entry.get("last_error_kind") or ""),
+                }
+
+        out_ft: dict[str, Any] = {
             "ok": bool(
                 brevo_ok
                 and brevo_prov == "brevo"
@@ -1537,6 +1574,9 @@ async def run_failover_test(
             "smtp2go_direct_ok": bool(s2g_direct_ok and s2g_direct_prov == "smtp2go"),
             "smtp2go_direct_provider": s2g_direct_prov,
         }
+        if diagnostics:
+            out_ft["diagnostics"] = diagnostics
+        return out_ft
 
     direct_router = router if router is not None else mail_router.MailRouter(state_path=None)
     hs = direct_router.health_status(env=env)
