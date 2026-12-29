@@ -152,7 +152,7 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertEqual(parsed["CFBundleDisplayName"], "OpenCELST")
             self.assertIn("NSMicrophoneUsageDescription", parsed)
 
-            # macOS
+            # MacOS
             appinfo = root / "macos" / "Runner" / "Configs" / "AppInfo.xcconfig"
             appinfo.parent.mkdir(parents=True)
             appinfo.write_text(

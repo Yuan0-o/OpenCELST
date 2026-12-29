@@ -517,7 +517,7 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
         _paragraph(
           p,
           '关于系统安全误报说明',
-          'OpenCELST 由独立学生开发者维护，目前无力承担高昂的商业代码签名证书费用（如 Windows EV、Apple Developer 企业签名等）。因此安装 Windows、macOS、Android 或 iOS 版本时，系统或杀毒软件可能弹出“未知开发者”或误报风险——这并非软件本身存在问题，全部源代码均公开在 GitHub 可随时查验。',
+          'OpenCELST 由独立学生开发者维护，目前无力承担高昂的商业代码签名证书费用（如 Windows EV、Apple Developer 企业签名等）。因此安装 Windows、MacOS、Android 或 iOS 版本时，系统或杀毒软件可能弹出“未知开发者”或误报风险——这并非软件本身存在问题，全部源代码均公开在 GitHub 可随时查验。',
         ),
         _paragraph(
           p,

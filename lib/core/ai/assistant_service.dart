@@ -27,6 +27,9 @@ class AssistantMessage {
   /// Uploaded attachments attached to this message (max 3).
   final List<AssistantAttachment> attachments;
 
+  /// Groups consecutive assistant bubbles belonging to the same reply turn.
+  final String? groupId;
+
   const AssistantMessage({
     required this.id,
     required this.role,
@@ -35,6 +38,7 @@ class AssistantMessage {
     this.isGreeting = false,
     this.isError = false,
     this.attachments = const [],
+    this.groupId,
   });
 
   bool get isUser => role == 'user';
@@ -43,6 +47,7 @@ class AssistantMessage {
     String? content,
     bool? isError,
     List<AssistantAttachment>? attachments,
+    String? groupId,
   }) =>
       AssistantMessage(
         id: id,
@@ -52,6 +57,7 @@ class AssistantMessage {
         isGreeting: isGreeting,
         isError: isError ?? this.isError,
         attachments: attachments ?? this.attachments,
+        groupId: groupId ?? this.groupId,
       );
 
   Map<String, dynamic> toJson() => {
@@ -63,6 +69,7 @@ class AssistantMessage {
         if (isError) 'error': true,
         if (attachments.isNotEmpty)
           'attachments': [for (final a in attachments) a.toJson()],
+        if (groupId != null && groupId!.isNotEmpty) 'group_id': groupId,
       };
 
   static AssistantMessage? fromJson(Object? raw) {
@@ -77,6 +84,7 @@ class AssistantMessage {
         if (a != null) parsedAtt.add(a);
       }
     }
+    final rawGroupId = raw['group_id']?.toString().trim();
     return AssistantMessage(
       id: raw['id']?.toString() ??
           DateTime.now().microsecondsSinceEpoch.toString(),
@@ -88,15 +96,54 @@ class AssistantMessage {
       isGreeting: raw['greeting'] == true,
       isError: raw['error'] == true,
       attachments: parsedAtt,
+      groupId: (rawGroupId != null && rawGroupId.isNotEmpty) ? rawGroupId : null,
     );
   }
 }
 
 class AssistantException implements Exception {
   final String message;
-  const AssistantException(this.message);
+
+  /// True for transient transport/network errors where resuming a background run
+  /// should be retried instead of failing the reply immediately.
+  final bool recoverable;
+
+  const AssistantException(this.message, {this.recoverable = false});
   @override
   String toString() => message;
+}
+
+class AssistantRunSnapshot {
+  final String runId;
+  final String status;
+  final String delta;
+  final int offset;
+  final bool done;
+  final bool cancelled;
+  final String? error;
+
+  const AssistantRunSnapshot({
+    required this.runId,
+    required this.status,
+    required this.delta,
+    required this.offset,
+    required this.done,
+    this.cancelled = false,
+    this.error,
+  });
+
+  factory AssistantRunSnapshot.fromJson(Map<dynamic, dynamic> raw) {
+    final err = raw['error']?.toString().trim();
+    return AssistantRunSnapshot(
+      runId: raw['run_id']?.toString() ?? '',
+      status: raw['status']?.toString() ?? '',
+      delta: raw['delta']?.toString() ?? '',
+      offset: (raw['offset'] as num?)?.toInt() ?? 0,
+      done: raw['done'] == true,
+      cancelled: raw['cancelled'] == true,
+      error: (err != null && err.isNotEmpty) ? err : null,
+    );
+  }
 }
 
 /// User-supplied LLM endpoint (advanced settings). Supports OpenAI, Anthropic & Gemini specs.
@@ -204,6 +251,7 @@ class AssistantAction {
 }
 
 final RegExp _actionRe = RegExp(r'\[\[(open|goto|search|fetch):([^\]\s]+)\]\]');
+final RegExp _splitTagRe = RegExp(r'\[\[\s*split\s*\]\]', caseSensitive: false);
 final RegExp _partialActionRe = RegExp(r'\[\[[^\]]*$|\[$');
 
 const Set<String> _placeholderHosts = {
@@ -231,9 +279,11 @@ List<AssistantAction> parseAssistantActions(String text) => _actionRe
     .map((m) => AssistantAction(m.group(1)!, m.group(2)!))
     .toList(growable: false);
 
-/// Text shown to the user: complete action tags and a trailing half-typed tag are hidden.
+/// Text shown to the user: complete action/split tags and a trailing half-typed tag are hidden.
 String stripAssistantActions(String text) {
   var out = text.replaceAll(_actionRe, '');
+  out = out.replaceAll(_splitTagRe, '\n\n');
+  out = out.replaceAll(RegExp(r'\n{3,}'), '\n\n');
   out = out.replaceFirst(_partialActionRe, '');
   return out.trimRight();
 }
@@ -349,7 +399,28 @@ String buildAssistantContext({
 
 String _p2(int v) => v.toString().padLeft(2, '0');
 
-/// Streams assistant replies from `/api/assistant/chat` (SSE).
+/// Serializes messages for the API: skips greeting/error, strips `[[split]]`,
+/// and merges consecutive same-role bubbles into a single turn.
+List<Map<String, String>> _serializeHistory(List<AssistantMessage> history) {
+  final out = <Map<String, String>>[];
+  for (final m in history) {
+    if (m.isGreeting || m.isError) continue;
+    final cleaned = m.content
+        .replaceAll(_splitTagRe, '\n\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+    if (cleaned.isEmpty) continue;
+    if (out.isNotEmpty && out.last['role'] == m.role) {
+      out.last['content'] = '${out.last['content']}\n\n$cleaned';
+    } else {
+      out.add({'role': m.role, 'content': cleaned});
+    }
+  }
+  return out;
+}
+
+/// Streams assistant replies from `/api/assistant/chat` (SSE) and supports
+/// resilient background run resumption via `/api/assistant/runs/{run_id}*`.
 class AssistantService {
   final AuthController auth;
   final http.Client Function() clientFactory;
@@ -357,7 +428,8 @@ class AssistantService {
   AssistantService(this.auth, {http.Client Function()? clientFactory})
       : clientFactory = clientFactory ?? createAuthHttpClient;
 
-  /// Yields text deltas. Cancelling the subscription closes the connection.
+  /// Yields text deltas. Cancelling the subscription closes only the HTTP socket;
+  /// the server keeps generating unless [cancelRun] is called explicitly.
   Stream<String> streamChat({
     required List<AssistantMessage> history,
     required String context,
@@ -365,11 +437,88 @@ class AssistantService {
     String? modelId,
     List<String> attachmentIds = const [],
     ValueChanged<String>? onStatus,
+    String? requestId,
+    ValueChanged<String>? onRunId,
+    ValueChanged<int>? onOffset,
+    VoidCallback? onDoneEvent,
+  }) {
+    return _openSseStream(
+      buildRequest: () {
+        final req = http.Request(
+          'POST',
+          Uri.parse('${auth.apiBaseUrl}/api/assistant/chat'),
+        );
+        req.headers['Content-Type'] = 'application/json';
+        req.headers['Accept'] = 'text/event-stream';
+        final token = auth.activeToken;
+        if (!kIsWeb && token != null && token.isNotEmpty) {
+          req.headers['Authorization'] = 'Bearer $token';
+        }
+        final trimmedModelId = modelId?.trim() ?? '';
+        final trimmedReqId = requestId?.trim() ?? '';
+        req.body = jsonEncode({
+          'messages': _serializeHistory(history),
+          'context': context,
+          if (trimmedModelId.isNotEmpty) 'model': trimmedModelId,
+          if (trimmedReqId.isNotEmpty) 'request_id': trimmedReqId,
+          if (attachmentIds.isNotEmpty)
+            'attachments': attachmentIds.take(kMaxAssistantAttachments).toList(),
+          if (custom != null && custom.isActive) 'custom': custom.toJson(),
+        });
+        return req;
+      },
+      onStatus: onStatus,
+      onRunId: onRunId,
+      onOffset: onOffset,
+      onDoneEvent: onDoneEvent,
+    );
+  }
+
+  /// Re-attaches to an existing server-side run starting at [offset].
+  Stream<String> resumeRunStream({
+    required String runId,
+    required int offset,
+    ValueChanged<int>? onOffset,
+    ValueChanged<String>? onStatus,
+    VoidCallback? onDoneEvent,
+  }) {
+    final safeOffset = offset < 0 ? 0 : offset;
+    return _openSseStream(
+      buildRequest: () {
+        final req = http.Request(
+          'GET',
+          Uri.parse(
+            '${auth.apiBaseUrl}/api/assistant/runs/${Uri.encodeComponent(runId)}/stream?offset=$safeOffset',
+          ),
+        );
+        req.headers['Accept'] = 'text/event-stream';
+        final token = auth.activeToken;
+        if (!kIsWeb && token != null && token.isNotEmpty) {
+          req.headers['Authorization'] = 'Bearer $token';
+        }
+        return req;
+      },
+      initialSawRunId: true,
+      onStatus: onStatus,
+      onOffset: onOffset,
+      onDoneEvent: onDoneEvent,
+    );
+  }
+
+  Stream<String> _openSseStream({
+    required http.Request Function() buildRequest,
+    bool initialSawRunId = false,
+    ValueChanged<String>? onStatus,
+    ValueChanged<String>? onRunId,
+    ValueChanged<int>? onOffset,
+    VoidCallback? onDoneEvent,
   }) {
     final ctl = StreamController<String>();
     final client = clientFactory();
     StreamSubscription<String>? sub;
     var closed = false;
+    var sawRunId = initialSawRunId;
+    var sawDone = false;
 
     void finish() {
       if (closed) return;
@@ -384,10 +533,10 @@ class AssistantService {
     Object mapError(Object e) {
       if (e is AssistantException) return e;
       if (e is TimeoutException) {
-        return const AssistantException('连接超时，请检查网络后重试');
+        return const AssistantException('连接超时，请检查网络后重试', recoverable: true);
       }
       if (e is http.ClientException || e is StateError) {
-        return const AssistantException('网络连接中断，请重试');
+        return const AssistantException('网络连接中断，请重试', recoverable: true);
       }
       return e;
     }
@@ -396,29 +545,7 @@ class AssistantService {
 
     unawaited(() async {
       try {
-        final req = http.Request(
-          'POST',
-          Uri.parse('${auth.apiBaseUrl}/api/assistant/chat'),
-        );
-        req.headers['Content-Type'] = 'application/json';
-        req.headers['Accept'] = 'text/event-stream';
-        final token = auth.activeToken;
-        if (!kIsWeb && token != null && token.isNotEmpty) {
-          req.headers['Authorization'] = 'Bearer $token';
-        }
-        final trimmedModelId = modelId?.trim() ?? '';
-        req.body = jsonEncode({
-          'messages': [
-            for (final m in history.where((m) => !m.isGreeting && !m.isError))
-              {'role': m.role, 'content': m.content},
-          ],
-          'context': context,
-          if (trimmedModelId.isNotEmpty) 'model': trimmedModelId,
-          if (attachmentIds.isNotEmpty)
-            'attachments': attachmentIds.take(kMaxAssistantAttachments).toList(),
-          if (custom != null && custom.isActive) 'custom': custom.toJson(),
-        });
-
+        final req = buildRequest();
         final resp = await client.send(req).timeout(const Duration(seconds: 30));
         if (closed) {
           client.close();
@@ -428,6 +555,7 @@ class AssistantService {
           final body = await resp.stream.bytesToString();
           var msg = switch (resp.statusCode) {
             401 => '登录已过期，请重新登录',
+            404 => '回复任务不存在或已过期',
             429 => '发送太频繁了，请稍后再试',
             _ => '助手暂时不可用（${resp.statusCode}）',
           };
@@ -447,8 +575,11 @@ class AssistantService {
           if (resp.statusCode == 401) {
             unawaited(auth.handleUnauthorizedResponse(message: msg, code: errCode));
           }
+          final isRecoverableStatus = resp.statusCode == 502 ||
+              resp.statusCode == 503 ||
+              resp.statusCode == 504;
           if (!closed && !ctl.isClosed) {
-            ctl.addError(AssistantException(msg));
+            ctl.addError(AssistantException(msg, recoverable: isRecoverableStatus));
           }
           finish();
           return;
@@ -474,10 +605,20 @@ class AssistantService {
                   continue;
                 }
                 if (ev is! Map) continue;
+                final runId = ev['run_id']?.toString().trim();
+                if (runId != null && runId.isNotEmpty) {
+                  sawRunId = true;
+                  onRunId?.call(runId);
+                }
+                final offsetVal = ev['offset'];
+                if (offsetVal is num) {
+                  onOffset?.call(offsetVal.toInt());
+                }
                 final err = ev['error']?.toString();
                 if (err != null && err.isNotEmpty) {
+                  sawDone = true;
                   if (!closed && !ctl.isClosed) {
-                    ctl.addError(AssistantException(err));
+                    ctl.addError(AssistantException(err, recoverable: false));
                   }
                   finish();
                   return;
@@ -491,6 +632,8 @@ class AssistantService {
                   ctl.add(delta);
                 }
                 if (ev['done'] == true) {
+                  sawDone = true;
+                  onDoneEvent?.call();
                   finish();
                   return;
                 }
@@ -503,7 +646,14 @@ class AssistantService {
             }
             finish();
           },
-          onDone: finish,
+          onDone: () {
+            if (!closed && sawRunId && !sawDone && !ctl.isClosed) {
+              ctl.addError(
+                const AssistantException('网络连接中断，正在恢复…', recoverable: true),
+              );
+            }
+            finish();
+          },
           cancelOnError: true,
         );
       } catch (e) {
@@ -515,6 +665,96 @@ class AssistantService {
     }());
 
     return ctl.stream;
+  }
+
+  /// JSON polling fallback when SSE cannot reconnect cleanly on flaky networks.
+  Future<AssistantRunSnapshot> pollRun({
+    required String runId,
+    required int offset,
+  }) async {
+    final safeOffset = offset < 0 ? 0 : offset;
+    final client = clientFactory();
+    try {
+      final token = auth.activeToken;
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        if (!kIsWeb && token != null && token.isNotEmpty)
+          'Authorization': 'Bearer $token',
+      };
+      final resp = await client
+          .get(
+            Uri.parse(
+              '${auth.apiBaseUrl}/api/assistant/runs/${Uri.encodeComponent(runId)}?offset=$safeOffset',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode == 404) {
+        throw const AssistantException('回复任务不存在或已过期', recoverable: false);
+      }
+      if (resp.statusCode == 401) {
+        var msg = '登录已过期，请重新登录';
+        String? errCode;
+        try {
+          final d = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (d is Map) {
+            final e = (d['error'] ?? d['detail'])?.toString() ?? '';
+            if (e.trim().isNotEmpty) msg = e;
+            final c = d['code']?.toString().trim() ?? '';
+            if (c.isNotEmpty) errCode = c;
+          }
+        } catch (_) {}
+        unawaited(auth.handleUnauthorizedResponse(message: msg, code: errCode));
+        throw AssistantException(msg, recoverable: false);
+      }
+      if (resp.statusCode >= 500) {
+        throw AssistantException(
+          '助手暂时不可用（${resp.statusCode}）',
+          recoverable: resp.statusCode == 502 ||
+              resp.statusCode == 503 ||
+              resp.statusCode == 504,
+        );
+      }
+      if (resp.statusCode != 200) {
+        throw AssistantException('助手暂时不可用（${resp.statusCode}）');
+      }
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (decoded is! Map) {
+        throw const AssistantException('拉取回复状态格式无效', recoverable: true);
+      }
+      return AssistantRunSnapshot.fromJson(decoded);
+    } on TimeoutException {
+      throw const AssistantException('连接超时，正在重试…', recoverable: true);
+    } on http.ClientException {
+      throw const AssistantException('网络连接中断，正在重试…', recoverable: true);
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Explicitly stops a server-side background run (called only when user taps Stop).
+  Future<void> cancelRun(String runId) async {
+    final rid = runId.trim();
+    if (rid.isEmpty) return;
+    final client = clientFactory();
+    try {
+      final token = auth.activeToken;
+      final headers = <String, String>{
+        if (!kIsWeb && token != null && token.isNotEmpty)
+          'Authorization': 'Bearer $token',
+      };
+      await client
+          .post(
+            Uri.parse(
+              '${auth.apiBaseUrl}/api/assistant/runs/${Uri.encodeComponent(rid)}/cancel',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+    } finally {
+      client.close();
+    }
   }
 
   Future<void> deleteAttachment(String assetId) async {

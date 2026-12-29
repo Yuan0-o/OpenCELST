@@ -7,7 +7,6 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/update/app_update_manager.dart';
 import '../../core/update/app_update_types.dart';
-import '../../core/update/update_channel_store.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -22,7 +21,6 @@ import 'in_app_browser_screen.dart';
 /// guards version/update sections behind `!_isWeb`.
 class AboutScreen extends StatefulWidget {
   static const Key checkUpdateRowKey = ValueKey('about-check-update-row');
-  static const Key updateChannelRowKey = ValueKey('about-update-channel-row');
   static const Key versionBadgeKey = ValueKey('about-version-badge');
   static const Key autoUpdateSwitchKey = ValueKey('about-auto-update-switch');
   static const Key shizukuSwitchKey = ValueKey('about-shizuku-switch');
@@ -61,7 +59,6 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String _changelogUrl = 'https://opencelst.cv/changelog';
   static const String _licenseUrl = 'https://opencelst.cv/license';
 
-  late String _updateChannel;
   bool _checking = false;
   bool _checkedOnce = false;
   bool _updateAvailable = false;
@@ -76,19 +73,6 @@ class _AboutScreenState extends State<AboutScreen> {
   bool get _isAndroid =>
       !_isWeb && (widget.isAndroidOverride ?? _manager.isAndroid);
 
-  bool get _isPreviewBuild {
-    if (normalizeReleaseChannel(widget.releaseChannel) ==
-        kReleaseChannelPreview) {
-      return true;
-    }
-    if (parseBuildId(widget.currentBuildId)?.isPreview ?? false) {
-      return true;
-    }
-    return widget.currentVersion.toLowerCase().contains('-alpha');
-  }
-
-  bool get _isPreviewChannel => _updateChannel == kReleaseChannelPreview;
-
   String get _currentLabel => formatAppVersionLabel(
         version: widget.currentVersion,
       );
@@ -96,27 +80,11 @@ class _AboutScreenState extends State<AboutScreen> {
   @override
   void initState() {
     super.initState();
-    _updateChannel = normalizeReleaseChannel(
-      widget.initialUpdateChannel ?? widget.releaseChannel,
-    );
-    if (!_isWeb && widget.initialUpdateChannel == null) {
-      _loadUpdateChannel();
-    }
     if (!_isWeb && !_manager.initialized) {
       _manager.initialize();
     } else if (_isAndroid) {
       _manager.refreshShizukuStatus();
     }
-  }
-
-  Future<void> _loadUpdateChannel() async {
-    final saved = await AppUpdateChannelStore.load(
-      defaultChannel: widget.releaseChannel,
-    );
-    if (!mounted || saved == _updateChannel) return;
-    setState(() {
-      _updateChannel = saved;
-    });
   }
 
   Future<void> _openOrCopyUrl(String url, {String? title}) async {
@@ -188,66 +156,9 @@ class _AboutScreenState extends State<AboutScreen> {
     }
   }
 
-  Future<void> _confirmSwitchChannel() async {
+  Future<void> _checkForUpdates() async {
     if (_checking || _isWeb) return;
-    final nextChannel = _isPreviewChannel
-        ? kReleaseChannelStable
-        : kReleaseChannelPreview;
-    final toPreview = nextChannel == kReleaseChannelPreview;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        final p = CelstColors.of(ctx);
-        return CelstAlertDialog(
-          title: Text(
-            toPreview ? '切换至 Alpha 版通道' : '切换至稳定版通道',
-            style: IosText.headline(color: p.label),
-          ),
-          content: Text(
-            toPreview
-                ? '切换后将仅获取 Alpha 测试与维护更新，并立即检查是否有可用更新。'
-                : '切换后将仅获取稳定版更新，并立即检查是否有可用更新。',
-            textAlign: TextAlign.center,
-            style: IosText.footnote(color: p.secondaryLabel),
-          ),
-          actions: [
-            CelstAlertAction(
-              label: const Text('取消'),
-              onPressed: () => Navigator.of(ctx).pop(false),
-            ),
-            CelstAlertAction(
-              label: const Text('确认切换'),
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop(true),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() {
-      _updateChannel = nextChannel;
-      _checkedOnce = false;
-      _updateAvailable = false;
-      _latest = null;
-      _errorMessage = null;
-    });
-    await AppUpdateChannelStore.save(nextChannel);
-    if (!mounted) return;
-    await _checkForUpdates(
-      channelOverride: nextChannel,
-      fromChannelSwitch: true,
-    );
-  }
-
-  Future<void> _checkForUpdates({
-    String? channelOverride,
-    bool fromChannelSwitch = false,
-  }) async {
-    if (_checking || _isWeb) return;
-    final targetChannel = normalizeReleaseChannel(
-      channelOverride ?? _updateChannel,
-    );
+    const targetChannel = kReleaseChannelPreview;
     setState(() {
       _checking = true;
       _errorMessage = null;
@@ -281,12 +192,7 @@ class _AboutScreenState extends State<AboutScreen> {
       if (newer) {
         await _showUpdateDialog(info);
       } else {
-        CelstToast.show(
-          context,
-          fromChannelSwitch
-              ? '已切换至${releaseChannelDisplayName(targetChannel)}通道，当前已是最新版本'
-              : '当前已是最新版本',
-        );
+        CelstToast.show(context, '当前已是最新版本');
       }
     } on AuthApiException catch (e) {
       await GlyphGuard.ensure(e.message);
@@ -431,44 +337,30 @@ class _AboutScreenState extends State<AboutScreen> {
                           ),
                           if (!_isWeb) ...[
                             const SizedBox(height: IosSpacing.s12),
-                            Wrap(
-                              spacing: IosSpacing.s8,
-                              runSpacing: IosSpacing.s8,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                Container(
-                                  key: AboutScreen.versionBadgeKey,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: p.accentSoft,
-                                    borderRadius: BorderRadius.circular(
-                                      IosRadius.capsule,
-                                    ),
-                                    border: Border.all(
-                                      color: p.accentBorder,
-                                      width: 0.6,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _currentLabel,
-                                    style: IosText.caption1(color: p.accent)
-                                        .copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      fontFeatures: IosText.tabular,
-                                    ),
-                                  ),
+                            Container(
+                              key: AboutScreen.versionBadgeKey,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.accentSoft,
+                                borderRadius: BorderRadius.circular(
+                                  IosRadius.capsule,
                                 ),
-                                if (_isPreviewBuild)
-                                  _StatusPill(
-                                    label: 'Alpha 版',
-                                    bg: p.orangeBg,
-                                    border: p.orangeBorder,
-                                    fg: p.orangeText,
-                                  ),
-                              ],
+                                border: Border.all(
+                                  color: p.accentBorder,
+                                  width: 0.6,
+                                ),
+                              ),
+                              child: Text(
+                                _currentLabel,
+                                style:
+                                    IosText.caption1(color: p.accent).copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: IosText.tabular,
+                                ),
+                              ),
                             ),
                           ],
                         ],
@@ -489,19 +381,6 @@ class _AboutScreenState extends State<AboutScreen> {
                                 style: IosText.footnote(color: p.secondaryLabel)
                                     .copyWith(fontFeatures: IosText.tabular),
                               ),
-                            ),
-                            CelstGroupedRow(
-                              key: AboutScreen.updateChannelRowKey,
-                              icon: Icons.track_changes_rounded,
-                              iconBg: _isPreviewChannel ? p.orange : p.indigo,
-                              title: '更新通道',
-                              trailing: Text(
-                                releaseChannelDisplayName(_updateChannel),
-                                style:
-                                    IosText.footnote(color: p.secondaryLabel),
-                              ),
-                              showChevron: true,
-                              onTap: _checking ? null : _confirmSwitchChannel,
                             ),
                             CelstGroupedRow(
                               key: AboutScreen.checkUpdateRowKey,

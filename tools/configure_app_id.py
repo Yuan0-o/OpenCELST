@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Configure unified Android package name, iOS Bundle ID, and macOS bundle/sandbox settings for OpenCELST.
+"""Configure unified Android package name, iOS Bundle ID, and MacOS bundle/sandbox settings for OpenCELST.
 
 Because `flutter create --org <org> --project-name opencelst .` always joins
 `<org>.<project-name>`, run this script after `flutter create` to pin Android
 (`namespace`, `applicationId`, `MainActivity` package/path), iOS
-(`PRODUCT_BUNDLE_IDENTIFIER`, deployment target, mic permission), and macOS
+(`PRODUCT_BUNDLE_IDENTIFIER`, deployment target, mic permission), and MacOS
 (`AppInfo.xcconfig`, `PRODUCT_BUNDLE_IDENTIFIER`, deployment target 11.0,
 sandbox entitlements, mic permission, Podfile, window size, menu title) to the
 exact identifier (default: cv.opencelst.app).
@@ -1269,7 +1269,7 @@ def _configure_macos(root: Path, app_id: str) -> None:
 
         if "PRODUCT_NAME = OpenCELST" not in new_txt or f"PRODUCT_BUNDLE_IDENTIFIER = {app_id}" not in new_txt:
             raise RuntimeError(f"{appinfo} 写入校验失败: PRODUCT_NAME / PRODUCT_BUNDLE_IDENTIFIER")
-        print(f"[macOS] {appinfo.relative_to(root)} updated (OpenCELST, {app_id})")
+        print(f"[MacOS] {appinfo.relative_to(root)} updated (OpenCELST, {app_id})")
 
     # 2. Patch macos/Runner.xcodeproj/project.pbxproj
     pbxproj = macos_dir / "Runner.xcodeproj" / "project.pbxproj"
@@ -1304,7 +1304,7 @@ def _configure_macos(root: Path, app_id: str) -> None:
             new_txt,
         )
         pbxproj.write_text(new_txt, encoding="utf-8")
-        print(f"[macOS] {pbxproj.relative_to(root)} ({bid_count} bundle IDs, {tgt_count} deployment targets checked)")
+        print(f"[MacOS] {pbxproj.relative_to(root)} ({bid_count} bundle IDs, {tgt_count} deployment targets checked)")
 
     # 3. Patch macos/Runner/Info.plist (preserve $(PRODUCT_BUNDLE_IDENTIFIER) & $(PRODUCT_NAME))
     plist_path = macos_dir / "Runner" / "Info.plist"
@@ -1316,9 +1316,9 @@ def _configure_macos(root: Path, app_id: str) -> None:
         info["CFBundleDisplayName"] = "OpenCELST"
         with plist_path.open("wb") as f:
             plistlib.dump(info, f, sort_keys=False)
-        print(f"[macOS] {plist_path.relative_to(root)} updated (display name + mic permission)")
+        print(f"[MacOS] {plist_path.relative_to(root)} updated (display name + mic permission)")
 
-    # 4. Patch macOS entitlements (sandbox + network client + audio input + user-selected read-only)
+    # 4. Patch MacOS entitlements (sandbox + network client + audio input + user-selected read-only)
     required_entitlements = {
         "com.apple.security.app-sandbox": True,
         "com.apple.security.network.client": True,
@@ -1338,9 +1338,9 @@ def _configure_macos(root: Path, app_id: str) -> None:
         ent.update(required_entitlements)
         with ent_path.open("wb") as f:
             plistlib.dump(ent, f, sort_keys=False)
-        print(f"[macOS] {ent_path.relative_to(root)} updated (sandbox/network/audio-input/file-picker)")
+        print(f"[MacOS] {ent_path.relative_to(root)} updated (sandbox/network/audio-input/file-picker)")
 
-    # 5. Patch macos/Podfile to enforce macOS 11.0 across all pods
+    # 5. Patch macos/Podfile to enforce MacOS 11.0 across all pods
     podfile = macos_dir / "Podfile"
     if podfile.exists():
         podtxt = podfile.read_text(encoding="utf-8")
@@ -1384,7 +1384,7 @@ def _configure_macos(root: Path, app_id: str) -> None:
                 1,
             )
         podfile.write_text(podtxt, encoding="utf-8")
-        print(f"[macOS] {podfile.relative_to(root)} updated (platform :osx, '11.0')")
+        print(f"[MacOS] {podfile.relative_to(root)} updated (platform :osx, '11.0')")
 
     # 6. Patch macos/Runner/MainFlutterWindow.swift (desktop default & minimum size + title)
     win_swift = macos_dir / "Runner" / "MainFlutterWindow.swift"
@@ -1402,7 +1402,7 @@ def _configure_macos(root: Path, app_id: str) -> None:
                 )
                 stxt = stxt.replace(marker, snippet, 1)
                 win_swift.write_text(stxt, encoding="utf-8")
-                print(f"[macOS] {win_swift.relative_to(root)} updated (1200x780, min 900x640, centered)")
+                print(f"[MacOS] {win_swift.relative_to(root)} updated (1200x780, min 900x640, centered)")
 
     # 7. Patch macos/Runner/Base.lproj/MainMenu.xib menu titles
     main_menu = macos_dir / "Runner" / "Base.lproj" / "MainMenu.xib"
@@ -1418,7 +1418,7 @@ def _configure_macos(root: Path, app_id: str) -> None:
             new_xtxt = new_xtxt.replace(old, new)
         if new_xtxt != xtxt:
             main_menu.write_text(new_xtxt, encoding="utf-8")
-            print(f"[macOS] {main_menu.relative_to(root)} updated (menu titles -> OpenCELST)")
+            print(f"[MacOS] {main_menu.relative_to(root)} updated (menu titles -> OpenCELST)")
 
 
 def _configure_linux(root: Path, app_id: str) -> None:
@@ -1445,7 +1445,7 @@ def _configure_linux(root: Path, app_id: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="统一配置 Android 包名、iOS Bundle ID 与 macOS/Linux 应用配置")
+    ap = argparse.ArgumentParser(description="统一配置 Android 包名、iOS Bundle ID 与 MacOS/Linux 应用配置")
     ap.add_argument("--id", dest="app_id", default=DEFAULT_APP_ID, help=f"目标应用 ID（默认 {DEFAULT_APP_ID}）")
     ap.add_argument("--root", default=".", help="Flutter 项目根目录（默认当前目录）")
     args = ap.parse_args()

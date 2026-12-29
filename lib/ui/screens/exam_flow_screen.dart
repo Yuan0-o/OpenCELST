@@ -468,7 +468,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   void _handleExamFocusLost({required bool fromInactiveOnly}) {
     if (!mounted || _exiting || _stage == _Stage.grading) return;
-    if (fromInactiveOnly && (isWebFocusInsideIframe() || _requestingMicPermission)) {
+    if (_requestingMicPermission && !isWebDocumentHidden()) {
+      return;
+    }
+    if (fromInactiveOnly && isWebFocusInsideIframe()) {
       return;
     }
     if (!_isPaused) {

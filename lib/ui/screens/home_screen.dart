@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/ai/ai_paper_service.dart';
+import '../../core/ai/assistant_chat_controller.dart';
 import '../../core/ai/assistant_store.dart';
 import '../../core/ai/background_paper_job_manager.dart';
 import '../../core/audio/boosted_audio_player.dart';
@@ -31,13 +32,13 @@ import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/app_update_dialog.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/floating_glass_nav_bar.dart';
-import '../widgets/pro_redeem_dialog.dart';
 import '../widgets/tab_hero_card.dart';
 import 'account_tab_view.dart';
 import 'assistant_tab_view.dart';
 import 'history_tab_view.dart';
 import 'issue_screen.dart';
 import 'placeholder_tab_views.dart';
+import 'pro_membership_page.dart';
 import 'section_training_tab_view.dart';
 import 'settings_pages.dart';
 
@@ -98,6 +99,7 @@ class HomeScreen extends StatefulWidget {
   final ExamHistoryStore? historyStore;
   final AppUpdateManager? updateManager;
   final AssistantStore? assistantStore;
+  final AssistantChatController? assistantController;
   final AssistantConversation? initialAssistantConversation;
   final ValueChanged<AssistantConversation>? onAssistantConversationChanged;
   final ValueNotifier<String?>? notificationPayloadNotifier;
@@ -120,6 +122,7 @@ class HomeScreen extends StatefulWidget {
     this.historyStore,
     this.updateManager,
     this.assistantStore,
+    this.assistantController,
     this.initialAssistantConversation,
     this.onAssistantConversationChanged,
     this.notificationPayloadNotifier,
@@ -251,6 +254,10 @@ class _HomeScreenState extends State<HomeScreen> {
   UserAccount? get _currentUser => widget.authController?.user;
   bool get _enforcePro => _currentUser != null;
   bool get _isPro => _currentUser?.isProActive == true;
+  bool get _canGenerateAiPaper =>
+      !_enforcePro ||
+      _isPro ||
+      (_currentUser!.canGenerateAiPaper && _sessionGeneratedAiPaperIds.isEmpty);
 
   bool _isPaperLocked(OnlinePaperEntry entry) {
     if (!_enforcePro || _isPro) return false;
@@ -285,10 +292,21 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _activeTab = HomeTab.home);
   }
 
+  bool _openingProPage = false;
+
   Future<void> _promptUpgrade([String? reason]) async {
     final auth = widget.authController;
-    if (auth == null || !mounted) return;
-    await showProRedeemDialog(context, auth, reasonMessage: reason);
+    if (auth == null || !mounted || _openingProPage) return;
+    _openingProPage = true;
+    try {
+      await openProMembershipPage(
+        context,
+        auth,
+        reasonMessage: reason,
+      );
+    } finally {
+      _openingProPage = false;
+    }
   }
 
   Widget? _buildFreeQuotaChip() {
@@ -372,6 +390,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onBackgroundPaperReady(CelstPaper paper, String section, String jobId) {
     if (!mounted) return;
     _sessionGeneratedAiPaperIds.add(paper.id);
+    unawaited(widget.authController?.refreshMe());
     _localPaperCache[paper.id] = paper;
     setState(() {
       if (_statusMessage == '已转入后台生成') {
@@ -1235,7 +1254,7 @@ class _HomeScreenState extends State<HomeScreen> {
       CelstToast.show(context, '当前账号已有正在生成的试卷，请等待完成后再试');
       return;
     }
-    if (_enforcePro && !_currentUser!.canGenerateAiPaper) {
+    if (!_canGenerateAiPaper) {
       await _promptUpgrade('非 Premium 账号仅支持 1 次 AI 生成模拟卷，升级 OpenCELST Premium 即可无限次 AI 生卷。');
       return;
     }
@@ -1365,6 +1384,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 }
                                 widget.backgroundJobManager!
                                     .markBackgroundContinued();
+                                unawaited(widget.authController?.refreshMe());
                                 if (ctx.mounted) Navigator.pop(ctx);
                                 CelstToast.show(context, '已转入后台生成，完成后将自动通知并可进入考试');
                               }
@@ -1470,6 +1490,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 return;
                               }
                               proRequiredMessage = e.message;
+                              unawaited(widget.authController?.refreshMe());
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
@@ -1756,6 +1777,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         authController: widget.authController,
                         historyStore: _effectiveHistoryStore,
                         store: widget.assistantStore,
+                        controller: widget.assistantController,
                         initialConversation: widget.initialAssistantConversation,
                         onConversationChanged: widget.onAssistantConversationChanged,
                         onNavigate: _handleAssistantNavigate,

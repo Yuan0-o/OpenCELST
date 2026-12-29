@@ -111,8 +111,7 @@ class AppUpdateManager extends ChangeNotifier {
     String? initialUpdateChannel,
   })  : _autoUpdateEnabled = initialAutoUpdateEnabled,
         _shizukuEnabled = initialShizukuEnabled,
-        _updateChannel =
-            normalizeReleaseChannel(initialUpdateChannel ?? releaseChannel);
+        _updateChannel = kReleaseChannelPreview;
 
   bool get isWeb => isWebOverride ?? kIsWeb;
 
@@ -188,7 +187,7 @@ class AppUpdateManager extends ChangeNotifier {
     ]);
     _autoUpdateEnabled = results[0] as bool;
     _shizukuEnabled = results[1] as bool;
-    _updateChannel = normalizeReleaseChannel(results[2] as String);
+    _updateChannel = kReleaseChannelPreview;
     if (isAndroid) {
       await refreshShizukuStatus(notify: false);
     }
@@ -240,10 +239,9 @@ class AppUpdateManager extends ChangeNotifier {
   }
 
   Future<void> setUpdateChannel(String channel) async {
-    final normalized = normalizeReleaseChannel(channel);
-    _updateChannel = normalized;
+    _updateChannel = kReleaseChannelPreview;
     _safeNotify();
-    await AppUpdateChannelStore.save(normalized);
+    await AppUpdateChannelStore.save(kReleaseChannelPreview);
   }
 
   String shizukuStatusSubtitle() {
@@ -313,9 +311,7 @@ class AppUpdateManager extends ChangeNotifier {
       return _availableRelease;
     }
 
-    final targetChannel = normalizeReleaseChannel(
-      channelOverride ?? _updateChannel,
-    );
+    const targetChannel = kReleaseChannelPreview;
     if (!isStartupAutoCheck) {
       _phase = AppUpdatePhase.checking;
       _errorMessage = null;
@@ -404,36 +400,90 @@ class AppUpdateManager extends ChangeNotifier {
     try {
       final String path;
       if (downloadOverride != null) {
-        path = await downloadOverride!(
-          target: target,
-          cancelToken: token,
-          onProgress: (received, total, speed) {
-            if (token.isCancelled || _disposed) return;
-            _receivedBytes = received;
-            if (total > 0) _totalBytes = total;
-            _bytesPerSecond = speed;
-            _statusMessage = '正在下载更新…';
-            _safeNotify();
-          },
-        );
+        try {
+          path = await downloadOverride!(
+            target: target,
+            cancelToken: token,
+            onProgress: (received, total, speed) {
+              if (token.isCancelled || _disposed) return;
+              _receivedBytes = received;
+              if (total > 0) _totalBytes = total;
+              _bytesPerSecond = speed;
+              _statusMessage = '正在下载更新…';
+              _safeNotify();
+            },
+          );
+        } on UpdateDownloadCancelledException {
+          rethrow;
+        } catch (_) {
+          final fbUrl = target.fallbackUrl;
+          if (token.isCancelled ||
+              fbUrl == null ||
+              fbUrl.isEmpty ||
+              fbUrl == target.url) {
+            rethrow;
+          }
+          final fbTarget = ReleaseAssetTarget(
+            platform: target.platform,
+            key: target.key,
+            url: fbUrl,
+            fileName: target.fileName,
+            expectedBytes: target.expectedBytes,
+            expectedSha256: target.expectedSha256,
+          );
+          _receivedBytes = 0;
+          _bytesPerSecond = 0;
+          _statusMessage = '主线路不可用，正在切换备用线路下载…';
+          _safeNotify();
+          path = await downloadOverride!(
+            target: fbTarget,
+            cancelToken: token,
+            onProgress: (received, total, speed) {
+              if (token.isCancelled || _disposed) return;
+              _receivedBytes = received;
+              if (total > 0) _totalBytes = total;
+              _bytesPerSecond = speed;
+              _statusMessage = '正在下载更新…';
+              _safeNotify();
+            },
+          );
+        }
       } else {
         ownedClient = httpClientFactory?.call();
-        path = await downloadUpdatePackage(
-          url: target.url,
-          fileName: target.fileName,
-          expectedBytes: target.expectedBytes,
-          expectedSha256: target.expectedSha256,
-          cancelToken: token,
-          client: ownedClient,
-          onProgress: (received, total, speed) {
-            if (token.isCancelled || _disposed) return;
-            _receivedBytes = received;
-            if (total > 0) _totalBytes = total;
-            _bytesPerSecond = speed;
-            _statusMessage = '正在下载更新…';
-            _safeNotify();
-          },
-        );
+        Future<String> attempt(String url) => downloadUpdatePackage(
+              url: url,
+              fileName: target.fileName,
+              expectedBytes: target.expectedBytes,
+              expectedSha256: target.expectedSha256,
+              cancelToken: token,
+              client: ownedClient,
+              onProgress: (received, total, speed) {
+                if (token.isCancelled || _disposed) return;
+                _receivedBytes = received;
+                if (total > 0) _totalBytes = total;
+                _bytesPerSecond = speed;
+                _statusMessage = '正在下载更新…';
+                _safeNotify();
+              },
+            );
+        try {
+          path = await attempt(target.url);
+        } on UpdateDownloadCancelledException {
+          rethrow;
+        } catch (_) {
+          final fbUrl = target.fallbackUrl;
+          if (token.isCancelled ||
+              fbUrl == null ||
+              fbUrl.isEmpty ||
+              fbUrl == target.url) {
+            rethrow;
+          }
+          _receivedBytes = 0;
+          _bytesPerSecond = 0;
+          _statusMessage = '主线路不可用，正在切换备用线路下载…';
+          _safeNotify();
+          path = await attempt(fbUrl);
+        }
       }
 
       if (token.isCancelled || _disposed) return;

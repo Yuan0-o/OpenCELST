@@ -40,7 +40,24 @@ class HistoryTabView extends StatefulWidget {
 }
 
 class _HistoryTabViewState extends State<HistoryTabView> {
+  static const Duration _kUndoDuration = Duration(seconds: 3);
+  final Map<String, Timer> _pendingDeleteTimers = {};
+  final Set<String> _committedRemoteDeletes = {};
   String _filterKey = 'all';
+
+  @override
+  void dispose() {
+    final pendingIds = _pendingDeleteTimers.keys.toList();
+    for (final timer in _pendingDeleteTimers.values) {
+      timer.cancel();
+    }
+    _pendingDeleteTimers.clear();
+    for (final id in pendingIds) {
+      _committedRemoteDeletes.add(id);
+      unawaited(widget.historyStore.commitRemoteDelete(id));
+    }
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -130,6 +147,53 @@ class _HistoryTabViewState extends State<HistoryTabView> {
     }
   }
 
+  void _archiveEntryWithUndo(ExamHistoryEntry entry) {
+    final p = CelstColors.of(context);
+    triggerIosHaptic(selection: true);
+    unawaited(widget.historyStore.setArchived(entry.id, true));
+    CelstToast.show(
+      context,
+      '已归档「${entry.paperTitle}」',
+      icon: Icons.archive_outlined,
+      accentColor: p.indigo,
+      duration: _kUndoDuration,
+      actionLabel: '撤销',
+      onAction: () {
+        triggerIosHaptic(selection: true);
+        unawaited(widget.historyStore.setArchived(entry.id, false));
+      },
+    );
+  }
+
+  void _deleteEntryWithUndo(ExamHistoryEntry entry) {
+    final p = CelstColors.of(context);
+    _pendingDeleteTimers.remove(entry.id)?.cancel();
+    _committedRemoteDeletes.remove(entry.id);
+    triggerIosHaptic(selection: true);
+    unawaited(widget.historyStore.deleteEntry(entry.id, syncRemote: false));
+    _pendingDeleteTimers[entry.id] = Timer(_kUndoDuration, () {
+      _pendingDeleteTimers.remove(entry.id);
+      _committedRemoteDeletes.add(entry.id);
+      unawaited(widget.historyStore.commitRemoteDelete(entry.id));
+    });
+    CelstToast.show(
+      context,
+      '已删除「${entry.paperTitle}」',
+      icon: Icons.delete_outline_rounded,
+      accentColor: p.red,
+      duration: _kUndoDuration,
+      actionLabel: '撤销',
+      onAction: () {
+        _pendingDeleteTimers.remove(entry.id)?.cancel();
+        final committed = _committedRemoteDeletes.remove(entry.id);
+        triggerIosHaptic(selection: true);
+        unawaited(
+          widget.historyStore.restoreEntry(entry, syncRemote: committed),
+        );
+      },
+    );
+  }
+
   Future<void> _showEntryActions(ExamHistoryEntry entry) async {
     final p = CelstColors.of(context);
     await showCelstSheet<void>(
@@ -157,7 +221,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                     title: '归档',
                     onTap: () {
                       Navigator.of(ctx).pop();
-                      widget.historyStore.setArchived(entry.id, true);
+                      _archiveEntryWithUndo(entry);
                     },
                   ),
                   CelstGroupedRow(
@@ -783,129 +847,195 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                               : '${entry.effectiveScore.toStringAsFixed(1)}/${entry.effectiveFullScore.toStringAsFixed(0)}';
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: GestureDetector(
-                              onTap: () => _openEntryDetailSheet(entry),
-                              onLongPress: () => _showEntryActions(entry),
-                              child: GlassSurface(
-                                backdrop: false,
-                                shape: CelstShape.squircle(IosRadius.md),
-                                padding: const EdgeInsets.all(14),
+                            child: Dismissible(
+                              key: ValueKey('history-entry-${entry.id}'),
+                              direction: DismissDirection.horizontal,
+                              background: Container(
+                                alignment: Alignment.centerLeft,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: IosSpacing.s20,
+                                ),
+                                decoration: CelstShape.squircleDecoration(
+                                  radius: IosRadius.md,
+                                  color: p.red,
+                                ),
                                 child: Row(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Container(
-                                      width: 40,
-                                      height: 40,
-                                      alignment: Alignment.center,
-                                      decoration: CelstShape.squircleDecoration(
-                                        radius: IosRadius.sm,
-                                        color: secColor.withValues(
-                                          alpha: p.isDark ? 0.24 : 0.14,
+                                    const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 20,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '删除',
+                                      style: IosText.subheadline(
+                                        color: Colors.white,
+                                      ).copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              secondaryBackground: Container(
+                                alignment: Alignment.centerRight,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: IosSpacing.s20,
+                                ),
+                                decoration: CelstShape.squircleDecoration(
+                                  radius: IosRadius.md,
+                                  color: p.indigo,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '归档',
+                                      style: IosText.subheadline(
+                                        color: Colors.white,
+                                      ).copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Icon(
+                                      Icons.archive_outlined,
+                                      size: 20,
+                                      color: Colors.white,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              onDismissed: (direction) {
+                                if (direction == DismissDirection.endToStart) {
+                                  _archiveEntryWithUndo(entry);
+                                } else if (direction ==
+                                    DismissDirection.startToEnd) {
+                                  _deleteEntryWithUndo(entry);
+                                }
+                              },
+                              child: GestureDetector(
+                                onTap: () => _openEntryDetailSheet(entry),
+                                onLongPress: () => _showEntryActions(entry),
+                                child: GlassSurface(
+                                  backdrop: false,
+                                  shape: CelstShape.squircle(IosRadius.md),
+                                  padding: const EdgeInsets.all(14),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 40,
+                                        height: 40,
+                                        alignment: Alignment.center,
+                                        decoration: CelstShape.squircleDecoration(
+                                          radius: IosRadius.sm,
+                                          color: secColor.withValues(
+                                            alpha: p.isDark ? 0.24 : 0.14,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          switch (entry.section) {
+                                            ExamSection.full =>
+                                              Icons.assignment_turned_in_rounded,
+                                            ExamSection.partA =>
+                                              Icons.record_voice_over_rounded,
+                                            ExamSection.partB => Icons.forum_rounded,
+                                            ExamSection.partC =>
+                                              Icons.auto_stories_rounded,
+                                          },
+                                          size: 20,
+                                          color: secColor,
                                         ),
                                       ),
-                                      child: Icon(
-                                        switch (entry.section) {
-                                          ExamSection.full =>
-                                            Icons.assignment_turned_in_rounded,
-                                          ExamSection.partA =>
-                                            Icons.record_voice_over_rounded,
-                                          ExamSection.partB => Icons.forum_rounded,
-                                          ExamSection.partC =>
-                                            Icons.auto_stories_rounded,
-                                        },
-                                        size: 20,
-                                        color: secColor,
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              entry.paperTitle,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: IosText.subheadline(
+                                                color: p.label,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: p.tertiaryFill,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      IosRadius.xs,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    entry.displaySourceLabel,
+                                                    style: IosText.caption2(
+                                                      color: p.secondaryLabel,
+                                                    ).copyWith(height: 1.0),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '${entry.section.shortLabel} · ${_formatDateTime(entry.createdAt)}',
+                                                  style: IosText.caption2(
+                                                    color: p.secondaryLabel,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'A:${entry.partA.toStringAsFixed(1)}  B:${entry.partB.toStringAsFixed(1)}  C:${entry.partC.toStringAsFixed(1)}  卷面:${entry.score60.toStringAsFixed(1)}/60',
+                                              style: IosText.caption2(
+                                                color: p.tertiaryLabel,
+                                              ).copyWith(
+                                                fontFeatures: IosText.tabular,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        mainAxisSize: MainAxisSize.min,
                                         crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                            CrossAxisAlignment.end,
                                         children: [
                                           Text(
-                                            entry.paperTitle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                                            scoreText,
                                             style: IosText.subheadline(
                                               color: p.label,
+                                            ).copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures: IosText.tabular,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            entry.tier.label,
+                                            style: IosText.caption2(
+                                              color: tierColor,
                                             ).copyWith(
                                               fontWeight: FontWeight.w600,
                                             ),
                                           ),
-                                          const SizedBox(height: 4),
-                                          Wrap(
-                                            spacing: 6,
-                                            runSpacing: 4,
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: [
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 6,
-                                                  vertical: 2,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: p.tertiaryFill,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                    IosRadius.xs,
-                                                  ),
-                                                ),
-                                                child: Text(
-                                                  entry.displaySourceLabel,
-                                                  style: IosText.caption2(
-                                                    color: p.secondaryLabel,
-                                                  ).copyWith(height: 1.0),
-                                                ),
-                                              ),
-                                              Text(
-                                                '${entry.section.shortLabel} · ${_formatDateTime(entry.createdAt)}',
-                                                style: IosText.caption2(
-                                                  color: p.secondaryLabel,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            'A:${entry.partA.toStringAsFixed(1)}  B:${entry.partB.toStringAsFixed(1)}  C:${entry.partC.toStringAsFixed(1)}  卷面:${entry.score60.toStringAsFixed(1)}/60',
-                                            style: IosText.caption2(
-                                              color: p.tertiaryLabel,
-                                            ).copyWith(
-                                              fontFeatures: IosText.tabular,
-                                            ),
-                                          ),
                                         ],
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          scoreText,
-                                          style: IosText.subheadline(
-                                            color: p.label,
-                                          ).copyWith(
-                                            fontWeight: FontWeight.w700,
-                                            fontFeatures: IosText.tabular,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          entry.tier.label,
-                                          style: IosText.caption2(
-                                            color: tierColor,
-                                          ).copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

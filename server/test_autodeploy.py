@@ -640,7 +640,7 @@ server {{
     def test_download_page_uses_effective_release_time_and_versioned_cache(self) -> None:
         dl_html = (ROOT_DIR / "landing" / "download.html").read_text(encoding="utf-8")
         self.assertIn("function effectiveReleaseTime(rel)", dl_html)
-        self.assertIn("RELEASE_CACHE_VER = 3", dl_html)
+        self.assertIn("RELEASE_CACHE_VER = 4", dl_html)
         self.assertIn("raw.v === RELEASE_CACHE_VER", dl_html)
         self.assertIn("function isStableRelease(rel)", dl_html)
         self.assertIn("function pickLatestStableRelease(list)", dl_html)

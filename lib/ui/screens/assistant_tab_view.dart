@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/ai/assistant_attachment.dart';
+import '../../core/ai/assistant_chat_controller.dart';
 import '../../core/ai/assistant_service.dart';
 import '../../core/ai/assistant_store.dart';
 import '../../core/ai/assistant_uploader.dart';
@@ -39,6 +40,7 @@ class AssistantTabView extends StatefulWidget {
   final AuthController? authController;
   final ExamHistoryStore? historyStore;
   final AssistantStore? store;
+  final AssistantChatController? controller;
   final AssistantConversation? initialConversation;
   final ValueChanged<AssistantConversation>? onConversationChanged;
 
@@ -51,6 +53,7 @@ class AssistantTabView extends StatefulWidget {
     this.authController,
     this.historyStore,
     this.store,
+    this.controller,
     this.initialConversation,
     this.onConversationChanged,
     this.onNavigate,
@@ -69,11 +72,20 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     '推荐一些听说备考资料',
   ];
 
-  late final AssistantStore _localStore = AssistantStore();
-  AssistantStore get _store => widget.store ?? _localStore;
+  AssistantStore? _localStore;
+  AssistantStore get _store =>
+      widget.store ?? (_localStore ??= AssistantStore());
+  AssistantChatController? _localController;
+  AssistantChatController get _controller =>
+      widget.controller ??
+      (_localController ??= AssistantChatController(
+        store: _store,
+        authController: widget.authController,
+        historyStore: widget.historyStore,
+        serviceOverride: widget.service,
+      ));
   final ImagePicker _imagePicker = ImagePicker();
   final List<AssistantAttachmentDraft> _draftAttachments = [];
-  String? _streamStatusText;
   int _attSeq = 0;
 
   bool get _hasBlockingAttachment => _draftAttachments.any(
@@ -94,14 +106,11 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   AssistantConversation? _current;
   String? _boundUserId;
 
-  bool _streaming = false;
   bool _follow = true;
   bool _reduceMotion = false;
-  StreamSubscription<String>? _sub;
-  Timer? _revealTimer;
-  String _pending = '';
-  bool _streamDone = false;
-  String? _streamError;
+
+  bool get _streaming => _controller.isStreaming(_current?.id);
+  String? get _streamStatusText => _controller.statusTextFor(_current?.id);
 
   AuthController? get _auth => widget.authController;
 
@@ -118,6 +127,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     widget.historyStore?.addListener(_onHistoryChanged);
     AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
     BaseModelSettings.changes.addListener(_onBaseModelsChanged);
+    _controller.addListener(_onControllerChanged);
+    _controller.onReplyCompleted = _handleReplyCompleted;
+    _controller.attachView();
     unawaited(_loadCustom());
     unawaited(_loadBaseModels());
     _onAuthChanged();
@@ -126,11 +138,33 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   @override
   void didUpdateWidget(covariant AssistantTabView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      final oldCtl = oldWidget.controller ?? _localController;
+      if (oldCtl != null) {
+        oldCtl.removeListener(_onControllerChanged);
+        if (oldCtl.onReplyCompleted == _handleReplyCompleted) {
+          oldCtl.onReplyCompleted = null;
+        }
+        oldCtl.detachView();
+      }
+      _controller.addListener(_onControllerChanged);
+      _controller.onReplyCompleted = _handleReplyCompleted;
+      _controller.attachView();
+    }
     if (oldWidget.authController != widget.authController) {
       oldWidget.authController?.removeListener(_onAuthChanged);
       widget.authController?.addListener(_onAuthChanged);
       _service = null;
+      _localController?.updateDependencies(
+        authController: widget.authController,
+        historyStore: widget.historyStore,
+      );
       _onAuthChanged();
+    } else if (oldWidget.historyStore != widget.historyStore) {
+      _localController?.updateDependencies(
+        authController: widget.authController,
+        historyStore: widget.historyStore,
+      );
     }
     if (oldWidget.historyStore != widget.historyStore) {
       oldWidget.historyStore?.removeListener(_onHistoryChanged);
@@ -144,14 +178,32 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     BaseModelSettings.changes.removeListener(_onBaseModelsChanged);
     _auth?.removeListener(_onAuthChanged);
     widget.historyStore?.removeListener(_onHistoryChanged);
-    _sub?.cancel();
-    _revealTimer?.cancel();
+    final ctl = widget.controller ?? _localController;
+    if (ctl != null) {
+      ctl.removeListener(_onControllerChanged);
+      if (ctl.onReplyCompleted == _handleReplyCompleted) {
+        ctl.onReplyCompleted = null;
+      }
+      ctl.detachView();
+    }
+    _localController?.dispose();
+    _localStore?.dispose();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
     _showJump.dispose();
-    _store.dispose();
     super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleScroll();
+  }
+
+  void _handleReplyCompleted(String conversationId, String fullText) {
+    if (!mounted || conversationId != _current?.id) return;
+    _runActions(fullText);
   }
 
   AssistantService? get _svc {
@@ -187,7 +239,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     final uname = _auth?.user?.username ?? '';
     if (uid == null || uid.isEmpty) {
       if (_boundUserId != null) {
-        _stopSilently();
+        _localController?.stopAllForLogout();
         setState(() {
           _boundUserId = null;
           _boundUsername = '';
@@ -222,11 +274,12 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   Future<void> _initForUser(String uid) async {
-    await _store.bindUser(uid);
+    await _controller.bindUser(uid);
     if (!mounted || _boundUserId != uid) return;
-    // Always start in a fresh new conversation on app reopen (unless returning mid-session from exam).
-    final initial = widget.initialConversation;
-    final conv = initial ?? _newConversation();
+    final conv = _controller.currentConversation ??
+        widget.initialConversation ??
+        _newConversation();
+    _controller.setCurrentConversation(conv);
     setState(() => _current = conv);
     widget.onConversationChanged?.call(conv);
     _scheduleScroll(force: true);
@@ -469,157 +522,22 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         .toList(growable: false);
     if (text.isEmpty && readyAttachments.isEmpty) return;
     _input.clear();
-    final now = DateTime.now();
     setState(() {
       _draftAttachments.clear();
-      _streamStatusText = null;
-      conv.messages.add(AssistantMessage(
-        id: 'u${now.microsecondsSinceEpoch}',
-        role: 'user',
-        content: text.isNotEmpty ? text : '请帮我分析这些附件',
-        createdAt: now,
-        attachments: readyAttachments,
-      ));
-      conv.messages.add(AssistantMessage(
-        id: 'a${now.microsecondsSinceEpoch}',
-        role: 'assistant',
-        content: '',
-        createdAt: now,
-      ));
-      _streaming = true;
       _follow = true;
     });
+    _controller.setCurrentConversation(conv);
     widget.onConversationChanged?.call(conv);
-    unawaited(GlyphGuard.ensure(text));
-    unawaited(_store.save(conv));
+    unawaited(
+      _controller.sendMessage(
+        conversation: conv,
+        text: text,
+        attachments: readyAttachments,
+        custom: _custom,
+        modelId: _baseModels.assistantModelId,
+      ),
+    );
     _scheduleScroll(force: true);
-    _runStream(conv, attachmentIds: [for (final a in readyAttachments) a.id]);
-  }
-
-  void _runStream(
-    AssistantConversation conv, {
-    List<String> attachmentIds = const [],
-  }) {
-    final svc = _svc;
-    if (svc == null) return;
-    _pending = '';
-    _streamDone = false;
-    _streamError = null;
-    final history = conv.messages.sublist(0, conv.messages.length - 1);
-    final ctx = buildAssistantContext(
-      user: _auth?.user,
-      history: widget.historyStore,
-    );
-    _sub?.cancel();
-    _sub = svc
-        .streamChat(
-          history: history,
-          context: ctx,
-          custom: _custom,
-          modelId: _baseModels.assistantModelId,
-          attachmentIds: attachmentIds,
-          onStatus: (st) {
-            if (!mounted) return;
-            setState(() => _streamStatusText = st);
-          },
-        )
-        .listen(
-      (d) {
-        if (_streamStatusText != null && mounted) {
-          setState(() => _streamStatusText = null);
-        }
-        _pending += d;
-        unawaited(GlyphGuard.ensure(d));
-        _startReveal();
-      },
-      onError: (Object e) {
-        _streamError = e is AssistantException ? e.message : '网络异常，请重试';
-        _streamDone = true;
-        if (_pending.isEmpty && _streaming) {
-          _finish();
-        } else {
-          _startReveal();
-        }
-      },
-      onDone: () {
-        _streamDone = true;
-        if (_pending.isEmpty && _streaming) {
-          _finish();
-        } else {
-          _startReveal();
-        }
-      },
-      cancelOnError: true,
-    );
-  }
-
-  void _startReveal() {
-    _revealTimer ??=
-        Timer.periodic(const Duration(milliseconds: 30), (_) => _tick());
-  }
-
-  void _tick() {
-    final conv = _current;
-    if (!mounted || conv == null || !_streaming) {
-      _revealTimer?.cancel();
-      _revealTimer = null;
-      return;
-    }
-    if (_pending.isEmpty) {
-      if (_streamDone) _finish();
-      return;
-    }
-    var n = _reduceMotion
-        ? _pending.length
-        : math.max(1, (_pending.length / 10).ceil());
-    n = math.min(n, _pending.length);
-    if (n < _pending.length) {
-      final unit = _pending.codeUnitAt(n - 1);
-      if (unit >= 0xD800 && unit <= 0xDBFF) n++;
-    }
-    final piece = _pending.substring(0, n);
-    _pending = _pending.substring(n);
-    setState(() {
-      final last = conv.messages.last;
-      conv.messages[conv.messages.length - 1] =
-          last.copyWith(content: last.content + piece);
-    });
-    _scheduleScroll();
-    if (_pending.isEmpty && _streamDone) {
-      _finish();
-    }
-  }
-
-  void _finish() {
-    _revealTimer?.cancel();
-    _revealTimer = null;
-    final conv = _current;
-    if (conv == null) return;
-    final err = _streamError;
-    String? action;
-    setState(() {
-      _streaming = false;
-      final last = conv.messages.last;
-      if (err != null) {
-        if (last.content.trim().isEmpty) {
-          conv.messages[conv.messages.length - 1] =
-              last.copyWith(content: err, isError: true);
-        } else {
-          conv.messages[conv.messages.length - 1] =
-              last.copyWith(content: '${last.content}\n\n（已中断：$err）');
-        }
-      } else if (last.content.trim().isEmpty) {
-        conv.messages[conv.messages.length - 1] =
-            last.copyWith(content: '我这边暂时没想好怎么回答，换个说法再问问我吧。', isError: true);
-      } else {
-        action = last.content;
-      }
-    });
-    unawaited(GlyphGuard.ensure(conv.messages.last.content).then((_) {
-      if (mounted) setState(() {});
-    }));
-    unawaited(_store.save(conv));
-    if (action != null) _runActions(action!);
   }
 
   void _runActions(String full) {
@@ -671,63 +589,27 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     }
   }
 
-  /// User tapped stop: keep what has been revealed (plus buffered text).
+  /// User tapped stop: keep what has been revealed and cancel the server run.
   void _stop() {
     final conv = _current;
     if (!_streaming || conv == null) return;
-    _sub?.cancel();
-    _sub = null;
-    final rest = _pending;
-    _pending = '';
-    _streamError = null;
-    _revealTimer?.cancel();
-    _revealTimer = null;
-    setState(() {
-      _streaming = false;
-      final last = conv.messages.last;
-      final content = last.content + rest;
-      if (content.trim().isEmpty) {
-        conv.messages.removeLast();
-        if (conv.messages.isNotEmpty && conv.messages.last.isUser) {
-          // Put the question back so the user can edit & resend.
-          _input.text = conv.messages.last.content;
-          conv.messages.removeLast();
-        }
-      } else {
-        conv.messages[conv.messages.length - 1] =
-            last.copyWith(content: content);
-      }
-    });
-    unawaited(_store.save(conv));
-  }
-
-  void _stopSilently() {
-    _sub?.cancel();
-    _sub = null;
-    _revealTimer?.cancel();
-    _revealTimer = null;
-    _pending = '';
-    _streaming = false;
+    final restored = _controller.stopConversation(conv.id);
+    if (restored != null && restored.isNotEmpty) {
+      _input.text = restored;
+    }
   }
 
   void _retry() {
     final conv = _current;
     if (conv == null || _streaming || _svc == null) return;
     if (conv.messages.isEmpty || !conv.messages.last.isError) return;
-    final now = DateTime.now();
-    setState(() {
-      conv.messages.removeLast();
-      conv.messages.add(AssistantMessage(
-        id: 'a${now.microsecondsSinceEpoch}',
-        role: 'assistant',
-        content: '',
-        createdAt: now,
-      ));
-      _streaming = true;
-      _follow = true;
-    });
+    _follow = true;
+    _controller.retryLastError(
+      conversation: conv,
+      custom: _custom,
+      modelId: _baseModels.assistantModelId,
+    );
     _scheduleScroll(force: true);
-    _runStream(conv);
   }
 
   void _newChat() {
@@ -737,24 +619,27 @@ class _AssistantTabViewState extends State<AssistantTabView> {
       setState(() => cur.messages[0] = _makeGreeting());
       return;
     }
-    _stopSilently();
-    if (cur != null) unawaited(_store.save(cur));
+    if (cur != null && cur.hasUserMessage) unawaited(_store.save(cur));
+    final next = _newConversation();
+    _controller.setCurrentConversation(next);
     setState(() {
-      _current = _newConversation();
+      _current = next;
       _follow = true;
     });
+    widget.onConversationChanged?.call(next);
     _scheduleScroll(force: true);
   }
 
   void _openConversation(AssistantConversation c) {
     if (c.id == _current?.id) return;
     final cur = _current;
-    _stopSilently();
     if (cur != null && cur.hasUserMessage) unawaited(_store.save(cur));
+    _controller.setCurrentConversation(c);
     setState(() {
       _current = c;
       _follow = true;
     });
+    widget.onConversationChanged?.call(c);
     _scheduleScroll(force: true);
   }
 
@@ -817,6 +702,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _controller.reduceMotion = _reduceMotion;
     final conv = _current;
     if (_auth?.user == null || conv == null) {
       return _buildLocked(context, p);
@@ -964,6 +850,18 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     );
   }
 
+  bool _sameAssistantGroup(AssistantMessage a, AssistantMessage b) {
+    if (a.isUser ||
+        b.isUser ||
+        a.isGreeting ||
+        b.isGreeting ||
+        a.isError ||
+        b.isError) {
+      return false;
+    }
+    return a.groupId != null && a.groupId == b.groupId;
+  }
+
   Widget _buildMessages(
       BuildContext context, CelstPalette p, AssistantConversation conv) {
     final msgs = conv.messages;
@@ -983,12 +881,14 @@ class _AssistantTabViewState extends State<AssistantTabView> {
           itemBuilder: (ctx, i) {
             final m = msgs[i];
             final isLast = i == msgs.length - 1;
+            final isFirstInGroup = i == 0 || !_sameAssistantGroup(msgs[i - 1], m);
+            final isLastInGroup = isLast || !_sameAssistantGroup(m, msgs[i + 1]);
             final streamingThis = _streaming && isLast && !m.isUser;
             return Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxW),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: EdgeInsets.only(bottom: isLastInGroup ? 14 : 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -999,6 +899,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         streaming: streamingThis,
                         reduceMotion: _reduceMotion,
                         maxBubbleWidth: maxW * 0.86,
+                        showAvatar: isFirstInGroup,
+                        isFirstInGroup: isFirstInGroup,
+                        isLastInGroup: isLastInGroup,
                         onOpenAttachment: (att) {
                           final auth = _auth;
                           if (auth == null) return;
@@ -1279,6 +1182,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         if (list.isNotEmpty)
                           TextButton(
                             onPressed: () async {
+                              _controller.cancelAllForClear();
                               await _store.clearAll();
                               if (ctx.mounted) setSheet(() {});
                               if (mounted) _newChat();
@@ -1309,6 +1213,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         itemBuilder: (_, i) {
                           final c = list[i];
                           final active = c.id == _current?.id;
+                          final replying = _controller.isStreaming(c.id);
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
@@ -1336,10 +1241,22 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                                                   : p.label),
                                         ),
                                         const SizedBox(height: 2),
-                                        Text(
-                                          _fmtTime(c.updatedAt),
-                                          style: IosText.caption1(
-                                              color: p.secondaryLabel),
+                                        Row(
+                                          children: [
+                                            Text(
+                                              _fmtTime(c.updatedAt),
+                                              style: IosText.caption1(
+                                                  color: p.secondaryLabel),
+                                            ),
+                                            if (replying) ...[
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                '正在回复…',
+                                                style: IosText.caption1(
+                                                    color: p.accent),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -1350,12 +1267,15 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                                     color: p.redText,
                                     onTap: () async {
                                       final wasCurrent = c.id == _current?.id;
+                                      _controller
+                                          .cancelForConversationDelete(c.id);
                                       await _store.delete(c.id);
                                       if (ctx.mounted) setSheet(() {});
                                       if (wasCurrent && mounted) {
-                                        _stopSilently();
-                                        setState(
-                                            () => _current = _newConversation());
+                                        final next = _newConversation();
+                                        _controller
+                                            .setCurrentConversation(next);
+                                        setState(() => _current = next);
                                       }
                                     },
                                   ),
@@ -1650,6 +1570,9 @@ class _MessageBubble extends StatelessWidget {
   final bool streaming;
   final bool reduceMotion;
   final double maxBubbleWidth;
+  final bool showAvatar;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
   final VoidCallback? onRetry;
   final ValueChanged<AssistantAttachment>? onOpenAttachment;
 
@@ -1660,6 +1583,9 @@ class _MessageBubble extends StatelessWidget {
     required this.streaming,
     required this.reduceMotion,
     required this.maxBubbleWidth,
+    this.showAvatar = true,
+    this.isFirstInGroup = true,
+    this.isLastInGroup = true,
     this.onRetry,
     this.onOpenAttachment,
   });
@@ -1706,9 +1632,11 @@ class _MessageBubble extends StatelessWidget {
                 width: 0.8,
               ),
         borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(IosRadius.md + 2),
+          topLeft: Radius.circular(
+              isUser || isFirstInGroup ? IosRadius.md + 2 : IosRadius.sm),
           topRight: const Radius.circular(IosRadius.md + 2),
-          bottomLeft: Radius.circular(isUser ? IosRadius.md + 2 : 6),
+          bottomLeft: Radius.circular(
+              isUser ? IosRadius.md + 2 : (isLastInGroup ? 6 : IosRadius.sm)),
           bottomRight: Radius.circular(isUser ? 6 : IosRadius.md + 2),
         ),
       ),
@@ -1791,7 +1719,10 @@ class _MessageBubble extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _AssistantAvatar(size: 30, palette: p),
+        if (showAvatar)
+          _AssistantAvatar(size: 30, palette: p)
+        else
+          const SizedBox(width: 30),
         const SizedBox(width: 10),
         Flexible(child: bubble),
       ],

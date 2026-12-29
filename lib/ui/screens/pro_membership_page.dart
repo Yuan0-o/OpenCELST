@@ -695,14 +695,57 @@ class _PremiumMembershipCard extends StatelessWidget {
   }
 }
 
+/// Opens [ProMembershipPage] directly on top of the current [Navigator] so
+/// pressing Back always returns to the previous page rather than the Account tab.
+///
+/// Returns `true` if the user upgraded from non-Pro to active Pro during this visit.
+Future<bool> openProMembershipPage(
+  BuildContext context,
+  AuthController authController, {
+  String? reasonMessage,
+  VoidCallback? onStartPractice,
+}) {
+  return pushProMembershipPage(
+    Navigator.of(context),
+    authController,
+    reasonMessage: reasonMessage,
+    onStartPractice: onStartPractice,
+  );
+}
+
+/// Pushes [ProMembershipPage] directly onto [navigator] without changing tabs
+/// or popping existing routes, so pressing Back always returns to the caller.
+///
+/// Returns `true` if the user upgraded from non-Pro to active Pro during this visit.
+Future<bool> pushProMembershipPage(
+  NavigatorState navigator,
+  AuthController authController, {
+  String? reasonMessage,
+  VoidCallback? onStartPractice,
+}) async {
+  final wasPro = authController.user?.isProActive == true;
+  await navigator.push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => ProMembershipPage(
+        authController: authController,
+        reasonMessage: reasonMessage,
+        onStartPractice: onStartPractice,
+      ),
+    ),
+  );
+  return !wasPro && authController.user?.isProActive == true;
+}
+
 /// Secondary page for OpenCELST Premium membership (immersive Warm Charcoal + Champagne Gold).
 class ProMembershipPage extends StatefulWidget {
   final AuthController authController;
+  final String? reasonMessage;
   final VoidCallback? onStartPractice;
 
   const ProMembershipPage({
     super.key,
     required this.authController,
+    this.reasonMessage,
     this.onStartPractice,
   });
 
@@ -1106,6 +1149,50 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     );
   }
 
+  Widget _buildReasonBanner(CelstPalette p, String message) {
+    final isDark = p.isDark;
+    final iconColor =
+        isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
+    final textColor = isDark ? Colors.white.withValues(alpha: 0.90) : p.label;
+
+    return DecoratedBox(
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.md,
+        color: IosColors.premiumGold.withValues(alpha: isDark ? 0.10 : 0.14),
+        side: BorderSide(
+          color: IosColors.premiumGold.withValues(alpha: isDark ? 0.30 : 0.42),
+          width: 0.7,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: IosSpacing.s16,
+          vertical: IosSpacing.s12,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                Icons.info_outline_rounded,
+                size: 17,
+                color: iconColor,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: IosText.footnote(color: textColor).copyWith(height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildNonProPitchCard(CelstPalette p, UserAccount? user) {
     final isDark = p.isDark;
     final primaryText = isDark ? Colors.white : p.label;
@@ -1432,6 +1519,16 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                           ),
                                         ] else ...[
                                           const SizedBox(height: 6),
+                                          if (widget.reasonMessage != null &&
+                                              widget.reasonMessage!
+                                                  .trim()
+                                                  .isNotEmpty) ...[
+                                            _buildReasonBanner(
+                                              p,
+                                              widget.reasonMessage!.trim(),
+                                            ),
+                                            const SizedBox(height: 14),
+                                          ],
                                           _buildNonProPitchCard(p, user),
                                           const SizedBox(height: 18),
                                           _buildBenefitSection(p, isPro: false),

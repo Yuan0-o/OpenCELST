@@ -17,8 +17,8 @@ import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
-import '../widgets/pro_redeem_dialog.dart';
 import '../widgets/tab_hero_card.dart';
+import 'pro_membership_page.dart';
 
 class _SectionMeta {
   final ExamSection section;
@@ -780,10 +780,21 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     return unlocked.isNotEmpty ? unlocked.first : list.first;
   }
 
+  bool _openingProPage = false;
+
   Future<void> _promptUpgrade(String reason) async {
     final auth = widget.authController;
-    if (auth == null || !mounted) return;
-    await showProRedeemDialog(context, auth, reasonMessage: reason);
+    if (auth == null || !mounted || _openingProPage) return;
+    _openingProPage = true;
+    try {
+      await openProMembershipPage(
+        context,
+        auth,
+        reasonMessage: reason,
+      );
+    } finally {
+      _openingProPage = false;
+    }
   }
 
   Future<void> _confirmAndStartOnlineResource(OnlinePaperEntry entry) async {
@@ -871,7 +882,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
       return;
     }
     final user = widget.authController?.user;
-    if (user != null && !user.canGenerateAiPaper) {
+    final blockedByFreeAiLimit = user != null &&
+        !user.isProActive &&
+        (!user.canGenerateAiPaper || widget.sessionGeneratedAiPaperIds.isNotEmpty);
+    if (blockedByFreeAiLimit) {
       await _promptUpgrade('免费版账号仅支持 1 次 AI 生成题目，开通 Premium 即可无限次 AI 生成专项特训。');
       return;
     }
@@ -1006,6 +1020,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 }
                                 widget.backgroundJobManager!
                                     .markBackgroundContinued();
+                                unawaited(widget.authController?.refreshMe());
                                 if (ctx.mounted) Navigator.pop(ctx);
                                 CelstToast.show(context, '已转入后台生成，完成后将自动通知并可进入练习');
                               }
@@ -1118,6 +1133,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 return;
                               }
                               proError = e.message;
+                              unawaited(widget.authController?.refreshMe());
                               setState(() {
                                 _generating = false;
                                 _aiProgress = null;

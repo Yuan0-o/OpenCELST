@@ -301,7 +301,10 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   void _handleExamFocusLost({required bool fromInactiveOnly}) {
     if (!mounted || _exiting || _transitioningOut) return;
-    if (fromInactiveOnly && (isWebFocusInsideIframe() || _requestingMicPermission)) {
+    if (_requestingMicPermission && !isWebDocumentHidden()) {
+      return;
+    }
+    if (fromInactiveOnly && isWebFocusInsideIframe()) {
       return;
     }
     if (!_isPaused) {

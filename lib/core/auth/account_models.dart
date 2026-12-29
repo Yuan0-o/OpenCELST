@@ -108,8 +108,12 @@ class UserAccount {
 
   bool get isProActive => proPermanent || isPro;
 
-  bool get canGenerateAiPaper =>
-      isProActive || (quota.aiGenRemaining == null || quota.aiGenRemaining! > 0);
+  bool get canGenerateAiPaper {
+    if (isProActive) return true;
+    if (quota.aiGenRemaining != null) return quota.aiGenRemaining! > 0;
+    final limit = quota.aiGenLimit ?? 1;
+    return quota.aiGenUsed < limit;
+  }
 
   bool get hasDailyExamRemaining =>
       isProActive ||

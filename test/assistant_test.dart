@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:opencelst/core/ai/assistant_chat_controller.dart';
+import 'package:opencelst/core/ai/assistant_reply_parser.dart';
 import 'package:opencelst/core/ai/assistant_service.dart';
+import 'package:opencelst/core/ai/assistant_store.dart';
 import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/ui/screens/assistant_tab_view.dart';
@@ -211,5 +215,361 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('这是一段流式回复', findRichText: true), findsNothing);
     expect(find.textContaining('Alice', findRichText: true), findsWidgets);
+  });
+
+  group('AssistantReplyStreamParser', () {
+    List<String> collectBubbles(List<String> chunks, {bool fallback = true}) {
+      final parser = AssistantReplyStreamParser(enableFallbackSplit: fallback);
+      final bubbles = <String>[''];
+      void apply(List<AssistantReplyEvent> events) {
+        for (final ev in events) {
+          if (ev is AssistantReplySplit) {
+            bubbles.add('');
+          } else if (ev is AssistantReplyText) {
+            bubbles[bubbles.length - 1] += ev.text;
+          }
+        }
+      }
+
+      for (final c in chunks) {
+        apply(parser.feed(c));
+      }
+      apply(parser.flush());
+      return bubbles.where((b) => b.isNotEmpty).toList();
+    }
+
+    test('splits explicit [[split]] across arbitrary chunk boundaries', () {
+      expect(
+        collectBubbles(['第一句[[sp', 'lit]]第二句[[', 'split]]第三句']),
+        ['第一句', '第二句', '第三句'],
+      );
+    });
+
+    test('drops leading, trailing and duplicate [[split]] markers', () {
+      expect(
+        collectBubbles(['[[split]]第一句[[split]]\n\n[[split]]第二句[[split]]']),
+        ['第一句', '第二句'],
+      );
+    });
+
+    test('preserves [[goto:...]] tags and brackets', () {
+      expect(
+        collectBubbles(['好的[0][[split]]带你去看看\n[[goto:history]]']),
+        ['好的[0]', '带你去看看\n[[goto:history]]'],
+      );
+    });
+
+    test('smart fallback splits long paragraphs while respecting code fences and headings', () {
+      final longA = '这是一个足够长且自然完整的中文段落，用来说明广东高考英语听说考试模仿朗读的核心评分维度与练习方法。';
+      final longB = '接下来我们再聊聊平时可以怎么安排每天十五分钟的跟读训练，帮助你稳定提高流畅度和语调。';
+      expect(collectBubbles(['$longA\n\n$longB']), [longA, longB]);
+
+      // Heading followed by list should NOT split.
+      final headingList = '$longA\n\n- 第一点\n- 第二点';
+      expect(collectBubbles([headingList]).length, 1);
+
+      // Inside code fence should NOT split.
+      final fenced = '$longA\n```\nline1\n\nline2\n```\n结尾';
+      expect(collectBubbles([fenced]).length, 1);
+
+      // Short single sentence stays in one bubble.
+      expect(collectBubbles(['这是一段流式回复']), ['这是一段流式回复']);
+    });
+  });
+
+  group('AssistantService multi-bubble & run APIs', () {
+    test('merges consecutive assistant bubbles in outgoing history and parses run metadata', () async {
+      Map<String, dynamic>? sent;
+      final runIds = <String>[];
+      final offsets = <int>[];
+      var doneFired = false;
+      final client = MockClient.streaming((req, body) async {
+        sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+        return http.StreamedResponse(
+          Stream.fromIterable([
+            utf8.encode('data: ${jsonEncode({"run_id": "ar_123", "offset": 0})}\n\n'),
+            utf8.encode('data: ${jsonEncode({"delta": "你好", "offset": 2})}\n\n'),
+            utf8.encode('data: ${jsonEncode({"done": true, "offset": 2})}\n\n'),
+          ]),
+          200,
+          headers: const {'content-type': 'text/event-stream'},
+        );
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+      final svc = AssistantService(auth, clientFactory: () => client);
+      final deltas = await svc
+          .streamChat(
+            history: [
+              AssistantMessage(
+                id: 'u1',
+                role: 'user',
+                content: '问题1',
+                createdAt: DateTime(2026),
+              ),
+              AssistantMessage(
+                id: 'a1',
+                role: 'assistant',
+                content: '第一句',
+                createdAt: DateTime(2026),
+                groupId: 'g1',
+              ),
+              AssistantMessage(
+                id: 'a2',
+                role: 'assistant',
+                content: '第二句',
+                createdAt: DateTime(2026),
+                groupId: 'g1',
+              ),
+              AssistantMessage(
+                id: 'u2',
+                role: 'user',
+                content: '问题2',
+                createdAt: DateTime(2026),
+              ),
+            ],
+            context: '',
+            requestId: 'req_abc',
+            onRunId: runIds.add,
+            onOffset: offsets.add,
+            onDoneEvent: () => doneFired = true,
+          )
+          .toList();
+
+      expect(deltas.join(), '你好');
+      expect(sent!['request_id'], 'req_abc');
+      final wireMsgs = sent!['messages'] as List;
+      expect(wireMsgs.length, 3);
+      expect(wireMsgs[1]['role'], 'assistant');
+      expect(wireMsgs[1]['content'], '第一句\n\n第二句');
+      expect(runIds, ['ar_123']);
+      expect(offsets, [0, 2, 2]);
+      expect(doneFired, isTrue);
+    });
+
+    test('resumeRunStream, pollRun and cancelRun call expected endpoints', () async {
+      final seen = <String>[];
+      final client = MockClient.streaming((req, body) async {
+        seen.add('${req.method} ${req.url.path}${req.url.hasQuery ? "?${req.url.query}" : ""}');
+        if (req.url.path.endsWith('/stream')) {
+          return http.StreamedResponse(
+            Stream.fromIterable([
+              utf8.encode('data: ${jsonEncode({"delta": "续传", "offset": 4})}\n\n'),
+              utf8.encode('data: ${jsonEncode({"done": true, "offset": 4})}\n\n'),
+            ]),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/cancel')) {
+          return _json({'ok': true, 'cancelled': true});
+        }
+        return _json({
+          'ok': true,
+          'run_id': 'ar_1',
+          'status': 'completed',
+          'delta': '尾句',
+          'offset': 6,
+          'done': true,
+        });
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+      final svc = AssistantService(auth, clientFactory: () => client);
+
+      final resumed = await svc.resumeRunStream(runId: 'ar_1', offset: 2).toList();
+      expect(resumed.join(), '续传');
+
+      final snap = await svc.pollRun(runId: 'ar_1', offset: 4);
+      expect(snap.done, isTrue);
+      expect(snap.delta, '尾句');
+      expect(snap.offset, 6);
+
+      await svc.cancelRun('ar_1');
+      expect(seen, [
+        'GET /api/assistant/runs/ar_1/stream?offset=2',
+        'GET /api/assistant/runs/ar_1?offset=4',
+        'POST /api/assistant/runs/ar_1/cancel',
+      ]);
+    });
+  });
+
+  testWidgets('AssistantTabView renders multi-bubble replies and survives unmount/remount', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final sseCtl = StreamController<List<int>>();
+    final client = MockClient.streaming((req, body) async {
+      if (req.url.path == '/api/auth/me') {
+        return _json({
+          'ok': true,
+          'user': {
+            'user_id': '12345678',
+            'username': 'Alice',
+            'avatar_initial': 'A',
+            'created_at': 1760000000,
+          },
+        });
+      }
+      if (req.url.path == '/api/assistant/chat') {
+        return http.StreamedResponse(sseCtl.stream, 200);
+      }
+      return _json({'ok': false}, 404);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: client,
+    );
+    addTearDown(auth.dispose);
+    await tester.runAsync(() => auth.refreshMe());
+
+    final store = AssistantStore();
+    addTearDown(store.dispose);
+    final history = ExamHistoryStore();
+    addTearDown(history.dispose);
+    final svc = AssistantService(auth, clientFactory: () => client);
+    final controller = AssistantChatController(
+      store: store,
+      authController: auth,
+      historyStore: history,
+      serviceOverride: svc,
+    );
+    addTearDown(controller.dispose);
+
+    Widget buildApp() => MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: AssistantTabView(
+              authController: auth,
+              historyStore: history,
+              store: store,
+              controller: controller,
+              service: svc,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildApp());
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    await tester.enterText(find.byType(TextField), '讲个要点');
+    await tester.pump();
+    await tester.tap(find.byKey(AssistantTabView.sendButtonKey));
+    await tester.pump();
+
+    sseCtl.add(utf8.encode('data: ${jsonEncode({"run_id": "ar_live", "offset": 0})}\n\n'));
+    sseCtl.add(utf8.encode('data: ${jsonEncode({"delta": "第一句[[split]]", "offset": 12})}\n\n'));
+    await tester.pump(const Duration(milliseconds: 60));
+
+    // Simulate navigating away to Exam (unmounting AssistantTabView).
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('考试中'))));
+    await tester.pump();
+
+    // Stream finishes while away from the assistant page.
+    sseCtl.add(utf8.encode('data: ${jsonEncode({"delta": "第二句[[split]]第三句", "offset": 27})}\n\n'));
+    sseCtl.add(utf8.encode('data: ${jsonEncode({"done": true, "offset": 27})}\n\n'));
+    await sseCtl.close();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    // Returning to AssistantTabView shows all 3 separate bubbles intact!
+    await tester.pumpWidget(buildApp());
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.textContaining('第一句', findRichText: true), findsOneWidget);
+    expect(find.textContaining('第二句', findRichText: true), findsOneWidget);
+    expect(find.textContaining('第三句', findRichText: true), findsOneWidget);
+    final conv = controller.currentConversation!;
+    final assistantReplies = conv.messages.where((m) => !m.isUser && !m.isGreeting).toList();
+    expect(assistantReplies.length, 3);
+    expect(assistantReplies.map((m) => m.groupId).toSet().length, 1);
+  });
+
+  testWidgets('AssistantChatController auto-resumes on transient drop and lets background chats finish', (tester) async {
+    var resumedFrom = -1;
+    final chatCtl = StreamController<List<int>>();
+    final client = MockClient.streaming((req, body) async {
+      if (req.url.path == '/api/auth/me') {
+        return _json({
+          'ok': true,
+          'user': {
+            'user_id': 'u-resume',
+            'username': 'Alice',
+            'avatar_initial': 'A',
+            'created_at': 1760000000,
+          },
+        });
+      }
+      if (req.url.path == '/api/assistant/chat') {
+        return http.StreamedResponse(chatCtl.stream, 200);
+      }
+      if (req.url.path == '/api/assistant/runs/ar_drop/stream') {
+        resumedFrom = int.tryParse(req.url.queryParameters['offset'] ?? '') ?? -1;
+        return http.StreamedResponse(
+          Stream.fromIterable([
+            utf8.encode('data: ${jsonEncode({"delta": "完整收尾", "offset": 8})}\n\n'),
+            utf8.encode('data: ${jsonEncode({"done": true, "offset": 8})}\n\n'),
+          ]),
+          200,
+        );
+      }
+      return _json({'ok': false}, 404);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: client,
+    );
+    addTearDown(auth.dispose);
+    await tester.runAsync(() => auth.refreshMe());
+
+    final store = AssistantStore();
+    addTearDown(store.dispose);
+    final svc = AssistantService(auth, clientFactory: () => client);
+    final controller = AssistantChatController(
+      store: store,
+      authController: auth,
+      serviceOverride: svc,
+    );
+    addTearDown(controller.dispose);
+    await controller.bindUser('u-resume');
+
+    final conv1 = store.create();
+    controller.setCurrentConversation(conv1);
+    await controller.sendMessage(conversation: conv1, text: '测试断线续传');
+
+    // Emit partial reply with run_id, then drop the socket abruptly without done.
+    chatCtl.add(utf8.encode('data: ${jsonEncode({"run_id": "ar_drop", "offset": 0})}\n\n'));
+    chatCtl.add(utf8.encode('data: ${jsonEncode({"delta": "前半句，", "offset": 4})}\n\n'));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Switch to a brand new conversation while conv1 is still active.
+    final conv2 = store.create();
+    controller.setCurrentConversation(conv2);
+    expect(controller.isStreaming(conv1.id), isTrue);
+
+    // Drop conv1's socket; controller must automatically reconnect & finish conv1!
+    await chatCtl.close();
+    await tester.pump(const Duration(milliseconds: 900));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+
+    expect(resumedFrom, 4);
+    expect(controller.isStreaming(conv1.id), isFalse);
+    final reply = conv1.messages.last.content;
+    expect(reply, '前半句，完整收尾');
+    expect(reply, isNot(contains('已中断')));
+    expect(store.conversations.any((c) => c.id == conv1.id), isTrue);
   });
 }

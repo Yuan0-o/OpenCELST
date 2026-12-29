@@ -711,11 +711,37 @@ class ExamHistoryStore extends ChangeNotifier {
     }
   }
 
-  Future<void> deleteEntry(String id) async {
+  Future<void> restoreEntry(
+    ExamHistoryEntry entry, {
+    bool syncRemote = false,
+  }) async {
+    final next = List<ExamHistoryEntry>.from(_entries)
+      ..removeWhere((e) => e.id == entry.id)
+      ..add(entry)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    _entries = next;
+    _loaded = true;
+    _safeNotify();
+    await _persistLocal();
+    if (syncRemote) {
+      final auth = _auth;
+      if (auth != null && auth.isAuthenticated) {
+        unawaited(auth.saveExamHistoryPayload(entry.toServerPayload()));
+      }
+    }
+  }
+
+  Future<void> deleteEntry(String id, {bool syncRemote = true}) async {
     final next = _entries.where((e) => e.id != id).toList();
     _entries = next;
     _safeNotify();
     await _persistLocal();
+    if (syncRemote) {
+      await commitRemoteDelete(id);
+    }
+  }
+
+  Future<void> commitRemoteDelete(String id) async {
     final auth = _auth;
     if (auth != null && auth.isAuthenticated) {
       unawaited(auth.deleteExamHistory(id));

@@ -2992,6 +2992,70 @@ Welcome to CELST.
       expect(free.canAccessPaperId('celst-ai-own'), isTrue);
       expect(free.canAccessPaperId('2026-C'), isFalse);
       expect(free.canAccessPaperId('2025-A'), isFalse);
+
+      final freeMissingRemainingUsed = UserAccount.fromJson({
+        'user_id': '10000004',
+        'username': 'MissingRemUsed',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 1,
+          'ai_gen_limit': 1,
+          'ai_gen_remaining': null,
+        },
+      });
+      expect(freeMissingRemainingUsed.canGenerateAiPaper, isFalse);
+
+      final freeMissingRemainingAndLimitUsed = UserAccount.fromJson({
+        'user_id': '10000005',
+        'username': 'MissingRemLimitUsed',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 1,
+          'ai_gen_limit': null,
+          'ai_gen_remaining': null,
+        },
+      });
+      expect(freeMissingRemainingAndLimitUsed.canGenerateAiPaper, isFalse);
+
+      final freeMissingRemainingFresh = UserAccount.fromJson({
+        'user_id': '10000006',
+        'username': 'MissingRemFresh',
+        'is_pro': false,
+        'pro_permanent': false,
+        'pro_status': 'free',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 0,
+          'ai_gen_limit': 1,
+          'ai_gen_remaining': null,
+        },
+      });
+      expect(freeMissingRemainingFresh.canGenerateAiPaper, isTrue);
+
+      final proUsedHigh = UserAccount.fromJson({
+        'user_id': '10000007',
+        'username': 'ProHigh',
+        'is_pro': true,
+        'pro_permanent': false,
+        'pro_status': 'active',
+        'created_at': 1760000000,
+        'quota': {
+          'free_real_papers': ['2026-A', '2026-B'],
+          'ai_gen_used': 99,
+          'ai_gen_limit': null,
+          'ai_gen_remaining': null,
+        },
+      });
+      expect(proUsedHigh.canGenerateAiPaper, isTrue);
     });
 
     test('AuthController redeemProCode and startExamAttempt update state and surface 403 code', () async {
@@ -3135,7 +3199,7 @@ Welcome to CELST.
       final cases = <(TargetPlatform, String, String)>[
         (TargetPlatform.android, 'android', 'Android'),
         (TargetPlatform.iOS, 'ios', 'iOS'),
-        (TargetPlatform.macOS, 'macos', 'macOS'),
+        (TargetPlatform.macOS, 'macos', 'MacOS'),
         (TargetPlatform.windows, 'windows', 'Windows'),
         (TargetPlatform.linux, 'linux', 'Linux'),
       ];
@@ -4284,7 +4348,7 @@ Welcome to CELST.
       SharedPreferences.setMockInitialValues({});
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'stable'),
-        kReleaseChannelStable,
+        kReleaseChannelPreview,
       );
       await AppUpdateChannelStore.save('alpha');
       expect(
@@ -4294,7 +4358,7 @@ Welcome to CELST.
       await AppUpdateChannelStore.save('stable');
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'preview'),
-        kReleaseChannelStable,
+        kReleaseChannelPreview,
       );
     });
 

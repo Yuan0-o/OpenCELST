@@ -411,7 +411,7 @@ def generate_og_card(logo_rgba: Image.Image, font_path: Path | None, out_path: P
     )
 
     # Platform pills
-    pills = ["Web", "Android", "iOS", "Windows", "macOS", "Linux"]
+    pills = ["Web", "Android", "iOS", "Windows", "MacOS", "Linux"]
     px = tx
     py = 388
     for label in pills:
@@ -784,7 +784,7 @@ def apply_ios(root: Path, logo_rgba: Image.Image) -> None:
 
 
 def _render_macos_squircle_icon(logo_rgba: Image.Image, px_size: int) -> Image.Image:
-    """Render a macOS Big Sur+ squircle white tile icon on transparent RGBA canvas."""
+    """Render a MacOS Big Sur+ squircle white tile icon on transparent RGBA canvas."""
     render_size = max(px_size * 4, 256)
     canvas = Image.new("RGBA", (render_size, render_size), (0, 0, 0, 0))
     margin = int(round(render_size * 0.098))

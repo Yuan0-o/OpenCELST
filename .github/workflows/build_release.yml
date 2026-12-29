@@ -1,4 +1,4 @@
-name: Build & Deploy OpenCELST (Web + APK + iOS + Windows + macOS + Linux)
+name: Build & Deploy OpenCELST (Web + APK + iOS + Windows + MacOS + Linux)
 
 on:
   push:
@@ -21,7 +21,7 @@ on:
         default: ''
         type: string
       skip_apple:
-        description: 'Skip iOS/macOS build (use only during GitHub hosted macOS runner outage to still deploy VPS/Web/API)'
+        description: 'Skip iOS/MacOS build (use only during GitHub hosted MacOS runner outage to still deploy VPS/Web/API)'
         required: false
         default: false
         type: boolean
@@ -1117,7 +1117,7 @@ jobs:
           path: build/linux/appimage/OpenCELST-x86_64.AppImage
 
   build-apple:
-    name: 6. Build iOS IPA & macOS DMG
+    name: 6. Build iOS IPA & MacOS DMG
     needs: lint-and-test
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_apple) }}
     runs-on: macos-latest
@@ -1142,7 +1142,7 @@ jobs:
           key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
           restore-keys: |
             cocoapods-${{ runner.os }}-${{ runner.arch }}-
-      - name: Generate iOS & macOS platform files, Bundle ID, entitlements & brand icons
+      - name: Generate iOS & MacOS platform files, Bundle ID, entitlements & brand icons
         run: |
           flutter config --enable-macos-desktop
           flutter create --platforms=ios,macos --org cv.opencelst --project-name opencelst .
@@ -1204,14 +1204,14 @@ jobs:
         with:
           name: OpenCELST-iOS-IPA
           path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
-      - name: Ensure Podfile targets macOS 11.0
+      - name: Ensure Podfile targets MacOS 11.0
         run: |
           flutter build macos --config-only --release \
             --build-name="${{ needs.lint-and-test.outputs.app_version }}" \
             --build-number="${{ needs.lint-and-test.outputs.build_number }}"
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           grep -nE "platform :osx|MACOSX_DEPLOYMENT_TARGET" macos/Podfile || true
-      - name: Build macOS Release (Universal Binary)
+      - name: Build MacOS Release (Universal Binary)
         run: |
           flutter build macos --release \
             --obfuscate \
@@ -1224,7 +1224,7 @@ jobs:
             --dart-define=APP_BUILD_ID="${{ needs.lint-and-test.outputs.build_id }}" \
             --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
             --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
-      - name: Package & verify OpenCELST-macOS-Universal.dmg (with overwrite upgrade)
+      - name: Package & verify OpenCELST-MacOS-Universal.dmg (with overwrite upgrade)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -1251,8 +1251,8 @@ jobs:
             -srcfolder build/macos/dmg-stage \
             -ov \
             -format ULMO \
-            build/macos/dmg/OpenCELST-macOS-Universal.dmg
-          ls -lh build/macos/dmg/OpenCELST-macOS-Universal.dmg
+            build/macos/dmg/OpenCELST-MacOS-Universal.dmg
+          ls -lh build/macos/dmg/OpenCELST-MacOS-Universal.dmg
 
           MNT="/tmp/opencelst-dmg-verify"
           MNT_PREV="/tmp/opencelst-dmg-prev"
@@ -1274,18 +1274,19 @@ jobs:
           PREV_ARGS=()
           PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
           if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "OpenCELST-macOS-Universal.dmg" -D "$PREV_DMG_DIR" --clobber || true
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "*.dmg" -D "$PREV_DMG_DIR" --clobber || true
           fi
-          if [ -f "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" ]; then
-            hdiutil attach "$PREV_DMG_DIR/OpenCELST-macOS-Universal.dmg" -nobrowse -readonly -mountpoint "$MNT_PREV"
+          PREV_DMG=$(find "$PREV_DMG_DIR" -maxdepth 1 -name '*.dmg' | head -n 1 || true)
+          if [ -n "$PREV_DMG" ] && [ -f "$PREV_DMG" ]; then
+            hdiutil attach "$PREV_DMG" -nobrowse -readonly -mountpoint "$MNT_PREV"
             ditto "$MNT_PREV/OpenCELST.app" "$UPGRADE_DIR/OpenCELST.app"
             ditto "$MNT_PREV/OpenCELST.app" "$PREV_APP_DIR/OpenCELST.app"
             PREV_ARGS=(--prev-app "$PREV_APP_DIR/OpenCELST.app")
           else
-            echo "No previous macOS DMG (prev_release_tag='${PREV_TAG}'); verifying new DMG metadata only."
+            echo "No previous MacOS DMG (prev_release_tag='${PREV_TAG}'); verifying new DMG metadata only."
           fi
 
-          hdiutil attach build/macos/dmg/OpenCELST-macOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
+          hdiutil attach build/macos/dmg/OpenCELST-MacOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
           test -d "$MNT/OpenCELST.app"
           test "$(readlink "$MNT/Applications")" = "/Applications"
 
@@ -1316,14 +1317,14 @@ jobs:
           echo "$ENT_OUT" | grep -q "com.apple.security.network.client"
           echo "$ENT_OUT" | grep -q "com.apple.security.device.audio-input"
           echo "$ENT_OUT" | grep -q "com.apple.security.files.user-selected.read-only"
-          echo "OK: Verified macOS entitlements"
+          echo "OK: Verified MacOS entitlements"
 
           grep -q '"preserve-me"' "$UPGRADE_DIR/container/prefs.json"
-          echo "OK: macOS sentinel container data intact after overwrite"
+          echo "OK: MacOS sentinel container data intact after overwrite"
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenCELST-macOS-DMG
-          path: build/macos/dmg/OpenCELST-macOS-Universal.dmg
+          name: OpenCELST-MacOS-DMG
+          path: build/macos/dmg/OpenCELST-MacOS-Universal.dmg
 
   publish-release:
     name: 7. Publish Native Release
@@ -1334,6 +1335,7 @@ jobs:
       group: publish-release
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: OpenCELST-Android-APK
@@ -1352,7 +1354,7 @@ jobs:
           path: dist/ios
       - uses: actions/download-artifact@v8
         with:
-          name: OpenCELST-macOS-DMG
+          name: OpenCELST-MacOS-DMG
           path: dist/macos
       - name: Stage native release artifacts
         run: |
@@ -1361,7 +1363,7 @@ jobs:
           cp dist/windows/OpenCELST-Setup-x64.exe dist/out/
           cp dist/linux/OpenCELST-x86_64.AppImage dist/out/
           cp dist/ios/OpenCELST-iOS-unsigned.ipa dist/out/
-          cp dist/macos/OpenCELST-macOS-Universal.dmg dist/out/
+          cp dist/macos/OpenCELST-MacOS-Universal.dmg dist/out/
           ls -lh dist/out/
       - name: Create or update target release (preview / vX.Y.Z)
         env:
@@ -1387,7 +1389,7 @@ jobs:
           }
           if [ "$IS_PRERELEASE" = "true" ]; then
             TITLE="OpenCELST Preview 预览版（测试通道）"
-            NOTES="OpenCELST 唯一测试预览版发布通道（所有 Alpha / Preview 测试版本统一在此发布，新构建自动覆盖替换旧包，已标记为 Pre-release；稳定版按版本号独立发布，每个正式版本对应一个独立 Release）。官网下载页仅拉取最新正式稳定版，不会拉取本通道版本。当前构建版本：v${APP_VERSION}。包含：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            NOTES="OpenCELST 唯一测试预览版发布通道（所有 Alpha / Preview 测试版本统一在此发布，新构建自动覆盖替换旧包，已标记为 Pre-release；稳定版按版本号独立发布，每个正式版本对应一个独立 Release）。官网下载页仅拉取最新正式稳定版，不会拉取本通道版本。当前构建版本：v${APP_VERSION}。包含：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、MacOS Universal DMG（OpenCELST-MacOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
             NOTES="${NOTES}"$'\n\n'"<!-- opencelst-app-version:${APP_VERSION} -->"$'\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
             if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
               gh api -X PATCH "repos/${REPO}/git/refs/tags/${RELEASE_TAG}" -f sha="${GITHUB_SHA}" -F force=true >/dev/null 2>&1 || true
@@ -1403,8 +1405,8 @@ jobs:
                 --prerelease
             fi
           else
-            TITLE="OpenCELST v${APP_VERSION} 正式版全平台原生客户端 (Android / iOS / Windows / macOS / Linux)"
-            NOTES="OpenCELST 正式稳定版 v${APP_VERSION}（独立版本发布，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、macOS Universal DMG（OpenCELST-macOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            TITLE="OpenCELST v${APP_VERSION} 正式版全平台原生客户端 (Android / iOS / Windows / MacOS / Linux)"
+            NOTES="OpenCELST 正式稳定版 v${APP_VERSION}（独立版本发布，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、MacOS Universal DMG（OpenCELST-MacOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
             NOTES="${NOTES}"$'\n\n'"<!-- opencelst-app-version:${APP_VERSION} -->"$'\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
             if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
               cleanup_stale_assets "$RELEASE_TAG"
@@ -1419,6 +1421,26 @@ jobs:
                 --latest
             fi
           fi
+      - name: Fetch optional R2 mirror secrets from VPS vault
+        if: ${{ env.HAS_VAULT == 'true' }}
+        env:
+          HAS_VAULT: ${{ secrets.OPENCELST_VAULT_KEY != '' }}
+          OPENCELST_VAULT_KEY: ${{ secrets.OPENCELST_VAULT_KEY }}
+        run: |
+          python3 tools/fetch_ci_secrets.py --scope r2_mirror || echo "[r2 mirror] optional vault scope unavailable; continuing with VPS mirror"
+      - name: Mirror native installers to Cloudflare R2 (optional)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 tools/mirror_release_to_r2.py \
+            --dir dist/out \
+            --tag "${{ needs.lint-and-test.outputs.release_tag }}" \
+            --channel "${{ needs.lint-and-test.outputs.channel }}" \
+            --repo "${{ github.repository }}" \
+            --version "${{ needs.lint-and-test.outputs.app_version }}" \
+            --build-number "${{ needs.lint-and-test.outputs.build_number }}" \
+            --build-id "${{ needs.lint-and-test.outputs.build_id }}" \
+            --verify-public --purge-cf --optional
 
   deploy-vps:
     name: 8. Auto-Deploy to VPS (App + API + Sites)

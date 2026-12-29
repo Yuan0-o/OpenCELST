@@ -29,7 +29,7 @@ class InAppWebControllerHandle {
   });
 }
 
-/// Native single-process in-app WebView is active on Android, iOS, and macOS.
+/// Native single-process in-app WebView is active on Android, iOS, and MacOS.
 /// Windows and Linux use the lightweight in-app HTTP reader fallback to avoid
 /// bundling Chromium/CEF or spawning an external background browser process.
 bool get isNativeWebViewSupported =>

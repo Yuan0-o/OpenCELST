@@ -127,7 +127,7 @@ Future<void> openInAppBrowser(
 }
 
 /// Chrome-style single-process in-app browser screen:
-/// - Android / iOS / macOS: native `webview_flutter` with Chrome UA, JS download
+/// - Android / iOS / MacOS: native `webview_flutter` with Chrome UA, JS download
 ///   bridge, and system/streaming download handling.
 /// - Windows / Linux: lightweight HTTP reader rendering headings, text & links
 ///   directly inside the app window, streaming binary/attachment responses to disk.

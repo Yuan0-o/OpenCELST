@@ -630,6 +630,104 @@ else
   echo "Media pack synced to ${MEDIA_ROOT} (${MEDIA_RELEASE_TAG})."
 fi
 
+echo "=== [B3] Sync GitHub Release installers (preview + latest) -> /var/www/opencelst-releases ==="
+RELEASES_ROOT="${VPS_RELEASES_ROOT:-/var/www/opencelst-releases}"
+B3_GH_TOKEN="${GH_TOKEN:-}"
+if [ -z "$B3_GH_TOKEN" ] && [ -r /etc/opencelst/secrets.env ]; then
+  B3_GH_TOKEN="$(run_priv python3 - <<'PY_TOK'
+from pathlib import Path
+p = Path("/etc/opencelst/secrets.env")
+vals = {}
+try:
+    for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip()
+        if k in ("GH_TOKEN", "GITHUB_TOKEN"):
+            vals[k] = v.strip().strip('"').strip("'")
+except Exception:
+    pass
+print(vals.get("GH_TOKEN") or vals.get("GITHUB_TOKEN") or "", end="")
+PY_TOK
+)"
+fi
+run_priv mkdir -p "$RELEASES_ROOT"
+run_priv env RELEASES_ROOT="$RELEASES_ROOT" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY' || echo "[warn] release mirror pre-sync skipped/partial (on-demand API mirror remains active)"
+import hashlib, json, os, re, shutil, urllib.request
+from pathlib import Path
+
+root = Path(os.environ.get("RELEASES_ROOT", "/var/www/opencelst-releases"))
+repo = "Yuan0-o/OpenCELST"
+token = (os.environ.get("GH_TOKEN") or "").strip()
+ext_re = re.compile(r"\.(?:apk|ipa|exe|msi|dmg|AppImage|appimage)$")
+
+def _req(url):
+    headers = {"User-Agent": "OpenCELST-VPS-Release-Sync/1.0", "Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return urllib.request.Request(url, headers=headers)
+
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+for api_path, fallback_tag in (("releases/tags/preview", "preview"), ("releases/latest", "latest")):
+    try:
+        with urllib.request.urlopen(_req(f"https://api.github.com/repos/{repo}/{api_path}"), timeout=20) as r:
+            rel = json.loads(r.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[warn] fetch {api_path} failed: {exc}", flush=True)
+        continue
+    tag = str(rel.get("tag_name") or fallback_tag).strip()
+    tag_dir = root / tag
+    tag_dir.mkdir(parents=True, exist_ok=True)
+    keep_names = set()
+    for asset in rel.get("assets") or []:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "").strip()
+        url = str(asset.get("browser_download_url") or "").strip()
+        if not name or not url.startswith("https://") or not ext_re.search(name):
+            continue
+        keep_names.add(name)
+        dest = tag_dir / name
+        digest = str(asset.get("digest") or "").strip()
+        expected_sha = digest[7:].lower() if digest.lower().startswith("sha256:") else ""
+        expected_size = int(asset.get("size") or 0)
+        if dest.is_file() and (expected_size <= 0 or dest.stat().st_size == expected_size):
+            if not expected_sha or _sha256_file(dest).lower() == expected_sha:
+                print(f"[releases OK] {tag}/{name} up-to-date", flush=True)
+                continue
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        print(f"[releases sync] downloading {tag}/{name} ...", flush=True)
+        h = hashlib.sha256()
+        with urllib.request.urlopen(_req(url), timeout=180) as resp, tmp.open("wb") as fh:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+                fh.write(chunk)
+        if expected_sha and h.hexdigest().lower() != expected_sha:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 mismatch for {tag}/{name}")
+        os.replace(tmp, dest)
+        os.chmod(dest, 0o644)
+        print(f"[releases synced] {tag}/{name} ({dest.stat().st_size} bytes)", flush=True)
+    for existing in list(tag_dir.iterdir()):
+        if existing.is_file() and existing.name not in keep_names and not existing.name.endswith(".part"):
+            existing.unlink(missing_ok=True)
+PY
+run_priv chmod -R a+rX "$RELEASES_ROOT"
+
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
 
@@ -1031,84 +1129,103 @@ try:
     import xml.etree.ElementTree as _ET
     import edge_tts as _edge_tts
 
-    ref_text = "Good morning everyone. Today is a sunny day and I enjoy reading English stories."
+    ref_text = (
+        "Good morning, everyone. Today is a bright and sunny day, and I really enjoy "
+        "reading English stories in the quiet library. Practicing aloud every morning "
+        "helps us speak clearly, smoothly, and with great confidence."
+    )
+    voice_candidates = [("en-US-JennyNeural", "-10%"), ("en-US-GuyNeural", "-10%")]
+    pcm_b64 = ""
+    passed_ise = False
+    last_ise_err = ""
     with tempfile.TemporaryDirectory(prefix="ci-xf-verify-") as xf_td:
-        mp3_path = Path(xf_td) / "sample.mp3"
-        pcm_path = Path(xf_td) / "sample.pcm"
+        for voice_name, voice_rate in voice_candidates:
+            mp3_path = Path(xf_td) / f"sample-{voice_name}.mp3"
+            pcm_path = Path(xf_td) / f"sample-{voice_name}.pcm"
 
-        async def _synth_sample() -> None:
-            last_exc = None
-            for _ in range(3):
-                try:
-                    comm = _edge_tts.Communicate(ref_text, "en-US-AndrewNeural")
-                    await _asyncio.wait_for(comm.save(str(mp3_path)), timeout=20.0)
-                    if mp3_path.is_file() and mp3_path.stat().st_size > 1000:
-                        return
-                except Exception as exc:
-                    last_exc = exc
-            raise RuntimeError(f"edge_tts sample synthesis failed: {last_exc}")
+            async def _synth_sample(_v=voice_name, _r=voice_rate, _mp3=mp3_path) -> None:
+                last_exc = None
+                for _ in range(3):
+                    try:
+                        comm = _edge_tts.Communicate(ref_text, _v, rate=_r)
+                        await _asyncio.wait_for(comm.save(str(_mp3)), timeout=20.0)
+                        if _mp3.is_file() and _mp3.stat().st_size > 1000:
+                            return
+                    except Exception as exc:
+                        last_exc = exc
+                raise RuntimeError(f"edge_tts sample synthesis failed ({_v}): {last_exc}")
 
-        _asyncio.run(_synth_sample())
-        _subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-loglevel",
-                "error",
-                "-i",
-                str(mp3_path),
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-f",
-                "s16le",
-                str(pcm_path),
-            ],
-            check=True,
-        )
-        pcm_bytes = pcm_path.read_bytes()
-        assert len(pcm_bytes) >= 32000, f"sample PCM too short: {len(pcm_bytes)} bytes"
-        pcm_b64 = _base64.b64encode(pcm_bytes).decode("ascii")
+            _asyncio.run(_synth_sample())
+            _subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(mp3_path),
+                    "-af",
+                    "adelay=300|300,apad=pad_dur=0.3",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-f",
+                    "s16le",
+                    str(pcm_path),
+                ],
+                check=True,
+            )
+            pcm_bytes = pcm_path.read_bytes()
+            assert len(pcm_bytes) >= 32000, f"sample PCM too short ({voice_name}): {len(pcm_bytes)} bytes"
+            cand_b64 = _base64.b64encode(pcm_bytes).decode("ascii")
 
-    st_ise, ise_res = _req_json(
-        "POST",
-        f"{base_url}/api/xf/ise",
-        token,
-        payload={"text": ref_text, "category": "read_chapter", "pcm_b64": pcm_b64},
-        timeout=45.0,
-    )
-    assert st_ise == 200, f"xf-ise expected 200, got {st_ise}: {ise_res}"
-    xml_str = str(ise_res.get("xml") or "").strip()
-    assert xml_str, f"xf-ise returned empty xml: {ise_res}"
-    xml_root = _ET.fromstring(xml_str)
-    eval_node = None
-    for root_cand in list(xml_root.iter("rec_paper")) + [xml_root]:
-        for el in root_cand.iter("read_chapter"):
-            if (
-                el.get("total_score") is not None
-                or el.get("accuracy_score") is not None
-                or el.get("is_rejected") is not None
-            ):
-                eval_node = el
-                break
-        if eval_node is not None:
+            st_ise, ise_res = _req_json(
+                "POST",
+                f"{base_url}/api/xf/ise",
+                token,
+                payload={"text": ref_text, "category": "read_chapter", "pcm_b64": cand_b64},
+                timeout=45.0,
+            )
+            assert st_ise == 200, f"xf-ise expected 200, got {st_ise}: {ise_res}"
+            xml_str = str(ise_res.get("xml") or "").strip()
+            assert xml_str, f"xf-ise returned empty xml: {ise_res}"
+            xml_root = _ET.fromstring(xml_str)
+            eval_node = None
+            for root_cand in list(xml_root.iter("rec_paper")) + [xml_root]:
+                for el in root_cand.iter("read_chapter"):
+                    if (
+                        el.get("total_score") is not None
+                        or el.get("accuracy_score") is not None
+                        or el.get("is_rejected") is not None
+                    ):
+                        eval_node = el
+                        break
+                if eval_node is not None:
+                    break
+            assert eval_node is not None, f"xf-ise XML missing scored read_chapter node: {xml_str[:600]}"
+            is_rejected = str(eval_node.get("is_rejected") or "").strip().lower()
+            except_info = str(eval_node.get("except_info") or "").strip()
+            total_score = float(eval_node.get("total_score") or 0.0)
+            accuracy_score = float(eval_node.get("accuracy_score") or 0.0)
+            fluency_score = float(eval_node.get("fluency_score") or 0.0)
+            integrity_score = float(eval_node.get("integrity_score") or 0.0)
+            if is_rejected == "true" or except_info not in ("", "0") or total_score <= 0.0:
+                last_ise_err = (
+                    f"voice={voice_name} is_rejected={is_rejected} except_info={except_info} "
+                    f"total_score={total_score} xml={xml_str[:600]}"
+                )
+                print(f"[xf-ise warn] {last_ise_err}; trying fallback voice", flush=True)
+                continue
+            pcm_b64 = cand_b64
+            passed_ise = True
+            print(
+                f"[xf-ise verify OK] voice={voice_name} total_score={total_score} accuracy={accuracy_score} "
+                f"fluency={fluency_score} integrity={integrity_score} xml_len={len(xml_str)}",
+                flush=True,
+            )
             break
-    assert eval_node is not None, f"xf-ise XML missing scored read_chapter node: {xml_str[:300]}"
-    is_rejected = str(eval_node.get("is_rejected") or "").strip().lower()
-    except_info = str(eval_node.get("except_info") or "").strip()
-    total_score = float(eval_node.get("total_score") or 0.0)
-    accuracy_score = float(eval_node.get("accuracy_score") or 0.0)
-    fluency_score = float(eval_node.get("fluency_score") or 0.0)
-    integrity_score = float(eval_node.get("integrity_score") or 0.0)
-    assert is_rejected != "true", f"xf-ise rejected sample: except_info={except_info}"
-    assert except_info in ("", "0"), f"xf-ise except_info={except_info}"
-    assert total_score > 0.0, f"xf-ise total_score={total_score} (expected > 0)"
-    print(
-        f"[xf-ise verify OK] total_score={total_score} accuracy={accuracy_score} "
-        f"fluency={fluency_score} integrity={integrity_score} xml_len={len(xml_str)}",
-        flush=True,
-    )
+    assert passed_ise, f"xf-ise rejected sample on all voices: {last_ise_err}"
 
     st_iat, iat_res = _req_json(
         "POST",
@@ -1130,9 +1247,9 @@ try:
             "task_type": "Part B 回答",
             "prompt": "How is the weather today and what do you enjoy doing?",
             "student_transcript": transcript,
-            "key_points": ["sunny day", "enjoy reading English stories"],
+            "key_points": ["bright and sunny day", "reading English stories"],
             "full_score": 2.0,
-            "reference_answer": "Today is a sunny day and I enjoy reading English stories.",
+            "reference_answer": ref_text,
         },
         timeout=45.0,
     )
@@ -1239,6 +1356,25 @@ finally:
         print(f"[warn] cleanup temp user failed: {exc}", flush=True)
 PY
 )
+
+echo "=== Verify China Release Mirror Endpoints ==="
+python3 - <<'PY'
+import json, urllib.request
+for ch in ("preview", "stable"):
+    url = f"https://api.opencelst.cv/api/community/release?channel={ch}&force=1"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"}), timeout=20) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    assert data.get("ok") is True, f"{ch}: ok != True"
+    assets = data.get("assets") or {}
+    assert assets, f"{ch}: empty assets"
+    for plat, asset_url in assets.items():
+        assert "github.com/" not in asset_url, f"{ch}/{plat}: expected China mirror URL, got {asset_url}"
+    sample_url = next(iter(assets.values()))
+    req = urllib.request.Request(sample_url, method="HEAD", headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as hr:
+        assert hr.status in (200, 302), f"{ch}: mirror HEAD returned {hr.status} for {sample_url}"
+    print(f"[release mirror OK] channel={ch} sample={sample_url}", flush=True)
+PY
 
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"

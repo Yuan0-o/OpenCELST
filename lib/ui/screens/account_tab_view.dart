@@ -764,7 +764,7 @@ class AccountSecurityPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '修改后，其余设备的旧登录态将自动失效',
+                  '修改后，其他设备（含网页端）的旧登录态将自动退出',
                   textAlign: TextAlign.center,
                   style: IosText.caption2(color: p.secondaryLabel),
                 ),
@@ -808,7 +808,7 @@ class AccountSecurityPage extends StatelessWidget {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (context.mounted) {
-                            CelstToast.show(context, '密码已修改，其余设备的旧登录态已失效');
+                            CelstToast.show(context, '密码已修改，其他设备（含网页端）的旧登录态已退出');
                           }
                         } on AuthApiException catch (e) {
                           if (e.requireHumanVerify && ctx.mounted) {
@@ -828,7 +828,7 @@ class AccountSecurityPage extends StatelessWidget {
                                 );
                                 if (ctx.mounted) Navigator.of(ctx).pop();
                                 if (context.mounted) {
-                                  CelstToast.show(context, '密码已修改，其余设备的旧登录态已失效');
+                                  CelstToast.show(context, '密码已修改，其他设备（含网页端）的旧登录态已退出');
                                 }
                                 return;
                               } on AuthApiException catch (e2) {
@@ -882,7 +882,7 @@ class AccountSecurityPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '重置后，所有设备的旧登录态将自动失效，需使用新密码重新登录',
+                    '重置后，所有设备（含网页端）的旧登录态将自动退出，需使用新密码重新登录',
                     textAlign: TextAlign.center,
                     style: IosText.caption2(color: p.secondaryLabel),
                   ),
@@ -963,7 +963,7 @@ class AccountSecurityPage extends StatelessWidget {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (context.mounted) {
-                            CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请重新登录');
+                            CelstToast.show(context, '密码已重置，所有设备（含网页端）的旧登录态已退出，请重新登录');
                           }
                         } on AuthApiException catch (e) {
                           if (e.requireHumanVerify && ctx.mounted) {
@@ -986,7 +986,7 @@ class AccountSecurityPage extends StatelessWidget {
                                 );
                                 if (ctx.mounted) Navigator.of(ctx).pop();
                                 if (context.mounted) {
-                                  CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请重新登录');
+                                  CelstToast.show(context, '密码已重置，所有设备（含网页端）的旧登录态已退出，请重新登录');
                                 }
                                 return;
                               } on AuthApiException catch (e2) {

@@ -407,7 +407,7 @@ Future<BrowserDownloadExecutionResult> executeBrowserDownload({
   }
 
   // Always use in-app streaming download so Pause / Resume / Cancel / Delete Source File
-  // work uniformly across Android, iOS, macOS, Windows, and Linux.
+  // work uniformly across Android, iOS, MacOS, Windows, and Linux.
   final useAndroidMediaStore =
       _isAndroidDownloads && downloadDirectoryOverride == null;
   final ownsClient = httpClient == null;

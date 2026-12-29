@@ -13,6 +13,8 @@ class _ToastEntry {
   final IconData? icon;
   final Color? accentColor;
   final Duration duration;
+  final String? actionLabel;
+  final VoidCallback? onAction;
   Timer? timer;
 
   _ToastEntry({
@@ -21,6 +23,8 @@ class _ToastEntry {
     this.icon,
     this.accentColor,
     required this.duration,
+    this.actionLabel,
+    this.onAction,
   });
 }
 
@@ -43,6 +47,8 @@ class CelstToast {
     IconData? icon,
     Color? accentColor,
     Duration duration = const Duration(milliseconds: 3500),
+    String? actionLabel,
+    VoidCallback? onAction,
   }) {
     final text = message.trim();
     if (text.isEmpty) return;
@@ -50,7 +56,13 @@ class CelstToast {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(text), duration: duration),
+        SnackBar(
+          content: Text(text),
+          duration: duration,
+          action: (actionLabel != null && onAction != null)
+              ? SnackBarAction(label: actionLabel, onPressed: onAction)
+              : null,
+        ),
       );
       return;
     }
@@ -61,6 +73,8 @@ class CelstToast {
       icon: icon,
       accentColor: accentColor,
       duration: duration,
+      actionLabel: actionLabel,
+      onAction: onAction,
     );
     entry.timer = Timer(duration, () => _removeById(entry.id));
     _stack.add(entry);
@@ -264,6 +278,55 @@ class _CelstToastOverlayState extends State<_CelstToastOverlay> {
                                   ),
                                 ),
                               ),
+                              if (top.actionLabel != null &&
+                                  top.actionLabel!.trim().isNotEmpty &&
+                                  top.onAction != null) ...[
+                                const SizedBox(width: IosSpacing.s12),
+                                GestureDetector(
+                                  key: ValueKey('celst-toast-action-${top.id}'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    final cb = top.onAction;
+                                    CelstToast._removeById(top.id);
+                                    cb?.call();
+                                  },
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 44,
+                                      minWidth: 44,
+                                    ),
+                                    child: Center(
+                                      widthFactor: 1.0,
+                                      heightFactor: 1.0,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: IosSpacing.s12,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: p.accentSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            IosRadius.capsule,
+                                          ),
+                                          border: Border.all(
+                                            color: p.accentBorder,
+                                            width: 0.6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          top.actionLabel!.trim(),
+                                          style: IosText.subheadline(
+                                            color: p.accent,
+                                          ).copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            height: 1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                               if (hasUnder) ...[
                                 const SizedBox(width: IosSpacing.s8),
                                 Container(

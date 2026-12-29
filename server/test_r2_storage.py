@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -43,9 +44,17 @@ def _make_fake_httpx(handler):
             captured.append({"method": "PUT", "url": url, "content": content, "headers": dict(headers or {}), "timeout": self.timeout})
             return handler("PUT", url, content, headers)
 
+        def post(self, url, *, content=b"", headers=None):
+            captured.append({"method": "POST", "url": url, "content": content, "headers": dict(headers or {}), "timeout": self.timeout})
+            return handler("POST", url, content, headers)
+
         def get(self, url, *, headers=None):
             captured.append({"method": "GET", "url": url, "headers": dict(headers or {}), "timeout": self.timeout})
             return handler("GET", url, b"", headers)
+
+        def head(self, url, *, headers=None):
+            captured.append({"method": "HEAD", "url": url, "headers": dict(headers or {}), "timeout": self.timeout})
+            return handler("HEAD", url, b"", headers)
 
         def delete(self, url, *, headers=None):
             captured.append({"method": "DELETE", "url": url, "headers": dict(headers or {}), "timeout": self.timeout})
@@ -205,6 +214,156 @@ class R2StorageTests(unittest.TestCase):
             self.assertTrue(c.delete_object("k"))
         with mock.patch.dict(sys.modules, {"httpx": mod_500}):
             self.assertFalse(c.delete_object("k"))
+
+    def test_from_env_for_releases_and_public_base(self) -> None:
+        env = {
+            "R2_ACCOUNT_ID": "acct1",
+            "R2_ACCESS_KEY_ID": "ak1",
+            "R2_SECRET_ACCESS_KEY": "sk1",
+            "R2_BUCKET": "ex-bucket",
+            "R2_PUBLIC_BASE_URL": "https://r2.opencelst.cv/",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            c = r2.get_release_r2_client()
+            self.assertTrue(c.has_public_mirror())
+            self.assertEqual(c.bucket, "ex-bucket")
+            self.assertEqual(c.public_base_url, "https://r2.opencelst.cv")
+            self.assertEqual(r2.get_release_public_base_url(), "https://r2.opencelst.cv")
+
+        env_override = dict(env)
+        env_override.update({
+            "R2_RELEASE_BUCKET": "rel-bucket",
+            "R2_RELEASE_PUBLIC_BASE_URL": "https://dl.opencelst.cv/",
+        })
+        with mock.patch.dict(os.environ, env_override, clear=True):
+            c = r2.get_release_r2_client()
+            self.assertTrue(c.has_public_mirror())
+            self.assertEqual(c.bucket, "rel-bucket")
+            self.assertEqual(c.public_base_url, "https://dl.opencelst.cv")
+            self.assertEqual(r2.get_release_public_base_url(), "https://dl.opencelst.cv")
+
+        with mock.patch.dict(os.environ, {"R2_PUBLIC_BASE_URL": "http://insecure.example.com"}, clear=True):
+            self.assertEqual(r2.get_release_public_base_url(), "")
+
+    def test_signed_headers_extra_metadata_and_query_params(self) -> None:
+        c = r2.R2StorageClient(
+            account_id="acct01",
+            access_key_id="AKTEST",
+            secret_access_key="SECRETKEY",
+            bucket="rel-bkt",
+        )
+        now = dt.datetime(2026, 12, 29, 2, 3, 4, tzinfo=dt.timezone.utc)
+        url, headers = c._signed_headers(
+            "PUT",
+            "releases/v1.0.0/app.apk",
+            b"abc",
+            content_type="application/vnd.android.package-archive",
+            content_disposition='attachment; filename="app.apk"',
+            cache_control="public, max-age=31536000, immutable",
+            query_params={"uploadId": "u 1", "partNumber": "2"},
+            now=now,
+        )
+        self.assertIn("?partNumber=2&uploadId=u%201", url)
+        self.assertEqual(headers["Content-Disposition"], 'attachment; filename="app.apk"')
+        self.assertEqual(headers["Cache-Control"], "public, max-age=31536000, immutable")
+        self.assertIn(
+            "SignedHeaders=cache-control;content-disposition;content-type;host;x-amz-content-sha256;x-amz-date",
+            headers["Authorization"],
+        )
+
+    def test_head_object_and_upload_file_single_and_multipart(self) -> None:
+        c = r2.R2StorageClient(
+            account_id="acct",
+            access_key_id="ak",
+            secret_access_key="sk",
+            bucket="bkt",
+            public_base_url="https://dl.opencelst.cv",
+        )
+
+        class _HeadResp(_FakeResp):
+            def __init__(self, status_code: int, headers=None) -> None:
+                super().__init__(status_code)
+                self.headers = dict(headers or {})
+
+        mod_head, _ = _make_fake_httpx(
+            lambda m, u, b, h: _HeadResp(200, {"content-length": "1234", "etag": '"etag1"'})
+        )
+        with mock.patch.dict(sys.modules, {"httpx": mod_head}):
+            self.assertEqual(c.head_object("releases/latest/app.apk"), {"exists": True, "size": 1234, "etag": "etag1"})
+
+        mod_head_404, _ = _make_fake_httpx(lambda m, u, b, h: _HeadResp(404))
+        with mock.patch.dict(sys.modules, {"httpx": mod_head_404}):
+            self.assertIsNone(c.head_object("releases/latest/missing.apk"))
+
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "app.apk"
+            fp.write_bytes(b"0123456789")
+
+            # Single PUT
+            mod_put, cap_put = _make_fake_httpx(lambda m, u, b, h: _HeadResp(200))
+            with mock.patch.dict(sys.modules, {"httpx": mod_put}):
+                res = c.upload_file(
+                    "releases/v1.0.0/app.apk",
+                    fp,
+                    content_type="application/vnd.android.package-archive",
+                    content_disposition='attachment; filename="app.apk"',
+                    cache_control="public, max-age=300",
+                    multipart_threshold=100,
+                )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["publicUrl"], "https://dl.opencelst.cv/releases/v1.0.0/app.apk")
+            self.assertEqual(cap_put[0]["method"], "PUT")
+            self.assertEqual(cap_put[0]["content"], b"0123456789")
+
+            # Multipart success
+            def _mp_ok(m, u, b, h):
+                if m == "POST" and "uploads=" in u:
+                    return _HeadResp(200) if False else type(
+                        "R", (), {"status_code": 200, "text": "<Init><UploadId>uid1</UploadId></Init>", "headers": {}}
+                    )()
+                if m == "PUT":
+                    pn = "1" if "partNumber=1" in u else ("2" if "partNumber=2" in u else "3")
+                    return _HeadResp(200, {"ETag": f'"et-{pn}"'})
+                if m == "POST" and "uploadId=uid1" in u:
+                    return _HeadResp(200)
+                raise AssertionError(f"unexpected {m} {u}")
+
+            mod_mp, cap_mp = _make_fake_httpx(_mp_ok)
+            with mock.patch.dict(sys.modules, {"httpx": mod_mp}):
+                res_mp = c.upload_file(
+                    "releases/v1.0.0/big.AppImage",
+                    fp,
+                    part_size=4,
+                    multipart_threshold=5,
+                )
+            self.assertTrue(res_mp["ok"])
+            self.assertTrue(res_mp["multipart"])
+            self.assertEqual(res_mp["parts"], 3)
+            self.assertIn(b"<PartNumber>3</PartNumber>", cap_mp[-1]["content"])
+
+            # Multipart abort on part failure
+            def _mp_fail(m, u, b, h):
+                if m == "POST" and "uploads=" in u:
+                    return type(
+                        "R", (), {"status_code": 200, "text": "<Init><UploadId>uid2</UploadId></Init>", "headers": {}}
+                    )()
+                if m == "PUT":
+                    return _HeadResp(500)
+                if m == "DELETE" and "uploadId=uid2" in u:
+                    return _HeadResp(204)
+                raise AssertionError(f"unexpected {m} {u}")
+
+            mod_mp_fail, cap_fail = _make_fake_httpx(_mp_fail)
+            with mock.patch.dict(sys.modules, {"httpx": mod_mp_fail}):
+                with mock.patch.object(r2.time, "sleep"):
+                    res_fail = c.upload_file(
+                        "releases/v1.0.0/big.AppImage",
+                        fp,
+                        part_size=4,
+                        multipart_threshold=5,
+                    )
+            self.assertFalse(res_fail["ok"])
+            self.assertTrue(any(x["method"] == "DELETE" and "uploadId=uid2" in x["url"] for x in cap_fail))
 
 
 if __name__ == "__main__":

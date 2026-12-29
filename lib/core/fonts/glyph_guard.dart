@@ -11,7 +11,7 @@ import '../models/exam_result.dart';
 /// Preloads Core and extended CJK glyphs (`NotoSansSC` + `NotoSansSymbols`)
 /// before text enters the UI so characters never flash tofu (`.notdef`) boxes.
 ///
-/// Works identically across Web, Android, iOS, Windows, macOS, and Linux.
+/// Works identically across Web, Android, iOS, Windows, MacOS, and Linux.
 class GlyphGuard {
   static const String coreCoverageAsset = 'assets/fonts/core_coverage.bin';
   static const String coreRegularAsset = 'assets/fonts/NotoSansSC-Core-Regular.otf';

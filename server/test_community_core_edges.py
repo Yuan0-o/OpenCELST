@@ -111,7 +111,7 @@ class CommunityCoreEdgeTests(unittest.TestCase):
                 hints={"sec-ch-ua-platform": '"Windows"', "sec-ch-ua-platform-version": '"15.0.0"'},
             ),
         )
-        self.assertIn("macOS", cc.summarize_user_agent("Macintosh; Intel Mac OS X 10_15_7 Firefox/132.0"))
+        self.assertIn("MacOS", cc.summarize_user_agent("Macintosh; Intel Mac OS X 10_15_7 Firefox/132.0"))
         self.assertIn("ChromeOS", cc.summarize_user_agent("CrOS x86_64 Chrome/129.0"))
         self.assertIn("Linux", cc.summarize_user_agent("X11; Linux x86_64 Chrome/129.0"))
 

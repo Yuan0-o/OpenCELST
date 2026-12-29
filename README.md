@@ -20,7 +20,7 @@
 
 ## 核心特性
 
-- **全真 CELST 机考与极简响应式界面**
+- **全真 CELST 机考与前卫优雅的响应式界面**
   - 自适应桌面横屏与手机竖屏布局，排版布局合理。
   - **首页选卷与 AI 出卷**：支持按年份筛选并下拉选择内置题库（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-E`）、严格导入符合规范的 `.zip`  试卷包，以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题。
   - **独立设备试音页**：进入后自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（可点击「跳过试音」直接进入考试）。
@@ -38,7 +38,7 @@
 - **标准化题库包 `.zip`与 AI 出卷体系**
   - 单文件 zip（根目录 `manifest.json` + `media/` 唯一标准媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，不设版本号或历史兼容分支。
 - **全平台云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**macOS Universal DMG**（`OpenCELST-macOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。每个正式稳定版通过推送 `vX.Y.Z` tag 或手动选择 `stable` 渠道单独发布为 `vX.Y.Z` 正式 Release（当前 `0.0.1` 在 `1.0.0` 正式发布确认前保持保留）。
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2 / VPS 镜像），并以 GitHub Releases 作为自动回退。每个正式稳定版通过推送 `vX.Y.Z` tag 或手动选择 `stable` 渠道单独发布为 `vX.Y.Z` 正式 Release（当前 `0.0.1` 在 `1.0.0` 正式发布确认前保持保留）。
 
 ---
 

@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Zero-dependency Cloudflare R2 release mirror & GitHub backfill CLI (pure Python 3 stdlib).
+
+Uploads native OpenCELST installers to Cloudflare R2 under:
+  - ``releases/{tag}/{filename}``
+  - ``releases/{tag}/manifest.json``
+  - ``releases/{channel}/latest.json``
+
+Environment variables (never printed):
+  - ``R2_RELEASE_ACCOUNT_ID`` (fallback ``R2_ACCOUNT_ID``)
+  - ``R2_RELEASE_ACCESS_KEY_ID`` (fallback ``R2_ACCESS_KEY_ID``)
+  - ``R2_RELEASE_SECRET_ACCESS_KEY`` (fallback ``R2_SECRET_ACCESS_KEY``)
+  - ``R2_RELEASE_BUCKET`` (fallback ``R2_BUCKET``, default ``opencelst-exercises``)
+  - ``R2_RELEASE_PUBLIC_BASE_URL`` (fallback ``R2_PUBLIC_BASE_URL``)
+  - Optional: ``GH_TOKEN``, ``CF_API_TOKEN``, ``CF_ZONE_ID``
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import ssl
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Callable, Optional
+from urllib.parse import quote, urlparse
+
+NATIVE_ASSET_EXT_RE = re.compile(r"\.(?:apk|ipa|exe|msi|dmg|AppImage|appimage)$")
+MUTABLE_TAGS = frozenset({"latest", "preview"})
+DEFAULT_MULTIPART_THRESHOLD = 50 * 1024 * 1024
+DEFAULT_PART_SIZE = 16 * 1024 * 1024
+SHA256_DIGEST_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
+
+
+def guess_content_type(filename: str) -> str:
+    low = (filename or "").strip().lower()
+    if low.endswith(".apk"):
+        return "application/vnd.android.package-archive"
+    if low.endswith(".exe") or low.endswith(".msi"):
+        return "application/x-msdownload"
+    if low.endswith(".dmg"):
+        return "application/x-apple-diskimage"
+    if low.endswith(".ipa"):
+        return "application/octet-stream"
+    if low.endswith(".appimage"):
+        return "application/octet-stream"
+    if low.endswith(".zip"):
+        return "application/zip"
+    if low.endswith(".json"):
+        return "application/json; charset=utf-8"
+    return "application/octet-stream"
+
+
+def cache_control_for_tag(tag: str, *, is_manifest: bool = False) -> str:
+    if is_manifest:
+        return "public, no-cache, max-age=60"
+    clean = (tag or "").strip().lower()
+    if clean in MUTABLE_TAGS:
+        return "public, max-age=300"
+    return "public, max-age=31536000, immutable"
+
+
+def safe_disposition_filename(filename: str) -> str:
+    base = Path(filename).name
+    cleaned = re.sub(r'["\\\r\n;]', "_", base).strip()
+    return cleaned or "download.bin"
+
+
+def compute_sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _hmac_sha256(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _signing_key(secret_key: str, date_stamp: str, region: str = "auto", service: str = "s3") -> bytes:
+    k_date = _hmac_sha256(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _hmac_sha256(k_date, region)
+    k_service = _hmac_sha256(k_region, service)
+    return _hmac_sha256(k_service, "aws4_request")
+
+
+def _canonical_uri(bucket: str, key: str) -> str:
+    parts = [quote(p, safe="-_.~") for p in key.lstrip("/").split("/") if p]
+    return f"/{quote(bucket, safe='-_.~')}/" + "/".join(parts)
+
+
+def _canonical_query(query_params: Optional[dict[str, str]]) -> str:
+    if not query_params:
+        return ""
+    pairs = sorted(
+        (quote(str(k), safe="-_.~"), quote(str(v), safe="-_.~"))
+        for k, v in query_params.items()
+    )
+    return "&".join(f"{k}={v}" for k, v in pairs)
+
+
+def build_signed_request(
+    *,
+    account_id: str,
+    access_key_id: str,
+    secret_access_key: str,
+    bucket: str,
+    method: str,
+    key: str,
+    payload: bytes,
+    content_type: str = "",
+    content_disposition: str = "",
+    cache_control: str = "",
+    query_params: Optional[dict[str, str]] = None,
+    now: Optional[_dt.datetime] = None,
+) -> tuple[str, dict[str, str]]:
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    t = now or _dt.datetime.now(_dt.timezone.utc)
+    amz_date = t.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = t.strftime("%Y%m%d")
+    payload_hash = hashlib.sha256(payload).hexdigest()
+    uri = _canonical_uri(bucket, key)
+    qs = _canonical_query(query_params)
+    headers: dict[str, str] = {
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    if cache_control:
+        headers["cache-control"] = cache_control
+    if content_disposition:
+        headers["content-disposition"] = content_disposition
+    if content_type:
+        headers["content-type"] = content_type
+    sorted_names = sorted(headers.keys())
+    canonical_headers = "".join(f"{k}:{headers[k]}\n" for k in sorted_names)
+    signed_headers = ";".join(sorted_names)
+    canonical_request = "\n".join(
+        [method.upper(), uri, qs, canonical_headers, signed_headers, payload_hash]
+    )
+    scope = f"{date_stamp}/auto/s3/aws4_request"
+    string_to_sign = "\n".join(
+        ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()]
+    )
+    sk = _signing_key(secret_access_key, date_stamp)
+    sig = hmac.new(sk, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth = (
+        f"AWS4-HMAC-SHA256 Credential={access_key_id}/{scope}, "
+        f"SignedHeaders={signed_headers}, Signature={sig}"
+    )
+    req_headers: dict[str, str] = {
+        "Host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+        "Authorization": auth,
+    }
+    if content_type:
+        req_headers["Content-Type"] = content_type
+    if content_disposition:
+        req_headers["Content-Disposition"] = content_disposition
+    if cache_control:
+        req_headers["Cache-Control"] = cache_control
+    url = f"https://{host}{uri}"
+    if qs:
+        url = f"{url}?{qs}"
+    return url, req_headers
+
+
+def _default_http_request(
+    method: str,
+    url: str,
+    *,
+    body: bytes = b"",
+    headers: Optional[dict[str, str]] = None,
+    timeout: float = 180.0,
+) -> tuple[int, dict[str, str], bytes]:
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    ctx = ssl.create_default_context() if parsed.scheme == "https" else None
+    conn: http.client.HTTPConnection
+    if parsed.scheme == "https":
+        conn = http.client.HTTPSConnection(host, port=port, timeout=timeout, context=ctx)
+    else:
+        conn = http.client.HTTPConnection(host, port=port, timeout=timeout)
+    try:
+        req_headers = dict(headers or {})
+        if body:
+            req_headers["Content-Length"] = str(len(body))
+        elif method.upper() in ("PUT", "POST"):
+            req_headers["Content-Length"] = "0"
+        conn.request(method.upper(), path, body=body if body else None, headers=req_headers)
+        resp = conn.getresponse()
+        data = b"" if method.upper() == "HEAD" else resp.read()
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, resp_headers, data
+    finally:
+        conn.close()
+
+
+class StdlibR2MirrorClient:
+    def __init__(
+        self,
+        *,
+        account_id: str,
+        access_key_id: str,
+        secret_access_key: str,
+        bucket: str,
+        public_base_url: str = "",
+        requester: Callable[..., tuple[int, dict[str, str], bytes]] = _default_http_request,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.account_id = account_id.strip()
+        self.access_key_id = access_key_id.strip()
+        self.secret_access_key = secret_access_key.strip()
+        self.bucket = bucket.strip()
+        self.public_base_url = public_base_url.strip().rstrip("/")
+        self._request = requester
+        self._sleep = sleep_fn
+
+    @classmethod
+    def from_env(cls, env: Optional[dict[str, str]] = None) -> "StdlibR2MirrorClient":
+        src = os.environ if env is None else env
+        return cls(
+            account_id=(src.get("R2_RELEASE_ACCOUNT_ID") or src.get("R2_ACCOUNT_ID") or ""),
+            access_key_id=(src.get("R2_RELEASE_ACCESS_KEY_ID") or src.get("R2_ACCESS_KEY_ID") or ""),
+            secret_access_key=(src.get("R2_RELEASE_SECRET_ACCESS_KEY") or src.get("R2_SECRET_ACCESS_KEY") or ""),
+            bucket=(src.get("R2_RELEASE_BUCKET") or src.get("R2_BUCKET") or "opencelst-exercises"),
+            public_base_url=(src.get("R2_RELEASE_PUBLIC_BASE_URL") or src.get("R2_PUBLIC_BASE_URL") or ""),
+        )
+
+    def is_configured(self) -> bool:
+        return bool(
+            self.account_id
+            and self.access_key_id
+            and self.secret_access_key
+            and self.bucket
+        )
+
+    def public_url_for(self, key: str) -> str:
+        if not self.public_base_url:
+            return ""
+        clean = "/".join(quote(p, safe="-_.~") for p in key.lstrip("/").split("/") if p)
+        return f"{self.public_base_url}/{clean}"
+
+    def upload_bytes(
+        self,
+        key: str,
+        data: bytes,
+        *,
+        content_type: str = "application/octet-stream",
+        content_disposition: str = "",
+        cache_control: str = "",
+        timeout: float = 180.0,
+    ) -> dict[str, Any]:
+        last_err = ""
+        for attempt in range(3):
+            url, headers = build_signed_request(
+                account_id=self.account_id,
+                access_key_id=self.access_key_id,
+                secret_access_key=self.secret_access_key,
+                bucket=self.bucket,
+                method="PUT",
+                key=key,
+                payload=data,
+                content_type=content_type,
+                content_disposition=content_disposition,
+                cache_control=cache_control,
+            )
+            try:
+                st, _rh, body = self._request("PUT", url, body=data, headers=headers, timeout=timeout)
+                if 200 <= st < 300:
+                    return {"ok": True, "key": key.lstrip("/"), "public_url": self.public_url_for(key)}
+                last_err = f"HTTP {st}: {body[:200].decode('utf-8', errors='replace')}"
+            except Exception as exc:  # noqa: BLE001
+                last_err = f"{type(exc).__name__}: {exc}"
+            if attempt < 2:
+                self._sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"R2 PUT failed for {key}: {last_err}")
+
+    def upload_file(
+        self,
+        key: str,
+        file_path: Path,
+        *,
+        content_type: str = "",
+        content_disposition: str = "",
+        cache_control: str = "",
+        part_size: Optional[int] = None,
+        multipart_threshold: Optional[int] = None,
+        timeout: float = 300.0,
+    ) -> dict[str, Any]:
+        fp = Path(file_path)
+        size = fp.stat().st_size
+        ct = content_type or guess_content_type(fp.name)
+        eff_threshold = DEFAULT_MULTIPART_THRESHOLD if multipart_threshold is None else multipart_threshold
+        eff_part_size = DEFAULT_PART_SIZE if part_size is None else part_size
+        if size <= eff_threshold:
+            return self.upload_bytes(
+                key,
+                fp.read_bytes(),
+                content_type=ct,
+                content_disposition=content_disposition,
+                cache_control=cache_control,
+                timeout=timeout,
+            )
+
+        init_url, init_headers = build_signed_request(
+            account_id=self.account_id,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            bucket=self.bucket,
+            method="POST",
+            key=key,
+            payload=b"",
+            content_type=ct,
+            content_disposition=content_disposition,
+            cache_control=cache_control,
+            query_params={"uploads": ""},
+        )
+        st, _rh, body = self._request("POST", init_url, body=b"", headers=init_headers, timeout=60.0)
+        if not (200 <= st < 300):
+            raise RuntimeError(f"R2 multipart init failed for {key}: HTTP {st}")
+        upload_id = ""
+        root = ET.fromstring(body.decode("utf-8", errors="replace"))
+        for elem in root.iter():
+            if elem.tag.endswith("UploadId") and elem.text:
+                upload_id = elem.text.strip()
+                break
+        if not upload_id:
+            raise RuntimeError(f"R2 multipart init missing UploadId for {key}")
+
+        parts: list[tuple[int, str]] = []
+        try:
+            part_num = 1
+            with fp.open("rb") as fh:
+                while True:
+                    chunk = fh.read(eff_part_size)
+                    if not chunk:
+                        break
+                    etag = ""
+                    last_err = ""
+                    for attempt in range(3):
+                        p_url, p_headers = build_signed_request(
+                            account_id=self.account_id,
+                            access_key_id=self.access_key_id,
+                            secret_access_key=self.secret_access_key,
+                            bucket=self.bucket,
+                            method="PUT",
+                            key=key,
+                            payload=chunk,
+                            query_params={"partNumber": str(part_num), "uploadId": upload_id},
+                        )
+                        try:
+                            p_st, p_rh, _p_body = self._request("PUT", p_url, body=chunk, headers=p_headers, timeout=timeout)
+                            if 200 <= p_st < 300:
+                                etag = (p_rh.get("etag") or "").strip('"')
+                                if etag:
+                                    break
+                                last_err = "missing ETag"
+                            else:
+                                last_err = f"HTTP {p_st}"
+                        except Exception as exc:  # noqa: BLE001
+                            last_err = f"{type(exc).__name__}: {exc}"
+                        if attempt < 2:
+                            self._sleep(1.5 * (attempt + 1))
+                    if not etag:
+                        raise RuntimeError(f"part {part_num} failed: {last_err}")
+                    parts.append((part_num, etag))
+                    part_num += 1
+
+            parts_xml = "".join(
+                f'<Part><PartNumber>{num}</PartNumber><ETag>"{et}"</ETag></Part>'
+                for num, et in parts
+            )
+            complete_body = f"<CompleteMultipartUpload>{parts_xml}</CompleteMultipartUpload>".encode("utf-8")
+            c_url, c_headers = build_signed_request(
+                account_id=self.account_id,
+                access_key_id=self.access_key_id,
+                secret_access_key=self.secret_access_key,
+                bucket=self.bucket,
+                method="POST",
+                key=key,
+                payload=complete_body,
+                content_type="application/xml",
+                query_params={"uploadId": upload_id},
+            )
+            c_st, _c_rh, c_body = self._request("POST", c_url, body=complete_body, headers=c_headers, timeout=60.0)
+            if not (200 <= c_st < 300):
+                raise RuntimeError(
+                    f"multipart complete failed: HTTP {c_st}: {c_body[:200].decode('utf-8', errors='replace')}"
+                )
+            return {
+                "ok": True,
+                "key": key.lstrip("/"),
+                "public_url": self.public_url_for(key),
+                "multipart": True,
+                "parts": len(parts),
+            }
+        except Exception:
+            try:
+                a_url, a_headers = build_signed_request(
+                    account_id=self.account_id,
+                    access_key_id=self.access_key_id,
+                    secret_access_key=self.secret_access_key,
+                    bucket=self.bucket,
+                    method="DELETE",
+                    key=key,
+                    payload=b"",
+                    query_params={"uploadId": upload_id},
+                )
+                self._request("DELETE", a_url, body=b"", headers=a_headers, timeout=20.0)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+
+
+def build_manifest(
+    *,
+    channel: str,
+    tag_name: str,
+    release_name: str,
+    version: str,
+    build_number: int,
+    build_id: str,
+    published_at: str,
+    html_url: str,
+    mirror_base_url: str,
+    assets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "schema": 1,
+        "channel": channel,
+        "tag_name": tag_name,
+        "name": release_name,
+        "version": version,
+        "build_number": build_number,
+        "build_id": build_id,
+        "published_at": published_at,
+        "released_at": published_at,
+        "html_url": html_url,
+        "mirror_base_url": mirror_base_url.rstrip("/"),
+        "assets": assets,
+    }
+
+
+def verify_public_asset(
+    url: str,
+    expected_size: int,
+    *,
+    requester: Callable[..., tuple[int, dict[str, str], bytes]] = _default_http_request,
+) -> None:
+    last_err = ""
+    for attempt in range(3):
+        try:
+            st, rh, _body = requester(
+                "HEAD",
+                url,
+                headers={"User-Agent": "OpenCELST-R2-Mirror-Verify/1.0"},
+                timeout=20.0,
+            )
+            if st == 200:
+                raw_len = rh.get("content-length") or "0"
+                actual = int(raw_len) if raw_len.isdigit() else 0
+                if expected_size > 0 and actual != expected_size:
+                    last_err = f"content-length mismatch: actual={actual}, expected={expected_size}"
+                else:
+                    return
+            else:
+                last_err = f"HTTP {st}"
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{type(exc).__name__}: {exc}"
+        if attempt < 2:
+            time.sleep(2.0 * (attempt + 1))
+    raise RuntimeError(f"Public mirror verification failed for {url}: {last_err}")
+
+
+def purge_cloudflare_urls(
+    urls: list[str],
+    *,
+    cf_api_token: str,
+    cf_zone_id: str,
+    requester: Callable[..., tuple[int, dict[str, str], bytes]] = _default_http_request,
+) -> bool:
+    clean_urls = [u for u in urls if u.startswith("https://")]
+    if not clean_urls or not cf_api_token or not cf_zone_id:
+        return False
+    for i in range(0, len(clean_urls), 30):
+        batch = clean_urls[i : i + 30]
+        body = json.dumps({"files": batch}).encode("utf-8")
+        url = f"https://api.cloudflare.com/client/v4/zones/{cf_zone_id}/purge_cache"
+        st, _rh, resp = requester(
+            "POST",
+            url,
+            body=body,
+            headers={
+                "Authorization": f"Bearer {cf_api_token}",
+                "Content-Type": "application/json",
+            },
+            timeout=20.0,
+        )
+        if st != 200:
+            sys.stderr.write(f"WARN: Cloudflare purge returned HTTP {st}\n")
+            return False
+        parsed = json.loads(resp.decode("utf-8", errors="replace"))
+        if not parsed.get("success"):
+            sys.stderr.write("WARN: Cloudflare purge returned success=false\n")
+            return False
+    return True
+
+
+def _fetch_github_release(repo: str, tag: str, token: str = "") -> dict[str, Any]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "OpenCELST-R2-Mirror/1.0",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    api_path = f"releases/latest" if tag == "latest" else f"releases/tags/{quote(tag, safe='-_.~')}"
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/{api_path}", headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _download_url_to_file(url: str, dest: Path, token: str = "") -> None:
+    headers = {"User-Agent": "OpenCELST-R2-Mirror/1.0"}
+    if token and "api.github.com" in url:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=300) as resp, dest.open("wb") as fh:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            fh.write(chunk)
+
+
+def mirror_directory(
+    *,
+    client: StdlibR2MirrorClient,
+    artifact_dir: Path,
+    tag: str,
+    channel: str,
+    repo: str,
+    release_name: str = "",
+    version: str = "",
+    build_number: int = 0,
+    build_id: str = "",
+    published_at: str = "",
+    html_url: str = "",
+    verify_public: bool = True,
+    purge_cf: bool = False,
+    cf_api_token: str = "",
+    cf_zone_id: str = "",
+    asset_overrides: Optional[dict[str, dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    files = sorted(
+        p for p in Path(artifact_dir).iterdir() if p.is_file() and NATIVE_ASSET_EXT_RE.search(p.name)
+    )
+    if not files:
+        raise RuntimeError(f"No native installer files found in {artifact_dir}")
+
+    ts = published_at or _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rel_html_url = html_url or f"https://github.com/{repo}/releases/tag/{quote(tag, safe='-_.~')}"
+    manifest_assets: list[dict[str, Any]] = []
+    purge_urls: list[str] = []
+
+    for fp in files:
+        r2_key = f"releases/{tag}/{fp.name}"
+        sha = compute_sha256_file(fp)
+        size = fp.stat().st_size
+        ct = guess_content_type(fp.name)
+        disp = f'attachment; filename="{safe_disposition_filename(fp.name)}"'
+        cc = cache_control_for_tag(tag, is_manifest=False)
+
+        override = (asset_overrides or {}).get(fp.name) or {}
+        gh_url = str(override.get("github_url") or "") or (
+            f"https://github.com/{repo}/releases/download/{quote(tag, safe='-_.~')}/{quote(fp.name, safe='-_.~')}"
+        )
+        updated_at = str(override.get("updated_at") or "") or ts
+
+        up = client.upload_file(
+            r2_key,
+            fp,
+            content_type=ct,
+            content_disposition=disp,
+            cache_control=cc,
+        )
+        mirror_url = up.get("public_url") or client.public_url_for(r2_key)
+        print(f"[r2 OK] {fp.name} ({size} bytes) -> {r2_key}")
+        if verify_public and mirror_url:
+            verify_public_asset(mirror_url, size, requester=client._request)
+            print(f"[r2 verify OK] {mirror_url}")
+        if mirror_url and tag.lower() in MUTABLE_TAGS:
+            purge_urls.append(mirror_url)
+
+        manifest_assets.append(
+            {
+                "name": fp.name,
+                "size": size,
+                "digest": f"sha256:{sha}",
+                "updated_at": updated_at,
+                "r2_key": r2_key,
+                "mirror_url": mirror_url,
+                "github_url": gh_url,
+            }
+        )
+
+    manifest = build_manifest(
+        channel=channel,
+        tag_name=tag,
+        release_name=release_name or f"OpenCELST {version or tag}",
+        version=version,
+        build_number=build_number,
+        build_id=build_id,
+        published_at=ts,
+        html_url=rel_html_url,
+        mirror_base_url=client.public_base_url,
+        assets=manifest_assets,
+    )
+    manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+    manifest_cc = cache_control_for_tag(tag, is_manifest=True)
+
+    for m_key in (f"releases/{tag}/manifest.json", f"releases/{channel}/latest.json"):
+        up_m = client.upload_bytes(
+            m_key,
+            manifest_bytes,
+            content_type="application/json; charset=utf-8",
+            cache_control=manifest_cc,
+        )
+        m_url = up_m.get("public_url") or client.public_url_for(m_key)
+        print(f"[r2 manifest OK] {m_key}")
+        if m_url:
+            purge_urls.append(m_url)
+
+    if purge_cf and cf_api_token and cf_zone_id and purge_urls:
+        ok = purge_cloudflare_urls(purge_urls, cf_api_token=cf_api_token, cf_zone_id=cf_zone_id, requester=client._request)
+        print(f"[cf purge] ok={ok} count={len(purge_urls)}")
+
+    return manifest
+
+
+def _extract_release_meta_from_github(rel: dict[str, Any]) -> dict[str, Any]:
+    body = str(rel.get("body") or "")
+    m_ver = re.search(r"<!--\s*opencelst-app-version:([^\s>]+)\s*-->", body)
+    version = m_ver.group(1).strip() if m_ver else ""
+    if not version:
+        for field in ("name", "tag_name"):
+            m = re.search(r"v?(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)", str(rel.get(field) or ""))
+            if m:
+                version = m.group(1)
+                break
+    m_bn = re.search(r"<!--\s*opencelst-build-number:(\d+)\s*-->", body)
+    build_number = int(m_bn.group(1)) if m_bn else 0
+    m_bid = re.search(r"<!--\s*opencelst-build-id:([PR]\d{12,14})\s*-->", body)
+    build_id = m_bid.group(1) if m_bid else ""
+    ts = str(rel.get("published_at") or rel.get("updated_at") or rel.get("created_at") or "")
+    for a in rel.get("assets") or []:
+        if isinstance(a, dict):
+            a_ts = str(a.get("updated_at") or a.get("created_at") or "")
+            if a_ts and a_ts > ts:
+                ts = a_ts
+    return {
+        "tag_name": str(rel.get("tag_name") or ""),
+        "name": str(rel.get("name") or ""),
+        "version": version,
+        "build_number": build_number,
+        "build_id": build_id,
+        "published_at": ts,
+        "html_url": str(rel.get("html_url") or ""),
+    }
+
+
+def _write_step_summary(msg: str) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write(msg.rstrip("\n") + "\n")
+    except OSError:
+        pass
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Mirror OpenCELST native installers to Cloudflare R2")
+    src_group = parser.add_mutually_exclusive_group(required=True)
+    src_group.add_argument("--dir", help="Local directory containing release installer files")
+    src_group.add_argument("--sync-github-tag", help="Backfill from a GitHub Release tag (e.g. latest, preview, v1.0.0)")
+    parser.add_argument("--tag", default="", help="Target release tag under releases/{tag}/ (required with --dir)")
+    parser.add_argument("--channel", choices=("stable", "preview"), default="stable")
+    parser.add_argument("--repo", default="Yuan0-o/OpenCELST")
+    parser.add_argument("--release-name", default="")
+    parser.add_argument("--version", default="")
+    parser.add_argument("--build-number", type=int, default=0)
+    parser.add_argument("--build-id", default="")
+    parser.add_argument("--published-at", default="")
+    parser.add_argument("--html-url", default="")
+    parser.add_argument("--optional", action="store_true", help="Exit 0 with notice if R2 credentials are absent")
+    parser.add_argument("--verify-public", action="store_true", help="HEAD-verify public URLs and Content-Length")
+    parser.add_argument("--no-verify-public", action="store_true", help="Disable public URL verification")
+    parser.add_argument("--purge-cf", action="store_true", help="Purge Cloudflare cache for updated manifest/mutable URLs")
+    args = parser.parse_args(argv)
+
+    client = StdlibR2MirrorClient.from_env()
+    if not client.is_configured():
+        if args.optional:
+            notice = (
+                "[r2 mirror] R2 credentials not configured; skipping R2 installer mirror "
+                "(set R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET / R2_PUBLIC_BASE_URL "
+                "or R2_RELEASE_* overrides to enable)."
+            )
+            print(notice)
+            _write_step_summary(
+                "### Cloudflare R2 Installer Mirror Skipped (Awaiting R2 Credentials)\n\n"
+                "Configure `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, "
+                "`R2_BUCKET` (or `R2_RELEASE_BUCKET`), and `R2_PUBLIC_BASE_URL` "
+                "(or `R2_RELEASE_PUBLIC_BASE_URL`, e.g. `https://dl.opencelst.cv`) to enable automatic R2 mirroring.\n"
+            )
+            return 0
+        sys.stderr.write("ERROR: Cloudflare R2 credentials are not configured.\n")
+        return 1
+
+    should_verify = (not args.no_verify_public) and (args.verify_public or bool(client.public_base_url))
+    cf_token = (os.environ.get("CF_API_TOKEN") or "").strip()
+    cf_zone = (os.environ.get("CF_ZONE_ID") or "").strip()
+
+    if args.dir:
+        if not args.tag.strip():
+            sys.stderr.write("ERROR: --tag is required with --dir.\n")
+            return 1
+        mirror_directory(
+            client=client,
+            artifact_dir=Path(args.dir),
+            tag=args.tag.strip(),
+            channel=args.channel,
+            repo=args.repo,
+            release_name=args.release_name,
+            version=args.version,
+            build_number=args.build_number,
+            build_id=args.build_id,
+            published_at=args.published_at,
+            html_url=args.html_url,
+            verify_public=should_verify,
+            purge_cf=args.purge_cf,
+            cf_api_token=cf_token,
+            cf_zone_id=cf_zone,
+        )
+        return 0
+
+    gh_token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    rel = _fetch_github_release(args.repo, args.sync_github_tag.strip(), token=gh_token)
+    meta = _extract_release_meta_from_github(rel)
+    target_tag = args.tag.strip() or meta["tag_name"] or args.sync_github_tag.strip()
+    assets = [
+        a for a in (rel.get("assets") or [])
+        if isinstance(a, dict) and NATIVE_ASSET_EXT_RE.search(str(a.get("name") or ""))
+    ]
+    if not assets:
+        sys.stderr.write(f"ERROR: No native installer assets found on GitHub Release '{target_tag}'.\n")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="opencelst-r2-sync-") as td:
+        tmp_dir = Path(td)
+        overrides: dict[str, dict[str, Any]] = {}
+        for a in assets:
+            name = str(a.get("name") or "").strip()
+            url = str(a.get("browser_download_url") or "").strip()
+            if not name or not url.startswith("https://"):
+                continue
+            dest = tmp_dir / name
+            print(f"[github download] {name} ...")
+            _download_url_to_file(url, dest, token=gh_token)
+            raw_digest = str(a.get("digest") or "").strip()
+            dm = SHA256_DIGEST_RE.match(raw_digest)
+            if dm:
+                expected_sha = dm.group(1).lower()
+                actual_sha = compute_sha256_file(dest)
+                if actual_sha != expected_sha:
+                    raise RuntimeError(
+                        f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
+                    )
+            overrides[name] = {
+                "github_url": url,
+                "updated_at": str(a.get("updated_at") or a.get("created_at") or ""),
+            }
+        mirror_directory(
+            client=client,
+            artifact_dir=tmp_dir,
+            tag=target_tag,
+            channel=args.channel,
+            repo=args.repo,
+            release_name=args.release_name or meta["name"],
+            version=args.version or meta["version"],
+            build_number=args.build_number or meta["build_number"],
+            build_id=args.build_id or meta["build_id"],
+            published_at=args.published_at or meta["published_at"],
+            html_url=args.html_url or meta["html_url"],
+            verify_public=should_verify,
+            purge_cf=args.purge_cf,
+            cf_api_token=cf_token,
+            cf_zone_id=cf_zone,
+            asset_overrides=overrides,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -248,6 +248,31 @@ server {
             )
             self.assertFalse(second["created"])
 
+    def test_releases_nginx_snippet_and_attachment(self) -> None:
+        self.assertIn("location ^~ /releases/", cwc.RELEASES_NGINX_SNIPPET)
+        self.assertIn("/var/www/opencelst-releases/", cwc.RELEASES_NGINX_SNIPPET)
+        self.assertNotIn("try_files", cwc.RELEASES_NGINX_SNIPPET)
+        with tempfile.TemporaryDirectory() as td:
+            nroot = Path(td) / "nginx"
+            sites = nroot / "sites-enabled"
+            sites.mkdir(parents=True)
+            (sites / "api.conf").write_text(
+                "server {\n  server_name api.opencelst.cv;\n  location / { proxy_pass http://127.0.0.1:8000; }\n}\n",
+                encoding="utf-8",
+            )
+            (sites / "landing.conf").write_text(
+                "server {\n  server_name opencelst.cv;\n  root /var/www/landing;\n}\n",
+                encoding="utf-8",
+            )
+            cwc.apply_nginx_cache_headers(
+                nginx_root=nroot,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertTrue((nroot / "snippets" / cwc.RELEASES_SNIPPET_NAME).is_file())
+            self.assertIn(cwc.RELEASES_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
+            self.assertIn(cwc.RELEASES_SNIPPET_NAME, (sites / "landing.conf").read_text(encoding="utf-8"))
+
     def test_cli_discover_roots_and_missing_flag(self) -> None:
         self.assertEqual(cwc.main([]), 2)
         with tempfile.TemporaryDirectory() as td:

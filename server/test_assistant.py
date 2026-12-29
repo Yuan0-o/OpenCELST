@@ -315,6 +315,20 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         self.assertIn("assistant_search.silent_web_search", src)
         self.assertIn("assistant_search.extract_search_query", src)
 
+    def test_assistant_supports_background_runs_and_multi_message_prompt(self) -> None:
+        src = (_ROOT / "server" / "assistant.py").read_text(encoding="utf-8")
+        self.assertIn("assistant_jobs", src)
+        self.assertIn("[[split]]", src)
+        self.assertIn("/runs/{run_id}/stream", src)
+        self.assertIn("/runs/{run_id}", src)
+        self.assertIn("/runs/{run_id}/cancel", src)
+        self.assertIn("request_id", src)
+        self.assertIn("stream_run_sse", src)
+        # Producer must not abort when the client socket disconnects.
+        prod_start = src.index("async def _produce_reply_chunks")
+        prod_end = src.index("def _sse_headers")
+        self.assertNotIn("is_disconnected", src[prod_start:prod_end])
+
 
 if __name__ == "__main__":
     unittest.main()

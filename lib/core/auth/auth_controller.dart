@@ -193,7 +193,7 @@ class AuthController extends ChangeNotifier {
         'android' => 'Android',
         'ios' => 'iOS',
         'windows' => 'Windows',
-        'macos' => 'macOS',
+        'macos' => 'MacOS',
         'linux' => 'Linux',
         'fuchsia' => 'Fuchsia',
         _ => platform,

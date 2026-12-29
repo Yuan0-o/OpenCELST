@@ -161,6 +161,32 @@ def generate_previews(out_dir: Path, *, local_assets: bool = True) -> list[dict[
             ),
         ),
         (
+            "password_changed",
+            "登录密码已修改通知 (password_changed)",
+            ac.render_password_changed_email(
+                "Yuan123abc",
+                "10002026",
+                method="change",
+                ip="162.120.201.60",
+                device="MacOS 客户端",
+                location="CN, Shantou, Guangdong",
+                changed_ts=fixed_ts,
+            ),
+        ),
+        (
+            "password_reset_done",
+            "登录密码已重置通知 (password_reset_done)",
+            ac.render_password_changed_email(
+                "Yuan123abc",
+                "10002026",
+                method="reset",
+                ip="162.120.201.60",
+                device="Windows 客户端",
+                location="CN, Guangzhou, Guangdong",
+                changed_ts=fixed_ts,
+            ),
+        ),
+        (
             "verification_delete_account",
             "验证码 · 注销账号 (delete_account)",
             ac.render_verification_email(

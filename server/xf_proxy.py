@@ -287,11 +287,20 @@ class XfKeyPoolRotator:
             raise NoXfCredentialsError(
                 "服务器尚未配置讯飞语音评测密钥（请在 server/.env 配置 XF_KEY_POOL_B64 或 XF_APP_ID(XF_APPID)/XF_API_KEY/XF_API_SECRET）"
             )
-        if self._rust is not None:
-            idx = self._rust.next_available_index([_cred_slot_key(c) for c in creds], now)
-            if idx is not None:
-                return creds[int(idx)]
         current = time.monotonic() if now is None else now
+        available = [
+            cred
+            for cred in creds
+            if (until := self._cooldown_until.get(_cred_slot_key(cred))) is None
+            or current >= until
+        ]
+        if not available:
+            # All cooling down: pick the one expiring earliest.
+            return min(creds, key=lambda c: self._cooldown_until.get(_cred_slot_key(c), current))
+        if self._rust is not None:
+            idx = self._rust.next_available_index([_cred_slot_key(c) for c in available], now)
+            if idx is not None:
+                return available[int(idx)]
         n = len(creds)
         for offset in range(n):
             idx = (self._cursor + offset) % n
@@ -300,8 +309,7 @@ class XfKeyPoolRotator:
             if until is None or current >= until:
                 self._cursor = (idx + 1) % n
                 return cred
-        # All cooling down: pick the one expiring earliest.
-        return min(creds, key=lambda c: self._cooldown_until.get(_cred_slot_key(c), current))
+        return available[0]
 
     def mark_error(
         self,
@@ -313,31 +321,31 @@ class XfKeyPoolRotator:
     ) -> bool:
         """Record error cooldown; returns True when caller should fail over to next key."""
         slot = _cred_slot_key(cred)
-        if self._rust is not None:
-            dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=datetime.timezone.utc)
-            return bool(self._rust.mark_error(slot, code, now, int(dt.timestamp())))
+        dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
         current = time.monotonic() if now is None else now
-        marked = False
+        py_marked = False
         if code == 11200:
             self._cooldown_until[slot] = current + 365 * 86400
-            marked = True
+            py_marked = True
         elif code == 11201:
-            dt = now_utc or datetime.datetime.now(datetime.timezone.utc)
             next_midnight = (dt + datetime.timedelta(days=1)).replace(
                 hour=0, minute=5, second=0, microsecond=0
             )
             delta = max(60.0, (next_midnight - dt).total_seconds())
             self._cooldown_until[slot] = current + delta
-            marked = True
+            py_marked = True
         elif code in (401, 403, 10105, 10313):
             self._cooldown_until[slot] = current + 3600.0
-            marked = True
+            py_marked = True
         elif code in (429, 10114, 11202, 11203):
             self._cooldown_until[slot] = current + 20.0
-            marked = True
-        return marked
+            py_marked = True
+        rust_marked = False
+        if self._rust is not None:
+            rust_marked = bool(self._rust.mark_error(slot, code, now, int(dt.timestamp())))
+        return bool(rust_marked or py_marked)
 
     async def run_with_failover(
         self,

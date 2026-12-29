@@ -9,7 +9,7 @@ import '../theme/theme_controller.dart';
 import '../widgets/auth_verification_widgets.dart';
 import '../widgets/verification_code_button.dart';
 
-/// 原生端（Android/iOS/Windows/macOS/Linux）全屏登录/注册门禁。
+/// 原生端（Android/iOS/Windows/MacOS/Linux）全屏登录/注册门禁。
 /// Web 端已由 `app.opencelst.cv/login` / `app.opencelst.cv/signup` 承担门禁，
 /// 该页面同时作为退出登录后禁止返回上一个账户的隔离屏障。
 class AuthGateScreen extends StatefulWidget {
@@ -349,7 +349,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '仅限已绑定邮箱的账号通过 6 位验证码重置；重置后，所有设备的旧登录态将自动失效。',
+                    '仅限已绑定邮箱的账号通过 6 位验证码重置；重置后，所有设备（含网页端）的旧登录态将自动退出。',
                     textAlign: TextAlign.center,
                     style: IosText.caption1(color: p.secondaryLabel),
                   ),
@@ -445,7 +445,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (mounted) {
-                            CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请用新密码登录');
+                            CelstToast.show(context, '密码已重置，所有设备（含网页端）的旧登录态已退出，请用新密码登录');
                           }
                         } on AuthApiException catch (e) {
                           if (e.code == 'human_verification_required' &&
@@ -475,7 +475,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                 );
                                 if (ctx.mounted) Navigator.of(ctx).pop();
                                 if (mounted) {
-                                  CelstToast.show(context, '密码已重置，所有设备的旧登录态已失效，请用新密码登录');
+                                  CelstToast.show(context, '密码已重置，所有设备（含网页端）的旧登录态已退出，请用新密码登录');
                                 }
                               } on AuthApiException catch (e2) {
                                 setLocal(() {

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SERVER_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SERVER_DIR.parent
@@ -625,7 +627,7 @@ class AuthCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
             manifest = preview_emails.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 14)
+            self.assertEqual(len(manifest), 16)
             self.assertTrue((out_dir / "index.html").is_file())
             self.assertTrue((out_dir / "assets" / "logo@2x.png").is_file())
             self.assertTrue((out_dir / "assets" / "noise.png").is_file())
@@ -682,7 +684,7 @@ class AuthCoreTests(unittest.TestCase):
             ac.summarize_device_from_ua(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
             ),
-            "Web · macOS · Google Chrome",
+            "Web · MacOS · Google Chrome",
         )
         self.assertEqual(
             ac.summarize_device_from_ua(
@@ -720,7 +722,7 @@ class AuthCoreTests(unittest.TestCase):
             ("android", "Android 客户端"),
             ("ios", "iOS 客户端"),
             ("ipados", "iPadOS 客户端"),
-            ("macos", "macOS 客户端"),
+            ("macos", "MacOS 客户端"),
             ("windows", "Windows 客户端"),
             ("linux", "Linux 客户端"),
             ("harmonyos", "HarmonyOS 客户端"),
@@ -737,7 +739,7 @@ class AuthCoreTests(unittest.TestCase):
             ("OpenCELST/0.0.1 (Android)", "Android 客户端"),
             ("OpenCELST/0.0.1 (iOS)", "iOS 客户端"),
             ("OpenCELST/0.0.1 (iPadOS)", "iPadOS 客户端"),
-            ("OpenCELST/0.0.1 (macOS)", "macOS 客户端"),
+            ("OpenCELST/0.0.1 (MacOS)", "MacOS 客户端"),
             ("OpenCELST/0.0.1 (Windows)", "Windows 客户端"),
             ("OpenCELST/0.0.1 (Linux)", "Linux 客户端"),
         ):
@@ -758,7 +760,7 @@ class AuthCoreTests(unittest.TestCase):
             ("iOS 客户端", "📱"),
             ("iPadOS 客户端", "📱"),
             ("Windows 客户端", "💻"),
-            ("macOS 客户端", "💻"),
+            ("MacOS 客户端", "💻"),
             ("Linux 客户端", "💻"),
             ("OpenCELST 客户端", "🖥"),
         )
@@ -1356,6 +1358,7 @@ class AuthCoreTests(unittest.TestCase):
         self.assertIn('@router.post("/api/account/exam/start")', auth_src)
         self.assertIn('"pro_enabled": True', auth_src)
 
+        self.assertEqual(ac.FREE_AI_GEN_LIMIT, 1)
         tree = ast.parse(app_src, filename="server/app.py")
         for fn_name in ("create_generate_paper_job", "generate_paper"):
             fn = next(
@@ -1366,6 +1369,7 @@ class AuthCoreTests(unittest.TestCase):
             self.assertIn("auth.require_current_user(request)", seg, msg=f"{fn_name} missing auth check")
             self.assertIn("reserve_ai_paper_generation(", seg, msg=f"{fn_name} missing AI quota check")
             self.assertIn("status_code=403", seg, msg=f"{fn_name} missing 403 Pro response")
+            self.assertIn('"pro_required_ai_gen"', seg, msg=f"{fn_name} missing pro_required_ai_gen code")
 
     def test_clear_auth_cookies_uses_valid_starlette_kwargs(self) -> None:
         auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
@@ -2440,6 +2444,65 @@ class AuthCoreTests(unittest.TestCase):
             sys.modules.pop("server.auth", None)
             if prev_auth is not None:
                 sys.modules["server.auth"] = prev_auth
+
+    def test_password_reset_and_changed_emails_copy_and_wiring(self) -> None:
+        v_subj, v_html, v_txt = ac.render_verification_email(
+            "654321",
+            nickname="Yuan",
+            purpose="reset_password",
+            email="yuan@example.com",
+            user_id="10002026",
+            ip="1.2.3.4",
+            device="MacOS 客户端",
+            location="CN, Shantou, Guangdong",
+        )
+        self.assertIn("654321", v_subj)
+        with mock.patch.dict(os.environ, {"MAIL_CODE_IN_SUBJECT": "0"}):
+            v_subj_cons, _, _ = ac.render_verification_email(
+                "654321",
+                nickname="Yuan",
+                purpose="reset_password",
+                email="yuan@example.com",
+                user_id="10002026",
+                ip="1.2.3.4",
+                device="MacOS 客户端",
+                location="CN, Shantou, Guangdong",
+            )
+        self.assertIn("重置", v_subj_cons)
+        for body in (v_html, v_txt):
+            self.assertIn("所有设备（含网页端）", body)
+            self.assertIn("重新登录", body)
+
+        for method, expect_subject, expect_phrase, expect_cta in (
+            ("reset", "密码已重置", "所有设备（含网页端）的旧登录态均已自动退出", "https://app.opencelst.cv/login"),
+            ("change", "密码已修改", "其他所有设备（含网页端）的旧登录态均已自动退出", "https://app.opencelst.cv/"),
+        ):
+            subj, html_b, txt_b = ac.render_password_changed_email(
+                "Yuan",
+                "10002026",
+                method=method,
+                ip="1.2.3.4",
+                device="MacOS 客户端",
+                location="CN, Shantou, Guangdong",
+                changed_ts=1_760_200_000,
+            )
+            self.assertIn(expect_subject, subj)
+            for body in (html_b, txt_b):
+                self.assertIn(expect_phrase, body)
+                self.assertIn("若非本人操作", body)
+                self.assertIn("安全回执", body)
+                self.assertIn("10002026", body)
+                self.assertIn("MacOS 客户端", body)
+                self.assertIn("1.2.3.4", body)
+                self.assertIn("support@opencelst.cv", body)
+            self.assertIn(expect_cta, html_b)
+            self.assertIn(expect_cta, txt_b)
+            self.assertIn("prefers-color-scheme: dark", html_b)
+
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        self.assertIn("def _schedule_password_changed_email(", auth_src)
+        self.assertIn('method="reset"', auth_src)
+        self.assertIn('method="change"', auth_src)
 
 
 if __name__ == "__main__":

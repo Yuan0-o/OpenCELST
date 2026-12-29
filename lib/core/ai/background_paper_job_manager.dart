@@ -78,6 +78,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
 
   final AiPaperService service;
   void Function(CelstPaper paper, String section, String jobId)? onPaperReady;
+  VoidCallback? onJobSettled;
 
   final List<BackgroundPaperJob> _jobs = [];
   final Set<String> _notifiedTerminalIds = {};
@@ -90,7 +91,11 @@ class BackgroundPaperJobManager extends ChangeNotifier {
   bool _polling = false;
   bool _disposed = false;
 
-  BackgroundPaperJobManager({required this.service, this.onPaperReady});
+  BackgroundPaperJobManager({
+    required this.service,
+    this.onPaperReady,
+    this.onJobSettled,
+  });
 
   /// Only active (running/queued) jobs are surfaced as a pinned Home banner.
   List<BackgroundPaperJob> get activeJobs => _jobs
@@ -233,6 +238,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
             (status == BackgroundJobStatus.succeeded && paper != null);
         if (canMarkNotified && !_notifiedTerminalIds.contains(jid)) {
           _notifiedTerminalIds.add(jid);
+          onJobSettled?.call();
           if (_initialSyncDone) {
             final payload = jsonEncode({
               'type': 'paper_ready',
@@ -313,6 +319,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     unawaited(_persistActiveAndNotified());
     notifyListeners();
     await service.cancelJobById(jobId);
+    onJobSettled?.call();
     unawaited(syncNow());
   }
 

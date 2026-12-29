@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for macOS/iOS/Android configuration in tools/configure_app_id.py and macOS icons in tools/apply_brand_icons.py."""
+"""Unit tests for MacOS/iOS/Android configuration in tools/configure_app_id.py and MacOS icons in tools/apply_brand_icons.py."""
 from __future__ import annotations
 
 import json

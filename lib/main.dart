@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/ai/ai_paper_service.dart';
+import 'core/ai/assistant_chat_controller.dart';
 import 'core/ai/assistant_store.dart';
 import 'core/ai/background_paper_job_manager.dart';
 import 'core/ai/openai_compat_client.dart';
@@ -30,13 +31,13 @@ import 'ui/ios/ios_ui.dart';
 import 'ui/screens/auth_gate_screen.dart';
 import 'ui/screens/exam_flow_screen.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/screens/pro_membership_page.dart';
 import 'ui/screens/score_report_screen.dart';
 import 'ui/screens/sound_check_screen.dart';
 import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/app_update_dialog.dart';
-import 'ui/widgets/pro_redeem_dialog.dart';
 import 'ui/widgets/server_announcement_dialog.dart';
 
 Future<void> main() async {
@@ -95,6 +96,12 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   late final bool _ownsUpdateManager = widget.updateManager == null;
   final AssistantStore _assistantStore = AssistantStore();
   AssistantConversation? _activeAssistantConversation;
+  late final AssistantChatController _assistantController =
+      AssistantChatController(
+    store: _assistantStore,
+    authController: _authController,
+    historyStore: _historyStore,
+  );
   final ValueNotifier<String?> _notificationPayloadNotifier =
       ValueNotifier<String?>(null);
   late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
@@ -182,6 +189,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _aiPaperService.setUnauthorizedHandler(
       _authController.handleUnauthorizedResponse,
     );
+    _backgroundJobManager.onJobSettled = () {
+      if (_authController.user != null) {
+        unawaited(_authController.refreshMe());
+      }
+    };
     _authController.addListener(_onAuthChanged);
     setLocalNotificationTapHandler(_handleNotificationPayload);
     unawaited(
@@ -230,6 +242,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _assistantController.setAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       if (_authController.isAuthenticated) {
         unawaited(
@@ -460,6 +473,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       final uid = _authController.user?.userId;
       if (uid != null && uid.isNotEmpty) {
         unawaited(_historyStore.bindUser(uid, syncRemote: true));
+        unawaited(_assistantController.bindUser(uid));
         _backgroundJobManager.startWatching();
         _startSessionWatchdog();
         if (!_micPermissionTriggered) {
@@ -484,6 +498,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         }
       } else {
         _activeAssistantConversation = null;
+        _assistantController.stopAllForLogout();
         _stopSessionWatchdog();
         _backgroundJobManager.stopAndClear();
         _historyStore.clearInMemory();
@@ -501,7 +516,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     setLocalNotificationTapHandler(null);
     _notificationPayloadNotifier.dispose();
     _authController.removeListener(_onAuthChanged);
+    _backgroundJobManager.onJobSettled = null;
     _backgroundJobManager.dispose();
+    _assistantController.dispose();
+    _assistantStore.dispose();
     _historyStore.dispose();
     _authController.dispose();
     _themeController.dispose();
@@ -519,10 +537,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       return true;
     } on AuthApiException catch (e) {
       if (e.statusCode == 403) {
-        final ctx = _navigatorKey.currentContext;
-        if (ctx != null && ctx.mounted) {
-          final upgraded = await showProRedeemDialog(
-            ctx,
+        final nav = _navigatorKey.currentState;
+        if (nav != null && nav.mounted) {
+          final upgraded = await pushProMembershipPage(
+            nav,
             _authController,
             reasonMessage: e.message,
           );
@@ -658,6 +676,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 historyStore: _historyStore,
                 updateManager: _updateManager,
                 assistantStore: _assistantStore,
+                assistantController: _assistantController,
                 initialAssistantConversation: _activeAssistantConversation,
                 onAssistantConversationChanged: (c) =>
                     _activeAssistantConversation = c,

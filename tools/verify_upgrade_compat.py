@@ -227,7 +227,7 @@ def verify_macos(
     prev_app: Path | None = None,
 ) -> str:
     if not app_path.is_dir():
-        raise FileNotFoundError(f"macOS app bundle not found: {app_path}")
+        raise FileNotFoundError(f"MacOS app bundle not found: {app_path}")
     info = _read_macos_info(app_path)
     bundle_id = str(info.get("CFBundleIdentifier", ""))
     short_ver = str(info.get("CFBundleShortVersionString", ""))
@@ -235,29 +235,29 @@ def verify_macos(
     mic_desc = str(info.get("NSMicrophoneUsageDescription", "")).strip()
 
     if bundle_id != expected_app_id:
-        raise ValueError(f"macOS CFBundleIdentifier mismatch: actual={bundle_id} expected={expected_app_id}")
+        raise ValueError(f"MacOS CFBundleIdentifier mismatch: actual={bundle_id} expected={expected_app_id}")
     if short_ver not in _apple_allowed_short_versions(expected_version):
-        raise ValueError(f"macOS CFBundleShortVersionString mismatch: actual={short_ver} expected={expected_version}")
+        raise ValueError(f"MacOS CFBundleShortVersionString mismatch: actual={short_ver} expected={expected_version}")
     try:
         build_ver = int(build_ver_raw)
     except ValueError as exc:
-        raise ValueError(f"macOS CFBundleVersion is not an integer: {build_ver_raw!r}") from exc
+        raise ValueError(f"MacOS CFBundleVersion is not an integer: {build_ver_raw!r}") from exc
     if build_ver != expected_build_number:
-        raise ValueError(f"macOS CFBundleVersion mismatch: actual={build_ver} expected={expected_build_number}")
+        raise ValueError(f"MacOS CFBundleVersion mismatch: actual={build_ver} expected={expected_build_number}")
     if not mic_desc:
-        raise ValueError("macOS Info.plist missing NSMicrophoneUsageDescription")
+        raise ValueError("MacOS Info.plist missing NSMicrophoneUsageDescription")
     res_dir = app_path / "Contents" / "Resources"
     if not ((res_dir / "AppIcon.icns").exists() or (res_dir / "Assets.car").exists()):
-        raise ValueError(f"macOS app missing AppIcon.icns / Assets.car in {res_dir}")
+        raise ValueError(f"MacOS app missing AppIcon.icns / Assets.car in {res_dir}")
 
     if prev_app is not None and prev_app.is_dir():
         old_info = _read_macos_info(prev_app)
         old_id = str(old_info.get("CFBundleIdentifier", ""))
         old_build = int(str(old_info.get("CFBundleVersion", "0")).strip() or "0")
         if old_id != bundle_id:
-            raise ValueError(f"macOS CFBundleIdentifier changed across upgrade: {old_id} -> {bundle_id}")
+            raise ValueError(f"MacOS CFBundleIdentifier changed across upgrade: {old_id} -> {bundle_id}")
         if build_ver <= old_build:
-            raise ValueError(f"macOS CFBundleVersion did not increase: {old_build} -> {build_ver}")
+            raise ValueError(f"MacOS CFBundleVersion did not increase: {old_build} -> {build_ver}")
         msg = f"[macos upgrade OK] id={bundle_id} version={short_ver} CFBundleVersion {old_build} -> {build_ver}"
     else:
         msg = f"[macos OK] id={bundle_id} version={short_ver} CFBundleVersion={build_ver}"

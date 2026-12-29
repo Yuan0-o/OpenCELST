@@ -1,10 +1,11 @@
 # OpenCELST Agent Guidelines
 
 ## UI Standard (Permanent Rule)
-- Every UI change across Flutter (Web, Android, Windows, macOS, Linux, iOS) and static sites (`landing/`) **must** follow the modern iOS (iOS 18 / iOS 26 Liquid Glass) standard documented in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
+- Every UI change across Flutter (Web, Android, Windows, MacOS, Linux, iOS) and static sites (`landing/`) **must** follow the modern iOS (iOS 18 / iOS 26 Liquid Glass) standard documented in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
 - Always use tokens from `lib/ui/theme/ios_tokens.dart`, `lib/ui/theme/squircle.dart`, `lib/ui/theme/celst_theme.dart`, and components from `lib/ui/ios/`. Do not introduce hardcoded hex colors, sharp-corner cards, or Material-default chrome.
 - Always support both light and dark modes, OS-level reduced transparency (`MediaQuery.highContrast` / `prefers-reduced-transparency` — no in-app switch), and `disableAnimations` / `prefers-reduced-motion`.
 - **Never** show browser/OS blue focus outline boxes or tap highlight rectangles anywhere on click/tap across Web or static sites (`-webkit-tap-highlight-color: transparent !important; outline: none !important;`).
+- **小字注释禁令（最高标准）**：严禁在任何客户端页面、按钮下方、弹窗、卡片或官网页面添加多余的小字注释、免责小字、免费次数/额度提示小字或冗余脚注（例如在 AI 生卷按钮或弹窗底部附加「免费版仅限 1 次」类小字说明）。所有功能说明应通过主文案、清晰的状态/控件或在触发限制时直接跳转目标页面（如 Premium 页）自然传达。
 - External / dynamic text (papers, AI outputs, grading feedback) must call `GlyphGuard.ensure(...)` before entering UI, and all repo text must pass `python3 tools/check_font_coverage.py`.
 - Preserve widget test finder invariants listed in `docs/DESIGN_SYSTEM.md` §6.
 
@@ -16,6 +17,8 @@
 ## Versioning & Packaging
 - Keep the displayed app version as `0.0.1` unless the user explicitly asks to bump it.
 - Maintain a **single** rolling `preview` GitHub Release (`tag: preview`, `--prerelease`) for all Alpha builds, where new builds replace old builds and update the `preview` tag ref. Pushing to `main` automatically deploys Web/VPS and updates `preview`.
+- Client in-app auto-update is locked to the **single** `preview` channel (no in-app channel switcher; no `Alpha 版` badge in AboutScreen).
+- All installer download entry points (website `opencelst.cv/download`, `/api/community/release`, and client in-app auto-update) use China mirror acceleration first (R2 public mirror or VPS `/releases/` / `/api/community/release/download/`) with GitHub Releases as automatic fallback.
 - Each stable version gets its own dedicated official GitHub Release (`tag: vX.Y.Z`, non-prerelease, marked `--latest`), triggered via `workflow_dispatch` (`channel=stable`, `version=X.Y.Z`) or pushing tag `vX.Y.Z`. Website downloads (`opencelst.cv/download`) only pull the latest stable release.
 - Keep the existing `0.0.1` (`latest`) GitHub Release untouched until the user confirms `1.0.0` is released and requests deleting it.
 - Standardized paper package extension is plain `.zip` — never reintroduce legacy double-extension filenames or references anywhere in the repo.

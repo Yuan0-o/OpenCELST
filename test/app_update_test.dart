@@ -59,7 +59,7 @@ Map<String, dynamic> _sampleRelease({
     'assets': {
       'android': 'https://example.com/app-arm64-v8a-release.apk',
       'windows': 'https://example.com/OpenCELST-Setup-x64.exe',
-      'macos': 'https://example.com/OpenCELST-macOS-Universal.dmg',
+      'macos': 'https://example.com/OpenCELST-MacOS-Universal.dmg',
       'linux': 'https://example.com/OpenCELST-x86_64.AppImage',
       'ios': 'https://example.com/OpenCELST-iOS-unsigned.ipa',
     },
@@ -86,7 +86,7 @@ Map<String, dynamic> _sampleRelease({
       'android_arm64-v8a': 'app-arm64-v8a-release.apk',
       'android_armeabi-v7a': 'app-armeabi-v7a-release.apk',
       'windows': 'OpenCELST-Setup-x64.exe',
-      'macos': 'OpenCELST-macOS-Universal.dmg',
+      'macos': 'OpenCELST-MacOS-Universal.dmg',
       'linux': 'OpenCELST-x86_64.AppImage',
     },
   };
@@ -124,7 +124,7 @@ void main() {
       expect(win?.expectedSha256, 'c' * 64);
 
       final mac = info.resolveDirectPackage(platform: 'macos');
-      expect(mac?.fileName, 'OpenCELST-macOS-Universal.dmg');
+      expect(mac?.fileName, 'OpenCELST-MacOS-Universal.dmg');
 
       final linux = info.resolveDirectPackage(platform: 'linux');
       expect(linux?.fileName, 'OpenCELST-x86_64.AppImage');
@@ -466,5 +466,89 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test('AppUpdateManager locks channel to preview and falls back from mirror to GitHub', () async {
+      final requestedChannels = <String>[];
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: MockClient((req) async {
+          if (req.url.path == '/api/community/release') {
+            requestedChannels.add(req.url.queryParameters['channel'] ?? '');
+            final json = _sampleRelease();
+            json['fallback_assets'] = {
+              'android': 'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
+            };
+            json['fallback_android_abis'] = {
+              'arm64-v8a': 'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
+            };
+            return http.Response(
+              jsonEncode({'ok': true, ...json}),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }),
+      );
+      addTearDown(auth.dispose);
+
+      // Legacy saved 'stable' preference must still resolve to 'preview'.
+      SharedPreferences.setMockInitialValues({
+        AppUpdateChannelStore.prefsKey: 'stable',
+      });
+      final attemptedUrls = <String>[];
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'stable',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          attemptedUrls.add(target.url);
+          if (attemptedUrls.length == 1) {
+            throw Exception('mirror unreachable');
+          }
+          return '/tmp/fallback-ok.apk';
+        },
+        installOverride: ({required filePath, required preferShizuku}) async {
+          return const UpdateInstallResult(ok: true);
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.initialize();
+      expect(mgr.updateChannel, kReleaseChannelPreview);
+
+      await mgr.setUpdateChannel('stable');
+      expect(mgr.updateChannel, kReleaseChannelPreview);
+
+      final info = await mgr.checkForUpdates(
+        authController: auth,
+        force: true,
+        channelOverride: 'stable',
+      );
+      expect(info, isNotNull);
+      expect(requestedChannels, const ['preview']);
+      expect(
+        mgr.activeTarget?.fallbackUrl,
+        'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
+      );
+
+      await mgr.startDownload(canAutoInstallNow: () => false);
+      expect(attemptedUrls.length, 2);
+      expect(attemptedUrls.first, 'https://example.com/app-arm64-v8a-release.apk');
+      expect(
+        attemptedUrls.last,
+        'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
+      );
+      expect(mgr.phase, AppUpdatePhase.readyToInstall);
+    });
   });
 }

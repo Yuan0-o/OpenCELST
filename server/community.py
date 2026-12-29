@@ -17,17 +17,20 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from server import auth
 from server import community_core as core
 from server import llm_failover
+from server import r2_storage
 
 log = logging.getLogger("opencelst.community")
 
@@ -40,6 +43,9 @@ FEEDBACK_DIR = DATA_DIR / "feedback"
 CHANGELOG_COMMITS_FILE = DATA_DIR / "changelog-commits.json"
 CHANGELOG_ZH_FILE = DATA_DIR / "changelog-zh.json"
 OVERRIDES_FILE = ROOT_DIR / "docs" / "changelog-overrides.json"
+RELEASES_MIRROR_DIR = Path(os.environ.get("VPS_RELEASES_ROOT", "") or "/var/www/opencelst-releases")
+_SAFE_RELEASE_SEG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_release_dl_locks: dict[str, asyncio.Lock] = {}
 
 GH_API = "https://api.github.com"
 CHANGELOG_TTL = 600.0
@@ -324,6 +330,19 @@ async def _refresh_commits() -> None:
         _cl.update(fetched=time.time() - CHANGELOG_TTL + 60, stale=True)  # 1 分钟后重试
 
 
+def _resolve_release_mirror_base() -> str:
+    explicit = os.environ.get("R2_RELEASE_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if not explicit.startswith("https://"):
+        return ""
+    try:
+        client = r2_storage.R2StorageClient.from_env_for_releases()
+        if client.has_public_mirror():
+            return client.public_base_url
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 async def _refresh_release(force: bool = False) -> None:
     now = time.time()
     cached = _release_cache["stable"]
@@ -351,7 +370,12 @@ async def _refresh_release(force: bool = False) -> None:
         if chosen is not None:
             _cl["release_at"] = core.effective_release_time(chosen)
             _release_cache["stable"] = {
-                "data": core.summarize_release(chosen, channel="stable"),
+                "data": core.summarize_release(
+                    chosen,
+                    channel="stable",
+                    mirror_base_url=_resolve_release_mirror_base(),
+                    local_mirror_root=RELEASES_MIRROR_DIR,
+                ),
                 "fetched": now,
             }
         _cl["release_fetched"] = now
@@ -385,12 +409,138 @@ async def _refresh_preview_release(force: bool = False) -> None:
                 chosen = core.pick_latest_preview_release(r2.json())
         if chosen is not None:
             _release_cache["preview"] = {
-                "data": core.summarize_release(chosen, channel="preview"),
+                "data": core.summarize_release(
+                    chosen,
+                    channel="preview",
+                    mirror_base_url=_resolve_release_mirror_base(),
+                    local_mirror_root=RELEASES_MIRROR_DIR,
+                ),
                 "fetched": now,
             }
     except Exception:  # noqa: BLE001
         if cached["data"] is not None:
             _release_cache["preview"]["fetched"] = now - RELEASE_TTL + 120
+
+
+def _find_release_asset_entry(tag: str, filename: str) -> Optional[dict[str, Any]]:
+    candidates: tuple[str, ...] = ("stable",) if tag == "latest" else ("preview", "stable")
+    for ch in candidates:
+        info = _release_cache[ch].get("data")
+        if not isinstance(info, dict):
+            continue
+        info_tag = str(info.get("tag_name") or "").strip()
+        if tag != "latest" and info_tag != tag:
+            continue
+        for item in info.get("assets_list") or []:
+            if isinstance(item, dict) and str(item.get("name") or "").strip() == filename:
+                return item
+    return None
+
+
+@router.get("/release/download/{tag}/{filename}")
+@router.head("/release/download/{tag}/{filename}")
+async def download_release_mirror(tag: str, filename: str, request: Request):
+    clean_tag = (tag or "").strip()
+    clean_name = (filename or "").strip()
+    if (
+        not _SAFE_RELEASE_SEG_RE.match(clean_tag)
+        or not _SAFE_RELEASE_SEG_RE.match(clean_name)
+        or ".." in clean_tag
+        or ".." in clean_name
+    ):
+        return _err("无效的下载路径", 400)
+
+    entry = _find_release_asset_entry(clean_tag, clean_name)
+    if entry is None:
+        if clean_tag == "latest":
+            await _refresh_release(force=False)
+        else:
+            await _refresh_preview_release(force=False)
+            await _refresh_release(force=False)
+        entry = _find_release_asset_entry(clean_tag, clean_name)
+    if entry is None:
+        return _err("未找到对应的安装包资源", 404)
+
+    gh_url = str(entry.get("fallback_download_url") or "").strip()
+    if not gh_url.startswith("https://"):
+        return _err("安装包源地址无效", 404)
+
+    resolved_tag = clean_tag
+    if clean_tag == "latest":
+        stable_info = _release_cache["stable"].get("data")
+        if isinstance(stable_info, dict) and str(stable_info.get("tag_name") or "").strip():
+            resolved_tag = str(stable_info.get("tag_name") or "").strip()
+
+    r2_base = _resolve_release_mirror_base()
+    if r2_base:
+        q_tag = quote(resolved_tag, safe="-_.~")
+        q_name = quote(clean_name, safe="-_.~")
+        return RedirectResponse(url=f"{r2_base}/releases/{q_tag}/{q_name}", status_code=302)
+
+    dest = RELEASES_MIRROR_DIR / resolved_tag / clean_name
+    expected_size = int(entry.get("size") or 0)
+    digest_raw = str(entry.get("digest") or "").strip()
+    expected_sha = digest_raw[7:].lower() if digest_raw.lower().startswith("sha256:") else ""
+
+    def _headers() -> dict[str, str]:
+        return {
+            "Content-Disposition": f'attachment; filename="{clean_name}"',
+            "Cache-Control": "public, max-age=300",
+            "Access-Control-Allow-Origin": "*",
+            "X-Content-Type-Options": "nosniff",
+        }
+
+    is_head = (getattr(request, "method", "GET") or "GET").upper() == "HEAD"
+
+    if dest.is_file() and (expected_size <= 0 or dest.stat().st_size == expected_size):
+        if is_head:
+            hdrs = _headers()
+            hdrs["Content-Length"] = str(dest.stat().st_size)
+            return Response(status_code=200, headers=hdrs)
+        return FileResponse(path=str(dest), filename=clean_name, headers=_headers())
+
+    if is_head:
+        return RedirectResponse(url=gh_url, status_code=302)
+
+    lock_key = f"{resolved_tag}/{clean_name}"
+    lock = _release_dl_locks.setdefault(lock_key, asyncio.Lock())
+    async with lock:
+        if dest.is_file() and (expected_size <= 0 or dest.stat().st_size == expected_size):
+            return FileResponse(path=str(dest), filename=clean_name, headers=_headers())
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = dest.with_suffix(dest.suffix + ".part")
+            hasher = hashlib.sha256()
+            dl_headers = {"User-Agent": "OpenCELST-Release-Mirror/1.0"}
+            token = await _read_token()
+            if token:
+                dl_headers["Authorization"] = f"Bearer {token}"
+            async with httpx.AsyncClient(follow_redirects=True, timeout=180.0) as client:
+                async with client.stream("GET", gh_url, headers=dl_headers) as resp:
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"upstream HTTP {resp.status_code}")
+                    with tmp_path.open("wb") as fh:
+                        async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                            hasher.update(chunk)
+                            fh.write(chunk)
+            if expected_sha and hasher.hexdigest().lower() != expected_sha:
+                tmp_path.unlink(missing_ok=True)
+                raise RuntimeError("sha256 mismatch")
+            os.replace(tmp_path, dest)
+            try:
+                os.chmod(dest, 0o644)
+            except OSError:
+                pass
+            return FileResponse(path=str(dest), filename=clean_name, headers=_headers())
+        except Exception as exc:  # noqa: BLE001
+            log.warning("release mirror cache fallback to GitHub (%s/%s): %s", clean_tag, clean_name, exc)
+            try:
+                tmp_path = dest.with_suffix(dest.suffix + ".part")
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            return RedirectResponse(url=gh_url, status_code=302)
 
 
 @router.get("/release")

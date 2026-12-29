@@ -664,9 +664,9 @@ _NATIVE_PLATFORM_LABELS: dict[str, str] = {
     "ios": "iOS",
     "ipados": "iPadOS",
     "ipad": "iPadOS",
-    "macos": "macOS",
-    "darwin": "macOS",
-    "osx": "macOS",
+    "macos": "MacOS",
+    "darwin": "MacOS",
+    "osx": "MacOS",
     "windows": "Windows",
     "win": "Windows",
     "win32": "Windows",
@@ -680,7 +680,7 @@ _NATIVE_PLATFORM_LABELS: dict[str, str] = {
 _NATIVE_UA_PLATFORM_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:iPadOS|iPad)\b", re.IGNORECASE), "iPadOS"),
     (re.compile(r"\b(?:iOS|iPhone|iPod)\b", re.IGNORECASE), "iOS"),
-    (re.compile(r"\b(?:macOS|Mac OS(?:\s*X)?|Macintosh|Darwin)\b", re.IGNORECASE), "macOS"),
+    (re.compile(r"\b(?:MacOS|Mac OS(?:\s*X)?|Macintosh|Darwin)\b", re.IGNORECASE), "MacOS"),
     (re.compile(r"\b(?:HarmonyOS|OpenHarmony|OHOS)\b", re.IGNORECASE), "HarmonyOS"),
     (re.compile(r"\bAndroid\b", re.IGNORECASE), "Android"),
     (re.compile(r"\b(?:Windows|Win64|Win32)\b", re.IGNORECASE), "Windows"),
@@ -745,7 +745,7 @@ def summarize_device_from_ua(
     elif plat_lower == "windows" or "Windows" in ua_s:
         os_name = "Windows"
     elif plat_lower in ("macos", "mac os x") or "Mac OS X" in ua_s or "Macintosh" in ua_s:
-        os_name = "macOS"
+        os_name = "MacOS"
     elif plat_lower in ("chrome os", "chromeos") or "CrOS" in ua_s:
         os_name = "ChromeOS"
     elif plat_lower == "linux" or "Linux" in ua_s:
@@ -1090,6 +1090,7 @@ _EMAIL_ALLOWED_URLS: frozenset[str] = frozenset(
         "https://opencelst.cv/license",
         "https://app.opencelst.cv",
         "https://app.opencelst.cv/",
+        "https://app.opencelst.cv/login",
         "https://app.opencelst.cv/issue",
         "mailto:support@opencelst.cv",
     }
@@ -1655,7 +1656,7 @@ def render_verification_email(
         action_label = "重置登录密码"
         lead = (
             "你正在通过绑定邮箱重置 OpenCELST 登录密码。"
-            "请在 30 分钟内输入下方 6 位验证码以完成密码找回；重置完成后，其余设备的旧登录态将自动失效。"
+            "请在 30 分钟内输入下方 6 位验证码以完成密码找回；重置完成后，所有设备（含网页端）的旧登录态都将自动退出，需使用新密码重新登录。"
             "如非本人操作，无需任何处理，你的原密码仍保持安全。"
         )
         cta_label = "管理账号安全"
@@ -1986,7 +1987,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         "Part B 与 Part C 提供语音转写、要点命中/遗漏诊断和参考答案对照。哪里丢分，一目了然。"
     )
     p_platform = (
-        "全平台覆盖：Web 在线版（app.opencelst.cv）以及 Android、iOS、Windows、macOS、Linux "
+        "全平台覆盖：Web 在线版（app.opencelst.cv）以及 Android、iOS、Windows、MacOS、Linux "
         "客户端（opencelst.cv/download）。在电脑前模拟全真考场，在手机上利用碎片时间练读，登录同一账号即可无缝衔接。"
     )
     p_feedback = (
@@ -2135,7 +2136,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
         + "</tr></table>"
     )
 
-    platforms = ("Web", "Android", "iOS", "Windows", "macOS", "Linux")
+    platforms = ("Web", "Android", "iOS", "Windows", "MacOS", "Linux")
     platform_pills_html = (
         '<div style="margin:12px 0 0;line-height:2.2;">'
         + "".join(
@@ -2220,7 +2221,7 @@ def render_welcome_email(nickname: str, user_id: str) -> tuple[str, str, str]:
               <!-- 05 -->
               <div style="height:32px;line-height:32px;font-size:1px;">&nbsp;</div>
               {_email_section_header("05", "全平台，一个账号")}
-              <p class="oc-text" style="margin:0;font-size:15px;line-height:1.7;color:{lt["secondary"]};">全平台覆盖：Web 在线版（{app_link}）以及 Android、iOS、Windows、macOS、Linux 客户端（{dl_link}）。在电脑前模拟全真考场，在手机上利用碎片时间练读，登录同一账号即可无缝衔接。</p>
+              <p class="oc-text" style="margin:0;font-size:15px;line-height:1.7;color:{lt["secondary"]};">全平台覆盖：Web 在线版（{app_link}）以及 Android、iOS、Windows、MacOS、Linux 客户端（{dl_link}）。在电脑前模拟全真考场，在手机上利用碎片时间练读，登录同一账号即可无缝衔接。</p>
               {platform_pills_html}
 
               <!-- 06 -->
@@ -2597,6 +2598,148 @@ def render_email_changed_email(
           </tr>"""
     footer_html = _email_footer(
         note_lines=["这是一封因更换绑定邮箱而自动发送的系统安全通知，无需回复。"],
+        extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="安全通知",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
+def render_password_changed_email(
+    nickname: str,
+    user_id: str,
+    *,
+    method: str = "change",
+    ip: str = "",
+    device: str = "",
+    location: str = "",
+    changed_ts: Optional[int] = None,
+) -> tuple[str, str, str]:
+    """成功修改或重置密码后自动发送的安全通知邮件。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_nick = _clean_email_field(nickname, 48) or "同学"
+    clean_uid = _clean_email_field(user_id, 32)
+    clean_ip = _clean_email_field(ip, 64)
+    clean_device = _clean_email_field(device, 96)
+    clean_location = _clean_email_field(location, 96)
+    ts = now_ts() if changed_ts is None else int(changed_ts)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+    is_reset = (method or "").strip().lower() == "reset"
+
+    if is_reset:
+        subject = "你的 OpenCELST 密码已重置"
+        headline = "登录密码已重置"
+        preheader = f"账号 {clean_nick}（ID {clean_uid}）的登录密码已重置，所有设备（含网页端）均已自动退出。"
+        status_label = "密码已重置"
+        method_label = "邮箱验证码找回"
+        p_lead = (
+            "你的 OpenCELST 登录密码已通过绑定邮箱验证完成重置。"
+            "为保护账号安全，所有设备（含网页端）的旧登录态均已自动退出，请使用新密码重新登录。"
+            "历史成绩、账号设置与 Premium 权益均保持不变。"
+        )
+        p_not_you = (
+            "若此次重置并非由你本人操作，请立即前往登录页重新找回密码并检查绑定邮箱安全，"
+            "或写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+        )
+        primary_label = "前往登录"
+        primary_url = "https://app.opencelst.cv/login"
+        note_line = "这是一封因重置密码而自动发送的系统安全通知，无需回复。"
+    else:
+        subject = "你的 OpenCELST 密码已修改"
+        headline = "登录密码已更新"
+        preheader = f"账号 {clean_nick}（ID {clean_uid}）的登录密码已修改，其他设备（含网页端）均已自动退出。"
+        status_label = "密码已修改"
+        method_label = "账号设置修改"
+        p_lead = (
+            "你的 OpenCELST 登录密码已修改成功。"
+            "为保护账号安全，其他所有设备（含网页端）的旧登录态均已自动退出，当前设备已自动续签新会话。"
+            "历史成绩、账号设置与 Premium 权益均保持不变。"
+        )
+        p_not_you = (
+            "若此次修改并非由你本人操作，请立即前往登录页重置密码并检查绑定邮箱安全，"
+            "或写信至 support@opencelst.cv 并附上你的用户 ID，我们会第一时间协助核查。"
+        )
+        primary_label = "管理账号安全"
+        primary_url = "https://app.opencelst.cv/"
+        note_line = "这是一封因修改密码而自动发送的系统安全通知，无需回复。"
+
+    support_link = (
+        f'<a class="oc-link" href="{_safe_mail_url("mailto:support@opencelst.cv")}" '
+        f'style="color:{lt["accent"]};text-decoration:underline;{_EMAIL_LINK_RESET}">support@opencelst.cv</a>'
+    )
+    rows: list[tuple[str, str, bool, str]] = [
+        ("操作状态", status_label, False, ""),
+        ("操作方式", method_label, False, ""),
+        ("用户名", clean_nick, False, ""),
+    ]
+    if clean_uid:
+        rows.append(("用户 ID", clean_uid, True, ""))
+    if clean_device:
+        rows.append(("操作设备", clean_device, False, ""))
+    if clean_ip:
+        rows.append(("来源 IP", clean_ip, True, ""))
+    if clean_location:
+        rows.append(("归属地区", clean_location, False, ""))
+    rows.append(("变更时间", when_label, True, ""))
+
+    text = "\n".join(
+        [
+            headline,
+            "",
+            f"你好，{clean_nick}：",
+            p_lead,
+            "",
+            "安全回执",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            "若非本人操作",
+            p_not_you,
+            "",
+            f"{primary_label}：{primary_url}",
+            "联系支持团队：mailto:support@opencelst.cv",
+            "",
+            "OpenCELST, Shantou, Guangdong",
+            "https://opencelst.cv · support@opencelst.cv",
+            note_line,
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_primary_html = _email_btn(primary_label, primary_url, variant="primary", full_width=True)
+    btn_secondary_html = _email_btn("联系支持团队", "mailto:support@opencelst.cv", variant="secondary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 18px;font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:{lt["label"]};">{_html.escape(headline, quote=True)}</h1>
+              <p class="oc-title" style="margin:0 0 12px;font-size:17px;line-height:1.4;font-weight:700;color:{lt["label"]};">你好，{_html.escape(clean_nick, quote=True)}：</p>
+              <p class="oc-text" style="margin:0 0 22px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">{_html.escape(p_lead, quote=True)}</p>
+              <h2 class="oc-title" style="margin:0 0 12px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">安全回执</h2>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 32px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:16px;line-height:1.35;font-weight:700;color:{lt["label"]};">&#9888;&#65039;&nbsp;若非本人操作</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">{_html.escape(p_not_you.replace("support@opencelst.cv", "__SUPPORT_LINK__"), quote=True).replace("__SUPPORT_LINK__", support_link)}</p>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;">
+                <tr><td style="padding:0 0 12px 0;">{btn_primary_html}</td></tr>
+                <tr><td>{btn_secondary_html}</td></tr>
+              </table>
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=[note_line],
         extra_links=[("app.opencelst.cv", "https://app.opencelst.cv")],
     )
     html_body = _email_shell(

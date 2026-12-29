@@ -12,7 +12,7 @@ const int kAppBuildNumber = int.fromEnvironment(
 
 const String kAppReleaseChannel = String.fromEnvironment(
   'APP_RELEASE_CHANNEL',
-  defaultValue: 'stable',
+  defaultValue: 'preview',
 );
 
 const String kAppBuildId = String.fromEnvironment(
@@ -227,6 +227,7 @@ class ReleaseAssetTarget {
   final String platform;
   final String key;
   final String url;
+  final String? fallbackUrl;
   final String fileName;
   final int? expectedBytes;
   final String? expectedSha256;
@@ -235,6 +236,7 @@ class ReleaseAssetTarget {
     required this.platform,
     required this.key,
     required this.url,
+    this.fallbackUrl,
     required this.fileName,
     this.expectedBytes,
     this.expectedSha256,
@@ -258,6 +260,8 @@ class AppReleaseInfo {
   final String changelogUrl;
   final Map<String, String> assets;
   final Map<String, String> androidAbis;
+  final Map<String, String> fallbackAssets;
+  final Map<String, String> fallbackAndroidAbis;
   final Map<String, int> assetSizes;
   final Map<String, String> assetSha256;
   final Map<String, String> assetNames;
@@ -275,6 +279,8 @@ class AppReleaseInfo {
     required this.changelogUrl,
     this.assets = const {},
     this.androidAbis = const {},
+    this.fallbackAssets = const {},
+    this.fallbackAndroidAbis = const {},
     this.assetSizes = const {},
     this.assetSha256 = const {},
     this.assetNames = const {},
@@ -333,6 +339,8 @@ class AppReleaseInfo {
           .trim(),
       assets: parseStringMap(json['assets']),
       androidAbis: parseStringMap(json['android_abis']),
+      fallbackAssets: parseStringMap(json['fallback_assets']),
+      fallbackAndroidAbis: parseStringMap(json['fallback_android_abis']),
       assetSizes: parsedSizes,
       assetSha256: parseStringMap(json['asset_sha256']).map(
         (k, v) => MapEntry(k, v.toLowerCase()),
@@ -397,12 +405,17 @@ class AppReleaseInfo {
     if (plat == 'android') {
       String? chosenKey;
       String? chosenUrl;
+      String? chosenFallback;
       for (final rawAbi in androidSupportedAbis) {
         final abi = rawAbi.trim();
         final candidate = androidAbis[abi];
         if (candidate != null && _isHttpsUrl(candidate)) {
           chosenKey = 'android_$abi';
           chosenUrl = candidate;
+          final fb = fallbackAndroidAbis[abi] ?? fallbackAssets['android'];
+          if (fb != null && _isHttpsUrl(fb) && fb != candidate) {
+            chosenFallback = fb;
+          }
           break;
         }
       }
@@ -410,6 +423,10 @@ class AppReleaseInfo {
         final fallback = assets['android'];
         if (fallback != null && _isHttpsUrl(fallback)) {
           chosenUrl = fallback;
+          final fb = fallbackAssets['android'];
+          if (fb != null && _isHttpsUrl(fb) && fb != fallback) {
+            chosenFallback = fb;
+          }
           if (fallback.contains('arm64-v8a') &&
               assetSizes.containsKey('android_arm64-v8a')) {
             chosenKey = 'android_arm64-v8a';
@@ -428,6 +445,7 @@ class AppReleaseInfo {
         platform: 'android',
         key: chosenKey,
         url: chosenUrl,
+        fallbackUrl: chosenFallback,
         fileName: name,
         expectedBytes: size,
         expectedSha256: sha,
@@ -437,15 +455,19 @@ class AppReleaseInfo {
     if (plat == 'windows' || plat == 'macos' || plat == 'linux') {
       final url = assets[plat];
       if (url == null || !_isHttpsUrl(url)) return null;
+      final fbRaw = fallbackAssets[plat];
+      final fbUrl =
+          (fbRaw != null && _isHttpsUrl(fbRaw) && fbRaw != url) ? fbRaw : null;
       final defaultName = switch (plat) {
         'windows' => 'OpenCELST-Setup-x64.exe',
-        'macos' => 'OpenCELST-macOS-Universal.dmg',
+        'macos' => 'OpenCELST-MacOS-Universal.dmg',
         _ => 'OpenCELST-x86_64.AppImage',
       };
       return ReleaseAssetTarget(
         platform: plat,
         key: plat,
         url: url,
+        fallbackUrl: fbUrl,
         fileName: assetNames[plat] ?? _fileNameFromUrl(url, defaultName),
         expectedBytes: assetSizes[plat],
         expectedSha256: assetSha256[plat],

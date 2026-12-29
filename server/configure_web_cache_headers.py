@@ -89,6 +89,8 @@ APP_NOCACHE_SNIPPET_NAME = "opencelst-nocache-app.conf"
 STATIC_NOCACHE_SNIPPET_NAME = "opencelst-nocache-static.conf"
 MEDIA_SNIPPET_NAME = "opencelst-media.conf"
 MEDIA_ROOT_DEFAULT = "/var/www/opencelst-media"
+RELEASES_SNIPPET_NAME = "opencelst-releases.conf"
+RELEASES_ROOT_DEFAULT = "/var/www/opencelst-releases"
 
 
 def render_legacy_redirect_nginx_snippet(target_url: str) -> str:
@@ -264,6 +266,29 @@ location ^~ /media/ {
     add_header Access-Control-Allow-Origin "*" always;
     add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges" always;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
+}
+"""
+
+RELEASES_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Serve mirrored native release installers directly via Nginx for fast China downloads.
+location ^~ /releases/ {
+    alias /var/www/opencelst-releases/;
+    autoindex off;
+    sendfile on;
+    tcp_nopush on;
+    if ($request_method = OPTIONS) {
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header Access-Control-Allow-Headers "Range, If-Modified-Since, If-None-Match" always;
+        add_header Access-Control-Max-Age 86400 always;
+        add_header Content-Length 0;
+        return 204;
+    }
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Accept-Ranges "bytes" always;
+    add_header Cache-Control "public, max-age=300" always;
+    add_header X-Content-Type-Options "nosniff" always;
 }
 """
 
@@ -723,11 +748,13 @@ def apply_nginx_cache_headers(
     app_snippet_path = snippet_dir / APP_NOCACHE_SNIPPET_NAME
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
+    releases_snippet_path = snippet_dir / RELEASES_SNIPPET_NAME
 
     snippet_specs: list[tuple[Path, str]] = [
         (app_snippet_path, APP_NOCACHE_NGINX_SNIPPET),
         (static_snippet_path, STATIC_NOCACHE_NGINX_SNIPPET),
         (media_snippet_path, MEDIA_NGINX_SNIPPET),
+        (releases_snippet_path, RELEASES_NGINX_SNIPPET),
     ]
     domain_to_snippet: dict[str, str] = {
         APP_DOMAIN: str(app_snippet_path),
@@ -741,7 +768,8 @@ def apply_nginx_cache_headers(
 
     domain_to_extra_snippets: dict[str, list[str]] = {
         APP_DOMAIN: [str(media_snippet_path)],
-        API_DOMAIN: [str(media_snippet_path)],
+        API_DOMAIN: [str(media_snippet_path), str(releases_snippet_path)],
+        LANDING_DOMAIN: [str(releases_snippet_path)],
     }
 
     config_dirs = [nginx_root / "sites-enabled", nginx_root / "conf.d"]

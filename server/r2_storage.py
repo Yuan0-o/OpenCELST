@@ -7,6 +7,9 @@ import hashlib
 import hmac
 import logging
 import os
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -54,6 +57,16 @@ class R2StorageClient:
             public_base_url=os.environ.get("R2_PUBLIC_BASE_URL", ""),
         )
 
+    @classmethod
+    def from_env_for_releases(cls) -> "R2StorageClient":
+        return cls(
+            account_id=os.environ.get("R2_RELEASE_ACCOUNT_ID", "") or os.environ.get("R2_ACCOUNT_ID", ""),
+            access_key_id=os.environ.get("R2_RELEASE_ACCESS_KEY_ID", "") or os.environ.get("R2_ACCESS_KEY_ID", ""),
+            secret_access_key=os.environ.get("R2_RELEASE_SECRET_ACCESS_KEY", "") or os.environ.get("R2_SECRET_ACCESS_KEY", ""),
+            bucket=os.environ.get("R2_RELEASE_BUCKET", "") or os.environ.get("R2_BUCKET", "opencelst-exercises"),
+            public_base_url=os.environ.get("R2_RELEASE_PUBLIC_BASE_URL", "") or os.environ.get("R2_PUBLIC_BASE_URL", ""),
+        )
+
     def is_configured(self) -> bool:
         return bool(
             self.account_id
@@ -61,6 +74,9 @@ class R2StorageClient:
             and self.secret_access_key
             and self.bucket
         )
+
+    def has_public_mirror(self) -> bool:
+        return self.is_configured() and self.public_base_url.startswith("https://")
 
     @property
     def _host(self) -> str:
@@ -76,6 +92,16 @@ class R2StorageClient:
         clean = key.lstrip("/")
         return f"{self.public_base_url}/{clean}"
 
+    @staticmethod
+    def _canonical_query_string(query_params: Optional[dict[str, str]]) -> str:
+        if not query_params:
+            return ""
+        pairs = sorted(
+            (quote(str(k), safe="-_.~"), quote(str(v), safe="-_.~"))
+            for k, v in query_params.items()
+        )
+        return "&".join(f"{k}={v}" for k, v in pairs)
+
     def _signed_headers(
         self,
         method: str,
@@ -83,6 +109,9 @@ class R2StorageClient:
         payload: bytes,
         *,
         content_type: str = "",
+        content_disposition: str = "",
+        cache_control: str = "",
+        query_params: Optional[dict[str, str]] = None,
         now: Optional[_dt.datetime] = None,
     ) -> tuple[str, dict[str, str]]:
         t = now or _dt.datetime.now(_dt.timezone.utc)
@@ -92,18 +121,23 @@ class R2StorageClient:
         service = "s3"
         payload_hash = _sha256_hex(payload)
         canonical_uri = self._canonical_uri(key)
+        canonical_qs = self._canonical_query_string(query_params)
         headers: dict[str, str] = {
             "host": self._host,
             "x-amz-content-sha256": payload_hash,
             "x-amz-date": amz_date,
         }
+        if cache_control:
+            headers["cache-control"] = cache_control
+        if content_disposition:
+            headers["content-disposition"] = content_disposition
         if content_type:
             headers["content-type"] = content_type
         sorted_names = sorted(headers.keys())
         canonical_headers = "".join(f"{k}:{headers[k]}\n" for k in sorted_names)
         signed_headers = ";".join(sorted_names)
         canonical_request = "\n".join(
-            [method.upper(), canonical_uri, "", canonical_headers, signed_headers, payload_hash]
+            [method.upper(), canonical_uri, canonical_qs, canonical_headers, signed_headers, payload_hash]
         )
         credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
         string_to_sign = "\n".join(
@@ -122,7 +156,13 @@ class R2StorageClient:
         }
         if content_type:
             req_headers["Content-Type"] = content_type
+        if content_disposition:
+            req_headers["Content-Disposition"] = content_disposition
+        if cache_control:
+            req_headers["Cache-Control"] = cache_control
         url = f"https://{self._host}{canonical_uri}"
+        if canonical_qs:
+            url = f"{url}?{canonical_qs}"
         return url, req_headers
 
     def upload_bytes(
@@ -131,13 +171,22 @@ class R2StorageClient:
         data: bytes,
         *,
         content_type: str = "application/zip",
+        content_disposition: str = "",
+        cache_control: str = "",
         timeout: float = 30.0,
     ) -> dict[str, Any]:
         if not self.is_configured():
             return {"ok": False, "reason": "not_configured"}
         import httpx  # type: ignore
 
-        url, headers = self._signed_headers("PUT", key, data, content_type=content_type)
+        url, headers = self._signed_headers(
+            "PUT",
+            key,
+            data,
+            content_type=content_type,
+            content_disposition=content_disposition,
+            cache_control=cache_control,
+        )
         try:
             with httpx.Client(timeout=timeout) as client:
                 resp = client.put(url, content=data, headers=headers)
@@ -152,6 +201,175 @@ class R2StorageClient:
         except Exception as exc:  # noqa: BLE001
             log.warning("R2 upload error: %s", exc)
             return {"ok": False, "error": str(exc)}
+
+    def head_object(self, key: str, *, timeout: float = 10.0) -> Optional[dict[str, Any]]:
+        if not self.is_configured():
+            return None
+        import httpx  # type: ignore
+
+        url, headers = self._signed_headers("HEAD", key, b"")
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.head(url, headers=headers)
+            if resp.status_code == 200:
+                raw_len = resp.headers.get("content-length") or resp.headers.get("Content-Length") or "0"
+                try:
+                    size = int(raw_len)
+                except ValueError:
+                    size = 0
+                etag = (resp.headers.get("etag") or resp.headers.get("ETag") or "").strip('"')
+                return {"exists": True, "size": size, "etag": etag}
+            return None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("R2 head error: %s", exc)
+            return None
+
+    def _upload_file_multipart(
+        self,
+        key: str,
+        file_path: Path,
+        *,
+        content_type: str,
+        content_disposition: str,
+        cache_control: str,
+        timeout: float,
+        part_size: int,
+    ) -> dict[str, Any]:
+        import httpx  # type: ignore
+
+        upload_id = ""
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                init_url, init_headers = self._signed_headers(
+                    "POST",
+                    key,
+                    b"",
+                    content_type=content_type,
+                    content_disposition=content_disposition,
+                    cache_control=cache_control,
+                    query_params={"uploads": ""},
+                )
+                init_resp = client.post(init_url, content=b"", headers=init_headers)
+                if not (200 <= init_resp.status_code < 300):
+                    log.warning("R2 multipart init failed (%s): %s", init_resp.status_code, init_resp.text[:200])
+                    return {"ok": False, "status": init_resp.status_code}
+                root = ET.fromstring(init_resp.text)
+                for elem in root.iter():
+                    if elem.tag.endswith("UploadId") and elem.text:
+                        upload_id = elem.text.strip()
+                        break
+                if not upload_id:
+                    return {"ok": False, "error": "missing_upload_id"}
+
+                parts: list[tuple[int, str]] = []
+                part_num = 1
+                with file_path.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(part_size)
+                        if not chunk:
+                            break
+                        etag = ""
+                        last_err = ""
+                        for attempt in range(3):
+                            part_url, part_headers = self._signed_headers(
+                                "PUT",
+                                key,
+                                chunk,
+                                query_params={"partNumber": str(part_num), "uploadId": upload_id},
+                            )
+                            try:
+                                p_resp = client.put(part_url, content=chunk, headers=part_headers)
+                                if 200 <= p_resp.status_code < 300:
+                                    etag = (p_resp.headers.get("etag") or p_resp.headers.get("ETag") or "").strip('"')
+                                    if etag:
+                                        break
+                                    last_err = "missing_part_etag"
+                                else:
+                                    last_err = f"status_{p_resp.status_code}"
+                            except Exception as exc:  # noqa: BLE001
+                                last_err = str(exc)
+                            if attempt < 2:
+                                time.sleep(1.5 * (attempt + 1))
+                        if not etag:
+                            raise RuntimeError(f"part {part_num} upload failed: {last_err}")
+                        parts.append((part_num, etag))
+                        part_num += 1
+
+                xml_parts = "".join(
+                    f'<Part><PartNumber>{num}</PartNumber><ETag>"{et}"</ETag></Part>'
+                    for num, et in parts
+                )
+                complete_body = f"<CompleteMultipartUpload>{xml_parts}</CompleteMultipartUpload>".encode("utf-8")
+                comp_url, comp_headers = self._signed_headers(
+                    "POST",
+                    key,
+                    complete_body,
+                    content_type="application/xml",
+                    query_params={"uploadId": upload_id},
+                )
+                comp_resp = client.post(comp_url, content=complete_body, headers=comp_headers)
+                if 200 <= comp_resp.status_code < 300:
+                    return {
+                        "ok": True,
+                        "key": key.lstrip("/"),
+                        "publicUrl": self.public_url_for(key),
+                        "multipart": True,
+                        "parts": len(parts),
+                    }
+                log.warning("R2 multipart complete failed (%s): %s", comp_resp.status_code, comp_resp.text[:200])
+                raise RuntimeError(f"complete_status_{comp_resp.status_code}")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("R2 multipart upload error for %s: %s", key, exc)
+            if upload_id:
+                try:
+                    abort_url, abort_headers = self._signed_headers(
+                        "DELETE",
+                        key,
+                        b"",
+                        query_params={"uploadId": upload_id},
+                    )
+                    with httpx.Client(timeout=15.0) as client:
+                        client.delete(abort_url, headers=abort_headers)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {"ok": False, "error": str(exc)}
+
+    def upload_file(
+        self,
+        key: str,
+        file_path: Path,
+        *,
+        content_type: str = "application/octet-stream",
+        content_disposition: str = "",
+        cache_control: str = "",
+        timeout: float = 300.0,
+        part_size: int = 16 * 1024 * 1024,
+        multipart_threshold: int = 50 * 1024 * 1024,
+    ) -> dict[str, Any]:
+        if not self.is_configured():
+            return {"ok": False, "reason": "not_configured"}
+        fp = Path(file_path)
+        if not fp.is_file():
+            return {"ok": False, "error": "file_not_found"}
+        size = fp.stat().st_size
+        if size > multipart_threshold:
+            return self._upload_file_multipart(
+                key,
+                fp,
+                content_type=content_type,
+                content_disposition=content_disposition,
+                cache_control=cache_control,
+                timeout=timeout,
+                part_size=part_size,
+            )
+        return self.upload_bytes(
+            key,
+            fp.read_bytes(),
+            content_type=content_type,
+            content_disposition=content_disposition,
+            cache_control=cache_control,
+            timeout=timeout,
+        )
 
     def download_bytes(self, key: str, *, timeout: float = 30.0) -> Optional[bytes]:
         if not self.is_configured():
@@ -186,3 +404,17 @@ class R2StorageClient:
 
 def get_r2_client() -> R2StorageClient:
     return R2StorageClient.from_env()
+
+
+def get_release_r2_client() -> R2StorageClient:
+    return R2StorageClient.from_env_for_releases()
+
+
+def get_release_public_base_url() -> str:
+    raw = (
+        os.environ.get("R2_RELEASE_PUBLIC_BASE_URL", "")
+        or os.environ.get("R2_PUBLIC_BASE_URL", "")
+    ).strip().rstrip("/")
+    if raw.startswith("https://"):
+        return raw
+    return ""

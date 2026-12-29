@@ -256,6 +256,178 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('输入兑换码开通 Premium'), 200);
     expect(find.text('输入兑换码开通 Premium'), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline_rounded), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final spec in const [
+    (label: 'dark', isDark: true),
+    (label: 'light', isDark: false),
+  ]) {
+    testWidgets(
+        'ProMembershipPage displays reasonMessage banner for non-Pro (${spec.label})',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final auth = await _buildAuth(
+        userJson: {
+          'user_id': '10000999',
+          'username': 'FreeUser',
+          'avatar_initial': 'F',
+          'is_pro': false,
+          'pro_permanent': false,
+          'pro_status': 'free',
+          'created_at': 1760000000,
+        },
+      );
+      const reason = '非 Premium 账号每天最多进行 2 次模考，今日次数已用完。';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.isDark ? CelstColors.darkTheme() : CelstColors.theme(),
+          home: ProMembershipPage(
+            authController: auth,
+            reasonMessage: reason,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text(reason), findsOneWidget);
+      expect(find.byIcon(Icons.info_outline_rounded), findsOneWidget);
+    });
+  }
+
+  testWidgets(
+      'openProMembershipPage returns to previous page on back and reports upgrade status',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final expiresAt =
+        DateTime.now().add(const Duration(days: 90)).millisecondsSinceEpoch ~/
+            1000;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10000999',
+              'username': 'FreeUser',
+              'avatar_initial': 'F',
+              'is_pro': false,
+              'pro_permanent': false,
+              'pro_status': 'free',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/api/account/pro/redeem') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'duration_days': 90,
+            'pro_expires_at': expiresAt,
+            'user': {
+              'user_id': '10000999',
+              'username': 'FreeUser',
+              'avatar_initial': 'F',
+              'is_pro': true,
+              'pro_permanent': false,
+              'pro_expires_at': expiresAt,
+              'pro_status': 'active',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'ok': true}),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    bool? lastResult;
+    const reason = '今日免费次数已用完';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  lastResult = await openProMembershipPage(
+                    ctx,
+                    auth,
+                    reasonMessage: reason,
+                  );
+                },
+                child: const Text('Previous Page Trigger'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open without redeeming, then press back -> returns to previous page with false
+    await tester.tap(find.text('Previous Page Trigger'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+    expect(find.text('开通 OpenCELST Premium'), findsNothing);
+    expect(find.text(reason), findsOneWidget);
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Previous Page Trigger'), findsOneWidget);
+    expect(lastResult, isFalse);
+
+    // Open again, redeem Pro code, then press back -> returns to previous page with true
+    await tester.tap(find.text('Previous Page Trigger'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('输入兑换码开通 Premium'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Premium-TEST-CODE-1234',
+    );
+    await tester.tap(find.text('立即兑换'));
+    await tester.pumpAndSettle();
+    expect(find.text('感谢你的支持'), findsOneWidget);
+    await tester.tap(find.text('开始练习'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.text('Previous Page Trigger'), findsOneWidget);
+    expect(lastResult, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

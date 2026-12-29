@@ -1216,7 +1216,7 @@ LOGIN_BODY = r"""<main>
 
         <form class="auth-form auth-reset" id="resetForm" novalidate hidden>
           <h2>重置密码</h2>
-          <p class="auth-sub">仅限已绑定邮箱的账号通过 6 位验证码重置密码；重置后，所有设备的旧登录态将自动失效。</p>
+          <p class="auth-sub">仅限已绑定邮箱的账号通过 6 位验证码重置密码；重置后，所有设备（含网页端）的旧登录态将自动退出。</p>
           <div class="auth-field">
             <label for="rsEmail">已绑定邮箱</label>
             <input class="auth-input" type="email" id="rsEmail" autocomplete="email" maxlength="120" required>
@@ -1683,7 +1683,7 @@ $('resetForm').addEventListener('submit', async function(e){
   try {
     await submitResetPw(email, code, pw, rsCaptchaToken, capCode, null);
     broadcastAuth('password_reset', '');
-    toast('<span class="ck">✓</span><span>密码已重置，所有设备的旧登录态已失效，请用新密码登录</span>');
+    toast('<span class="ck">✓</span><span>密码已重置，所有设备（含网页端）的旧登录态已退出，请用新密码登录</span>');
     $('ident').value = email;
     $('pw').value = '';
     showLogin();
@@ -1699,7 +1699,7 @@ $('resetForm').addEventListener('submit', async function(e){
         try {
           await submitResetPw(email, code, pw, rsCaptchaToken, capCode, proof);
           broadcastAuth('password_reset', '');
-          toast('<span class="ck">✓</span><span>密码已重置，所有设备的旧登录态已失效，请用新密码登录</span>');
+          toast('<span class="ck">✓</span><span>密码已重置，所有设备（含网页端）的旧登录态已退出，请用新密码登录</span>');
           $('ident').value = email;
           $('pw').value = '';
           showLogin();
@@ -2655,7 +2655,7 @@ function syncCat(){ $('body').placeholder = CAT_PH[cat()]; $('paperRow').hidden 
 form.addEventListener('change', function(e){ if (e.target.name === 'category') syncCat(); });
 $('body').addEventListener('input', function(){ $('cnt').textContent = $('body').value.length; });
 // Chrome 系浏览器启用 UA 精简（UA Reduction）后，UA 里的系统版本被冻结：
-// Android 恒为 "Android 10; K"，Windows 恒为 "Windows NT 10.0"，macOS 恒为 "10_15_7"。
+// Android 恒为 "Android 10; K"，Windows 恒为 "Windows NT 10.0"，MacOS 恒为 "10_15_7"。
 // 真实版本 / 机型只能从 UA Client Hints 高熵值（platformVersion / model / fullVersionList）拿到。
 function majorOf(v){ var n = parseInt(String(v == null ? '' : v).split('.')[0], 10); return isNaN(n) ? '' : String(n); }
 function parseDevice(ua, ch, w, h){
@@ -2675,8 +2675,8 @@ function parseDevice(ua, ch, w, h){
     // platformVersion: 0 = Win7/8/8.1，1~10 = Win10，>=13 = Win11
     var wv = pv === '' ? 0 : +pv;
     os = 'Windows' + (wv >= 13 ? ' 11' : wv >= 1 ? ' 10' : '');
-  } else if (plat === 'macOS' || /Mac OS X/.test(ua)) {
-    os = 'macOS' + (pv && pv !== '10' ? ' ' + pv : '');
+  } else if (plat.toLowerCase() === 'macos' || /Mac OS X/.test(ua)) {
+    os = 'MacOS' + (pv && pv !== '10' ? ' ' + pv : '');
   } else if (plat === 'Chrome OS' || /CrOS/.test(ua)) os = 'ChromeOS';
   else if (plat === 'Linux' || /Linux/.test(ua)) os = 'Linux';
   // 内嵌 WebView（微信 / QQ）优先，其次 UA-CH 品牌，最后回落到 UA 正则

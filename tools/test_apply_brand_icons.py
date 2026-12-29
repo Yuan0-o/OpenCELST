@@ -257,7 +257,7 @@ class TestApplyWebBrandIcons(unittest.TestCase):
         self.assertLessEqual(ios_fill, 0.76)
         self._assert_centered(bbox, 1024, tol=3.0)
 
-        # macOS 1024x1024 (exclude outer squircle tile border by checking saturated ink)
+        # MacOS 1024x1024 (exclude outer squircle tile border by checking saturated ink)
         with Image.open(
             root / "macos" / "Runner" / "Assets.xcassets" / "AppIcon.appiconset" / "app_icon_1024.png"
         ) as im:
@@ -278,8 +278,8 @@ class TestApplyWebBrandIcons(unittest.TestCase):
                             y1 = y + 1
             bbox = (x0, y0, x1, y1)
         mac_fill = max((bbox[2] - bbox[0]) / 1024.0, (bbox[3] - bbox[1]) / 1024.0)
-        self.assertGreaterEqual(mac_fill, 0.54, f"macOS inner ink too small: {mac_fill:.3f}")
-        self.assertLessEqual(mac_fill, 0.62, f"macOS inner ink too large: {mac_fill:.3f}")
+        self.assertGreaterEqual(mac_fill, 0.54, f"MacOS inner ink too small: {mac_fill:.3f}")
+        self.assertLessEqual(mac_fill, 0.62, f"MacOS inner ink too large: {mac_fill:.3f}")
         self._assert_centered(bbox, 1024, tol=3.0)
 
         # Windows app_icon.ico (256x256 layer) and canonical assets/brand/app_icon.ico

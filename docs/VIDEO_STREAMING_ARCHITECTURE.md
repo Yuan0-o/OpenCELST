@@ -2,7 +2,7 @@
 
 > **核心原则**：
 > - **内置 48 套真题（2016–2026）**：Part A 720p 视频由 VPS 静态目录 `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 直接分发（主域名 `api.opencelst.cv`，备域名 `app.opencelst.cv`，使用 `provider: "direct_url"` + `backupUrls`），不经 Python 应用层代理。
-> - **AI 生成模拟卷**：VPS 后端**零视频下载、零视频转码、零视频存储、零视频流量代理**。`server/part_a_video.py` 仅检索高清长视频素材直链，由全平台客户端（Web / Android / iOS / Windows / macOS / Linux）直接从原平台 CDN 流式拉取播放，并统一支持**消音跟读**与**毫秒级字幕同步**。
+> - **AI 生成模拟卷**：VPS 后端**零视频下载、零视频转码、零视频存储、零视频流量代理**。`server/part_a_video.py` 仅检索高清长视频素材直链，由全平台客户端（Web / Android / iOS / Windows / MacOS / Linux）直接从原平台 CDN 流式拉取播放，并统一支持**消音跟读**与**毫秒级字幕同步**。
 
 ---
 
@@ -96,7 +96,7 @@ flowchart LR
    - 在 `web/index.html` 的 `<head>` 中注入 `<meta name="referrer" content="no-referrer">`（并在运行时由 `ensureNoReferrerMeta()` 幂等保证）。
    - 前端先调用 VPS 的无状态 JSON 接口 `GET /api/video/resolve?provider=bilibili&bvid=...&cid=...` 获取 `durl` 直链（仅 ~1 KB JSON）。
    - 浏览器 `<video>` 直接向 B站 CDN 发起不带 `Referer` 的 HTTP Range (`206`) 流式请求，**零视频字节经过 VPS**。
-2. **Native 端（Android / iOS / Windows / macOS / Linux）**：
+2. **Native 端（Android / iOS / Windows / MacOS / Linux）**：
    - 客户端直接请求 `api.bilibili.com/x/player/playurl`（获得离用户最近的国内 CDN 节点），仅在解析失败时回退到 VPS JSON 接口。
    - `media_kit` 通过 `Media(uri, httpHeaders: {'Referer': 'https://www.bilibili.com/', 'User-Agent': ...})` 直连拉流。
    - 同时异步触发 `ClientVideoCache.cacheRemoteStream()` 后台预缓存至本地 250 MB LRU 目录，确保从“听原音”切换至“消音跟读”时 0ms 瞬时跳转且不受直链 `deadline` 过期影响。
@@ -167,6 +167,6 @@ flowchart LR
 
 | 平台 | 直链元数据缓存 | 视频字节缓存 | 关键机制 |
 | --- | --- | --- | --- |
-| **Native 端（Android / iOS / Windows / macOS / Linux）** | 内存 TTL（按 `expiresAt - 5min` 过期） | `tempDir/opencelst_video_cache`（上限 **250 MB** LRU） | 并发去重、`.part` 下载后原子重命名、后台预缓存、YouTube 显式跳过 |
+| **Native 端（Android / iOS / Windows / MacOS / Linux）** | 内存 TTL（按 `expiresAt - 5min` 过期） | `tempDir/opencelst_video_cache`（上限 **250 MB** LRU） | 并发去重、`.part` 下载后原子重命名、后台预缓存、YouTube 显式跳过 |
 | **Web (浏览器)** | 内存 TTL（按 `expiresAt - 5min` 过期） | 浏览器原生 HTTP Range Cache | 不使用 IndexedDB 囤积大视频、`<meta name="referrer" content="no-referrer">` 保证外站 CDN 206 |
 | **VPS 后端** | 内存 TTL（15 分钟，最多 500 条） | **严禁代理/缓存外站视频流** | 仅返回 JSON 解析结果，`GET /videos/{filename}` 返回 `410 Gone`；内置真题由 Nginx 静态目录直出 |

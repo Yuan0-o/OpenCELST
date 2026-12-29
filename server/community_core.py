@@ -18,6 +18,7 @@ import re
 import secrets
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 try:
@@ -441,22 +442,133 @@ def pick_release_asset_metadata(release: Optional[Mapping[str, Any]]) -> dict[st
     }
 
 
-def summarize_release(release: Mapping[str, Any], *, channel: str = "stable") -> dict[str, Any]:
-    """构造 /api/community/release 返回的精简版本元数据。"""
+def build_release_mirror_url(
+    tag: str,
+    filename: str,
+    *,
+    mirror_base_url: str = "",
+    fallback_api_base: str = "https://api.opencelst.cv",
+    local_mirror_root: Optional[Path] = None,
+) -> str:
+    """构造优先国内镜像的安装包下载 URL（R2 → VPS Nginx 静态 → API 按需镜像）。"""
+    from urllib.parse import quote
+
+    clean_tag = (tag or "").strip()
+    clean_name = Path(filename or "").name.strip()
+    if not clean_tag or not clean_name:
+        return ""
+    q_tag = quote(clean_tag, safe="-_.~")
+    q_name = quote(clean_name, safe="-_.~")
+    r2_base = (mirror_base_url or "").strip().rstrip("/")
+    if r2_base.startswith("https://"):
+        return f"{r2_base}/releases/{q_tag}/{q_name}"
+    api_base = (fallback_api_base or "https://api.opencelst.cv").strip().rstrip("/")
+    if local_mirror_root is not None:
+        try:
+            candidate = Path(local_mirror_root) / clean_tag / clean_name
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return f"{api_base}/releases/{q_tag}/{q_name}"
+        except OSError:
+            pass
+    return f"{api_base}/api/community/release/download/{q_tag}/{q_name}"
+
+
+def summarize_release(
+    release: Mapping[str, Any],
+    *,
+    channel: str = "stable",
+    mirror_base_url: str = "",
+    api_base_url: str = "https://api.opencelst.cv",
+    local_mirror_root: Optional[Path] = None,
+    enable_mirror: bool = True,
+) -> dict[str, Any]:
+    """构造 /api/community/release 返回的精简版本元数据（默认国内镜像优先，保留 GitHub 回退）。"""
+    tag_name = str(release.get("tag_name") or "").strip()
+    raw_assets = pick_platform_download_urls(release)
     meta = pick_release_asset_metadata(release)
+    raw_android_abis = dict(meta["android_abis"])
+
+    url_to_name: dict[str, str] = {}
+    raw_asset_items = release.get("assets")
+    if isinstance(raw_asset_items, list):
+        for asset in raw_asset_items:
+            if not isinstance(asset, Mapping):
+                continue
+            aname = str(asset.get("name") or "").strip()
+            aurl = str(asset.get("browser_download_url") or "").strip()
+            if aname and aurl:
+                url_to_name[aurl] = aname
+
+    def _rewrite(url: str) -> str:
+        if not enable_mirror or not tag_name or not url:
+            return url
+        fname = url_to_name.get(url) or Path(url.split("?", 1)[0]).name
+        if not fname:
+            return url
+        mirrored = build_release_mirror_url(
+            tag_name,
+            fname,
+            mirror_base_url=mirror_base_url,
+            fallback_api_base=api_base_url,
+            local_mirror_root=local_mirror_root,
+        )
+        return mirrored or url
+
+    mirrored_assets = {k: _rewrite(v) for k, v in raw_assets.items()}
+    mirrored_abis = {k: _rewrite(v) for k, v in raw_android_abis.items()}
+
+    assets_list: list[dict[str, Any]] = []
+    if isinstance(raw_asset_items, list):
+        for asset in raw_asset_items:
+            if not isinstance(asset, Mapping):
+                continue
+            name = str(asset.get("name") or "").strip()
+            gh_url = str(asset.get("browser_download_url") or "").strip()
+            if not name or not gh_url.startswith("https://"):
+                continue
+            if not _NATIVE_ASSET_EXT_RE.search(name):
+                continue
+            raw_size = asset.get("size")
+            size = int(raw_size) if isinstance(raw_size, (int, float)) and raw_size > 0 else 0
+            mirror_url = (
+                build_release_mirror_url(
+                    tag_name,
+                    name,
+                    mirror_base_url=mirror_base_url,
+                    fallback_api_base=api_base_url,
+                    local_mirror_root=local_mirror_root,
+                )
+                if (enable_mirror and tag_name)
+                else gh_url
+            )
+            assets_list.append(
+                {
+                    "name": name,
+                    "size": size,
+                    "digest": str(asset.get("digest") or "").strip(),
+                    "updated_at": str(asset.get("updated_at") or asset.get("created_at") or "").strip(),
+                    "browser_download_url": mirror_url or gh_url,
+                    "fallback_download_url": gh_url,
+                }
+            )
+
     return {
         "channel": channel,
         "version": extract_release_version(release),
         "build_number": extract_release_build_number(release),
         "build_id": extract_release_build_id(release, channel=channel),
-        "tag_name": str(release.get("tag_name") or ""),
+        "tag_name": tag_name,
         "name": str(release.get("name") or ""),
         "published_at": effective_release_time(release),
         "release_url": str(release.get("html_url") or ""),
         "download_page_url": "https://opencelst.cv/download",
         "changelog_url": "https://opencelst.cv/changelog",
-        "assets": pick_platform_download_urls(release),
-        "android_abis": meta["android_abis"],
+        "mirror_enabled": bool(enable_mirror and tag_name),
+        "assets": mirrored_assets,
+        "android_abis": mirrored_abis,
+        "fallback_assets": raw_assets,
+        "fallback_android_abis": raw_android_abis,
+        "assets_list": assets_list,
         "asset_sizes": meta["asset_sizes"],
         "asset_sha256": meta["asset_sha256"],
         "asset_names": meta["asset_names"],
@@ -1045,8 +1157,8 @@ def summarize_user_agent(ua: str, hints: Mapping[str, str] | None = None) -> str
         os_name = f"iOS {m.group(1)}" if m else "iOS"
     elif plat == "Windows" or "Windows" in ua:
         os_name = "Windows" + (" 11" if pv and pv >= 13 else " 10" if pv else "")
-    elif plat == "macOS" or "Mac OS X" in ua or "Macintosh" in ua:
-        os_name = "macOS" + (f" {pv}" if pv and pv != 10 else "")
+    elif plat.lower() == "macos" or "Mac OS X" in ua or "Macintosh" in ua:
+        os_name = "MacOS" + (f" {pv}" if pv and pv != 10 else "")
     elif plat == "Chrome OS" or "CrOS" in ua:
         os_name = "ChromeOS"
     elif plat == "Linux" or "Linux" in ua:

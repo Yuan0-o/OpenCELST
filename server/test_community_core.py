@@ -6,6 +6,7 @@ import ast
 import json
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -415,7 +416,7 @@ class CommunityContractTests(unittest.TestCase):
                         elif dec.func.attr == "post":
                             post_routes.add(dec.args[0].value)
 
-        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/export", "/feedback/{ticket}", "/release"})
+        self.assertEqual(get_routes, {"/changelog", "/config", "/feedback", "/feedback/export", "/feedback/{ticket}", "/release", "/release/download/{tag}/{filename}"})
         self.assertNotIn("/issues", get_routes)
         self.assertEqual(post_routes, {"/feedback", "/feedback/{ticket}/reply", "/webhook"})
         self.assertIn("require_current_user", src)
@@ -579,7 +580,7 @@ class ReleaseSummaryTests(unittest.TestCase):
                     "digest": f"sha256:{sha_exe}",
                 },
                 {
-                    "name": "OpenCELST-macOS-Universal.dmg",
+                    "name": "OpenCELST-MacOS-Universal.dmg",
                     "browser_download_url": "https://example.com/app.dmg",
                     "size": 42000000,
                 },
@@ -614,9 +615,20 @@ class ReleaseSummaryTests(unittest.TestCase):
         self.assertEqual(summary["published_at"], "2026-12-27T02:00:00Z")
         self.assertEqual(summary["download_page_url"], "https://opencelst.cv/download")
         self.assertEqual(summary["changelog_url"], "https://opencelst.cv/changelog")
-        self.assertEqual(summary["assets"]["android"], "https://example.com/arm64.apk")
+        self.assertEqual(
+            summary["assets"]["android"],
+            "https://api.opencelst.cv/api/community/release/download/latest/app-arm64-v8a-release.apk",
+        )
+        self.assertEqual(summary["fallback_assets"]["android"], "https://example.com/arm64.apk")
         self.assertEqual(
             summary["android_abis"],
+            {
+                "armeabi-v7a": "https://api.opencelst.cv/api/community/release/download/latest/app-armeabi-v7a-release.apk",
+                "arm64-v8a": "https://api.opencelst.cv/api/community/release/download/latest/app-arm64-v8a-release.apk",
+            },
+        )
+        self.assertEqual(
+            summary["fallback_android_abis"],
             {
                 "armeabi-v7a": "https://example.com/v7a.apk",
                 "arm64-v8a": "https://example.com/arm64.apk",
@@ -717,6 +729,85 @@ class ReleaseSummaryTests(unittest.TestCase):
         }
         self.assertIs(core.pick_latest_preview_release([older_preview, newer_preview]), newer_preview)
         self.assertIs(core.pick_latest_preview_release([newer_preview, older_preview]), newer_preview)
+
+
+    def test_release_mirror_url_and_summarize_release(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            local_root = Path(td)
+            tag_dir = local_root / "preview"
+            tag_dir.mkdir(parents=True)
+            local_apk = tag_dir / "app-arm64-v8a-release.apk"
+            local_apk.write_bytes(b"apk-data")
+
+            # Priority 1: R2 public base URL
+            self.assertEqual(
+                core.build_release_mirror_url(
+                    "preview",
+                    "app-arm64-v8a-release.apk",
+                    mirror_base_url="https://dl.opencelst.cv/",
+                    local_mirror_root=local_root,
+                ),
+                "https://dl.opencelst.cv/releases/preview/app-arm64-v8a-release.apk",
+            )
+            # Priority 2: Local VPS mirror file served directly by Nginx /releases/
+            self.assertEqual(
+                core.build_release_mirror_url(
+                    "preview",
+                    "app-arm64-v8a-release.apk",
+                    mirror_base_url="",
+                    local_mirror_root=local_root,
+                ),
+                "https://api.opencelst.cv/releases/preview/app-arm64-v8a-release.apk",
+            )
+            # Priority 3: On-demand API mirror endpoint
+            self.assertEqual(
+                core.build_release_mirror_url(
+                    "preview",
+                    "OpenCELST-MacOS-Universal.dmg",
+                    mirror_base_url="",
+                    local_mirror_root=local_root,
+                ),
+                "https://api.opencelst.cv/api/community/release/download/preview/OpenCELST-MacOS-Universal.dmg",
+            )
+
+            rel = {
+                "tag_name": "preview",
+                "name": "OpenCELST Preview",
+                "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
+                "published_at": "2026-12-29T10:00:00Z",
+                "body": "<!-- opencelst-app-version:0.0.1-alpha -->\n<!-- opencelst-build-number:250 -->\n<!-- opencelst-build-id:P20261229100000 -->",
+                "assets": [
+                    {
+                        "name": "app-arm64-v8a-release.apk",
+                        "size": 8,
+                        "digest": "sha256:" + ("a" * 64),
+                        "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+                    },
+                    {
+                        "name": "OpenCELST-MacOS-Universal.dmg",
+                        "size": 20,
+                        "digest": "sha256:" + ("b" * 64),
+                        "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/OpenCELST-MacOS-Universal.dmg",
+                    },
+                ],
+            }
+            summary = core.summarize_release(rel, channel="preview", local_mirror_root=local_root)
+            self.assertTrue(summary["mirror_enabled"])
+            self.assertEqual(
+                summary["assets"]["android"],
+                "https://api.opencelst.cv/releases/preview/app-arm64-v8a-release.apk",
+            )
+            self.assertEqual(
+                summary["assets"]["macos"],
+                "https://api.opencelst.cv/api/community/release/download/preview/OpenCELST-MacOS-Universal.dmg",
+            )
+            self.assertIn("github.com/", summary["fallback_assets"]["android"])
+            self.assertIn("github.com/", summary["fallback_assets"]["macos"])
+            self.assertEqual(len(summary["assets_list"]), 2)
+            self.assertEqual(
+                summary["assets_list"][0]["fallback_download_url"],
+                "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+            )
 
 
 if __name__ == "__main__":

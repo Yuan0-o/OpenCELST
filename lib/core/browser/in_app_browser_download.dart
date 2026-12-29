@@ -343,7 +343,7 @@ bool isDownloadHttpResponse(Map<String, String> headers, String url) {
 
 String _sanitizeFilename(String raw) {
   var name = raw.trim();
-  // Remove path separators and illegal characters for Windows/macOS/Linux.
+  // Remove path separators and illegal characters for Windows/MacOS/Linux.
   name = name.replaceAll(RegExp(r'[/\\<>:"|?*\x00-\x1F\x7F]'), '_');
   // Strip leading dots to avoid hidden files or relative segments.
   name = name.replaceFirst(RegExp(r'^\.+'), '');

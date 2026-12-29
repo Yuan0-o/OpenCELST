@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch external binary resources for OpenCELST from Yuan0-o/OpenCELST-resources.
 
-Pure Python 3 standard library implementation (works on Linux, macOS, Windows, and VPS).
+Pure Python 3 standard library implementation (works on Linux, MacOS, Windows, and VPS).
 Verifies every file against manifest.json (byte size + SHA-256) and writes atomically.
 """
 from __future__ import annotations

@@ -4039,26 +4039,31 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Internal build IDs and build numbers must never be visible.
+    // Internal build IDs, build numbers, channel switcher, and Alpha badge must never be visible.
     expect(find.textContaining('R20261229100000'), findsNothing);
     expect(find.textContaining('Build 200'), findsNothing);
-    expect(find.text('更新通道'), findsOneWidget);
-    expect(find.text('稳定版'), findsOneWidget);
+    expect(find.text('更新通道'), findsNothing);
+    expect(find.text('Alpha 版'), findsNothing);
+    expect(find.byKey(AboutScreen.versionBadgeKey), findsOneWidget);
+    expect(
+      (tester.getCenter(find.byKey(AboutScreen.versionBadgeKey)).dx -
+              tester.getCenter(find.text('OpenCELST')).dx)
+          .abs(),
+      lessThan(1.0),
+    );
 
-    // Switch Stable -> Alpha while remote Alpha is OLDER: no update dialog.
-    await tester.tap(find.byKey(AboutScreen.updateChannelRowKey));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('确认切换'));
+    // Check update always queries preview; older remote preview offers no update dialog.
+    await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
     await tester.pumpAndSettle();
     expect(requestedChannels.last, 'preview');
-    expect(find.text('Alpha 版'), findsOneWidget);
     expect(find.text('发现新版本'), findsNothing);
     expect(find.textContaining('P20261229080000'), findsNothing);
 
-    // Newer Alpha becomes available -> check update surfaces v1.0.0-alpha without Build-ID.
+    // Newer preview becomes available -> check update surfaces v1.0.0-alpha without Build-ID.
     previewBuildId = 'P20261229150000';
     await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
     await tester.pumpAndSettle();
+    expect(requestedChannels.last, 'preview');
     expect(find.text('发现新版本'), findsWidgets);
     expect(find.textContaining('v1.0.0-alpha'), findsWidgets);
     expect(find.textContaining('P20261229150000'), findsNothing);
@@ -4066,7 +4071,7 @@ void main() {
     await tester.tap(find.text('稍后'));
     await tester.pumpAndSettle();
 
-    // Switch from running newer Alpha back to older Stable -> no downgrade offered.
+    // Dark mode alpha build still has centered version badge and no Alpha badge or channel switcher.
     await tester.pumpWidget(
       MaterialApp(
         theme: CelstColors.darkTheme(),
@@ -4083,14 +4088,22 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(AboutScreen.updateChannelRowKey));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('确认切换'));
-    await tester.pumpAndSettle();
-    expect(requestedChannels.last, 'stable');
-    expect(find.text('发现新版本'), findsNothing);
-    expect(find.textContaining('R20261229100000'), findsNothing);
-    expect(find.textContaining('P20261229150000'), findsNothing);
+    expect(find.byKey(AboutScreen.versionBadgeKey), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(AboutScreen.versionBadgeKey),
+        matching: find.text('v1.0.0-alpha'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      (tester.getCenter(find.byKey(AboutScreen.versionBadgeKey)).dx -
+              tester.getCenter(find.text('OpenCELST')).dx)
+          .abs(),
+      lessThan(1.0),
+    );
+    expect(find.text('Alpha 版'), findsNothing);
+    expect(find.text('更新通道'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -51,12 +51,29 @@ class _StubJSONResponse:
         return self.content
 
 
+class _StubRedirectResponse:
+    def __init__(self, url: str, status_code: int = 302, headers: dict | None = None) -> None:
+        self.url = url
+        self.status_code = status_code
+        self.headers = headers or {}
+
+
+class _StubResponseObj:
+    def __init__(self, content=None, status_code: int = 200, headers: dict | None = None) -> None:
+        self.content = content
+        self.status_code = status_code
+        self.headers = headers or {}
+
+
 class _StubRouter:
     def __init__(self, prefix: str = "", tags=None) -> None:
         self.prefix = prefix
         self.tags = tags
 
     def get(self, _path: str):
+        return lambda fn: fn
+
+    def head(self, _path: str):
         return lambda fn: fn
 
     def post(self, _path: str):
@@ -106,6 +123,8 @@ def _load_community_module():
         fa_resp = types.ModuleType("fastapi.responses")
         fa_resp.JSONResponse = _StubJSONResponse
         fa_resp.FileResponse = _StubJSONResponse
+        fa_resp.RedirectResponse = _StubRedirectResponse
+        fa_resp.Response = _StubResponseObj
         stubs["fastapi.responses"] = fa_resp
 
     patcher = mock.patch.dict(sys.modules, stubs)
@@ -645,8 +664,16 @@ class CommunitySyncTests(unittest.TestCase):
                 self.assertEqual(body["version"], "0.0.2")
                 self.assertEqual(body["build_number"], 12)
                 self.assertEqual(body["download_page_url"], "https://opencelst.cv/download")
-                self.assertEqual(body["assets"]["android"], "https://example.com/app-arm64.apk")
-                self.assertEqual(body["assets"]["windows"], "https://example.com/setup.exe")
+                self.assertEqual(
+                    body["assets"]["android"],
+                    "https://api.opencelst.cv/api/community/release/download/latest/app-arm64-v8a-release.apk",
+                )
+                self.assertEqual(
+                    body["assets"]["windows"],
+                    "https://api.opencelst.cv/api/community/release/download/latest/OpenCELST-Setup-x64.exe",
+                )
+                self.assertEqual(body["fallback_assets"]["android"], "https://example.com/app-arm64.apk")
+                self.assertEqual(body["fallback_assets"]["windows"], "https://example.com/setup.exe")
                 self.assertEqual(len(calls), 1)
 
                 # Non-forced call hits cache
@@ -713,7 +740,11 @@ class CommunitySyncTests(unittest.TestCase):
                 self.assertEqual(body["channel"], "preview")
                 self.assertEqual(body["version"], "0.0.3-alpha")
                 self.assertEqual(body["build_number"], 25)
-                self.assertEqual(body["assets"]["linux"], "https://example.com/app.AppImage")
+                self.assertEqual(
+                    body["assets"]["linux"],
+                    "https://api.opencelst.cv/api/community/release/download/preview/OpenCELST-x86_64.AppImage",
+                )
+                self.assertEqual(body["fallback_assets"]["linux"], "https://example.com/app.AppImage")
 
         asyncio.run(run())
 
@@ -785,6 +816,48 @@ class CommunitySyncTests(unittest.TestCase):
                 body = r.json()
                 self.assertFalse(body["ok"])
                 self.assertIn("暂时无法获取", body["error"])
+
+        asyncio.run(run())
+
+    def test_download_release_mirror_latest_alias_and_head(self) -> None:
+        c = self.community
+        c._release_cache["stable"] = {
+            "data": {
+                "tag_name": "0.0.1",
+                "assets_list": [
+                    {
+                        "name": "OpenCELST-Setup-x64.exe",
+                        "size": 12,
+                        "digest": "",
+                        "fallback_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/0.0.1/OpenCELST-Setup-x64.exe",
+                    }
+                ],
+            },
+            "fetched": 9999999999.0,
+        }
+
+        class _HeadReq:
+            method = "HEAD"
+
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                mirror_root = Path(td)
+                with (
+                    mock.patch.object(c, "RELEASES_MIRROR_DIR", mirror_root),
+                    mock.patch.object(c, "_resolve_release_mirror_base", return_value=""),
+                ):
+                    # Missing locally: HEAD falls back via 302 without downloading.
+                    r_miss = await c.download_release_mirror("latest", "OpenCELST-Setup-x64.exe", _HeadReq())
+                    self.assertEqual(r_miss.status_code, 302)
+                    self.assertIn("github.com/Yuan0-o/OpenCELST/releases/download/0.0.1/", r_miss.url)
+
+                    # Present locally under resolved tag 0.0.1: HEAD returns 200.
+                    dest = mirror_root / "0.0.1" / "OpenCELST-Setup-x64.exe"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(b"0123456789ab")
+                    r_hit = await c.download_release_mirror("latest", "OpenCELST-Setup-x64.exe", _HeadReq())
+                    self.assertEqual(r_hit.status_code, 200)
+                    self.assertEqual(r_hit.headers.get("Content-Length"), "12")
 
         asyncio.run(run())
 

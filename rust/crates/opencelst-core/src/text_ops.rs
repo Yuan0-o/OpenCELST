@@ -692,10 +692,10 @@ pub fn summarize_user_agent(ua: &str, platform: &str, platform_version: &str, mo
             Some(p) if p != 0 => "Windows 10".to_string(),
             _ => "Windows".to_string(),
         };
-    } else if plat == "macOS" || ua.contains("Mac OS X") || ua.contains("Macintosh") {
+    } else if plat.eq_ignore_ascii_case("macos") || ua.contains("Mac OS X") || ua.contains("Macintosh") {
         os_name = match pv {
-            Some(p) if p != 0 && p != 10 => format!("macOS {p}"),
-            _ => "macOS".to_string(),
+            Some(p) if p != 0 && p != 10 => format!("MacOS {p}"),
+            _ => "MacOS".to_string(),
         };
     } else if plat == "Chrome OS" || ua.contains("CrOS") {
         os_name = "ChromeOS".to_string();

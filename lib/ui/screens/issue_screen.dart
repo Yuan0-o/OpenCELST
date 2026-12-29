@@ -95,7 +95,7 @@ class _IssueScreenState extends State<IssueScreen> {
       TargetPlatform.android => 'Android 客户端',
       TargetPlatform.iOS => 'iOS 客户端',
       TargetPlatform.windows => 'Windows 客户端',
-      TargetPlatform.macOS => 'macOS 客户端',
+      TargetPlatform.macOS => 'MacOS 客户端',
       TargetPlatform.linux => 'Linux 客户端',
       TargetPlatform.fuchsia => 'Fuchsia 客户端',
     };

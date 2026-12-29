@@ -2,7 +2,7 @@
 """/api/auth/* 与 /api/account/* —— OpenCELST 统一账号系统 FastAPI 路由。
 
 * Web：跨子域 HttpOnly; Secure; SameSite=Lax; Domain=.opencelst.cv Cookie `oc_session` + 存在标识 `oc_auth_hint=1`
-* 原生客户端（Android/iOS/Windows/macOS/Linux）：Authorization: Bearer <token>
+* 原生客户端（Android/iOS/Windows/MacOS/Linux）：Authorization: Bearer <token>
 * 单账号唯一在线：登录/注册会吊销传入的旧 Cookie 会话与目标账号的全部历史会话
 * 邮件发送：优先级故障转移（Brevo → Resend → SMTP2GO，可选 Mailjet；系统自动邮件默认发件人 noreply@opencelst.cv、公告 hello@opencelst.cv、回复/反馈 support@opencelst.cv），可选 SMTP 兜底
 """
@@ -494,6 +494,36 @@ def _schedule_account_deleted_email(to_email: str, nickname: str, user_id: str) 
 
 def _schedule_email_changed_email(to_email: str, nickname: str, user_id: str) -> None:
     subject, html_body, text_body = core.render_email_changed_email(nickname, user_id, to_email)
+
+    async def _run() -> None:
+        await send_email(to_email, subject, html_body, text_body)
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+def _schedule_password_changed_email(
+    to_email: str,
+    nickname: str,
+    user_id: str,
+    *,
+    method: str = "change",
+    ip: str = "",
+    device: str = "",
+    location: str = "",
+) -> None:
+    subject, html_body, text_body = core.render_password_changed_email(
+        nickname,
+        user_id,
+        method=method,
+        ip=ip,
+        device=device,
+        location=location,
+    )
 
     async def _run() -> None:
         await send_email(to_email, subject, html_body, text_body)
@@ -1313,7 +1343,7 @@ async def password_reset(request: Request):
 
     RISK_ENGINE.record_auth_velocity(iph)
     try:
-        await asyncio.to_thread(
+        row = await asyncio.to_thread(
             get_store().reset_password_with_email,
             email=str(payload.get("email") or ""),
             code=str(payload.get("code") or ""),
@@ -1323,6 +1353,23 @@ async def password_reset(request: Request):
         RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     _consume_graphic_captcha(payload)
+    row_email = str((row["email"] if row is not None else "") or email or "").strip().lower()
+    if row is not None and row_email:
+        device = core.summarize_device_from_ua(
+            request.headers.get("user-agent", ""),
+            request.headers,
+            client_platform=str(payload.get("client_platform") or ""),
+        )
+        location = _request_location(request)
+        _schedule_password_changed_email(
+            row_email,
+            str(row["username"]),
+            str(row["user_id"]),
+            method="reset",
+            ip=ip,
+            device=device,
+            location=location,
+        )
     resp = _json({"ok": True, "sessions_revoked": True})
     _clear_auth_cookies(resp, request)
     return resp
@@ -1447,6 +1494,22 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
         ttl_sec=_session_ttl(),
     )
     updated = store.public_user_dict(row, avatar_base_url=_public_api_base(request))
+    if updated.get("email"):
+        device = core.summarize_device_from_ua(
+            request.headers.get("user-agent", ""),
+            request.headers,
+            client_platform=str(payload.get("client_platform") or ""),
+        )
+        location = _request_location(request)
+        _schedule_password_changed_email(
+            str(updated["email"]),
+            str(updated["username"]),
+            str(updated["user_id"]),
+            method="change",
+            ip=ip,
+            device=device,
+            location=location,
+        )
     resp = _json({"ok": True, "user": updated, "token": token, "other_sessions_revoked": True})
     _set_auth_cookies(resp, token, request)
     return resp

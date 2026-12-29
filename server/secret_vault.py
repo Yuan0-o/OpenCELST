@@ -172,6 +172,7 @@ CI_SCOPES: frozenset[str] = frozenset({
     "android_signing",
     "cloudflare_pages",
     "vps_deploy",
+    "r2_mirror",
 })
 
 # Exact key allowlist per scope: list of (output_env_name, vault_key_name, is_b64_decoded, default_value)
@@ -206,6 +207,15 @@ _SCOPE_SPECS: dict[str, tuple[tuple[str, str, bool, str], ...]] = {
         ("VPS_LOGIN_ROOT", "CI_VPS_LOGIN_ROOT", False, ""),
         ("VPS_SIGNUP_ROOT", "CI_VPS_SIGNUP_ROOT", False, ""),
         ("VPS_EXERCISE_ROOT", "CI_VPS_EXERCISE_ROOT", False, ""),
+        ("CF_API_TOKEN", "CI_CF_API_TOKEN", False, ""),
+        ("CF_ZONE_ID", "CI_CF_ZONE_ID", False, ""),
+    ),
+    "r2_mirror": (
+        ("R2_ACCOUNT_ID", "R2_ACCOUNT_ID", False, ""),
+        ("R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID", False, ""),
+        ("R2_SECRET_ACCESS_KEY", "R2_SECRET_ACCESS_KEY", False, ""),
+        ("R2_BUCKET", "R2_BUCKET", False, ""),
+        ("R2_PUBLIC_BASE_URL", "R2_PUBLIC_BASE_URL", False, ""),
         ("CF_API_TOKEN", "CI_CF_API_TOKEN", False, ""),
         ("CF_ZONE_ID", "CI_CF_ZONE_ID", False, ""),
     ),

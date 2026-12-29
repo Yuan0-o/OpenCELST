@@ -139,7 +139,7 @@ class PreviewEmailsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td) / "preview"
             manifest = pe.generate_previews(out_dir, local_assets=True)
-            self.assertEqual(len(manifest), 14)
+            self.assertEqual(len(manifest), 16)
             index_file = out_dir / "index.html"
             self.assertTrue(index_file.is_file())
             index_html = index_file.read_text(encoding="utf-8")
