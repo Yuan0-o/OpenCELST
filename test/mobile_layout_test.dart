@@ -46,6 +46,7 @@ import 'test_fixtures.dart';
 
 class _FakeSoundCheckPlayer extends BoostedAudioPlayer {
   final StreamController<void> _ctrl = StreamController<void>.broadcast();
+  final List<double> playbackRates = <double>[];
   int playBytesCalls = 0;
 
   @override
@@ -53,6 +54,11 @@ class _FakeSoundCheckPlayer extends BoostedAudioPlayer {
 
   @override
   Future<void> setVolume(double v) async {}
+
+  @override
+  Future<void> setPlaybackRate(double rate) async {
+    playbackRates.add(rate);
+  }
 
   @override
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
@@ -2828,6 +2834,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1500));
     await tester.pump();
     expect(fakePlayer.playBytesCalls, 1);
+    expect(fakePlayer.playbackRates, [0.93]);
     expect(find.text('正在播放试音音频'), findsOneWidget);
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
     expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isFalse);
@@ -2837,6 +2844,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(fakePlayer.playBytesCalls, 2);
+    expect(fakePlayer.playbackRates, [0.93, 0.93]);
     expect(find.text('正在播放试音音频'), findsOneWidget);
     expect(tester.widget<ElevatedButton>(startButtonFinder()).onPressed, isNull);
     expect(tester.widget<PressableScale>(startPressableFinder()).enabled, isFalse);

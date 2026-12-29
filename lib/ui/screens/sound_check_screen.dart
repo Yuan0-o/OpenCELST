@@ -49,6 +49,7 @@ class SoundCheckScreen extends StatefulWidget {
 class _SoundCheckScreenState extends State<SoundCheckScreen> {
   static const int kRecordDurationSec = 10;
   static const Duration kInitialPlaybackDelay = Duration(milliseconds: 1500);
+  static const double kSamplePlaybackRate = 0.93;
 
   late final BoostedAudioPlayer _player;
   late final bool _ownsPlayer;
@@ -154,7 +155,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
           .asUint8List();
       if (!mounted || opGen != _audioOpGen) return;
       await _player.setVolume(_volume);
-      await _player.setPlaybackRate(1.08);
+      await _player.setPlaybackRate(kSamplePlaybackRate);
       if (!mounted || opGen != _audioOpGen) return;
       await _player.playBytes(_sampleBytes!, mimeType: 'audio/mpeg');
       if (!mounted || opGen != _audioOpGen || _phase != SoundCheckPhase.listening) return;

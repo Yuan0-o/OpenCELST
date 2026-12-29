@@ -457,7 +457,7 @@ class BoostedAudioPlayer {
     await stop();
     final gen = _playGen;
 
-    // When playback rate != 1.0 (e.g. soundcheck 0.88x / official prompts 0.95x), prefer
+    // When playback rate != 1.0 (e.g. soundcheck 0.93x / official prompts 1.08x), prefer
     // audioplayers HTML5 <audio> path first so browsers preserve natural pitch.
     if ((_playbackRate - 1.0).abs() > 0.01) {
       try {
