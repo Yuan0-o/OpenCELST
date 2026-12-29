@@ -136,7 +136,7 @@ class _AboutScreenState extends State<AboutScreen> {
     final status = await _manager.setShizukuEnabled(enabled);
     if (!mounted) return;
     if (!enabled) {
-      CelstToast.show(context, '已关闭 Shizuku 静默安装，将使用系统安装器');
+      CelstToast.show(context, '已关闭 Shizuku 自动更新，将使用系统安装器');
       return;
     }
     switch (status) {
@@ -410,7 +410,7 @@ class _AboutScreenState extends State<AboutScreen> {
                               CelstGroupedRow(
                                 icon: Icons.security_rounded,
                                 iconBg: p.indigo,
-                                title: 'Shizuku 静默安装',
+                                title: 'Shizuku 自动更新',
                                 subtitle: _manager.shizukuStatusSubtitle(),
                                 showChevron: false,
                                 trailing: Switch.adaptive(

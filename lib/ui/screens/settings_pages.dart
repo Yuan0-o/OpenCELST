@@ -26,7 +26,6 @@ import 'pro_membership_page.dart';
 class SettingsPage extends StatefulWidget {
   static const Key featuredThemeSwitchKey = ValueKey('settings-featured-theme-switch');
   static const Key autoUpdateSwitchKey = ValueKey('settings-auto-update-switch');
-  static const Key shizukuSwitchKey = ValueKey('settings-shizuku-switch');
 
   final AuthController authController;
   final ExamHistoryStore? historyStore;
@@ -74,42 +73,12 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _toggleShizuku(
-    BuildContext context,
-    AppUpdateManager manager,
-    bool enabled,
-  ) async {
-    final status = await manager.setShizukuEnabled(enabled);
-    if (!context.mounted) return;
-    if (!enabled) {
-      CelstToast.show(context, '已关闭 Shizuku 静默安装，将使用系统安装器');
-      return;
-    }
-    switch (status) {
-      case ShizukuStatus.ready:
-        CelstToast.show(context, 'Shizuku 已授权，更新将静默安装升级');
-        break;
-      case ShizukuStatus.permissionRequired:
-        CelstToast.show(context, '未授予 Shizuku 权限，更新时将自动回退系统安装器');
-        break;
-      case ShizukuStatus.notRunning:
-        CelstToast.show(context, 'Shizuku 未启动，更新时将自动回退系统安装器');
-        break;
-      case ShizukuStatus.notInstalled:
-      case ShizukuStatus.unsupported:
-        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
-        break;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
     final isWeb = widget.isWeb;
     final tc = widget.themeController ?? ThemeControllerScope.maybeOf(context);
     final um = widget.updateManager ?? AppUpdateManager.shared;
-    final showAndroidShizuku =
-        !isWeb && (widget.isAndroidOverride ?? um.isAndroid);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -221,25 +190,6 @@ class _SettingsPageState extends State<SettingsPage> {
                                   !um.autoUpdateEnabled,
                                 ),
                               ),
-                              if (showAndroidShizuku)
-                                CelstGroupedRow(
-                                  icon: Icons.security_rounded,
-                                  iconBg: p.indigo,
-                                  title: 'Shizuku 静默安装',
-                                  subtitle: um.shizukuStatusSubtitle(),
-                                  showChevron: false,
-                                  trailing: Switch.adaptive(
-                                    key: SettingsPage.shizukuSwitchKey,
-                                    value: um.shizukuEnabled,
-                                    onChanged: (val) =>
-                                        _toggleShizuku(context, um, val),
-                                  ),
-                                  onTap: () => _toggleShizuku(
-                                    context,
-                                    um,
-                                    !um.shizukuEnabled,
-                                  ),
-                                ),
                             ],
                           ),
                         ),
@@ -258,6 +208,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                 builder: (_) => AdvancedSettingsPage(
                                   apiBaseUrl: widget.authController.apiBaseUrl,
                                   authController: widget.authController,
+                                  updateManager: um,
+                                  isWeb: isWeb,
+                                  isAndroidOverride: widget.isAndroidOverride,
                                 ),
                               ),
                             ),
@@ -442,6 +395,7 @@ class ArchivedHistoryPage extends StatelessWidget {
 
 class AdvancedSettingsPage extends StatefulWidget {
   static const Key gradingEqualizeKey = ValueKey('adv-grading-equalize');
+  static const Key shizukuSwitchKey = ValueKey('adv-shizuku-switch');
 
   static Key paperModelRowKey(String id) => ValueKey('adv-paper-model-$id');
   static Key gradingModelRowKey(String id) => ValueKey('adv-grading-model-$id');
@@ -451,11 +405,17 @@ class AdvancedSettingsPage extends StatefulWidget {
 
   final String? apiBaseUrl;
   final AuthController? authController;
+  final AppUpdateManager? updateManager;
+  final bool isWeb;
+  final bool? isAndroidOverride;
 
   const AdvancedSettingsPage({
     super.key,
     this.apiBaseUrl,
     this.authController,
+    this.updateManager,
+    this.isWeb = kIsWeb,
+    this.isAndroidOverride,
   });
 
   @override
@@ -478,10 +438,47 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   bool _loading = true;
   bool _saving = false;
 
+  AppUpdateManager get _updateManager =>
+      widget.updateManager ?? AppUpdateManager.shared;
+
+  bool get _showAndroidShizuku =>
+      !widget.isWeb && (widget.isAndroidOverride ?? _updateManager.isAndroid);
+
   @override
   void initState() {
     super.initState();
     _load();
+    if (_showAndroidShizuku) {
+      if (!_updateManager.initialized) {
+        unawaited(_updateManager.initialize());
+      } else {
+        unawaited(_updateManager.refreshShizukuStatus());
+      }
+    }
+  }
+
+  Future<void> _toggleShizuku(bool enabled) async {
+    final status = await _updateManager.setShizukuEnabled(enabled);
+    if (!mounted) return;
+    if (!enabled) {
+      CelstToast.show(context, '已关闭 Shizuku 自动更新，将使用系统安装器');
+      return;
+    }
+    switch (status) {
+      case ShizukuStatus.ready:
+        CelstToast.show(context, 'Shizuku 已授权，更新将静默安装升级');
+        break;
+      case ShizukuStatus.permissionRequired:
+        CelstToast.show(context, '未授予 Shizuku 权限，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notRunning:
+        CelstToast.show(context, 'Shizuku 未启动，更新时将自动回退系统安装器');
+        break;
+      case ShizukuStatus.notInstalled:
+      case ShizukuStatus.unsupported:
+        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
+        break;
+    }
   }
 
   @override
@@ -1047,6 +1044,34 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (_showAndroidShizuku) ...[
+                              AnimatedBuilder(
+                                animation: _updateManager,
+                                builder: (context, _) => CelstGroupedList(
+                                  header: '软件更新',
+                                  children: [
+                                    CelstGroupedRow(
+                                      icon: Icons.security_rounded,
+                                      iconBg: p.indigo,
+                                      title: 'Shizuku 自动更新',
+                                      subtitle: _updateManager
+                                          .shizukuStatusSubtitle(),
+                                      showChevron: false,
+                                      trailing: Switch.adaptive(
+                                        key: AdvancedSettingsPage
+                                            .shizukuSwitchKey,
+                                        value: _updateManager.shizukuEnabled,
+                                        onChanged: _toggleShizuku,
+                                      ),
+                                      onTap: () => _toggleShizuku(
+                                        !_updateManager.shizukuEnabled,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: IosSpacing.s24),
+                            ],
                             Padding(
                               padding: const EdgeInsets.fromLTRB(
                                 IosSpacing.s4,

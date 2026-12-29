@@ -395,7 +395,7 @@ void main() {
     );
 
     testWidgets(
-      'AboutScreen and SettingsPage show auto-update and Android-only Shizuku switch',
+      'AboutScreen, SettingsPage, and AdvancedSettingsPage place Shizuku in AdvancedSettingsPage on Android',
       (tester) async {
         final auth = _makeAuthController(releaseJson: _sampleRelease());
         addTearDown(auth.dispose);
@@ -423,6 +423,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(AboutScreen.autoUpdateSwitchKey), findsOneWidget);
         expect(find.byKey(AboutScreen.shizukuSwitchKey), findsOneWidget);
+        expect(find.text('Shizuku 自动更新'), findsOneWidget);
 
         await tester.tap(find.byKey(AboutScreen.autoUpdateSwitchKey));
         await tester.pumpAndSettle();
@@ -432,7 +433,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(androidMgr.shizukuEnabled, isTrue);
 
-        // Non-Android native hides Shizuku switch, keeps auto-update switch.
+        // Non-Android native SettingsPage keeps auto-update switch and has no Shizuku toggle.
         await tester.pumpWidget(
           MaterialApp(
             theme: CelstColors.darkTheme(),
@@ -446,9 +447,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
-        expect(find.byKey(SettingsPage.shizukuSwitchKey), findsNothing);
+        expect(find.text('Shizuku 自动更新'), findsNothing);
+        expect(find.text('Shizuku 静默安装'), findsNothing);
 
-        // Android shows both toggles in SettingsPage.
+        // Android SettingsPage keeps Shizuku inside AdvancedSettingsPage.
         await tester.pumpWidget(
           MaterialApp(
             theme: CelstColors.theme(),
@@ -462,7 +464,82 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
-        expect(find.byKey(SettingsPage.shizukuSwitchKey), findsOneWidget);
+        expect(find.text('Shizuku 自动更新'), findsNothing);
+        expect(find.text('Shizuku 静默安装'), findsNothing);
+
+        // Navigate from SettingsPage into AdvancedSettingsPage and toggle Shizuku.
+        await tester.ensureVisible(find.text('高级设置'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('高级设置'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsOneWidget,
+        );
+        expect(find.text('Shizuku 自动更新'), findsOneWidget);
+
+        await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isFalse);
+
+        await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isTrue);
+
+        // Direct AdvancedSettingsPage hides Shizuku on non-Android and Web.
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('adv-non-android'),
+            theme: CelstColors.darkTheme(),
+            home: AdvancedSettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: false,
+              isAndroidOverride: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('adv-web'),
+            theme: CelstColors.theme(),
+            home: AdvancedSettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: true,
+              isAndroidOverride: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('adv-android'),
+            theme: CelstColors.theme(),
+            home: AdvancedSettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: false,
+              isAndroidOverride: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );
