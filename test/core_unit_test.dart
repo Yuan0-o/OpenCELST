@@ -5537,9 +5537,10 @@ Welcome to CELST.
     test('EdgeTtsClient helpers generate deterministic silence MP3 and subtitles', () {
       final mp3 = EdgeTtsClient.buildSilence500msMp3();
       expect(mp3.length, greaterThan(100));
-      final cues = EdgeTtsClient.buildSubtitlesFromBoundaries(
+      final cues = EdgeTtsClient.buildSentenceSubtitles(
         'Hello world. Good morning.',
         const [],
+        4000,
       );
       expect(cues, isNotEmpty);
     });

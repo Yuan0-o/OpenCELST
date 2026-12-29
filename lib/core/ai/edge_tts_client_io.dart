@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -272,10 +271,10 @@ class EdgeTtsClient {
           ? cleanLines.length
           : ((paper.partB.dialogueTranscript ?? '').trim().isNotEmpty ? 1 : 0);
       totalUnits += paper.partB.threeQuestions
-          .where((q) => (q.computerReplyTranscript ?? '').trim().isNotEmpty)
+          .where((q) => q.computerReplyTranscript.trim().isNotEmpty)
           .length;
       totalUnits += paper.partB.fiveAnswers
-          .where((q) => (q.questionEn ?? '').trim().isNotEmpty)
+          .where((q) => q.questionEn.trim().isNotEmpty)
           .length;
     }
     if (includeC && (paper.partC.storyTranscript ?? '').trim().isNotEmpty) {
@@ -346,7 +345,7 @@ class EdgeTtsClient {
 
       for (var i = 0; i < paper.partB.threeQuestions.length; i++) {
         final q = paper.partB.threeQuestions[i];
-        final txt = (q.computerReplyTranscript ?? '').trim();
+        final txt = q.computerReplyTranscript.trim();
         if (txt.isEmpty) continue;
         checkCancel();
         final key = q.computerReplyAudio.trim().isNotEmpty
@@ -359,7 +358,7 @@ class EdgeTtsClient {
 
       for (var i = 0; i < paper.partB.fiveAnswers.length; i++) {
         final q = paper.partB.fiveAnswers[i];
-        final txt = (q.questionEn ?? '').trim();
+        final txt = q.questionEn.trim();
         if (txt.isEmpty) continue;
         checkCancel();
         final key = q.questionAudio.trim().isNotEmpty

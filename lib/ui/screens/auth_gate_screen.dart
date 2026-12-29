@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/update/external_url_opener.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -672,10 +672,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                             GlassButton(
                               variant: GlassButtonVariant.filled,
                               onPressed: () {
-                                launchUrl(
-                                  Uri.parse('https://opencelst.cv/download'),
-                                  mode: LaunchMode.externalApplication,
-                                );
+                                openExternalUrl('https://opencelst.cv/download');
                               },
                               child: const Text('Download'),
                             ),

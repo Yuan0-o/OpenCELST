@@ -623,13 +623,13 @@ void main() {
     expect(resolveAmbientFireworksEnabled(nyLight, running: true), isTrue);
     expect(resolveAmbientFireworksEnabled(nyLight, running: false), isFalse);
 
-    const customTheme = FeaturedThemeConfig(
+    final customTheme = FeaturedThemeConfig(
       id: 'autumn_gala',
       name: '庆典',
       badge: '限定',
       motif: 'none',
-      effects: [],
-      fireworks: FeaturedFireworksConfig(enabled: true),
+      effects: const [],
+      fireworks: const FeaturedFireworksConfig(enabled: true),
       light: FeaturedThemeConfig.newYear2027.light,
       dark: FeaturedThemeConfig.newYear2027.dark,
     );
@@ -638,13 +638,13 @@ void main() {
     ).extension<CelstPalette>()!;
     expect(resolveAmbientFireworksEnabled(customPalette, running: true), isTrue);
 
-    const disabledTheme = FeaturedThemeConfig(
+    final disabledTheme = FeaturedThemeConfig(
       id: 'new_year_2027',
       name: '元旦限定',
       badge: '2027 元旦',
       motif: 'new_year_fireworks',
-      effects: ['lanterns', 'fireworks', 'embers'],
-      fireworks: FeaturedFireworksConfig(enabled: false),
+      effects: const ['lanterns', 'fireworks', 'embers'],
+      fireworks: const FeaturedFireworksConfig(enabled: false),
       light: FeaturedThemeConfig.newYear2027.light,
       dark: FeaturedThemeConfig.newYear2027.dark,
     );
