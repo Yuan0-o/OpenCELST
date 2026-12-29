@@ -278,6 +278,24 @@ class SecretVaultStorageTests(unittest.TestCase):
             parsed = sv.parse_env_file(target)
             self.assertEqual(parsed.get("MAIL_FROM"), "OpenCELST <noreply@opencelst.cv>")
 
+    def test_mail_provider_order_legacy_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for legacy_val in ("resend,brevo,mailjet", "resend,brevo", "resend, brevo, mailjet"):
+                target = Path(tmp) / "secrets.env"
+                target.write_text(f"MAIL_PROVIDER_ORDER={legacy_val}\n", encoding="utf-8")
+                sv.reorganize_vault_file(target)
+                parsed = sv.parse_env_file(target)
+                self.assertEqual(parsed.get("MAIL_PROVIDER_ORDER"), "brevo,resend,smtp2go,mailjet")
+
+            # Custom non-legacy order must be preserved untouched.
+            custom = Path(tmp) / "custom.env"
+            custom.write_text("MAIL_PROVIDER_ORDER=mailjet,brevo,resend\n", encoding="utf-8")
+            sv.reorganize_vault_file(custom)
+            self.assertEqual(
+                sv.parse_env_file(custom).get("MAIL_PROVIDER_ORDER"),
+                "mailjet,brevo,resend",
+            )
+
 
 @unittest.skipUnless(HAS_CRYPTO_JWT and HAS_FASTAPI, "Requires PyJWT[crypto] and FastAPI")
 class SecretVaultApiSecurityTests(unittest.TestCase):

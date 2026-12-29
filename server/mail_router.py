@@ -903,6 +903,7 @@ class MailRouter:
         return {
             "configured": bool(active) or smtp_ok,
             "routing_mode": _routing_mode(env),
+            "primary_provider": active[0] if active else "",
             "provider_order": order,
             "active_providers": active,
             "reserved_providers": reserved,

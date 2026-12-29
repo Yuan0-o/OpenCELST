@@ -317,6 +317,26 @@ assert "announcement" in data, "announcement key missing: %r" % data
 print("[announcement local OK] active=%s" % bool(data.get("announcement")))
 PY
 
+  echo "Verifying local /health mail priority routing ..."
+  python3 - <<'PY'
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as resp:
+    assert resp.status == 200, "health status=%s" % resp.status
+    data = json.loads(resp.read().decode("utf-8"))
+auth_info = data.get("auth") or {}
+mr = auth_info.get("mail_rotation") or {}
+mode = mr.get("routing_mode")
+active = mr.get("active_providers") or []
+providers = auth_info.get("mail_providers") or []
+primary = mr.get("primary_provider") or ""
+assert mode == "priority", f"unexpected mail routing_mode: {mode!r}"
+if "brevo" in active:
+    assert providers and providers[0] == "brevo", f"mail_providers[0] != brevo: {providers!r}"
+    assert primary == "brevo", f"primary_provider != brevo: {primary!r}"
+print(f"[mail priority OK] mode={mode} primary={primary} providers={providers}")
+PY
+
   echo "Verifying local unauthenticated POST /api/generate-paper/jobs returns 401 ..."
   python3 - <<'PY'
 import json, urllib.error, urllib.request
@@ -634,6 +654,61 @@ run_as_api_user() {
     run_priv "$@"
   fi
 }
+
+echo "Running non-destructive in-memory mail failover self-check ..."
+(cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
+import os
+import sys
+import time
+from pathlib import Path
+
+repo_dir = Path(sys.argv[1]).resolve()
+if str(repo_dir) not in sys.path:
+    sys.path.insert(0, str(repo_dir))
+
+from server import secret_vault
+secret_vault.load_runtime_env()
+from server import mail_router
+
+env = os.environ
+ts = time.time()
+r = mail_router.MailRouter(state_path=None)
+configured = r.configured_providers(env)
+if "brevo" in configured and "resend" in configured:
+    for i in range(3):
+        cands = r._select_candidates(env=env, now=ts)
+        assert cands[:2] == ["brevo", "resend"], f"priority check #{i} failed: {cands!r}"
+
+    # Simulate Brevo local daily quota full
+    r_local = mail_router.MailRouter(state_path=None)
+    daily_limit, _ = r_local._limits("brevo", env)
+    with r_local._lock:
+        st = r_local._ensure_state_locked("brevo", ts)
+        st["day_count"] = max(1, daily_limit) if daily_limit > 0 else 1
+    if daily_limit > 0:
+        cands_local = r_local._select_candidates(env=env, now=ts)
+        assert cands_local and cands_local[0] == "resend", f"local quota failover failed: {cands_local!r}"
+
+    # Simulate Brevo remote 402 not_enough_credits
+    r_remote = mail_router.MailRouter(state_path=None)
+    kind, until_ts = mail_router.classify_http_failure(
+        402, '{"code":"not_enough_credits","message":"Not enough credits"}', None, env=env, now=ts
+    )
+    r_remote._record_failure("brevo", kind, until_ts, status_code=402, now=ts)
+    cands_remote = r_remote._select_candidates(env=env, now=ts)
+    assert cands_remote and cands_remote[0] == "resend", f"remote 402 failover failed: {cands_remote!r}"
+
+    # Simulate Brevo 503 transient failure -> Resend moves to front, Brevo moves behind in Tier 2
+    r_503 = mail_router.MailRouter(state_path=None)
+    kind, until_ts = mail_router.classify_http_failure(503, "service unavailable", None, env=env, now=ts)
+    r_503._record_failure("brevo", kind, until_ts, status_code=503, now=ts)
+    cands_503 = r_503._select_candidates(env=env, now=ts)
+    assert cands_503 and cands_503[0] == "resend", f"503 failover failed: {cands_503!r}"
+    assert "brevo" in cands_503 and cands_503.index("brevo") > cands_503.index("resend"), f"503 tier order wrong: {cands_503!r}"
+
+print("[mail failover self-check OK]")
+PY
+)
 (cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
 import json
 import os

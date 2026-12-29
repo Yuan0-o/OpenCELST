@@ -92,6 +92,7 @@ class MailRouterConfigTests(unittest.TestCase):
         self.assertEqual(router.configured_providers(env_rb_partial), ["brevo", "resend"])
         hs = router.health_status(env_rb_partial, now=_ts(2026, 12, 28))
         self.assertEqual(hs["routing_mode"], "priority")
+        self.assertEqual(hs["primary_provider"], "brevo")
         self.assertEqual(hs["provider_order"], ["brevo", "resend", "smtp2go", "mailjet"])
         self.assertEqual(hs["active_providers"], ["brevo", "resend"])
         self.assertEqual(hs["reserved_providers"], ["smtp2go", "mailjet"])
@@ -380,6 +381,77 @@ class MailRouterFailoverAndQuotaTests(unittest.TestCase):
         self.assertEqual(hs["channels"]["smtp2go"]["status"], "ready")
         self.assertEqual(hs["channels"]["smtp2go"]["day_used"], 1)
         self.assertEqual(hs["channels"]["smtp2go"]["month_used"], 1)
+
+    def test_brevo_local_daily_quota_switches_to_resend_and_recovers_next_utc_day(self) -> None:
+        env = {
+            "BREVO_API_KEY": "b1",
+            "RESEND_API_KEY": "r1",
+            "BREVO_DAILY_LIMIT": "2",
+            "RESEND_DAILY_LIMIT": "10",
+        }
+        router = mr.MailRouter(state_path=None)
+        t_day1 = _ts(2026, 12, 28, 10, 0)
+        t_day2 = _ts(2026, 12, 29, 10, 0)
+        fake_ok, calls = _make_fake_httpx(lambda u, h, b: _FakeResponse(200, {"id": "ok"}))
+
+        with mock.patch.object(mr, "httpx", fake_ok):
+            for _ in range(4):
+                self.assertTrue(
+                    asyncio.run(router.send_email("u@e.com", "s", "<p/>", "t", env=env, now=t_day1))
+                )
+        self.assertEqual(
+            [c["url"].split("/")[2] for c in calls],
+            ["api.brevo.com", "api.brevo.com", "api.resend.com", "api.resend.com"],
+        )
+        hs_day1 = router.health_status(env, now=t_day1)
+        self.assertEqual(hs_day1["channels"]["brevo"]["status"], "quota_exhausted")
+        self.assertEqual(hs_day1["channels"]["brevo"]["day_used"], 2)
+        self.assertEqual(hs_day1["channels"]["resend"]["day_used"], 2)
+
+        hs_day2 = router.health_status(env, now=t_day2)
+        self.assertEqual(hs_day2["channels"]["brevo"]["status"], "ready")
+        self.assertEqual(hs_day2["channels"]["brevo"]["day_used"], 0)
+        calls.clear()
+        with mock.patch.object(mr, "httpx", fake_ok):
+            for _ in range(2):
+                self.assertTrue(
+                    asyncio.run(router.send_email("u@e.com", "s", "<p/>", "t", env=env, now=t_day2))
+                )
+        self.assertEqual([c["url"].split("/")[2] for c in calls], ["api.brevo.com", "api.brevo.com"])
+
+    def test_brevo_cooldown_switches_to_resend_and_recovers_after_expiry(self) -> None:
+        env = {
+            "BREVO_API_KEY": "b1",
+            "RESEND_API_KEY": "r1",
+            "MAIL_ERROR_COOLDOWN_SEC": "120",
+        }
+        router = mr.MailRouter(state_path=None)
+        t0 = _ts(2026, 12, 28, 12, 0)
+
+        fake_503, calls_503 = _make_fake_httpx(
+            lambda u, h, b: _FakeResponse(503, text="service unavailable") if "brevo" in u else _FakeResponse(200, {"id": "ok"})
+        )
+        with mock.patch.object(mr, "httpx", fake_503):
+            self.assertTrue(
+                asyncio.run(router.send_email("u@e.com", "s", "<p/>", "t", env=env, now=t0))
+            )
+        self.assertEqual([c["url"].split("/")[2] for c in calls_503], ["api.brevo.com", "api.resend.com"])
+        self.assertEqual(router.health_status(env, now=t0)["channels"]["brevo"]["status"], "cooldown")
+
+        fake_ok, calls_ok = _make_fake_httpx(lambda u, h, b: _FakeResponse(200, {"id": "ok"}))
+        with mock.patch.object(mr, "httpx", fake_ok):
+            self.assertTrue(
+                asyncio.run(router.send_email("u@e.com", "s", "<p/>", "t", env=env, now=t0 + 30))
+            )
+        self.assertEqual([c["url"].split("/")[2] for c in calls_ok], ["api.resend.com"])
+
+        calls_ok.clear()
+        with mock.patch.object(mr, "httpx", fake_ok):
+            self.assertTrue(
+                asyncio.run(router.send_email("u@e.com", "s", "<p/>", "t", env=env, now=t0 + 121))
+            )
+        self.assertEqual([c["url"].split("/")[2] for c in calls_ok], ["api.brevo.com"])
+        self.assertEqual(router.health_status(env, now=t0 + 121)["channels"]["brevo"]["status"], "ready")
 
     def test_smtp2go_200_error_classification_and_failover(self) -> None:
         env = {

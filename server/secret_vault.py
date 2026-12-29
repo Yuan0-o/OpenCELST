@@ -602,6 +602,13 @@ def reorganize_vault_file(
     if merged.get("MAIL_FROM", "").strip() == "OpenCELST Support <support@opencelst.cv>":
         merged["MAIL_FROM"] = "OpenCELST <noreply@opencelst.cv>"
 
+    # Migrate legacy default MAIL_PROVIDER_ORDER (resend first) to Brevo-first priority.
+    if (
+        merged.get("MAIL_PROVIDER_ORDER", "").strip().lower().replace(" ", "")
+        in ("resend,brevo,mailjet", "resend,brevo")
+    ):
+        merged["MAIL_PROVIDER_ORDER"] = "brevo,resend,smtp2go,mailjet"
+
     # Ensure defaults for non-secret config & missing cryptographic peppers.
     defaults = {
         "VAULT_REQUIRE_OIDC": "1",
