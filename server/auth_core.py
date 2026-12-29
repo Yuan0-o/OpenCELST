@@ -4159,7 +4159,13 @@ class AccountStore:
             row = self._conn.execute("SELECT * FROM users WHERE email_lower = ?", (em,)).fetchone()
             if row:
                 return row
-            return self._conn.execute("SELECT * FROM users WHERE email_canonical = ?", (canon,)).fetchone()
+            row = self._conn.execute("SELECT * FROM users WHERE email_canonical = ?", (canon,)).fetchone()
+            if row:
+                return row
+            return self._conn.execute(
+                "SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = ? LIMIT 1",
+                (em,),
+            ).fetchone()
 
     def _allocate_user_id_locked(self) -> str:
         for _ in range(50):
@@ -4199,10 +4205,13 @@ class AccountStore:
                         extra={"code": "email_blacklisted", "field": "email"},
                     )
                 if self._conn.execute(
-                    "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ?",
-                    (canon_email, clean_email),
+                    "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ? OR (email IS NOT NULL AND LOWER(email) = ?)",
+                    (canon_email, clean_email, clean_email),
                 ).fetchone():
-                    raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+                    raise ConflictError(
+                        EMAIL_ALREADY_BOUND_MSG,
+                        extra={"code": "email_taken", "field": "email"},
+                    )
             elif purpose in ("bind_account", "change_email"):
                 if user_id:
                     self.check_email_bind_allowed(user_id, clean_email, current_ts=ts)
@@ -4214,10 +4223,13 @@ class AccountStore:
                             extra={"code": "email_blacklisted", "field": "email"},
                         )
                     if self._conn.execute(
-                        "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ?",
-                        (canon_email, clean_email),
+                        "SELECT 1 FROM users WHERE email_canonical = ? OR email_lower = ? OR (email IS NOT NULL AND LOWER(email) = ?)",
+                        (canon_email, clean_email, clean_email),
                     ).fetchone():
-                        raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+                        raise ConflictError(
+                            EMAIL_ALREADY_BOUND_MSG,
+                            extra={"code": "email_taken", "field": "email"},
+                        )
             elif purpose == "unbind_email":
                 if not user_id:
                     raise UnauthorizedError()
@@ -5185,13 +5197,19 @@ class AccountStore:
             current_lower = str(user["email_lower"] or "").strip().lower()
             current_canon = canonicalize_email(current_lower) if current_lower else ""
             if current_lower and (current_lower == clean_email or current_canon == canon_email):
-                raise ConflictError("该邮箱已绑定在当前账号")
+                raise ConflictError(
+                    "该邮箱已绑定在当前账号",
+                    extra={"code": "email_already_bound_self", "field": "email"},
+                )
             taken = self._conn.execute(
-                "SELECT 1 FROM users WHERE (email_canonical = ? OR email_lower = ?) AND user_id != ?",
-                (canon_email, clean_email, str(user_id)),
+                "SELECT 1 FROM users WHERE (email_canonical = ? OR email_lower = ? OR (email IS NOT NULL AND LOWER(email) = ?)) AND user_id != ?",
+                (canon_email, clean_email, clean_email, str(user_id)),
             ).fetchone()
             if taken:
-                raise ConflictError(EMAIL_ALREADY_BOUND_MSG)
+                raise ConflictError(
+                    EMAIL_ALREADY_BOUND_MSG,
+                    extra={"code": "email_taken", "field": "email"},
+                )
 
             # 首次绑定：始终允许
             if not current_lower and not user["email_bound_at"]:
@@ -6537,7 +6555,7 @@ class AccountStore:
             return {
                 "user_id": uid,
                 "username": str(user["username"]),
-                "email": str(user["email"] or "") or None,
+                "email": str(user["email"] or user["email_lower"] or "").strip() or None,
                 "reason": clean_reason,
                 "actor": clean_actor,
                 "banned_at": int(user["banned_at"] or ts),
@@ -6597,7 +6615,7 @@ class AccountStore:
             return {
                 "user_id": uid,
                 "username": str(user["username"]),
-                "email": str(user["email"] or "") or None,
+                "email": str(user["email"] or user["email_lower"] or "").strip() or None,
                 "unbanned_at": ts,
                 "was_banned": was_banned,
                 "lifted_ip_hashes": lifted_ips,

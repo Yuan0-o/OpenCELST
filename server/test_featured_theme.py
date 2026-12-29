@@ -228,6 +228,79 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 )
                 self.assertEqual(r_bad.status_code, 400)
 
+                # Admin GET exposes built-in hot-switch presets
+                r_admin2 = client.get("/api/admin/theme/featured", headers=headers)
+                self.assertEqual(r_admin2.status_code, 200)
+                preset_ids = {p["id"] for p in r_admin2.json()["presets"]}
+                self.assertIn("winter_snow", preset_ids)
+                self.assertIn("sakura_spring", preset_ids)
+                self.assertIn("aurora_night", preset_ids)
+
+                # Hot-switch preset + deep-merge light override + HTTPS background sanitization
+                r_preset = client.put(
+                    "/api/admin/theme/featured",
+                    headers=headers,
+                    json={
+                        "preset": "winter_snow",
+                        "light": {"accent": "#1E40AF"},
+                        "background": {
+                            "imageLightUrl": "https://cdn.opencelst.cv/bg/snow-light.webp",
+                            "imageDarkUrl": "http://insecure.example/nope.webp",
+                            "opacityLight": 0.45,
+                        },
+                    },
+                )
+                self.assertEqual(r_preset.status_code, 200)
+                snow_theme = r_preset.json()["theme"]
+                self.assertEqual(snow_theme["id"], "winter_snow")
+                self.assertEqual(snow_theme["effects"], ["snow"])
+                self.assertEqual(snow_theme["light"]["accent"], "#1E40AF")
+                # Deep-merge preserves other keys from winter_snow preset
+                self.assertEqual(snow_theme["light"]["canvasBg"], "#F4F7FC")
+                self.assertEqual(snow_theme["background"]["imageLightUrl"], "https://cdn.opencelst.cv/bg/snow-light.webp")
+                self.assertNotIn("imageDarkUrl", snow_theme["background"])
+
+                # Unknown preset returns 400
+                r_unknown = client.put(
+                    "/api/admin/theme/featured",
+                    headers=headers,
+                    json={"preset": "does_not_exist"},
+                )
+                self.assertEqual(r_unknown.status_code, 400)
+
+    def test_manage_pro_cli_presets_and_effects(self) -> None:
+        def run_cli(*argv: str) -> tuple[int, str, str]:
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = mp.main(list(argv))
+            return rc, out.getvalue(), err.getvalue()
+
+        with tempfile.TemporaryDirectory() as td:
+            theme_file = Path(td) / "featured_theme.json"
+            with mock.patch.dict(os.environ, self._clean_env(theme_file), clear=True):
+                rc, _, _ = run_cli("set-theme", "--preset", "aurora_night", "--effects", "aurora,stars")
+                self.assertEqual(rc, 0)
+                rc, out, _ = run_cli("show-theme")
+                self.assertEqual(rc, 0)
+                obj = json.loads(out)
+                self.assertEqual(obj["id"], "aurora_night")
+                self.assertEqual(obj["effects"], ["aurora", "stars"])
+
+                rc, list_out, _ = run_cli("list-themes")
+                self.assertEqual(rc, 0)
+                self.assertIn("aurora_night", list_out)
+                self.assertIn("*当前*", list_out)
+
+                rc, _, _ = run_cli("set-theme", "--effects", "none")
+                self.assertEqual(rc, 0)
+                rc, out2, _ = run_cli("show-theme")
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(out2)["effects"], [])
+
+                rc, _, _ = run_cli("set-theme", "--preset", "nonexistent")
+                self.assertEqual(rc, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

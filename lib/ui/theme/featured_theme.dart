@@ -155,6 +155,131 @@ class FeaturedFireworksConfig {
       );
 }
 
+class FeaturedBackgroundConfig {
+  final String? imageLightUrl;
+  final String? imageDarkUrl;
+  final double opacityLight;
+  final double opacityDark;
+
+  const FeaturedBackgroundConfig({
+    this.imageLightUrl,
+    this.imageDarkUrl,
+    this.opacityLight = 0.42,
+    this.opacityDark = 0.38,
+  });
+
+  static String? _sanitizeHttpsUrl(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) {
+      return null;
+    }
+    return uri.toString();
+  }
+
+  bool get hasImage => imageLightUrl != null || imageDarkUrl != null;
+
+  String? urlForBrightness(bool isDark) =>
+      isDark ? (imageDarkUrl ?? imageLightUrl) : (imageLightUrl ?? imageDarkUrl);
+
+  factory FeaturedBackgroundConfig.fromJson(Map<String, dynamic> json) {
+    return FeaturedBackgroundConfig(
+      imageLightUrl: _sanitizeHttpsUrl(json['imageLightUrl'] ?? json['image_light_url']),
+      imageDarkUrl: _sanitizeHttpsUrl(json['imageDarkUrl'] ?? json['image_dark_url']),
+      opacityLight:
+          ((json['opacityLight'] as num?)?.toDouble() ?? 0.42).clamp(0.05, 1.0),
+      opacityDark:
+          ((json['opacityDark'] as num?)?.toDouble() ?? 0.38).clamp(0.05, 1.0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (imageLightUrl != null) 'imageLightUrl': imageLightUrl,
+        if (imageDarkUrl != null) 'imageDarkUrl': imageDarkUrl,
+        'opacityLight': opacityLight,
+        'opacityDark': opacityDark,
+      };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is FeaturedBackgroundConfig &&
+        other.imageLightUrl == imageLightUrl &&
+        other.imageDarkUrl == imageDarkUrl &&
+        other.opacityLight == opacityLight &&
+        other.opacityDark == opacityDark;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        imageLightUrl,
+        imageDarkUrl,
+        opacityLight,
+        opacityDark,
+      );
+}
+
+class FeaturedParticlesConfig {
+  final List<Color> colors;
+  final double opacityLight;
+  final double opacityDark;
+  final double speed;
+
+  const FeaturedParticlesConfig({
+    this.colors = const [],
+    this.opacityLight = 0.65,
+    this.opacityDark = 0.78,
+    this.speed = 1.0,
+  });
+
+  factory FeaturedParticlesConfig.fromJson(Map<String, dynamic> json) {
+    final rawColors = json['colors'];
+    final parsedColors = <Color>[];
+    if (rawColors is List) {
+      for (final c in rawColors) {
+        final col = FeaturedThemeColors._parseHex(c);
+        if (col != null) parsedColors.add(col);
+      }
+    }
+    return FeaturedParticlesConfig(
+      colors: parsedColors,
+      opacityLight:
+          ((json['opacityLight'] as num?)?.toDouble() ?? 0.65).clamp(0.1, 1.0),
+      opacityDark:
+          ((json['opacityDark'] as num?)?.toDouble() ?? 0.78).clamp(0.1, 1.0),
+      speed: ((json['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.3, 2.5),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (colors.isNotEmpty)
+          'colors': colors.map(FeaturedThemeColors._toHex).toList(growable: false),
+        'opacityLight': opacityLight,
+        'opacityDark': opacityDark,
+        'speed': speed,
+      };
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is FeaturedParticlesConfig &&
+        listEquals(other.colors, colors) &&
+        other.opacityLight == opacityLight &&
+        other.opacityDark == opacityDark &&
+        other.speed == speed;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        Object.hashAll(colors),
+        opacityLight,
+        opacityDark,
+        speed,
+      );
+}
+
 class FeaturedThemeConfig {
   final String id;
   final String name;
@@ -164,7 +289,10 @@ class FeaturedThemeConfig {
   final bool active;
   final String motif;
   final List<String> effects;
+  final bool hasExplicitEffects;
   final FeaturedFireworksConfig? fireworks;
+  final FeaturedBackgroundConfig? background;
+  final FeaturedParticlesConfig? particles;
   final FeaturedThemeColors light;
   final FeaturedThemeColors dark;
 
@@ -177,7 +305,10 @@ class FeaturedThemeConfig {
     this.active = true,
     this.motif = 'new_year_fireworks',
     this.effects = const [],
+    this.hasExplicitEffects = false,
     this.fireworks,
+    this.background,
+    this.particles,
     required this.light,
     required this.dark,
   });
@@ -198,6 +329,7 @@ class FeaturedThemeConfig {
     active: true,
     motif: 'new_year_fireworks',
     effects: ['lanterns', 'fireworks', 'embers'],
+    hasExplicitEffects: true,
     fireworks: FeaturedFireworksConfig(),
     light: FeaturedThemeColors(
       accent: Color(0xFFD92D20),
@@ -231,6 +363,7 @@ class FeaturedThemeConfig {
     final lightMap = json['light'];
     final darkMap = json['dark'];
     final rawEffects = json['effects'];
+    final hasExplicitEffects = rawEffects is List;
     final parsedEffects = rawEffects is List
         ? rawEffects
             .map((e) => e.toString().trim().toLowerCase())
@@ -242,9 +375,19 @@ class FeaturedThemeConfig {
     final parsedFireworks = rawFireworks is Map<String, dynamic>
         ? FeaturedFireworksConfig.fromJson(rawFireworks)
         : ((parsedEffects.contains('fireworks') ||
-                motif.toLowerCase().contains('fireworks'))
+                (!hasExplicitEffects &&
+                    motif.toLowerCase().contains('fireworks')))
             ? const FeaturedFireworksConfig()
             : null);
+    final rawBg = json['background'];
+    final parsedBg = rawBg is Map<String, dynamic>
+        ? FeaturedBackgroundConfig.fromJson(rawBg)
+        : null;
+    final effectiveBg = (parsedBg != null && parsedBg.hasImage) ? parsedBg : null;
+    final rawParticles = json['particles'];
+    final parsedParticles = rawParticles is Map<String, dynamic>
+        ? FeaturedParticlesConfig.fromJson(rawParticles)
+        : null;
     final rawLabel = (json['label'] ?? json['short_name'] ?? json['shortName'])
         ?.toString()
         .trim();
@@ -259,7 +402,10 @@ class FeaturedThemeConfig {
       active: active,
       motif: motif,
       effects: parsedEffects,
+      hasExplicitEffects: hasExplicitEffects,
       fireworks: parsedFireworks,
+      background: effectiveBg,
+      particles: parsedParticles,
       light: lightMap is Map<String, dynamic>
           ? FeaturedThemeColors.fromJson(lightMap, newYear2027.light)
           : newYear2027.light,
@@ -279,6 +425,9 @@ class FeaturedThemeConfig {
         'motif': motif,
         'effects': effects,
         if (fireworks != null) 'fireworks': fireworks!.toJson(),
+        if (background != null && background!.hasImage)
+          'background': background!.toJson(),
+        if (particles != null) 'particles': particles!.toJson(),
         'light': light.toJson(),
         'dark': dark.toJson(),
       };

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -188,7 +190,10 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final String? featuredThemeId;
   final String? featuredThemeMotif;
   final List<String> featuredThemeEffects;
+  final bool featuredExplicitEffects;
   final FeaturedFireworksConfig? featuredFireworks;
+  final FeaturedBackgroundConfig? featuredBackground;
+  final FeaturedParticlesConfig? featuredParticles;
 
   const CelstPalette({
     required this.isDark,
@@ -260,7 +265,10 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     this.featuredThemeId,
     this.featuredThemeMotif,
     this.featuredThemeEffects = const [],
+    this.featuredExplicitEffects = false,
     this.featuredFireworks,
+    this.featuredBackground,
+    this.featuredParticles,
   });
 
   static const CelstPalette light = CelstPalette(
@@ -464,7 +472,10 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     String? featuredThemeId,
     String? featuredThemeMotif,
     List<String>? featuredThemeEffects,
+    bool? featuredExplicitEffects,
     FeaturedFireworksConfig? featuredFireworks,
+    FeaturedBackgroundConfig? featuredBackground,
+    FeaturedParticlesConfig? featuredParticles,
   }) {
     return CelstPalette(
       isDark: isDark ?? this.isDark,
@@ -536,7 +547,11 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       featuredThemeId: featuredThemeId ?? this.featuredThemeId,
       featuredThemeMotif: featuredThemeMotif ?? this.featuredThemeMotif,
       featuredThemeEffects: featuredThemeEffects ?? this.featuredThemeEffects,
+      featuredExplicitEffects:
+          featuredExplicitEffects ?? this.featuredExplicitEffects,
       featuredFireworks: featuredFireworks ?? this.featuredFireworks,
+      featuredBackground: featuredBackground ?? this.featuredBackground,
+      featuredParticles: featuredParticles ?? this.featuredParticles,
     );
   }
 
@@ -607,14 +622,44 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       glassShadow: l(glassShadow, other.glassShadow),
       glassActiveFg: l(glassActiveFg, other.glassActiveFg),
       glassInactiveFg: l(glassInactiveFg, other.glassInactiveFg),
-      ambientBlob1: t < 0.5 ? ambientBlob1 : other.ambientBlob1,
-      ambientBlob2: t < 0.5 ? ambientBlob2 : other.ambientBlob2,
-      ambientBlob3: t < 0.5 ? ambientBlob3 : other.ambientBlob3,
-      ambientBlob4: t < 0.5 ? ambientBlob4 : other.ambientBlob4,
+      ambientBlob1: (ambientBlob1 == null && other.ambientBlob1 == null)
+          ? null
+          : Color.lerp(
+              ambientBlob1 ?? accent,
+              other.ambientBlob1 ?? other.accent,
+              t,
+            ),
+      ambientBlob2: (ambientBlob2 == null && other.ambientBlob2 == null)
+          ? null
+          : Color.lerp(
+              ambientBlob2 ?? indigo,
+              other.ambientBlob2 ?? other.indigo,
+              t,
+            ),
+      ambientBlob3: (ambientBlob3 == null && other.ambientBlob3 == null)
+          ? null
+          : Color.lerp(
+              ambientBlob3 ?? teal,
+              other.ambientBlob3 ?? other.teal,
+              t,
+            ),
+      ambientBlob4: (ambientBlob4 == null && other.ambientBlob4 == null)
+          ? null
+          : Color.lerp(
+              ambientBlob4 ?? (isDark ? IosColors.brandBlue : pink),
+              other.ambientBlob4 ??
+                  (other.isDark ? IosColors.brandBlue : other.pink),
+              t,
+            ),
       featuredThemeId: t < 0.5 ? featuredThemeId : other.featuredThemeId,
       featuredThemeMotif: t < 0.5 ? featuredThemeMotif : other.featuredThemeMotif,
       featuredThemeEffects: t < 0.5 ? featuredThemeEffects : other.featuredThemeEffects,
+      featuredExplicitEffects:
+          t < 0.5 ? featuredExplicitEffects : other.featuredExplicitEffects,
       featuredFireworks: t < 0.5 ? featuredFireworks : other.featuredFireworks,
+      featuredBackground:
+          t < 0.5 ? featuredBackground : other.featuredBackground,
+      featuredParticles: t < 0.5 ? featuredParticles : other.featuredParticles,
     );
   }
 }
@@ -1001,7 +1046,10 @@ class CelstColors {
       featuredThemeId: featured.id,
       featuredThemeMotif: featured.motif,
       featuredThemeEffects: featured.effects,
+      featuredExplicitEffects: featured.hasExplicitEffects,
       featuredFireworks: featured.fireworks,
+      featuredBackground: featured.background,
+      featuredParticles: featured.particles,
     );
   }
 
@@ -1045,7 +1093,7 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
       curve: Curves.linearToEaseOut,
       reverseCurve: Curves.easeInToLinear,
     );
-    return SlideTransition(
+    final sliding = SlideTransition(
       position: Tween<Offset>(
         begin: Offset.zero,
         end: const Offset(-0.28, 0.0),
@@ -1055,37 +1103,98 @@ class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
           begin: const Offset(1.0, 0.0),
           end: Offset.zero,
         ).animate(primaryCurve),
-        child: route.isFirst
-            ? child
-            : AnimatedBuilder(
-                animation: animation,
-                child: child,
-                builder: (ctx, c) {
-                  final transitioning =
-                      animation.status != AnimationStatus.completed ||
-                          animation.value < 1.0;
-                  if (!transitioning) {
-                    return c!;
-                  }
-                  final palette = CelstColors.of(ctx);
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: palette.canvasBg,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: palette.isDark ? 0.38 : 0.14,
-                          ),
-                          blurRadius: 24,
-                          offset: const Offset(-6, 0),
-                        ),
-                      ],
-                    ),
-                    child: c,
-                  );
-                },
-              ),
+        child: child,
       ),
     );
+    return AnimatedBuilder(
+      animation: secondaryCurve,
+      child: sliding,
+      builder: (ctx, c) {
+        final progress = secondaryCurve.value.clamp(0.0, 1.0);
+        if (progress <= 0.0) {
+          return c!;
+        }
+        final visibleFraction = (1.0 - progress).clamp(0.0, 1.0);
+        final palette = CelstColors.of(ctx);
+        return ClipRect(
+          clipper: _CelstTransitionSplitClipper(visibleFraction),
+          child: CustomPaint(
+            foregroundPainter: _CelstTransitionEdgeShadowPainter(
+              visibleFraction: visibleFraction,
+              progress: progress,
+              isDark: palette.isDark,
+            ),
+            child: c,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CelstTransitionSplitClipper extends CustomClipper<Rect> {
+  final double visibleFraction;
+
+  const _CelstTransitionSplitClipper(this.visibleFraction);
+
+  @override
+  Rect getClip(Size size) {
+    return Rect.fromLTRB(0.0, 0.0, size.width * visibleFraction, size.height);
+  }
+
+  @override
+  bool shouldReclip(covariant _CelstTransitionSplitClipper oldClipper) {
+    return oldClipper.visibleFraction != visibleFraction;
+  }
+}
+
+class _CelstTransitionEdgeShadowPainter extends CustomPainter {
+  final double visibleFraction;
+  final double progress;
+  final bool isDark;
+
+  const _CelstTransitionEdgeShadowPainter({
+    required this.visibleFraction,
+    required this.progress,
+    required this.isDark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final splitX = size.width * visibleFraction;
+    if (splitX <= 0.0) return;
+
+    final scrimAlpha = (isDark ? 0.14 : 0.05) * progress;
+    if (scrimAlpha > 0.001) {
+      canvas.drawRect(
+        Rect.fromLTRB(0.0, 0.0, splitX, size.height),
+        Paint()..color = Colors.black.withValues(alpha: scrimAlpha),
+      );
+    }
+
+    final shadowAlpha = (isDark ? 0.30 : 0.12) * math.sin(math.pi * progress);
+    if (shadowAlpha > 0.001) {
+      final shadowStart = math.max(0.0, splitX - 20.0);
+      final shadowRect = Rect.fromLTRB(shadowStart, 0.0, splitX, size.height);
+      canvas.drawRect(
+        shadowRect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.transparent,
+              Colors.black.withValues(alpha: shadowAlpha),
+            ],
+          ).createShader(shadowRect),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CelstTransitionEdgeShadowPainter oldDelegate) {
+    return oldDelegate.visibleFraction != visibleFraction ||
+        oldDelegate.progress != progress ||
+        oldDelegate.isDark != isDark;
   }
 }

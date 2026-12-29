@@ -3909,6 +3909,135 @@ class AuthCoreTests(unittest.TestCase):
             else:
                 sys.modules.pop("server.auth", None)
 
+    def test_send_email_code_rejects_registered_email_without_sending_or_cooldown(self) -> None:
+        import asyncio
+        import importlib
+        import json
+        import types
+        from unittest.mock import patch
+
+        t0 = 1_760_000_000
+        gmail = "first.last@gmail.com"
+        otp_g = self.store.create_email_code(email=gmail, purpose="bind_signup", current_ts=t0)
+        self.store.register_user(
+            username="RegGmailOwner", password="password1", email=gmail, email_code=otp_g, current_ts=t0
+        )
+
+        banned_em = "banned.owner@example.com"
+        otp_b = self.store.create_email_code(email=banned_em, purpose="bind_signup", current_ts=t0 + 1)
+        bu = self.store.register_user(
+            username="BannedEmailOwner", password="password1", email=banned_em, email_code=otp_b, current_ts=t0 + 1
+        )
+        self.store.ban_user(user_id=bu["user_id"], reason="test", current_ts=t0 + 2)
+
+        caller = self.store.register_user(username="BindCaller", password="password1", current_ts=t0 + 3)
+
+        stubs: dict[str, types.ModuleType] = {}
+
+        class _StubJSONResponse:
+            def __init__(self, content, status_code=200, headers=None):
+                self.body = json.dumps(content, ensure_ascii=False).encode("utf-8")
+                self.status_code = status_code
+                self.headers = headers or {}
+
+        class _StubRouter:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def get(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def post(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def delete(self, *args, **kwargs):
+                return lambda fn: fn
+
+        class _StubRequest:
+            def __init__(self, body: dict, headers: dict[str, str] | None = None):
+                self._body = body
+                self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="198.51.100.77")
+                self.url = types.SimpleNamespace(scheme="https", hostname="api.opencelst.cv", port=443)
+
+            async def json(self):
+                return self._body
+
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+                sent_mails: list[str] = []
+
+                async def _fake_send(to_email, subject, html_body, text_body):
+                    sent_mails.append(to_email)
+                    return True
+
+                auth_mod.LIMIT_OTP_EMAIL_60S.clear()
+                auth_mod.LIMIT_OTP_EMAIL_1H.clear()
+                auth_mod.LIMIT_OTP_IP_1H.clear()
+
+                async def _run():
+                    with patch.object(auth_mod, "get_store", return_value=self.store), \
+                         patch.object(auth_mod, "mail_configured", return_value=True), \
+                         patch.object(auth_mod, "send_email", new=_fake_send):
+                        for cand in (gmail, gmail.upper(), "firstlast@gmail.com", banned_em, banned_em.upper()):
+                            before_rows = self.store._conn.execute("SELECT COUNT(*) FROM email_codes").fetchone()[0]
+                            for _ in range(2):
+                                resp = await auth_mod.send_email_code(
+                                    _StubRequest({"email": cand, "purpose": "bind_signup"})
+                                )
+                                self.assertEqual(resp.status_code, 409, msg=f"candidate={cand}")
+                                body = json.loads(resp.body.decode("utf-8"))
+                                self.assertEqual(body.get("code"), "email_taken")
+                                self.assertNotIn("retry_after", body)
+                                self.assertNotIn("resend_cooldown", body)
+                            after_rows = self.store._conn.execute("SELECT COUNT(*) FROM email_codes").fetchone()[0]
+                            self.assertEqual(after_rows, before_rows)
+
+                        # bind_account / change_email for another user's registered email
+                        caller_dict = self.store.public_user_dict(self.store.get_user_row(caller["user_id"]))
+                        with patch.object(auth_mod, "get_optional_user", return_value=caller_dict):
+                            for purpose in ("bind_account", "change_email"):
+                                resp = await auth_mod.send_email_code(
+                                    _StubRequest({"email": "firstlast@gmail.com", "purpose": purpose})
+                                )
+                                self.assertEqual(resp.status_code, 409, msg=f"purpose={purpose}")
+                                body = json.loads(resp.body.decode("utf-8"))
+                                self.assertEqual(body.get("code"), "email_taken")
+                                self.assertNotIn("retry_after", body)
+                                self.assertNotIn("resend_cooldown", body)
+
+                        # Verify zero emails sent and zero rate-limit slots consumed
+                        self.assertEqual(sent_mails, [])
+                        self.assertEqual(auth_mod.LIMIT_OTP_EMAIL_60S.retry_after(ac.canonicalize_email(gmail)), 0)
+                        self.assertEqual(auth_mod.LIMIT_OTP_EMAIL_60S.retry_after(ac.canonicalize_email(banned_em)), 0)
+
+                asyncio.run(_run())
+        finally:
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+            else:
+                sys.modules.pop("server.auth", None)
+
 
 if __name__ == "__main__":
     unittest.main()

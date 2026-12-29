@@ -210,6 +210,7 @@ class AuthController extends ChangeNotifier {
   String? _nativeToken;
   int _sessionGeneration = 0;
   final Map<String, DateTime> _emailCodeCooldownUntil = {};
+  final Map<String, String> _lastCooldownEmailByPurpose = {};
   bool _pendingLogoutRisk = false;
   String? _pendingLogoutRiskSummary;
   String? _pendingSessionInvalidMessage;
@@ -950,13 +951,42 @@ class AuthController extends ChangeNotifier {
     return user;
   }
 
-  int emailCodeCooldownRemaining(String purpose, {DateTime? now}) {
-    final until = _emailCodeCooldownUntil[purpose];
+  static const Set<String> _noCooldownErrorCodes = {
+    'email_taken',
+    'username_and_email_taken',
+    'email_already_bound_self',
+    'email_blacklisted',
+  };
+
+  String _cooldownKey(String purpose, String? email) {
+    final norm = email?.trim().toLowerCase() ?? '';
+    return '$purpose|$norm';
+  }
+
+  int emailCodeCooldownRemaining(
+    String purpose, {
+    String? email,
+    DateTime? now,
+  }) {
+    final String key;
+    if (email != null) {
+      final norm = email.trim().toLowerCase();
+      if (norm.isEmpty) return 0;
+      key = '$purpose|$norm';
+    } else {
+      final lastEmail = _lastCooldownEmailByPurpose[purpose];
+      if (lastEmail == null) return 0;
+      key = '$purpose|$lastEmail';
+    }
+    final until = _emailCodeCooldownUntil[key];
     if (until == null) return 0;
     final current = now ?? DateTime.now();
     final diffMs = until.difference(current).inMilliseconds;
     if (diffMs <= 0) {
-      _emailCodeCooldownUntil.remove(purpose);
+      _emailCodeCooldownUntil.remove(key);
+      if (email == null || _lastCooldownEmailByPurpose[purpose] == email.trim().toLowerCase()) {
+        _lastCooldownEmailByPurpose.remove(purpose);
+      }
       return 0;
     }
     return (diffMs + 999) ~/ 1000;
@@ -965,11 +995,34 @@ class AuthController extends ChangeNotifier {
   void _recordEmailCodeCooldown(
     String purpose,
     int seconds, {
+    String? email,
     DateTime? now,
   }) {
     if (seconds <= 0) return;
+    final norm = email?.trim().toLowerCase() ?? '';
     final current = now ?? DateTime.now();
-    _emailCodeCooldownUntil[purpose] = current.add(Duration(seconds: seconds));
+    _emailCodeCooldownUntil[_cooldownKey(purpose, norm)] =
+        current.add(Duration(seconds: seconds));
+    _lastCooldownEmailByPurpose[purpose] = norm;
+  }
+
+  void _clearEmailCodeCooldown(String purpose, {String? email}) {
+    if (email != null) {
+      final norm = email.trim().toLowerCase();
+      _emailCodeCooldownUntil.remove('$purpose|$norm');
+      if (_lastCooldownEmailByPurpose[purpose] == norm) {
+        _lastCooldownEmailByPurpose.remove(purpose);
+      }
+      return;
+    }
+    final prefix = '$purpose|';
+    _emailCodeCooldownUntil.removeWhere((k, _) => k.startsWith(prefix));
+    _lastCooldownEmailByPurpose.remove(purpose);
+  }
+
+  void _clearAllEmailCodeCooldowns() {
+    _emailCodeCooldownUntil.clear();
+    _lastCooldownEmailByPurpose.clear();
   }
 
   Future<String?> verifyGraphicCaptcha({
@@ -1039,11 +1092,18 @@ class AuthController extends ChangeNotifier {
       final cooldown = (rawCooldown != null && rawCooldown > 0)
           ? rawCooldown
           : emailCodeResendCooldownSec;
-      _recordEmailCodeCooldown(purpose, cooldown);
+      _recordEmailCodeCooldown(purpose, cooldown, email: email);
       return cooldown;
     } on AuthApiException catch (e) {
-      if (e.retryAfter != null && e.retryAfter! > 0) {
-        _recordEmailCodeCooldown(purpose, e.retryAfter!);
+      final skipCooldown = e.statusCode == 409 ||
+          e.statusCode == 403 ||
+          (e.code != null && _noCooldownErrorCodes.contains(e.code));
+      if (skipCooldown) {
+        _clearEmailCodeCooldown(purpose, email: email);
+      } else if (e.statusCode == 429 &&
+          e.retryAfter != null &&
+          e.retryAfter! > 0) {
+        _recordEmailCodeCooldown(purpose, e.retryAfter!, email: email);
       }
       rethrow;
     }
@@ -1102,6 +1162,7 @@ class AuthController extends ChangeNotifier {
       authFailureLogsOut: false,
     );
     _lastCaptchaProof = null;
+    _clearEmailCodeCooldown('bind_signup');
     final token = data['token']?.toString();
     await _persistNativeToken(token);
     final user = UserAccount.fromJson(
@@ -1165,6 +1226,8 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearEmailCodeCooldown('bind_account');
+    _clearEmailCodeCooldown('change_email');
     _user = user;
     unawaited(_persistCachedUser(user));
     _safeNotify();
@@ -1182,7 +1245,7 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
-    _emailCodeCooldownUntil.remove('unbind_email');
+    _clearEmailCodeCooldown('unbind_email');
     _user = user;
     unawaited(_persistCachedUser(user));
     _safeNotify();
@@ -1230,6 +1293,8 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearEmailCodeCooldown('bind_account');
+    _clearEmailCodeCooldown('change_email');
     _user = user;
     unawaited(_persistCachedUser(user));
     _safeNotify();
@@ -1265,6 +1330,8 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearEmailCodeCooldown('bind_account');
+    _clearEmailCodeCooldown('change_email');
     _user = user;
     _avatarRevision += 1;
     try {
@@ -1316,6 +1383,7 @@ class AuthController extends ChangeNotifier {
     await _persistNativeToken(null);
     clearWebUserSessionArtifacts();
     _clearAvatarCache();
+    _clearAllEmailCodeCooldowns();
     _user = null;
     _status = AuthStatus.unauthenticated;
     _sessionGeneration++;
@@ -1346,7 +1414,7 @@ class AuthController extends ChangeNotifier {
         await prefs.remove('oc_exam_history_v1_$deletedUid');
       } catch (_) {}
     }
-    _emailCodeCooldownUntil.clear();
+    _clearAllEmailCodeCooldowns();
     await _persistNativeToken(null);
     clearWebUserSessionArtifacts();
     _clearAvatarCache();
@@ -1472,6 +1540,8 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearEmailCodeCooldown('bind_account');
+    _clearEmailCodeCooldown('change_email');
     _user = user;
     unawaited(_persistCachedUser(user));
     _safeNotify();
@@ -1499,6 +1569,8 @@ class AuthController extends ChangeNotifier {
     final user = UserAccount.fromJson(
       Map<String, dynamic>.from(data['user'] as Map),
     );
+    _clearEmailCodeCooldown('bind_account');
+    _clearEmailCodeCooldown('change_email');
     _user = user;
     unawaited(_persistCachedUser(user));
     _safeNotify();

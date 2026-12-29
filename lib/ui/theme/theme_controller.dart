@@ -183,7 +183,7 @@ class ThemeController extends ChangeNotifier {
 
   Future<void> refreshFeaturedThemeIfStale(
     String apiBaseUrl, {
-    Duration maxAge = const Duration(minutes: 5),
+    Duration maxAge = const Duration(seconds: 45),
   }) async {
     final last = _lastFeaturedFetchAt;
     if (last != null && DateTime.now().difference(last) < maxAge) return;

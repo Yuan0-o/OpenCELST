@@ -50,8 +50,12 @@ class VerificationCodeButton extends StatefulWidget {
 class _VerificationCodeButtonState extends State<VerificationCodeButton> {
   Timer? _timer;
   bool _sending = false;
-  bool _hasSentOnce = false;
+  final Set<String> _sentEmails = <String>{};
+  String _lastNormalizedEmail = '';
   int _remaining = 0;
+
+  String _currentNormalizedEmail() =>
+      widget.emailProvider().trim().toLowerCase();
 
   @override
   void initState() {
@@ -63,11 +67,13 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
   @override
   void didUpdateWidget(covariant VerificationCodeButton oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final normEmail = _currentNormalizedEmail();
     if (oldWidget.authController != widget.authController) {
       oldWidget.authController.removeListener(_onAuthChanged);
       widget.authController.addListener(_onAuthChanged);
       _syncCooldown(notify: true);
-    } else if (oldWidget.purpose != widget.purpose) {
+    } else if (oldWidget.purpose != widget.purpose ||
+        normEmail != _lastNormalizedEmail) {
       _syncCooldown(notify: true);
     }
   }
@@ -85,9 +91,14 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
   }
 
   void _syncCooldown({required bool notify}) {
-    final left = widget.authController.emailCodeCooldownRemaining(widget.purpose);
+    final normEmail = _currentNormalizedEmail();
+    _lastNormalizedEmail = normEmail;
+    final left = widget.authController.emailCodeCooldownRemaining(
+      widget.purpose,
+      email: normEmail,
+    );
     if (left > 0) {
-      _hasSentOnce = true;
+      _sentEmails.add(normEmail);
       _ensureTimer();
     } else {
       _timer?.cancel();
@@ -109,8 +120,11 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         t.cancel();
         return;
       }
-      final left =
-          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      final normEmail = _currentNormalizedEmail();
+      final left = widget.authController.emailCodeCooldownRemaining(
+        widget.purpose,
+        email: normEmail,
+      );
       if (left <= 0) {
         t.cancel();
         _timer = null;
@@ -155,9 +169,13 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         humanToken: humanTokenOverride,
       );
       if (!mounted) return;
-      _hasSentOnce = true;
-      final left =
-          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      final normEmail = email.toLowerCase();
+      _lastNormalizedEmail = normEmail;
+      _sentEmails.add(normEmail);
+      final left = widget.authController.emailCodeCooldownRemaining(
+        widget.purpose,
+        email: normEmail,
+      );
       setState(() {
         _sending = false;
         _remaining = left > 0 ? left : cooldown;
@@ -184,10 +202,18 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
         }
         return;
       }
-      final left =
-          widget.authController.emailCodeCooldownRemaining(widget.purpose);
+      final normEmail = email.toLowerCase();
+      _lastNormalizedEmail = normEmail;
+      final left = widget.authController.emailCodeCooldownRemaining(
+        widget.purpose,
+        email: normEmail,
+      );
       if (left > 0) {
-        _hasSentOnce = true;
+        _sentEmails.add(normEmail);
+      } else {
+        _sentEmails.remove(normEmail);
+        _timer?.cancel();
+        _timer = null;
       }
       setState(() {
         _sending = false;
@@ -208,12 +234,13 @@ class _VerificationCodeButtonState extends State<VerificationCodeButton> {
 
   @override
   Widget build(BuildContext context) {
+    final normEmail = _currentNormalizedEmail();
     final String label;
     if (_sending) {
       label = '发送中…';
     } else if (_remaining > 0) {
       label = '${_remaining}s 后重发';
-    } else if (_hasSentOnce) {
+    } else if (normEmail.isNotEmpty && _sentEmails.contains(normEmail)) {
       label = widget.resendLabel;
     } else {
       label = widget.idleLabel;

@@ -18,8 +18,11 @@ bool resolveAmbientFireworksEnabled(
   if (fwConfig != null) {
     return fwConfig.enabled;
   }
-  final motif = (palette.featuredThemeMotif ?? '').toLowerCase();
   final effects = {for (final e in palette.featuredThemeEffects) e.toLowerCase()};
+  if (palette.featuredExplicitEffects) {
+    return effects.contains('fireworks');
+  }
+  final motif = (palette.featuredThemeMotif ?? '').toLowerCase();
   final themeIdNewYear = palette.featuredThemeId?.contains('new_year') ?? false;
   final newYear = motif.contains('new_year') || themeIdNewYear;
   return effects.contains('fireworks') || motif.contains('fireworks') || newYear;
@@ -122,13 +125,50 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     final p = CelstColors.of(context);
     final motif = (p.featuredThemeMotif ?? '').toLowerCase();
     final effects = {for (final e in p.featuredThemeEffects) e.toLowerCase()};
-    final themeIdNewYear = p.featuredThemeId?.contains('new_year') ?? false;
-    final newYear = motif.contains('new_year') || themeIdNewYear;
+    final explicit = p.featuredExplicitEffects;
+    final themeId = (p.featuredThemeId ?? '').toLowerCase();
+    final newYear = !explicit &&
+        (motif.contains('new_year') || themeId.contains('new_year'));
 
     final showLanterns = effects.contains('lanterns') || newYear;
     final showEmbers =
-        effects.contains('embers') || effects.contains('lanterns') || newYear;
+        effects.contains('embers') ||
+        effects.contains('lanterns') ||
+        newYear;
     final showFireworks = resolveAmbientFireworksEnabled(p, running: _running);
+    final showSnow = effects.contains('snow') ||
+        (!explicit &&
+            (motif.contains('snow') || motif.contains('winter')));
+    final showPetals = effects.contains('petals') ||
+        (!explicit &&
+            (motif.contains('sakura') ||
+                motif.contains('petal') ||
+                motif.contains('spring')));
+    final showStars = effects.contains('stars') ||
+        (!explicit &&
+            (motif.contains('star') ||
+                motif.contains('moon') ||
+                motif.contains('autumn') ||
+                motif.contains('aurora')));
+    final showAurora = effects.contains('aurora') ||
+        (!explicit && motif.contains('aurora'));
+    final showConfetti = effects.contains('confetti') ||
+        (!explicit &&
+            (motif.contains('confetti') ||
+                motif.contains('gala') ||
+                motif.contains('gaokao')));
+    final showBubbles = effects.contains('bubbles') ||
+        (!explicit &&
+            (motif.contains('ocean') ||
+                motif.contains('summer') ||
+                motif.contains('bubble')));
+
+    final bgConfig = p.featuredBackground;
+    final bgImageUrl = bgConfig?.urlForBrightness(p.isDark);
+    final inTestBinding = WidgetsBinding.instance.runtimeType
+        .toString()
+        .contains('TestWidgetsFlutterBinding');
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     return Stack(
       fit: StackFit.expand,
@@ -150,7 +190,15 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
                   showLanterns: showLanterns,
                   showEmbers: showEmbers,
                   showFireworks: showFireworks,
+                  showSnow: showSnow,
+                  showPetals: showPetals,
+                  showStars: showStars,
+                  showAurora: showAurora,
+                  showConfetti: showConfetti,
+                  showBubbles: showBubbles,
+                  animateEffects: _running,
                   fireworksConfig: p.featuredFireworks,
+                  particlesConfig: p.featuredParticles,
                   crimsonBase: p.isDark
                       ? IosColors.systemRedDark
                       : IosColors.systemRedLight,
@@ -165,6 +213,26 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
             },
           ),
         ),
+        if (bgConfig != null && bgImageUrl != null && !inTestBinding)
+          IgnorePointer(
+            child: AnimatedSwitcher(
+              duration: disableAnim
+                  ? Duration.zero
+                  : const Duration(milliseconds: 350),
+              child: Opacity(
+                key: ValueKey('featured-bg-${p.isDark}-$bgImageUrl'),
+                opacity: p.isDark ? bgConfig.opacityDark : bgConfig.opacityLight,
+                child: Image.network(
+                  bgImageUrl,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
         widget.child,
       ],
     );
@@ -399,7 +467,15 @@ class _AmbientMeshPainter extends CustomPainter {
   final bool showLanterns;
   final bool showEmbers;
   final bool showFireworks;
+  final bool showSnow;
+  final bool showPetals;
+  final bool showStars;
+  final bool showAurora;
+  final bool showConfetti;
+  final bool showBubbles;
+  final bool animateEffects;
   final FeaturedFireworksConfig? fireworksConfig;
+  final FeaturedParticlesConfig? particlesConfig;
   final Color crimsonBase;
   final Color amberBase;
   final Color accentBase;
@@ -415,7 +491,15 @@ class _AmbientMeshPainter extends CustomPainter {
     required this.showLanterns,
     required this.showEmbers,
     required this.showFireworks,
+    required this.showSnow,
+    required this.showPetals,
+    required this.showStars,
+    required this.showAurora,
+    required this.showConfetti,
+    required this.showBubbles,
+    required this.animateEffects,
     required this.fireworksConfig,
+    required this.particlesConfig,
     required this.crimsonBase,
     required this.amberBase,
     required this.accentBase,
@@ -511,6 +595,16 @@ class _AmbientMeshPainter extends CustomPainter {
       );
     }
 
+    final fxT = animateEffects ? elapsedSec * (particlesConfig?.speed ?? 1.0) : 0.0;
+    if (showAurora) {
+      _paintAurora(canvas, size, fxT, isDark);
+    }
+    if (showStars) {
+      _paintStars(canvas, size, fxT, isDark);
+    }
+    if (showBubbles) {
+      _paintBubbles(canvas, size, fxT, isDark);
+    }
     if (showFireworks) {
       _paintNewYearFireworks(
         canvas,
@@ -522,6 +616,15 @@ class _AmbientMeshPainter extends CustomPainter {
     }
     if (showEmbers) {
       _paintSeasonalEmbers(canvas, size, elapsedSec, isDark);
+    }
+    if (showSnow) {
+      _paintSnow(canvas, size, fxT, isDark);
+    }
+    if (showPetals) {
+      _paintPetals(canvas, size, fxT, isDark);
+    }
+    if (showConfetti) {
+      _paintConfetti(canvas, size, fxT, isDark);
     }
     if (showLanterns) {
       _paintNewYearLanterns(canvas, size, elapsedSec, isDark);
@@ -1238,6 +1341,268 @@ class _AmbientMeshPainter extends CustomPainter {
     }
   }
 
+  List<Color> _resolveParticleColors(List<Color> fallback) {
+    final custom = particlesConfig?.colors;
+    if (custom != null && custom.isNotEmpty) return custom;
+    return fallback;
+  }
+
+  double _particleOpacityScale(bool dark) {
+    final base = dark ? 0.78 : 0.65;
+    final configured = dark
+        ? (particlesConfig?.opacityDark ?? base)
+        : (particlesConfig?.opacityLight ?? base);
+    return (configured / base).clamp(0.2, 1.5);
+  }
+
+  void _paintAurora(Canvas canvas, Size size, double t, bool dark) {
+    final colors = _resolveParticleColors([blue, teal, indigo]);
+    final scale = _particleOpacityScale(dark);
+    final bandCount = 3;
+    for (var b = 0; b < bandCount; b++) {
+      final c = colors[b % colors.length];
+      final phase = b * 2.1 + 0.4;
+      final baseY = size.height * (0.14 + b * 0.10);
+      final amp = size.height * (0.045 + b * 0.012);
+      final thickness = size.height * (0.13 + b * 0.025);
+      final path = Path()..moveTo(-20.0, baseY);
+      const segs = 12;
+      for (var i = 0; i <= segs; i++) {
+        final fx = i / segs;
+        final x = fx * (size.width + 40.0) - 20.0;
+        final wave = math.sin(fx * _kTwoPi * 0.9 + t * (0.28 + b * 0.06) + phase) * amp +
+            math.sin(fx * _kTwoPi * 1.7 - t * 0.19 + phase * 1.3) * (amp * 0.45);
+        path.lineTo(x, baseY + wave);
+      }
+      for (var i = segs; i >= 0; i--) {
+        final fx = i / segs;
+        final x = fx * (size.width + 40.0) - 20.0;
+        final wave = math.sin(fx * _kTwoPi * 0.9 + t * (0.28 + b * 0.06) + phase) * amp +
+            math.sin(fx * _kTwoPi * 1.7 - t * 0.19 + phase * 1.3) * (amp * 0.45);
+        path.lineTo(x, baseY + wave + thickness);
+      }
+      path.close();
+
+      final alpha = ((dark ? 0.22 : 0.14) * scale).clamp(0.0, 0.55);
+      final rect = Rect.fromLTWH(0, math.max(0, baseY - amp), size.width, thickness + amp * 2);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..blendMode = dark ? BlendMode.plus : BlendMode.srcOver
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              c.withValues(alpha: 0.0),
+              c.withValues(alpha: alpha),
+              c.withValues(alpha: alpha * 0.55),
+              c.withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.35, 0.68, 1.0],
+          ).createShader(rect),
+      );
+    }
+  }
+
+  void _paintStars(Canvas canvas, Size size, double t, bool dark) {
+    final scale = _particleOpacityScale(dark);
+    final colors = _resolveParticleColors([
+      dark ? Colors.white : indigo,
+      amberBase,
+      teal,
+    ]);
+    for (var i = 0; i < 26; i++) {
+      final hx = _hash01(i, 3.17);
+      final hy = _hash01(i, 7.41);
+      final hs = _hash01(i, 11.9);
+      final x = hx * size.width;
+      final y = hy * size.height * 0.62;
+      final twinkle = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * (1.2 + hs * 1.8) + i * 1.7));
+      final r = (1.1 + hs * 2.0) * (0.85 + twinkle * 0.25);
+      final alpha = ((dark ? 0.68 : 0.36) * twinkle * scale).clamp(0.0, 0.95);
+      final col = colors[i % colors.length];
+      canvas.drawCircle(
+        Offset(x, y),
+        r * 2.8,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              col.withValues(alpha: alpha * 0.55),
+              col.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(x, y), radius: r * 2.8)),
+      );
+      canvas.drawCircle(
+        Offset(x, y),
+        r * 0.72,
+        Paint()..color = (dark ? Colors.white : col).withValues(alpha: alpha),
+      );
+      if (i % 5 == 0) {
+        final arm = r * 3.6 * twinkle;
+        final glintPaint = Paint()
+          ..color = (dark ? Colors.white : col).withValues(alpha: alpha * 0.72)
+          ..strokeWidth = 0.9
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(Offset(x - arm, y), Offset(x + arm, y), glintPaint);
+        canvas.drawLine(Offset(x, y - arm), Offset(x, y + arm), glintPaint);
+      }
+    }
+  }
+
+  void _paintSnow(Canvas canvas, Size size, double t, bool dark) {
+    final scale = _particleOpacityScale(dark);
+    final colors = _resolveParticleColors([
+      dark ? Colors.white : blue,
+    ]);
+    final span = size.height + 40.0;
+    for (var i = 0; i < 24; i++) {
+      final hx = _hash01(i, 5.21);
+      final hy = _hash01(i, 9.83);
+      final hs = _hash01(i, 13.7);
+      final speed = 18.0 + hs * 26.0;
+      final y = ((hy * span + t * speed) % span) - 20.0;
+      final sway = math.sin(t * (0.45 + hs * 0.45) + i * 1.9) * (10.0 + hs * 14.0);
+      final x = (hx * size.width + sway + size.width) % size.width;
+      final r = 1.8 + hs * 3.6;
+      final alpha = ((dark ? 0.58 : 0.40) * (0.55 + hs * 0.45) * scale).clamp(0.0, 0.92);
+      final col = colors[i % colors.length];
+      canvas.drawCircle(
+        Offset(x, y),
+        r * 2.1,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              col.withValues(alpha: alpha * 0.52),
+              col.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(x, y), radius: r * 2.1)),
+      );
+      canvas.drawCircle(
+        Offset(x, y),
+        r * 0.65,
+        Paint()..color = col.withValues(alpha: alpha),
+      );
+    }
+  }
+
+  void _paintPetals(Canvas canvas, Size size, double t, bool dark) {
+    final scale = _particleOpacityScale(dark);
+    final colors = _resolveParticleColors([blue, accent4, indigo]);
+    final spanY = size.height + 60.0;
+    final spanX = size.width + 60.0;
+    for (var i = 0; i < 18; i++) {
+      final hx = _hash01(i, 4.13);
+      final hy = _hash01(i, 8.27);
+      final hs = _hash01(i, 15.1);
+      final speedY = 20.0 + hs * 22.0;
+      final driftX = 8.0 + hs * 14.0;
+      final y = ((hy * spanY + t * speedY) % spanY) - 30.0;
+      final sway = math.sin(t * (0.55 + hs * 0.5) + i * 2.3) * 20.0;
+      final x = ((hx * spanX + t * driftX + sway) % spanX) - 30.0;
+      final rot = t * (0.45 + hs * 0.7) * (i.isEven ? 1.0 : -1.0) + i * 0.9;
+      final w = 9.0 + hs * 8.0;
+      final h = 5.0 + hs * 4.5;
+      final alpha = ((dark ? 0.56 : 0.42) * scale).clamp(0.0, 0.88);
+      final col = colors[i % colors.length];
+
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(rot);
+      final rect = Rect.fromCenter(center: Offset.zero, width: w, height: h);
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-0.25, -0.25),
+            radius: 0.9,
+            colors: [
+              Color.lerp(col, Colors.white, dark ? 0.42 : 0.55)!
+                  .withValues(alpha: alpha),
+              col.withValues(alpha: alpha * 0.82),
+            ],
+          ).createShader(rect),
+      );
+      canvas.restore();
+    }
+  }
+
+  void _paintConfetti(Canvas canvas, Size size, double t, bool dark) {
+    final scale = _particleOpacityScale(dark);
+    final colors = _resolveParticleColors([blue, indigo, teal, accent4, amberBase]);
+    final spanY = size.height + 50.0;
+    for (var i = 0; i < 22; i++) {
+      final hx = _hash01(i, 6.19);
+      final hy = _hash01(i, 12.3);
+      final hs = _hash01(i, 17.5);
+      final speed = 24.0 + hs * 28.0;
+      final y = ((hy * spanY + t * speed) % spanY) - 25.0;
+      final sway = math.sin(t * (0.65 + hs * 0.55) + i * 2.1) * 18.0;
+      final x = (hx * size.width + sway + size.width) % size.width;
+      final rot = t * (0.9 + hs * 1.1) * (i.isEven ? 1.0 : -1.0) + i;
+      final tilt = math.cos(t * (1.6 + hs * 1.2) + i * 1.3);
+      final w = 7.0 + hs * 5.0;
+      final h = math.max(1.8, (3.2 + hs * 2.4) * tilt.abs());
+      final alpha = ((dark ? 0.62 : 0.48) * scale).clamp(0.0, 0.90);
+      final col = colors[i % colors.length];
+
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(rot);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: w, height: h),
+          const Radius.circular(1.5),
+        ),
+        Paint()..color = col.withValues(alpha: alpha),
+      );
+      canvas.restore();
+    }
+  }
+
+  void _paintBubbles(Canvas canvas, Size size, double t, bool dark) {
+    final scale = _particleOpacityScale(dark);
+    final colors = _resolveParticleColors([blue, teal, indigo]);
+    final spanY = size.height + 90.0;
+    for (var i = 0; i < 16; i++) {
+      final hx = _hash01(i, 2.71);
+      final hy = _hash01(i, 14.9);
+      final hs = _hash01(i, 19.3);
+      final speed = 14.0 + hs * 18.0;
+      final rawY = (hy * spanY + t * speed) % spanY;
+      final y = size.height + 45.0 - rawY;
+      final sway = math.sin(t * (0.35 + hs * 0.35) + i * 1.8) * 16.0;
+      final x = (hx * size.width + sway + size.width) % size.width;
+      final r = 7.0 + hs * 16.0;
+      final alpha = ((dark ? 0.24 : 0.18) * scale).clamp(0.0, 0.55);
+      final col = colors[i % colors.length];
+      final rect = Rect.fromCircle(center: Offset(x, y), radius: r);
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-0.3, -0.3),
+            radius: 0.95,
+            colors: [
+              Colors.white.withValues(alpha: alpha * 0.72),
+              col.withValues(alpha: alpha * 0.28),
+              col.withValues(alpha: alpha * 0.58),
+            ],
+            stops: const [0.0, 0.62, 1.0],
+          ).createShader(rect),
+      );
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8
+          ..color = Color.lerp(col, Colors.white, 0.45)!
+              .withValues(alpha: alpha * 0.95),
+      );
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _AmbientMeshPainter oldDelegate) {
     return oldDelegate.elapsedSec != elapsedSec ||
@@ -1250,7 +1615,15 @@ class _AmbientMeshPainter extends CustomPainter {
         oldDelegate.showLanterns != showLanterns ||
         oldDelegate.showEmbers != showEmbers ||
         oldDelegate.showFireworks != showFireworks ||
+        oldDelegate.showSnow != showSnow ||
+        oldDelegate.showPetals != showPetals ||
+        oldDelegate.showStars != showStars ||
+        oldDelegate.showAurora != showAurora ||
+        oldDelegate.showConfetti != showConfetti ||
+        oldDelegate.showBubbles != showBubbles ||
+        oldDelegate.animateEffects != animateEffects ||
         oldDelegate.fireworksConfig != fireworksConfig ||
+        oldDelegate.particlesConfig != particlesConfig ||
         oldDelegate.crimsonBase != crimsonBase ||
         oldDelegate.amberBase != amberBase ||
         oldDelegate.accentBase != accentBase;

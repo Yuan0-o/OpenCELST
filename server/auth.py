@@ -679,7 +679,12 @@ def _schedule_account_banned_email(
     )
 
     async def _run() -> None:
-        await send_email(to_email, subject, html_body, text_body)
+        try:
+            ok = await send_email(to_email, subject, html_body, text_body)
+            if not ok:
+                log.warning("account_banned email delivery returned False for user_id=%s", user_id)
+        except Exception:
+            log.exception("account_banned email delivery failed for user_id=%s", user_id)
 
     try:
         task = asyncio.get_running_loop().create_task(_run())
@@ -705,7 +710,12 @@ def _schedule_account_unbanned_email(
     )
 
     async def _run() -> None:
-        await send_email(to_email, subject, html_body, text_body)
+        try:
+            ok = await send_email(to_email, subject, html_body, text_body)
+            if not ok:
+                log.warning("account_unbanned email delivery returned False for user_id=%s", user_id)
+        except Exception:
+            log.exception("account_unbanned email delivery failed for user_id=%s", user_id)
 
     try:
         task = asyncio.get_running_loop().create_task(_run())
@@ -1154,6 +1164,8 @@ async def send_email_code(request: Request):
     sent = await send_email(email, subject, html_body, text_body)
     if not sent:
         LIMIT_OTP_EMAIL_60S.release_last(limit_key)
+        LIMIT_OTP_EMAIL_1H.release_last(limit_key)
+        LIMIT_OTP_IP_1H.release_last(iph)
         return _err("验证码邮件发送失败，请稍后重试", 503)
     resp_body: dict[str, Any] = {
         "ok": True,

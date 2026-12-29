@@ -525,7 +525,7 @@ void main() {
   });
 
   testWidgets(
-      'Page transitions only paint opaque canvasBg during active slide so ambient fireworks stay visible',
+      'Page transitions keep root ambient background separated with split-clip and zero opaque slabs',
       (tester) async {
     for (final spec in [
       (
@@ -547,6 +547,12 @@ void main() {
               final d = w.decoration;
               return d is BoxDecoration && d.color == spec.canvasBg;
             }),
+          );
+      Finder transitionSplitClips() => find.descendant(
+            of: find.byType(Navigator),
+            matching: find.byWidgetPredicate(
+              (w) => w is ClipRect && w.clipper != null,
+            ),
           );
 
       await tester.pumpWidget(
@@ -571,6 +577,7 @@ void main() {
         findsNothing,
         reason: '${spec.label}: root route must not cover CelstAmbientBackground',
       );
+      expect(transitionSplitClips(), findsNothing, reason: '${spec.label}: settled root');
 
       navKey.currentState!.push(
         MaterialPageRoute<void>(
@@ -584,8 +591,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(
         opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: pushing route must keep root ambient background transparent',
+      );
+      expect(
+        transitionSplitClips(),
         findsWidgets,
-        reason: '${spec.label}: pushing route must paint opaque canvasBg mid-slide',
+        reason: '${spec.label}: pushing route must split-clip outgoing route cleanly',
       );
 
       await tester.pump(const Duration(milliseconds: 500));
@@ -593,7 +605,7 @@ void main() {
       expect(
         opaqueCanvasBoxes(),
         findsNothing,
-        reason: '${spec.label}: settled pushed route must unmask CelstAmbientBackground',
+        reason: '${spec.label}: settled pushed route must stay transparent',
       );
 
       navKey.currentState!.pop();
@@ -601,8 +613,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(
         opaqueCanvasBoxes(),
+        findsNothing,
+        reason: '${spec.label}: popping route must keep root ambient background transparent',
+      );
+      expect(
+        transitionSplitClips(),
         findsWidgets,
-        reason: '${spec.label}: popping route must paint opaque canvasBg mid-slide',
+        reason: '${spec.label}: popping route must split-clip outgoing route cleanly',
       );
 
       await tester.pump(const Duration(milliseconds: 500));
@@ -612,6 +629,7 @@ void main() {
         findsNothing,
         reason: '${spec.label}: settled root route after pop must stay transparent',
       );
+      expect(transitionSplitClips(), findsNothing, reason: '${spec.label}: settled after pop');
       expect(tester.takeException(), isNull, reason: spec.label);
     }
   });
@@ -687,6 +705,63 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(tester.takeException(), isNull, reason: spec.label);
       expect(find.text('烟花测试'), findsOneWidget, reason: spec.label);
+    }
+  });
+
+  testWidgets('CelstAmbientBackground renders all server-pushed effects cleanly in light and dark modes',
+      (tester) async {
+    final cases = <List<String>>[
+      ['snow'],
+      ['petals'],
+      ['stars'],
+      ['aurora', 'stars'],
+      ['confetti'],
+      ['bubbles'],
+      [],
+    ];
+    for (final effects in cases) {
+      final cfg = FeaturedThemeConfig(
+        id: 'new_year_override_check',
+        name: '限定',
+        badge: '限定',
+        motif: 'new_year_fireworks',
+        effects: effects,
+        hasExplicitEffects: true,
+        particles: const FeaturedParticlesConfig(
+          colors: [Color(0xFF64D2FF), Color(0xFFFFD60A)],
+          opacityLight: 0.65,
+          opacityDark: 0.80,
+          speed: 1.1,
+        ),
+        light: FeaturedThemeConfig.newYear2027.light,
+        dark: FeaturedThemeConfig.newYear2027.dark,
+      );
+      final palLight = CelstColors.theme(featuredTheme: cfg).extension<CelstPalette>()!;
+      expect(
+        resolveAmbientFireworksEnabled(palLight, running: true),
+        effects.contains('fireworks'),
+      );
+      for (final isDark in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('fx-${effects.join('_')}-$isDark'),
+            theme: isDark
+                ? CelstColors.darkTheme(featuredTheme: cfg)
+                : CelstColors.theme(featuredTheme: cfg),
+            home: const CelstAmbientBackground(
+              animate: true,
+              child: Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Center(child: Text('FX')),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(tester.takeException(), isNull);
+        expect(find.text('FX'), findsOneWidget);
+      }
     }
   });
 }

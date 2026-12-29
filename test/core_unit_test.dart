@@ -3791,6 +3791,93 @@ Welcome to CELST.
       );
     });
 
+    test('AuthController sendEmailCode never activates cooldown on 409/403 and isolates cooldown per email', () async {
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final em = (body['email'] ?? '').toString().toLowerCase();
+        if (em == 'taken@example.com') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '该邮箱已被其他账号绑定',
+              'code': 'email_taken',
+              'field': 'email',
+              'retry_after': 60,
+            }),
+            409,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (em == 'blocked@example.com') {
+          return http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': '该邮箱已停用',
+              'code': 'email_blacklisted',
+              'retry_after': 60,
+            }),
+            403,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'ok': true, 'expires_in': 1800, 'resend_cooldown': 60}),
+          200,
+        );
+      });
+
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: client,
+      );
+      addTearDown(auth.dispose);
+
+      await expectLater(
+        () => auth.sendEmailCode(
+          email: 'taken@example.com',
+          purpose: 'bind_signup',
+        ),
+        throwsA(isA<AuthApiException>().having((e) => e.statusCode, 'statusCode', 409)),
+      );
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', email: 'taken@example.com'),
+        0,
+      );
+      expect(auth.emailCodeCooldownRemaining('bind_signup'), 0);
+
+      await expectLater(
+        () => auth.sendEmailCode(
+          email: 'blocked@example.com',
+          purpose: 'bind_signup',
+        ),
+        throwsA(isA<AuthApiException>().having((e) => e.statusCode, 'statusCode', 403)),
+      );
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', email: 'blocked@example.com'),
+        0,
+      );
+
+      // Sending for a@example.com activates cooldown only for a@example.com.
+      await auth.sendEmailCode(
+        email: 'a@example.com',
+        purpose: 'bind_signup',
+      );
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', email: 'a@example.com'),
+        inInclusiveRange(58, 60),
+      );
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', email: 'b@example.com'),
+        0,
+      );
+
+      await auth.logout();
+      expect(
+        auth.emailCodeCooldownRemaining('bind_signup', email: 'a@example.com'),
+        0,
+      );
+    });
+
     test('AuthController sendEmailCode reports client_platform and native platform headers', () async {
       final cases = <(TargetPlatform, String, String)>[
         (TargetPlatform.android, 'android', 'Android'),
@@ -5192,6 +5279,38 @@ Welcome to CELST.
       expect(disabled, isNotNull);
       expect(disabled!.fireworks, isNotNull);
       expect(disabled.fireworks!.enabled, isFalse);
+
+      final explicitEmpty = FeaturedThemeConfig.fromJson({
+        'id': 'new_year_2027',
+        'name': '限定',
+        'motif': 'new_year_fireworks',
+        'effects': <String>[],
+        'background': {
+          'imageLightUrl': 'https://cdn.opencelst.cv/themes/light.webp',
+          'imageDarkUrl': 'http://insecure.example/bad.webp',
+          'opacityLight': 0.5,
+          'opacityDark': 0.4,
+        },
+        'particles': {
+          'colors': ['#64D2FF', '#FFD60A'],
+          'opacityLight': 0.6,
+          'opacityDark': 0.8,
+          'speed': 1.2,
+        },
+      });
+      expect(explicitEmpty, isNotNull);
+      expect(explicitEmpty!.hasExplicitEffects, isTrue);
+      expect(explicitEmpty.effects, isEmpty);
+      expect(explicitEmpty.fireworks, isNull);
+      expect(explicitEmpty.background?.imageLightUrl, 'https://cdn.opencelst.cv/themes/light.webp');
+      expect(explicitEmpty.background?.imageDarkUrl, isNull);
+      expect(explicitEmpty.particles?.colors.length, 2);
+      expect(explicitEmpty.particles?.speed, 1.2);
+      final roundTrip = FeaturedThemeConfig.fromJson(explicitEmpty.toJson());
+      expect(roundTrip?.hasExplicitEffects, isTrue);
+      expect(roundTrip?.background?.urlForBrightness(false), 'https://cdn.opencelst.cv/themes/light.webp');
+      expect(roundTrip?.background?.urlForBrightness(true), 'https://cdn.opencelst.cv/themes/light.webp');
+      expect(roundTrip?.particles, explicitEmpty.particles);
     });
 
     test('ThemeController does not cache staleness on failure and retries on refresh', () async {

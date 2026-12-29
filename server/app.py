@@ -1224,6 +1224,7 @@ def get_admin_featured_theme(request: Request):
         {
             "ok": True,
             "theme": _load_featured_theme(),
+            "presets": featured_theme_core.list_featured_theme_presets(),
             "override_file": str(path),
             "has_override_file": path.is_file(),
         },
@@ -1240,7 +1241,10 @@ async def _upsert_admin_featured_theme(request: Request) -> JSONResponse:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
 
-    updated = featured_theme_core.upsert_featured_theme(body)
+    try:
+        updated = featured_theme_core.upsert_featured_theme(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse(
         {"ok": True, "theme": updated},
         headers=_NO_CACHE_HEADERS,

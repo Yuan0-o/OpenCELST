@@ -23,7 +23,7 @@ import '../theme/theme_controller.dart';
 import 'in_app_browser_screen.dart';
 import 'pro_membership_page.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   static const Key featuredThemeSwitchKey = ValueKey('settings-featured-theme-switch');
   static const Key autoUpdateSwitchKey = ValueKey('settings-auto-update-switch');
   static const Key shizukuSwitchKey = ValueKey('settings-shizuku-switch');
@@ -44,6 +44,35 @@ class SettingsPage extends StatelessWidget {
     this.isWeb = kIsWeb,
     this.isAndroidOverride,
   });
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  @override
+  void initState() {
+    super.initState();
+    final inTestBinding = WidgetsBinding.instance.runtimeType
+        .toString()
+        .contains('TestWidgetsFlutterBinding');
+    if (!inTestBinding) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final tc =
+            widget.themeController ?? ThemeControllerScope.maybeOf(context);
+        final apiBase = widget.authController.apiBaseUrl;
+        if (tc != null && apiBase.trim().isNotEmpty) {
+          unawaited(
+            tc.refreshFeaturedThemeIfStale(
+              apiBase,
+              maxAge: const Duration(seconds: 15),
+            ),
+          );
+        }
+      });
+    }
+  }
 
   Future<void> _toggleShizuku(
     BuildContext context,
@@ -76,9 +105,11 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
-    final tc = themeController ?? ThemeControllerScope.maybeOf(context);
-    final um = updateManager ?? AppUpdateManager.shared;
-    final showAndroidShizuku = !isWeb && (isAndroidOverride ?? um.isAndroid);
+    final isWeb = widget.isWeb;
+    final tc = widget.themeController ?? ThemeControllerScope.maybeOf(context);
+    final um = widget.updateManager ?? AppUpdateManager.shared;
+    final showAndroidShizuku =
+        !isWeb && (widget.isAndroidOverride ?? um.isAndroid);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -130,7 +161,7 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                       ],
-                      if (historyStore != null) ...[
+                      if (widget.historyStore != null) ...[
                         CelstGroupedList(
                           header: '数据',
                           children: [
@@ -142,7 +173,7 @@ class SettingsPage extends StatelessWidget {
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
                                   builder: (_) => ArchivedHistoryPage(
-                                    historyStore: historyStore!,
+                                    historyStore: widget.historyStore!,
                                   ),
                                 ),
                               ),
@@ -225,8 +256,8 @@ class SettingsPage extends StatelessWidget {
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
                                 builder: (_) => AdvancedSettingsPage(
-                                  apiBaseUrl: authController.apiBaseUrl,
-                                  authController: authController,
+                                  apiBaseUrl: widget.authController.apiBaseUrl,
+                                  authController: widget.authController,
                                 ),
                               ),
                             ),

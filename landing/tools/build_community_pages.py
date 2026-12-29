@@ -858,11 +858,34 @@ function renderAvatarNode(el, user){
     el.textContent = (user && user.avatar_initial) || 'O';
   }
 }
-function runCountdownUntil(btn, endAt, idleText, storageKey){
+function otpStorageKey(storageKey, email){
+  var base = 'oc_otp_cd_' + (storageKey || '');
+  var em = (email || '').trim().toLowerCase();
+  return em ? (base + '|' + em) : base;
+}
+function isNoCooldownOtpError(ex){
+  if (!ex) return false;
+  if (ex.status === 409 || ex.status === 403) return true;
+  var code = ex.data && ex.data.code;
+  return code === 'email_taken' || code === 'username_and_email_taken' || code === 'email_already_bound_self' || code === 'email_blacklisted';
+}
+function shouldStartOtpCooldown(ex){
+  return !!(ex && ex.status === 429 && ex.retryAfter > 0 && !isNoCooldownOtpError(ex));
+}
+function clearCountdown(btn, idleText, storageKey, email){
+  if (!btn) return;
+  if (btn._cdTimer) { clearInterval(btn._cdTimer); btn._cdTimer = 0; }
+  if (storageKey) {
+    try { sessionStorage.removeItem(otpStorageKey(storageKey, email)); } catch (e) {}
+  }
+  btn.disabled = false;
+  btn.textContent = idleText || '发送验证码';
+}
+function runCountdownUntil(btn, endAt, idleText, storageKey, email){
   if (btn._cdTimer) { clearInterval(btn._cdTimer); btn._cdTimer = 0; }
   function clearKey(){
     if (!storageKey) return;
-    try { sessionStorage.removeItem('oc_otp_cd_' + storageKey); } catch (e) {}
+    try { sessionStorage.removeItem(otpStorageKey(storageKey, email)); } catch (e) {}
   }
   var last = -1;
   function tick(){
@@ -885,25 +908,33 @@ function runCountdownUntil(btn, endAt, idleText, storageKey){
     btn._cdTimer = setInterval(tick, 250);
   }
 }
-function startCountdown(btn, seconds, idleText, storageKey){
+function startCountdown(btn, seconds, idleText, storageKey, email){
   var sec = Math.max(1, Number(seconds) || 60);
   var endAt = Date.now() + sec * 1000;
   if (storageKey) {
-    try { sessionStorage.setItem('oc_otp_cd_' + storageKey, String(endAt)); } catch (e) {}
+    try { sessionStorage.setItem(otpStorageKey(storageKey, email), String(endAt)); } catch (e) {}
   }
-  runCountdownUntil(btn, endAt, idleText, storageKey);
+  runCountdownUntil(btn, endAt, idleText, storageKey, email);
 }
-function restoreCountdown(btn, idleText, storageKey){
-  if (!storageKey) return false;
+function restoreCountdown(btn, idleText, storageKey, email){
+  if (btn._cdTimer) { clearInterval(btn._cdTimer); btn._cdTimer = 0; }
+  if (!storageKey) {
+    btn.disabled = false;
+    btn.textContent = idleText || '发送验证码';
+    return false;
+  }
+  var key = otpStorageKey(storageKey, email);
   var endAt = 0;
-  try { endAt = Number(sessionStorage.getItem('oc_otp_cd_' + storageKey) || '0'); } catch (e) {}
+  try { endAt = Number(sessionStorage.getItem(key) || '0'); } catch (e) {}
   if (endAt > Date.now()) {
-    runCountdownUntil(btn, endAt, idleText, storageKey);
+    runCountdownUntil(btn, endAt, idleText, storageKey, email);
     return true;
   }
   if (endAt) {
-    try { sessionStorage.removeItem('oc_otp_cd_' + storageKey); } catch (e) {}
+    try { sessionStorage.removeItem(key); } catch (e) {}
   }
+  btn.disabled = false;
+  btn.textContent = idleText || '发送验证码';
   return false;
 }
 window.addEventListener('pageshow', function(e){
@@ -1529,25 +1560,25 @@ $('loginEmailSend').addEventListener('click', async function(){
   if (!email) { $('err').textContent = '请输入已绑定邮箱'; $('loginEmail').focus(); return; }
   var btn = $('loginEmailSend'); btn.disabled = true; btn.textContent = '发送中…';
   try {
-    await api('/api/auth/email/send-code', {
+    var res = await api('/api/auth/email/send-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: email, purpose: 'email_login' }),
       credentials: 'include'
     });
     toast('<span class="ck">✓</span><span>登录验证码已发送</span>');
-    loginEmailCooldown = 60;
-    clearInterval(loginEmailTimer);
-    btn.textContent = loginEmailCooldown + 's';
-    loginEmailTimer = setInterval(function(){
-      loginEmailCooldown--;
-      if (loginEmailCooldown <= 0) { clearInterval(loginEmailTimer); btn.disabled = false; btn.textContent = '发送验证码'; }
-      else { btn.textContent = loginEmailCooldown + 's'; }
-    }, 1000);
+    startCountdown(btn, (res && res.resend_cooldown) || 60, '重新发送', 'email_login', email);
   } catch (ex) {
-    btn.disabled = false; btn.textContent = '发送验证码';
+    if (shouldStartOtpCooldown(ex)) {
+      startCountdown(btn, ex.retryAfter, '重新发送', 'email_login', email);
+    } else {
+      btn.disabled = false; btn.textContent = '发送验证码';
+    }
     $('err').textContent = ex.message || '验证码发送失败';
   }
+});
+$('loginEmail').addEventListener('input', function(){
+  restoreCountdown($('loginEmailSend'), '发送验证码', 'email_login', $('loginEmail').value.trim());
 });
 
 async function submitLoginRequest(ident, pw, captchaToken, captchaCode, proof){
@@ -1641,7 +1672,10 @@ $('loginForm').addEventListener('submit', async function(e){
   }
 });
 
-restoreCountdown($('rsSend'), '重新发送', 'reset_password');
+restoreCountdown($('rsSend'), '发送验证码', 'reset_password', $('rsEmail').value.trim());
+$('rsEmail').addEventListener('input', function(){
+  restoreCountdown($('rsSend'), '发送验证码', 'reset_password', $('rsEmail').value.trim());
+});
 
 async function sendResetOtp(email, proof){
   var body = { email: email, purpose:'reset_password', client_platform:'web' };
@@ -1667,7 +1701,7 @@ $('rsSend').addEventListener('click', async function(){
   try {
     var res = await sendResetOtp(email, null);
     var cd = (res && res.resend_cooldown) || 60;
-    startCountdown(btn, cd, '重新发送', 'reset_password');
+    startCountdown(btn, cd, '重新发送', 'reset_password', email);
     toast('<span class="ck">✓</span><span>验证码已发送，30 分钟内有效</span>');
   } catch (ex) {
     if (ex && ex.data && ex.data.code === 'human_verification_required') {
@@ -1680,12 +1714,12 @@ $('rsSend').addEventListener('click', async function(){
         try {
           var res2 = await sendResetOtp(email, proof);
           var cd2 = (res2 && res2.resend_cooldown) || 60;
-          startCountdown(btn, cd2, '重新发送', 'reset_password');
+          startCountdown(btn, cd2, '重新发送', 'reset_password', email);
           toast('<span class="ck">✓</span><span>验证码已发送，30 分钟内有效</span>');
           return;
         } catch (ex2) {
           $('rsErr').textContent = ex2.message || '发送失败';
-          if (ex2 && ex2.retryAfter > 0) { startCountdown(btn, ex2.retryAfter, '重新发送', 'reset_password'); return; }
+          if (shouldStartOtpCooldown(ex2)) { startCountdown(btn, ex2.retryAfter, '重新发送', 'reset_password', email); return; }
         }
       } else {
         $('rsErr').textContent = '已取消人机验证';
@@ -1694,8 +1728,8 @@ $('rsSend').addEventListener('click', async function(){
       return;
     }
     $('rsErr').textContent = ex.message || '发送失败';
-    if (ex && ex.retryAfter > 0) {
-      startCountdown(btn, ex.retryAfter, '重新发送', 'reset_password');
+    if (shouldStartOtpCooldown(ex)) {
+      startCountdown(btn, ex.retryAfter, '重新发送', 'reset_password', email);
     } else {
       btn.disabled = false; btn.textContent = prevText;
     }
@@ -2021,6 +2055,7 @@ function showActive(user){
 $('logoutBtn').addEventListener('click', async function(){
   try { await api('/api/auth/logout', { method:'POST', credentials:'include', cache:'no-store' }); } catch (e) {}
   broadcastAuth('logout', '');
+  clearCountdown($('sendCodeBtn'), '发送验证码', 'bind_signup', $('email').value.trim());
   $('activeBox').hidden = true;
   $('signupForm').hidden = true;
   $('signupHvGate').hidden = false;
@@ -2030,7 +2065,10 @@ $('logoutBtn').addEventListener('click', async function(){
   toast('<span class="ck">✓</span><span>已退出登录</span>');
 });
 
-restoreCountdown($('sendCodeBtn'), '重新发送', 'bind_signup');
+restoreCountdown($('sendCodeBtn'), '发送验证码', 'bind_signup', $('email').value.trim());
+$('email').addEventListener('input', function(){
+  restoreCountdown($('sendCodeBtn'), '发送验证码', 'bind_signup', $('email').value.trim());
+});
 
 async function sendSignupOtp(email, proof){
   var capCode = $('captchaCode').value.trim().toUpperCase();
@@ -2070,7 +2108,7 @@ $('sendCodeBtn').addEventListener('click', async function(){
     var res = await sendSignupOtp(email, null);
     if (res && res.captcha_proof) captchaProof = res.captcha_proof;
     var cd = (res && res.resend_cooldown) || 60;
-    startCountdown(btn, cd, '重新发送', 'bind_signup');
+    startCountdown(btn, cd, '重新发送', 'bind_signup', email);
     toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
   } catch (ex) {
     if (ex && ex.data && ex.data.code === 'human_verification_required') {
@@ -2084,13 +2122,13 @@ $('sendCodeBtn').addEventListener('click', async function(){
           var res2 = await sendSignupOtp(email, proof);
           if (res2 && res2.captcha_proof) captchaProof = res2.captcha_proof;
           var cd2 = (res2 && res2.resend_cooldown) || 60;
-          startCountdown(btn, cd2, '重新发送', 'bind_signup');
+          startCountdown(btn, cd2, '重新发送', 'bind_signup', email);
           toast('<span class="ck">✓</span><span>验证码已发送至邮箱，30 分钟内有效</span>');
           return;
         } catch (ex2) {
           $('err').textContent = ex2.message || '发送失败';
           if (isCaptchaError(ex2)) { $('captchaCode').value = ''; refreshCaptcha(); }
-          if (ex2 && ex2.retryAfter > 0) { startCountdown(btn, ex2.retryAfter, '重新发送', 'bind_signup'); return; }
+          if (shouldStartOtpCooldown(ex2)) { startCountdown(btn, ex2.retryAfter, '重新发送', 'bind_signup', email); return; }
         }
       } else {
         $('err').textContent = '已取消人机验证';
@@ -2100,8 +2138,8 @@ $('sendCodeBtn').addEventListener('click', async function(){
     }
     if (isCaptchaError(ex)) { $('captchaCode').value = ''; refreshCaptcha(); }
     $('err').textContent = ex.message || '发送失败';
-    if (ex && ex.retryAfter > 0) {
-      startCountdown(btn, ex.retryAfter, '重新发送', 'bind_signup');
+    if (shouldStartOtpCooldown(ex)) {
+      startCountdown(btn, ex.retryAfter, '重新发送', 'bind_signup', email);
     } else {
       btn.disabled = false; btn.textContent = prevText;
     }
@@ -2144,6 +2182,7 @@ async function doSignup(){
       credentials:'include',
       cache:'no-store'
     });
+    clearCountdown($('sendCodeBtn'), '发送验证码', 'bind_signup', email);
     broadcastAuth('login', j.user && j.user.user_id);
     toast('<span class="ck">✓</span><span>注册成功，ID: ' + esc(j.user.user_id) + '</span>');
     var welcomeUrl = NEXT_URL;

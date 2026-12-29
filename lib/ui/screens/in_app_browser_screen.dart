@@ -2419,21 +2419,19 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     ];
     final shortcutColors = [p.accent, p.teal, p.indigo, p.purple];
 
-    return CelstAmbientBackground(
-      animate: false,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 560;
-          final topGap = (constraints.maxHeight * 0.10).clamp(24.0, 88.0);
-          return SingleChildScrollView(
-            key: const Key('browser-start-page'),
-            physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              IosSpacing.s20,
-              topGap,
-              IosSpacing.s20,
-              IosSpacing.s32,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 560;
+        final topGap = (constraints.maxHeight * 0.10).clamp(24.0, 88.0);
+        return SingleChildScrollView(
+          key: const Key('browser-start-page'),
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            IosSpacing.s20,
+            topGap,
+            IosSpacing.s20,
+            IosSpacing.s32,
+          ),
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 620),
@@ -2751,8 +2749,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
             ),
           );
         },
-      ),
-    );
+      );
   }
 
   Widget _buildShortcutTile(
@@ -2951,7 +2948,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
       enableWebBeforeUnload: false,
       onBackRequested: () => unawaited(_goBack()),
       child: Scaffold(
-        backgroundColor: p.canvasBg,
+        backgroundColor: _isHomeUrl(_currentUrl) ? Colors.transparent : p.canvasBg,
         body: Column(
           children: [
             if (isWide)
