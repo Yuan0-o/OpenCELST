@@ -468,6 +468,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
 
@@ -552,7 +554,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('使用兑换码续费 Premium'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.ensureVisible(find.text('使用兑换码续费 Premium'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('使用兑换码续费 Premium'));
     await tester.pumpAndSettle();
 
