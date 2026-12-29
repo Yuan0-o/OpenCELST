@@ -177,10 +177,21 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             old_ipa = Path(td) / "old.ipa"
             new_ipa = Path(td) / "new.ipa"
+            alpha_ipa = Path(td) / "alpha.ipa"
+            bad_ipa = Path(td) / "bad.ipa"
             _make_ipa(old_ipa, "cv.opencelst.app", "0.0.1", "1")
             _make_ipa(new_ipa, "cv.opencelst.app", "0.0.1", "72")
+            _make_ipa(alpha_ipa, "cv.opencelst.app", "0.0.1-alpha", "72")
+            _make_ipa(bad_ipa, "cv.opencelst.app", "0.0.2", "72")
             msg = mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1", 72, old_ipa)
             self.assertIn("1 -> 72", msg)
+            # Prerelease expected_version accepts Apple numeric CFBundleShortVersionString or exact match.
+            mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
+            mod.verify_ios(alpha_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
+            with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
+                mod.verify_ios(bad_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
+            with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
+                mod.verify_ios(alpha_ipa, "cv.opencelst.app", "0.0.1", 72, old_ipa)
 
             with self.assertRaisesRegex(ValueError, "did not increase"):
                 mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1", 72, new_ipa)
@@ -189,10 +200,20 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             old_app = Path(td) / "old" / "OpenCELST.app"
             new_app = Path(td) / "new" / "OpenCELST.app"
+            alpha_app = Path(td) / "alpha" / "OpenCELST.app"
+            bad_app = Path(td) / "bad" / "OpenCELST.app"
             _make_macos_app(old_app, "cv.opencelst.app", "0.0.1", "1")
             _make_macos_app(new_app, "cv.opencelst.app", "0.0.1", "72")
+            _make_macos_app(alpha_app, "cv.opencelst.app", "0.0.1-alpha", "72")
+            _make_macos_app(bad_app, "cv.opencelst.app", "0.0.2", "72")
             msg = mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1", 72, old_app)
             self.assertIn("1 -> 72", msg)
+            mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
+            mod.verify_macos(alpha_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
+            with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
+                mod.verify_macos(bad_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
+            with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
+                mod.verify_macos(alpha_app, "cv.opencelst.app", "0.0.1", 72, old_app)
 
             with self.assertRaisesRegex(ValueError, "did not increase"):
                 mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1", 72, new_app)

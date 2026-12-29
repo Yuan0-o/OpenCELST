@@ -162,6 +162,12 @@ def _read_ipa_info(ipa_path: Path) -> tuple[dict, bool]:
         return info, has_icons
 
 
+def _apple_allowed_short_versions(expected_version: str) -> set[str]:
+    clean = expected_version.strip()
+    numeric = clean.split("-", 1)[0].split("+", 1)[0].strip()
+    return {v for v in (clean, numeric) if v}
+
+
 def verify_ios(
     ipa_path: Path,
     expected_app_id: str,
@@ -177,7 +183,7 @@ def verify_ios(
 
     if bundle_id != expected_app_id:
         raise ValueError(f"iOS CFBundleIdentifier mismatch: actual={bundle_id} expected={expected_app_id}")
-    if short_ver != expected_version:
+    if short_ver not in _apple_allowed_short_versions(expected_version):
         raise ValueError(f"iOS CFBundleShortVersionString mismatch: actual={short_ver} expected={expected_version}")
     try:
         build_ver = int(build_ver_raw)
@@ -230,7 +236,7 @@ def verify_macos(
 
     if bundle_id != expected_app_id:
         raise ValueError(f"macOS CFBundleIdentifier mismatch: actual={bundle_id} expected={expected_app_id}")
-    if short_ver != expected_version:
+    if short_ver not in _apple_allowed_short_versions(expected_version):
         raise ValueError(f"macOS CFBundleShortVersionString mismatch: actual={short_ver} expected={expected_version}")
     try:
         build_ver = int(build_ver_raw)
