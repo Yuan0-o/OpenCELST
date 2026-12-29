@@ -121,6 +121,81 @@ class PaperRepository {
     return candidate.toLowerCase().endsWith('.zip');
   }
 
+  static String? _extractZipFileNameFromDisposition(
+    Map<String, String> headers,
+  ) {
+    String? disposition;
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == 'content-disposition') {
+        disposition = entry.value;
+        break;
+      }
+    }
+    if (disposition == null || disposition.trim().isEmpty) return null;
+
+    final utf8Match = RegExp(
+      r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)",
+    ).firstMatch(disposition);
+    if (utf8Match != null) {
+      final raw = utf8Match.group(1)!.trim();
+      String decoded = raw;
+      try {
+        decoded = Uri.decodeComponent(raw);
+      } catch (_) {}
+      final cleaned = decoded.replaceAll('"', '').trim();
+      if (cleaned.isNotEmpty && _hasZipExtension(cleaned)) {
+        return cleaned;
+      }
+    }
+
+    final quotedMatch = RegExp(
+      r'filename\s*=\s*"([^"]+)"',
+      caseSensitive: false,
+    ).firstMatch(disposition);
+    if (quotedMatch != null) {
+      final cleaned = quotedMatch.group(1)!.trim();
+      if (cleaned.isNotEmpty && _hasZipExtension(cleaned)) {
+        return cleaned;
+      }
+    }
+
+    final bareMatch = RegExp(
+      r'filename\s*=\s*([^;\s"]+)',
+      caseSensitive: false,
+    ).firstMatch(disposition);
+    if (bareMatch != null) {
+      final cleaned = bareMatch.group(1)!.trim();
+      if (cleaned.isNotEmpty && _hasZipExtension(cleaned)) {
+        return cleaned;
+      }
+    }
+    return null;
+  }
+
+  /// Imports a downloaded paper ZIP archive while allowing extensionless REST
+  /// endpoints (such as `/api/exercises/{id}/download`) when `Content-Disposition`
+  /// advertises a `.zip` filename or the payload starts with ZIP magic bytes.
+  static CelstPaper importDownloadedPaperBytes(
+    Uint8List bodyBytes, {
+    required String url,
+    Map<String, String> headers = const {},
+  }) {
+    final String? effectiveFileName;
+    if (_hasZipExtension(url)) {
+      effectiveFileName = url;
+    } else {
+      final fromHeader = _extractZipFileNameFromDisposition(headers);
+      if (fromHeader != null) {
+        effectiveFileName = fromHeader;
+      } else if (isZipBytes(bodyBytes)) {
+        effectiveFileName = null;
+      } else {
+        effectiveFileName = url;
+      }
+    }
+    return importFromZipBytes(bodyBytes, fileName: effectiveFileName);
+  }
+
   /// Decodes and strictly validates a `.zip` archive in memory.
   static CelstPaper importFromZipBytes(
     Uint8List zipBytes, {
@@ -621,7 +696,11 @@ class PaperRepository {
       if (resp.statusCode != 200) {
         throw StateError('下载试卷失败 (${resp.statusCode})');
       }
-      paper = importFromZipBytes(resp.bodyBytes, fileName: entry.url);
+      paper = importDownloadedPaperBytes(
+        resp.bodyBytes,
+        url: entry.url,
+        headers: resp.headers,
+      );
     }
     CelstPaper finalPaper = paper;
     final trimmedSourceLabel = entry.sourceLabel?.trim();

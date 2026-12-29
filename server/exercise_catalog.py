@@ -345,7 +345,7 @@ class ExerciseCatalog:
                     "kind": norm_kind,
                     "section": target_section,
                     "filename": fn,
-                    "url": f"/api/exercises/{pid}/download",
+                    "url": f"/api/exercises/{pid}/download.zip",
                     "sourceLabel": raw_source,
                     "posterUrl": str(item.get("posterUrl") or ""),
                     "videoUrl": str(item.get("videoUrl") or ""),

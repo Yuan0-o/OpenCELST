@@ -289,7 +289,7 @@ class ExerciseCatalogTests(unittest.TestCase):
             self.assertEqual(ids, {"full-1", "full-2"})
             by_id = {x["id"]: x for x in full_items}
             self.assertEqual(by_id["full-1"]["sourceLabel"], "AI 模拟卷")
-            self.assertEqual(by_id["full-1"]["url"], "/api/exercises/full-1/download")
+            self.assertEqual(by_id["full-1"]["url"], "/api/exercises/full-1/download.zip")
             self.assertEqual(by_id["full-2"]["sourceLabel"], "Coverr")
             self.assertEqual(by_id["full-2"]["category"], "online_bank")
             self.assertFalse(by_id["full-2"]["isModule"])
@@ -297,6 +297,36 @@ class ExerciseCatalogTests(unittest.TestCase):
             part_a_items = cat.list_items_for_online_bank(kind="part_a", limit=48)
             self.assertEqual([x["id"] for x in part_a_items], ["part-a-only"])
             self.assertTrue(part_a_items[0]["isModule"])
+
+    def test_exercise_download_routes_serve_zip_with_and_without_extension(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from server import app as server_app
+        except Exception as exc:  # pragma: no cover - optional dev deps
+            self.skipTest(f"FastAPI TestClient unavailable: {exc}")
+
+        payload = b"PK\x03\x04dummy-zip-bytes"
+        with tempfile.TemporaryDirectory() as td:
+            cat = ec.ExerciseCatalog(Path(td))
+            unconf = _FakeR2(configured=False)
+            cat.register_paper(
+                paper_id="ai-dl-test-1",
+                title="AI Download Route Test",
+                section="all",
+                source_label="AI 模拟卷",
+                zip_bytes=payload,
+                r2_client=unconf,
+            )
+            client = TestClient(server_app.app)
+            with mock.patch.object(server_app, "EXERCISE_CATALOG", cat):
+                for path in (
+                    "/api/exercises/ai-dl-test-1/download",
+                    "/api/exercises/ai-dl-test-1/download.zip",
+                ):
+                    resp = client.get(path)
+                    self.assertEqual(resp.status_code, 200, path)
+                    self.assertEqual(resp.headers.get("content-type"), "application/zip", path)
+                    self.assertEqual(resp.content, payload, path)
 
 
 if __name__ == "__main__":

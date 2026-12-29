@@ -1209,6 +1209,7 @@ def get_exercise_detail(paper_id: str):
 
 
 @app.get("/api/exercises/{paper_id}/download")
+@app.get("/api/exercises/{paper_id}/download.zip")
 def download_exercise_zip(paper_id: str):
     from fastapi.responses import RedirectResponse
 

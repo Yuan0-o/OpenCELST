@@ -1796,7 +1796,16 @@ jobs:
           assert st_bank == 200, f"online bank status={st_bank}"
           bank_data = json.loads(body_bank)
           assert bank_data.get("ok") is True, f"online bank ok!=True: {bank_data!r}"
-          print(f"[online bank API OK] full_count={len(bank_data.get('items') or [])}")
+          bank_items = bank_data.get("items") or []
+          for _bi in bank_items:
+              _bu = str(_bi.get("url") or "")
+              assert _bu.lower().endswith(".zip"), f"online bank item missing .zip suffix: {_bi!r}"
+          _ex_items = [str(_bi.get("url") or "") for _bi in bank_items if "/api/exercises/" in str(_bi.get("url") or "")]
+          if _ex_items:
+              _ex_url = _ex_items[0] if _ex_items[0].startswith("http") else ("https://api.opencelst.cv" + _ex_items[0])
+              _st_ex, _hdr_ex, _body_ex = fetch(_ex_url)
+              assert _st_ex == 200 and _body_ex[:2] == b"PK", f"exercise download invalid: url={_ex_url} st={_st_ex} head={_body_ex[:8]!r}"
+          print(f"[online bank API OK] full_count={len(bank_items)}")
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"

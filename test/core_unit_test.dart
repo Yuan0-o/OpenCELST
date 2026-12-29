@@ -505,6 +505,37 @@ Welcome to the park.
       final srtZip = Uint8List.fromList(ZipEncoder().encode(srtArchive));
       final withSrt = PaperRepository.importFromZipBytes(srtZip, fileName: 'srt.zip');
       expect(withSrt.partA.subtitles.length, 2);
+
+      // Extensionless REST download URLs (e.g. /api/exercises/{id}/download)
+      final validZip = Uint8List.fromList(ZipEncoder().encode(buildCompleteArchive()));
+      final fromDisposition = PaperRepository.importDownloadedPaperBytes(
+        validZip,
+        url: 'https://api.opencelst.cv/api/exercises/online-2026-12-29-15-105/download',
+        headers: const {
+          'content-disposition': 'attachment; filename="online-2026-12-29-15-105.zip"',
+        },
+      );
+      expect(fromDisposition.id, isNotEmpty);
+
+      final fromMagicBytes = PaperRepository.importDownloadedPaperBytes(
+        validZip,
+        url: 'https://api.opencelst.cv/api/exercises/online-2026-12-29-15-105/download',
+      );
+      expect(fromMagicBytes.id, isNotEmpty);
+
+      final fromZipUrl = PaperRepository.importDownloadedPaperBytes(
+        validZip,
+        url: 'https://api.opencelst.cv/api/exercises/online-2026-12-29-15-105/download.zip',
+      );
+      expect(fromZipUrl.id, isNotEmpty);
+
+      expect(
+        () => PaperRepository.importDownloadedPaperBytes(
+          Uint8List.fromList([1, 2, 3, 4]),
+          url: 'https://api.opencelst.cv/api/exercises/bad/download',
+        ),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     test('Random topic & boosted recorder gain curve work as expected', () async {
