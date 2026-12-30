@@ -764,7 +764,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       }
       final rawDt = now.difference(last).inMilliseconds;
       last = now;
-      final dt = rawDt <= 0 ? 40 : rawDt.clamp(1, 100);
+      final dt = rawDt.clamp(40, 100);
       elapsedMs += dt;
       final doneByEvent =
           completedAtMs >= 0 && elapsedMs >= safeMin && elapsedMs >= completedAtMs + 60;

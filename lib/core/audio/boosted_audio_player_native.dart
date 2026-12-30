@@ -52,6 +52,8 @@ class BoostedAudioPlayer {
   StreamSubscription<void>? _nativeCompleteSub;
   final Map<String, Future<File?>> _inFlightDownloads = {};
   Timer? _segmentTimer;
+  Timer? _contextTimer;
+  Completer<void>? _contextCompleter;
   int _playGen = 0;
   double _volume = 1.0;
   double _playbackRate = 1.0;
@@ -150,6 +152,7 @@ class BoostedAudioPlayer {
     }
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    _cancelContextTimer();
     final player = _player;
     if (player == null) return;
     try {
@@ -589,14 +592,45 @@ class BoostedAudioPlayer {
     return expectedDur;
   }
 
+  void _cancelContextTimer() {
+    _contextTimer?.cancel();
+    _contextTimer = null;
+    final completer = _contextCompleter;
+    _contextCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  Future<void> _configureGlobalContextBounded() async {
+    _cancelContextTimer();
+    final completer = Completer<void>();
+    _contextCompleter = completer;
+    _contextTimer = Timer(const Duration(milliseconds: 250), () {
+      _contextTimer = null;
+      if (identical(_contextCompleter, completer)) _contextCompleter = null;
+      if (!completer.isCompleted) completer.complete();
+    });
+    unawaited(
+      configureGlobalAudioContext().whenComplete(() {
+        if (identical(_contextCompleter, completer)) {
+          _contextTimer?.cancel();
+          _contextTimer = null;
+          _contextCompleter = null;
+        }
+        if (!completer.isCompleted) completer.complete();
+      }),
+    );
+    await completer.future;
+  }
+
   /// Plays a crisp exam "beep" WAV immediately with speakerphone context re-asserted
   /// and cached temp file fallback, without overwriting the player's normal volume.
   Future<Duration?> playBeep(Uint8List wavBytes, {double? volume}) async {
     if (_disposed || wavBytes.isEmpty) return null;
     final gen = ++_playGen;
     try {
-      await configureGlobalAudioContext()
-          .timeout(const Duration(milliseconds: 250));
+      await _configureGlobalContextBounded();
     } catch (_) {}
     if (_disposed || gen != _playGen) return null;
     await _stopUnderlyingPlayer(keepPaused: true);
@@ -666,6 +700,7 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    _cancelContextTimer();
     final player = _player;
     if (player == null) return;
     try {
