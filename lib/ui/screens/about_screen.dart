@@ -6,7 +6,6 @@ import '../../core/app_version.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/update/app_update_manager.dart';
-import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
