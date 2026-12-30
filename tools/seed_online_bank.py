@@ -821,12 +821,7 @@ def _is_preferred_hd_landscape(clip: dict[str, Any]) -> bool:
     return w >= 1280 and h >= 720 and w > h
 
 
-_COMPLETE_VIDEO_SOURCES = ("pexels", "pixabay", "vimeo", "europeana", "wikimedia")
 _FALLBACK_WIKI_KEYWORDS = ("garden", "forest", "books", "ocean", "mountain", "river")
-
-
-def _provider_rank(source: str) -> int:
-    return 0 if (source or "").strip().lower() in _COMPLETE_VIDEO_SOURCES else 1
 
 
 async def _pick_unique_video(
@@ -834,6 +829,7 @@ async def _pick_unique_video(
     used_urls: set[str],
     *,
     target_sec: float = 60.0,
+    preferred_provider: str | None = None,
 ) -> dict[str, Any]:
     picked: list[dict[str, Any]] = []
     acc_dur = 0.0
@@ -841,11 +837,7 @@ async def _pick_unique_video(
     primary_source = ""
 
     def _has_complete_single_clip() -> bool:
-        return bool(
-            picked
-            and _provider_rank(str(picked[0].get("source") or "")) == 0
-            and float(picked[0].get("duration_sec") or 0.0) >= 45.0
-        )
+        return bool(picked and float(picked[0].get("duration_sec") or 0.0) >= 45.0)
 
     def _consume_candidates(raw_clips: list[dict[str, Any]], source_hint: str = "") -> None:
         nonlocal acc_dur, primary_source
@@ -857,10 +849,9 @@ async def _pick_unique_video(
             if not nc["url"] or nc["url"] in used_urls:
                 continue
             normalized.append(nc)
-        # Prefer complete non-Coverr providers, HD landscape, >=45s complete clips, then longest duration.
+        # Prefer HD landscape, >=45s single clips, then longest duration across all active providers (incl. Coverr).
         normalized.sort(
             key=lambda c: (
-                _provider_rank(str(c.get("source") or source_hint)),
                 0 if _is_preferred_hd_landscape(c) else 1,
                 0 if float(c.get("duration_sec") or 0.0) >= 45.0 else 1,
                 -float(c.get("duration_sec") or 0.0),
@@ -878,15 +869,37 @@ async def _pick_unique_video(
             if not primary_source:
                 primary_source = str(source_hint or nc.get("source") or "stock")
 
-    # Pass 1: Resolve complete long HD videos (>= 45s) first.
-    try:
-        res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=45.0)
-        raw_list = list((res or {}).get("clips") or [])
-        _consume_candidates(raw_list, str((res or {}).get("source") or ""))
-    except Exception as exc:
-        print(f"[seed_online_bank] video resolve warning ({query}): {exc}", flush=True)
+    # Pass 1: Resolve using preferred_provider when rotating across configured providers, else general stock.
+    pref = str(preferred_provider or "").strip().lower()
+    if pref:
+        try:
+            res = await video_resolver.resolve_stock_clips(
+                query=query,
+                count=8,
+                min_duration=20.0,
+                preferred_provider=pref,
+            )
+            raw_list = list((res or {}).get("clips") or [])
+            _consume_candidates(raw_list, str((res or {}).get("source") or ""))
+        except Exception as exc:
+            print(f"[seed_online_bank] preferred video resolve warning ({pref}/{query}): {exc}", flush=True)
 
-    # Pass 2: Try Wikimedia complete videos (including broad thematic keywords) before shorter fallbacks.
+        if not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90 and len(picked) < max_clips):
+            try:
+                res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=20.0)
+                raw_list = list((res or {}).get("clips") or [])
+                _consume_candidates(raw_list, str((res or {}).get("source") or ""))
+            except Exception as exc:
+                print(f"[seed_online_bank] video resolve fallback warning ({query}): {exc}", flush=True)
+    else:
+        try:
+            res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=20.0)
+            raw_list = list((res or {}).get("clips") or [])
+            _consume_candidates(raw_list, str((res or {}).get("source") or ""))
+        except Exception as exc:
+            print(f"[seed_online_bank] video resolve warning ({query}): {exc}", flush=True)
+
+    # Pass 2: Keyless Wikimedia Tier 3 fallback when stock providers yielded insufficient coverage.
     if (not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90)) and len(picked) < max_clips:
         for wiki_q, min_d in ((query, 45.0), (query, 20.0)):
             if _has_complete_single_clip() or (acc_dur >= target_sec * 0.90 and picked) or len(picked) >= max_clips:
@@ -913,15 +926,6 @@ async def _pick_unique_video(
                     _consume_candidates(list(wiki_clips or []), "wikimedia")
                 except Exception as exc:
                     print(f"[seed_online_bank] wikimedia broad fallback warning ({kw}): {exc}", flush=True)
-
-    # Pass 3: Relaxed 20s resolve fallback only if still empty or short of coverage.
-    if not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90 and len(picked) < max_clips):
-        try:
-            res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=20.0)
-            raw_list = list((res or {}).get("clips") or [])
-            _consume_candidates(raw_list, str((res or {}).get("source") or ""))
-        except Exception as exc:
-            print(f"[seed_online_bank] relaxed video resolve warning ({query}): {exc}", flush=True)
 
     if not picked:
         return {
@@ -980,9 +984,6 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
             and str(c.get("url") or "").strip().startswith(("http://", "https://"))
         ]
         if not video_clips:
-            return False
-        clip_providers = {str(c.get("provider") or "").strip().lower() for c in video_clips}
-        if clip_providers == {"coverr"}:
             return False
     if expected_section in ("full", "part_b"):
         pb = manifest.get("partB") or {}
@@ -1078,8 +1079,9 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
     }
 
     final_items: list[dict[str, Any]] = []
+    configured_providers = part_a_video.configured_stock_providers()
 
-    for spec in SEED_SPECS:
+    for idx, spec in enumerate(SEED_SPECS):
         sid = spec["id"]
         full_fn = f"{sid}.zip"
         full_zip = out_dir / "full" / full_fn
@@ -1104,7 +1106,15 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
             continue
 
         print(f"[seed_online_bank] building {sid} ({spec['topic']}) ...", flush=True)
-        prefetched = await _pick_unique_video(spec["video_query"], used_video_urls)
+        pref = configured_providers[idx % len(configured_providers)] if configured_providers else None
+        if pref:
+            prefetched = await _pick_unique_video(
+                spec["video_query"],
+                used_video_urls,
+                preferred_provider=pref,
+            )
+        else:
+            prefetched = await _pick_unique_video(spec["video_query"], used_video_urls)
         with tempfile.TemporaryDirectory(prefix=f"oc-bank-{sid}-") as tmp:
             tpath = Path(tmp)
             work_dir = tpath / "work"

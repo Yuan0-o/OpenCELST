@@ -4,7 +4,7 @@
 支持平台：
   - Bilibili：解析 platform=html5 720p MP4 durl 直链（含 WBI 签名自动兜底与内存 TTL 缓存）
   - YouTube：返回合规的 youtube-nocookie.com IFrame API 嵌入描述与可选 oEmbed 元数据
-  - Pexels / Pixabay / Vimeo / Europeana / Wikimedia / Coverr（兜底）：优先返回完整横屏高清长视频直链列表（零图片拼接、不下载视频字节）
+  - Vimeo / Europeana / Coverr / Pexels / Pixabay / Wikimedia：返回横屏高清长视频（约一分钟）直链列表（零图片拼接、不下载视频字节）
 """
 from __future__ import annotations
 
@@ -624,7 +624,7 @@ async def resolve_stock_clips(
     min_duration: float = 45.0,
     preferred_provider: Optional[str] = None,
 ) -> dict[str, Any]:
-    """纯元数据检索 Vimeo -> Europeana -> Pexels -> Pixabay -> Wikimedia -> Coverr（兜底）横屏高清完整视频直链（零静态图、绝不下载视频字节）。"""
+    """纯元数据检索 Vimeo / Europeana / Coverr（轮询均衡使用）-> Pexels / Pixabay -> Wikimedia 横屏高清完整视频直链（零静态图、绝不下载视频字节）。"""
     q = (query or "").strip() or "nature park"
     safe_count = max(1, min(10, int(count or 1)))
     safe_min_dur = max(0.0, min(300.0, float(min_duration if min_duration is not None else 45.0)))
@@ -642,43 +642,20 @@ async def resolve_stock_clips(
     clips: list[dict[str, Any]] = []
     sources_used: set[str] = set()
 
-    explicit_short_loop = bool(pref and pref in part_a_video.SHORT_LOOP_PROVIDERS)
     if pref == "wikimedia":
         configured_providers: list[str] = []
     else:
-        configured_providers = [
-            p for p in part_a_video._resolve_stock_provider_order()
-            if (
-                (p == "pexels" and part_a_video.resolve_pexels_keys())
-                or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
-                or (p == "coverr" and part_a_video.resolve_coverr_keys())
-                or (p == "vimeo" and part_a_video.has_vimeo_credentials())
-                or (p == "europeana" and part_a_video.resolve_europeana_keys())
-            )
-        ]
-        if pref and pref in configured_providers:
-            configured_providers = [pref] + [p for p in configured_providers if p != pref]
+        configured_providers = part_a_video.configured_stock_providers()
+        if pref:
+            if pref in configured_providers:
+                configured_providers = [pref] + [p for p in configured_providers if p != pref]
+        else:
+            configured_providers = part_a_video._rotate_stock_providers(configured_providers)
 
-    if explicit_short_loop:
-        complete_providers: list[str] = []
-        fallback_providers = [p for p in configured_providers if p in part_a_video.SHORT_LOOP_PROVIDERS]
-    else:
-        complete_providers = [p for p in configured_providers if p not in part_a_video.SHORT_LOOP_PROVIDERS]
-        fallback_providers = [p for p in configured_providers if p in part_a_video.SHORT_LOOP_PROVIDERS]
-
-    long_target = max(safe_min_dur, part_a_video.PARTA_MIN_LONG_CLIP_SEC)
-    thresholds: list[float] = []
-    for candidate_t in (
-        long_target,
-        safe_min_dur,
-        part_a_video.PARTA_RELAXED_MIN_CLIP_SEC,
-        part_a_video.PARTA_FLOOR_MIN_CLIP_SEC,
-    ):
-        if candidate_t <= long_target and candidate_t not in thresholds:
-            if candidate_t == long_target or candidate_t <= safe_min_dur:
-                thresholds.append(candidate_t)
-    if safe_min_dur not in thresholds:
-        thresholds.append(safe_min_dur)
+    thresholds: list[float] = [safe_min_dur]
+    for fallback_t in (part_a_video.PARTA_RELAXED_MIN_CLIP_SEC, part_a_video.PARTA_FLOOR_MIN_CLIP_SEC):
+        if fallback_t < safe_min_dur and fallback_t not in thresholds:
+            thresholds.append(fallback_t)
 
     def _append_meta(meta: dict[str, Any]) -> None:
         sources_used.add(meta["source"])
@@ -707,13 +684,76 @@ async def resolve_stock_clips(
             entry["height"] = h
         clips.append(entry)
 
-    def _pick_from_pool(pool: list[dict[str, Any]], *, report_coverr: bool = False) -> list[dict[str, Any]]:
-        if not pool:
-            return []
+    sub_queries = part_a_video._expand_search_queries(q, max_queries=5) or [q]
+    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
+    candidate_pool: list[dict[str, Any]] = []
+    for cur_q in sub_queries:
+        for provider in configured_providers:
+            cands = await part_a_video._collect_provider_candidates(
+                provider,
+                cur_q,
+                used,
+                coverr_headers_by_asset,
+                min_duration=0.0,
+                max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
+            )
+            if cands:
+                candidate_pool.extend(cands)
+                long_hits = sum(
+                    1 for c in cands
+                    if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+                )
+                if pref and provider == pref:
+                    playable_hits = sum(
+                        1 for c in cands
+                        if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
+                        or part_a_video._safe_float(c.get("duration_sec"), 0.0) == 0.0
+                    )
+                    if long_hits >= safe_count or (long_hits >= 1 and safe_count == 1) or playable_hits >= safe_count or (playable_hits >= 1 and safe_count == 1):
+                        break
+                elif not pref:
+                    if long_hits >= safe_count:
+                        break
+                    if provider == configured_providers[0]:
+                        prov_total = sum(
+                            max(0.0, part_a_video._safe_float(c.get("duration_sec"), 0.0))
+                            for c in cands
+                            if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
+                        )
+                        if prov_total >= part_a_video.PARTA_TARGET_CLIP_SEC:
+                            break
+        if candidate_pool:
+            if pref:
+                pref_playable = [
+                    c for c in candidate_pool
+                    if c.get("source") == pref
+                    and (
+                        part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
+                        or part_a_video._safe_float(c.get("duration_sec"), 0.0) == 0.0
+                    )
+                ]
+                if len(pref_playable) >= safe_count or (pref_playable and safe_count == 1):
+                    break
+            elif any(
+                part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+                for c in candidate_pool
+            ):
+                break
+            elif configured_providers:
+                primary_total = sum(
+                    max(0.0, part_a_video._safe_float(c.get("duration_sec"), 0.0))
+                    for c in candidate_pool
+                    if c.get("source") == configured_providers[0]
+                    and part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
+                )
+                if primary_total >= part_a_video.PARTA_TARGET_CLIP_SEC:
+                    break
+
+    if candidate_pool:
         picked_raw: list[dict[str, Any]] = []
         for t in thresholds:
             ranked = part_a_video._rank_long_candidates(
-                pool,
+                candidate_pool,
                 target_sec=max(safe_min_dur, part_a_video.PARTA_TARGET_CLIP_SEC),
                 min_duration=t,
                 max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
@@ -731,94 +771,25 @@ async def resolve_stock_clips(
                     picked_raw.append(item)
                 if picked_raw:
                     break
-        return picked_raw
+        if picked_raw:
+            await part_a_video._report_coverr_stats_for_clips(picked_raw, coverr_headers_by_asset)
+            for item in picked_raw:
+                _append_meta(item)
 
-    sub_queries = part_a_video._expand_search_queries(q, max_queries=5) or [q]
-    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
-    complete_pool: list[dict[str, Any]] = []
-    pref_satisfied = False
-
-    # Pass 1: Complete video API providers (pexels -> pixabay -> vimeo -> europeana).
-    for cur_q in sub_queries:
-        for provider in complete_providers:
-            cands = await part_a_video._collect_provider_candidates(
-                provider,
-                cur_q,
-                used,
-                coverr_headers_by_asset,
-                min_duration=0.0,
-                max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
-            )
-            if cands:
-                complete_pool.extend(cands)
-                if pref and provider == pref and any(
-                    part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
-                    for c in cands
-                ):
-                    pref_satisfied = True
-                    break
-        long_hits = sum(
-            1 for c in complete_pool
-            if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= long_target
-        )
-        if pref_satisfied or long_hits >= safe_count:
-            break
-
-    # Pass 2: Keyless Wikimedia complete videos (strictly BEFORE Coverr).
-    if not explicit_short_loop and not pref_satisfied:
-        long_hits = sum(
-            1 for c in complete_pool
-            if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= long_target
-        )
-        if long_hits < safe_count:
-            wiki_cands = await part_a_video._fetch_wikimedia_video_candidates(
-                q,
-                set(used),
-                min_duration=safe_min_dur,
-                max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
-            )
-            if not wiki_cands and safe_min_dur > part_a_video.PARTA_RELAXED_MIN_CLIP_SEC:
-                wiki_cands = await part_a_video._fetch_wikimedia_video_candidates(
+    if not clips:
+        for t in thresholds:
+            while len(clips) < safe_count:
+                meta = await part_a_video._fetch_wikimedia_video_meta(
                     q,
-                    set(used),
-                    min_duration=part_a_video.PARTA_RELAXED_MIN_CLIP_SEC,
-                    max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
-                )
-            if wiki_cands:
-                complete_pool.extend(wiki_cands)
-
-    # Pass 3: Pick best clips from complete_pool (complete API providers + Wikimedia).
-    if complete_pool:
-        picked_raw = _pick_from_pool(complete_pool)
-        for item in picked_raw:
-            _append_meta(item)
-
-    # Pass 4: Coverr last-resort fallback (or explicit provider=coverr).
-    if not clips and fallback_providers:
-        fallback_pool: list[dict[str, Any]] = []
-        for cur_q in sub_queries:
-            for provider in fallback_providers:
-                cands = await part_a_video._collect_provider_candidates(
-                    provider,
-                    cur_q,
                     used,
-                    coverr_headers_by_asset,
-                    min_duration=0.0,
+                    min_duration=t,
                     max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
                 )
-                if cands:
-                    fallback_pool.extend(cands)
-            if fallback_pool and any(
-                part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
-                for c in fallback_pool
-            ):
+                if not meta:
+                    break
+                _append_meta(meta)
+            if clips:
                 break
-        if fallback_pool:
-            picked_fb = _pick_from_pool(fallback_pool, report_coverr=True)
-            if picked_fb:
-                await part_a_video._report_coverr_stats_for_clips(picked_fb, coverr_headers_by_asset)
-                for item in picked_fb:
-                    _append_meta(item)
 
     if not clips:
         raise RuntimeError(f"未检索到匹配高清视频素材: {q}")

@@ -341,13 +341,12 @@ class CompleteVideoRankingAndRoutingTests(unittest.TestCase):
         ranked = pav._rank_long_candidates(cands, target_sec=60.0, min_duration=15.0, max_duration=600.0)
         self.assertEqual([c["asset_id"] for c in ranked], ["ver", "est", "ext", "near", "short"])
 
-    def test_prefetch_prioritizes_vimeo_and_europeana_complete_video_without_touching_legacy(self) -> None:
+    def test_prefetch_prioritizes_three_primary_providers_without_touching_pexels(self) -> None:
         seen_providers: list[str] = []
 
         async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0):
             seen_providers.append(provider)
             if provider == "vimeo":
-                # Only near-full 48s clip on first hit
                 return [{
                     "source": "vimeo",
                     "asset_id": "v-near",
@@ -357,13 +356,21 @@ class CompleteVideoRankingAndRoutingTests(unittest.TestCase):
                     "duration_verified": True,
                 }]
             if provider == "europeana":
-                # Complete 92s film beats Vimeo's 48s near-full clip!
                 return [{
                     "source": "europeana",
                     "asset_id": "e-full",
                     "url": "https://cdn.europeana.eu/e-full.mp4",
                     "kind": "video",
                     "duration_sec": 92.0,
+                    "duration_verified": True,
+                }]
+            if provider == "coverr":
+                return [{
+                    "source": "coverr",
+                    "asset_id": "c-full",
+                    "url": "https://cdn.coverr.co/c-full.mp4",
+                    "kind": "video",
+                    "duration_sec": 65.0,
                     "duration_verified": True,
                 }]
             raise AssertionError(f"Should never call fallback provider {provider}")
@@ -377,6 +384,7 @@ class CompleteVideoRankingAndRoutingTests(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
         ):
             res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
 
@@ -384,154 +392,163 @@ class CompleteVideoRankingAndRoutingTests(unittest.TestCase):
         self.assertEqual(len(res["clips"]), 1)
         self.assertEqual(res["clips"][0]["asset_id"], "e-full")
         self.assertNotIn("pexels", seen_providers)
-        self.assertNotIn("coverr", seen_providers)
 
-    def test_prefetch_keeps_short_vimeo_clips_without_falling_back_to_coverr(self) -> None:
-        seen_providers: list[str] = []
-
+    def test_prefetch_rotates_vimeo_europeana_and_coverr_equally(self) -> None:
         async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0):
-            seen_providers.append(provider)
             if provider == "vimeo":
                 return [{
                     "source": "vimeo",
-                    "asset_id": f"vs-{len(seen_providers)}",
-                    "url": f"https://cdn.vimeo.com/vs-{len(seen_providers)}.mp4",
+                    "asset_id": "vm-60",
+                    "url": "https://cdn.vimeo.com/vm-60.mp4",
                     "kind": "video",
-                    "duration_sec": 25.0,
-                    "duration_verified": True,
-                }]
-            return []
-
-        env = {
-            "VIMEO_ACCESS_TOKEN": "vt-1",
-            "EUROPEANA_API_KEY": "eu-1",
-            "COVERR_API_KEY": "cv-1",
-        }
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
-        ):
-            res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
-
-        self.assertEqual(res["video_source"], "vimeo")
-        self.assertTrue(len(res["clips"]) >= 1)
-        self.assertNotIn("coverr", seen_providers)
-
-    def test_prefetch_falls_back_to_coverr_when_vimeo_and_europeana_both_empty(self) -> None:
-        seen_providers: list[str] = []
-
-        async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0):
-            seen_providers.append(provider)
-            if provider == "coverr":
-                return [{
-                    "source": "coverr",
-                    "asset_id": "cv-full",
-                    "url": "https://cdn.coverr.co/cv-full.mp4",
-                    "kind": "video",
-                    "duration_sec": 70.0,
-                    "duration_verified": True,
-                }]
-            return []
-
-        env = {
-            "VIMEO_ACCESS_TOKEN": "vt-1",
-            "EUROPEANA_API_KEY": "eu-1",
-            "COVERR_API_KEY": "cv-1",
-        }
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
-            mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=[])),
-            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
-        ):
-            res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
-
-        self.assertEqual(res["video_source"], "coverr")
-        self.assertIn("vimeo", seen_providers)
-        self.assertIn("europeana", seen_providers)
-        self.assertIn("coverr", seen_providers)
-
-    def test_build_part_a_video_prefers_primary_complete_video_over_fallback(self) -> None:
-        seen_providers: list[str] = []
-
-        async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0):
-            seen_providers.append(provider)
-            if provider == "vimeo":
-                return [{
-                    "source": "vimeo",
-                    "asset_id": "vm-45",
-                    "url": "https://cdn.vimeo.com/vm-45.mp4",
-                    "kind": "video",
-                    "duration_sec": 48.0,
+                    "duration_sec": 62.0,
                     "duration_verified": True,
                 }]
             if provider == "europeana":
                 return [{
                     "source": "europeana",
-                    "asset_id": "eu-80",
-                    "url": "https://cdn.europeana.eu/eu-80.mp4",
+                    "asset_id": "eu-60",
+                    "url": "https://cdn.europeana.eu/eu-60.mp4",
                     "kind": "video",
-                    "duration_sec": 80.0,
+                    "duration_sec": 60.0,
                     "duration_verified": True,
                 }]
-            raise AssertionError(f"Should not call fallback provider {provider}")
+            if provider == "coverr":
+                # Even with shorter 22s motion clips, Coverr wins its rotation turn when they cover >= 60s
+                return [
+                    {
+                        "source": "coverr",
+                        "asset_id": f"cv-{i}",
+                        "url": f"https://cdn.coverr.co/cv-{i}.mp4",
+                        "kind": "video",
+                        "duration_sec": 22.0,
+                        "duration_verified": True,
+                    }
+                    for i in range(3)
+                ]
+            return []
 
-        captured_prefetched = {}
+        env = {
+            "VIMEO_ACCESS_TOKEN": "vt-1",
+            "EUROPEANA_API_KEY": "eu-1",
+            "COVERR_API_KEY": "cv-1",
+        }
+        seen_sources: list[str] = []
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
+        ):
+            for _ in range(3):
+                res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+                seen_sources.append(res["video_source"])
+
+        self.assertEqual(seen_sources, ["vimeo", "europeana", "coverr"])
+
+    def test_prefetch_failover_across_all_three_surviving_providers(self) -> None:
+        env = {
+            "VIMEO_ACCESS_TOKEN": "vt-1",
+            "EUROPEANA_API_KEY": "eu-1",
+            "COVERR_API_KEY": "cv-1",
+        }
+        for surviving in ("vimeo", "europeana", "coverr"):
+            with self.subTest(surviving=surviving):
+                pav.reset_stock_rotators()
+
+                async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0, keep=surviving):
+                    if provider == keep:
+                        return [{
+                            "source": keep,
+                            "asset_id": f"{keep}-full",
+                            "url": f"https://cdn.example/{keep}-full.mp4",
+                            "kind": "video",
+                            "duration_sec": 70.0,
+                            "duration_verified": True,
+                        }]
+                    return []
+
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+                    mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=[])),
+                    mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
+                ):
+                    res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+
+                self.assertEqual(res["video_source"], surviving)
+
+    def test_build_part_a_video_rotates_vimeo_europeana_and_coverr(self) -> None:
+        async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=600.0):
+            return [{
+                "source": provider,
+                "asset_id": f"{provider}-80",
+                "url": f"https://cdn.example/{provider}-80.mp4",
+                "kind": "video",
+                "duration_sec": 80.0,
+                "duration_verified": True,
+            }]
+
+        captured_sources: list[str] = []
 
         async def _fake_build(part_a_text, out_dir, prefetched):
-            captured_prefetched.update(prefetched)
+            captured_sources.append(prefetched["video_source"])
             return {"ok": True, "video_source_name": prefetched["video_source"]}
 
         env = {"VIMEO_ACCESS_TOKEN": "vt-1", "EUROPEANA_API_KEY": "eu-1", "COVERR_API_KEY": "cv-1"}
         with (
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
             mock.patch.object(pav, "build_part_a_audio_and_playlist", side_effect=_fake_build),
             tempfile.TemporaryDirectory() as td,
         ):
-            res = asyncio.run(pav.build_part_a_video("Morning walks by the sea bring calm.", Path(td)))
+            for _ in range(3):
+                res = asyncio.run(pav.build_part_a_video("Morning walks by the sea bring calm.", Path(td)))
+                self.assertTrue(res["ok"])
 
-        self.assertTrue(res["ok"])
-        self.assertEqual(captured_prefetched["video_source"], "europeana")
-        self.assertEqual(captured_prefetched["clips"][0]["asset_id"], "eu-80")
-        self.assertNotIn("coverr", seen_providers)
+        self.assertEqual(captured_sources, ["vimeo", "europeana", "coverr"])
 
-    def test_video_resolver_preferred_vimeo(self) -> None:
-        fake_httpx, calls = _make_fake_httpx(
-            lambda *args, **kwargs: _FakeResponse(
-                200,
-                {
-                    "data": [
-                        _vimeo_item(
-                            "909",
-                            duration=105,
-                            play_progressive=[
-                                {"type": "video/mp4", "width": 1920, "height": 1080, "link": "https://cdn.vimeo.com/909.mp4"},
-                            ],
-                        )
-                    ]
-                },
-            )
-        )
+    def test_video_resolver_preferred_providers_and_rotation(self) -> None:
+        async def _fake_collect(provider, _q, _used, _hdrs, *, min_duration=0.0, max_duration=600.0):
+            dur = 25.0 if provider == "coverr" else 60.0
+            return [{
+                "source": provider,
+                "asset_id": f"{provider}-1",
+                "url": f"https://cdn.example/{provider}.mp4",
+                "kind": "video",
+                "duration_sec": dur,
+                "width": 1920,
+                "height": 1080,
+            }]
+
+        env = {"VIMEO_ACCESS_TOKEN": "vt-1", "EUROPEANA_API_KEY": "eu-1", "COVERR_API_KEY": "cv-1"}
         with (
-            mock.patch.dict(os.environ, {"VIMEO_ACCESS_TOKEN": "vt-1", "COVERR_API_KEY": "cv-1"}, clear=True),
-            mock.patch.object(pav, "httpx", fake_httpx),
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
         ):
-            res = asyncio.run(
-                vr.resolve_stock_clips("ocean", count=1, min_duration=45.0, preferred_provider="vimeo")
-            )
-        self.assertEqual(res["provider"], "vimeo")
-        self.assertEqual(res["clips"][0]["url"], "https://cdn.vimeo.com/909.mp4")
-        self.assertEqual(len(calls), 1)
-        self.assertIn("api.vimeo.com", calls[0]["url"])
+            for pref in ("vimeo", "europeana", "coverr"):
+                res = asyncio.run(
+                    vr.resolve_stock_clips("ocean", count=1, min_duration=45.0, preferred_provider=pref)
+                )
+                self.assertEqual(res["provider"], pref)
+                self.assertEqual(res["clips"][0]["provider"], pref)
+
+            general_sources: list[str] = []
+            for q in ("alpha", "beta", "gamma"):
+                res = asyncio.run(vr.resolve_stock_clips(q, count=1, min_duration=20.0))
+                general_sources.append(res["provider"])
+            self.assertEqual(general_sources, ["vimeo", "europeana", "coverr"])
 
 
 class VimeoAndEuropeanaSecretIsolationTests(unittest.TestCase):
     def test_vault_section_and_denylist_and_env_example(self) -> None:
         env_example = (ROOT_DIR / "server" / ".env.example").read_text(encoding="utf-8")
-        for key in ("VIMEO_ACCESS_TOKEN", "VIMEO_CLIENT_ID", "VIMEO_CLIENT_SECRET", "EUROPEANA_API_KEY"):
+        for key in ("VIMEO_ACCESS_TOKEN", "VIMEO_CLIENT_ID", "VIMEO_CLIENT_SECRET", "EUROPEANA_API_KEY", "COVERR_API_KEY"):
             self.assertRegex(env_example, re.compile(rf"^{key}=$", re.MULTILINE))
             self.assertTrue(sv._is_denied_output_key(key), f"{key} must be denied in CI vault output")
+        section4 = dict(sv._SECTION_KEYS).get("[4] Stock Video & Media APIs", ())
+        self.assertIn("PARTA_VIDEO_PROVIDER_ROTATION", section4)
 
         section4 = dict(sv._SECTION_KEYS).get("[4] Stock Video & Media APIs", ())
         for key in (

@@ -321,6 +321,7 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "PARTA_BGM_ENABLED",
             "PARTA_MIN_CLIP_SEC",
             "PARTA_VIDEO_PROVIDER_ORDER",
+            "PARTA_VIDEO_PROVIDER_ROTATION",
             "COVERR_API_KEY",
             "COVERR_API_KEY_2",
             "COVERR_API_KEY_3",

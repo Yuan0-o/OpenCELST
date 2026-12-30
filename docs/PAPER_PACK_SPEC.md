@@ -219,13 +219,11 @@ my-paper.zip
 
 完整流式架构与缓存矩阵详见 [`VIDEO_STREAMING_ARCHITECTURE.md`](VIDEO_STREAMING_ARCHITECTURE.md)：
 
-- **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 与 `server/app.py` 从内置 20 组纪录片主题（`DOCUMENTARY_SEED_THEMES`）随机抽取 2 组作为检索种子，执行五层自动降级（Vimeo / Europeana 首选，完整视频优先，Wikimedia 优先于 Coverr 末位兜底）：
-  - **Tier 1**：默认按 `PARTA_VIDEO_PROVIDER_ORDER`（`vimeo,europeana,pexels,pixabay,coverr`）检索横屏高清（`>= 1280×720`，优先 1080p）直链。当配置了 `Vimeo` 或 `Europeana`（且未显式覆盖顺序）时，AI 生卷**优先仅检索二者**并严格执行**完整视频优先**（`>= 60s` 已核实时长完整视频 > 估算完整 > `180～600s` 较长完整 > `>= 45s` 近完整单段 > 多段覆盖）；`Vimeo`（支持 Token 与 `VIMEO_CLIENT_ID`/`VIMEO_CLIENT_SECRET` OAuth 交换；遇 `filter=CC` 返回 `400` 或空结果时自动回退至 `filter=CC` 无 `filter_playable` 及 `filter=embeddable`；仅 `public` 只读权限无直链时输出合规 `kind: "vimeo_embed"` 播放器地址与封面图）、`Europeana`（`X-Api-Key` 请求头、`profile=rich`、多格式时长解析）、`Pexels` / `Pixabay` / `Coverr` 均支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After`、`X-RateLimit-Reset` 或默认 `300s` 冷却）。
-  - **Tier 1b**：备选完整源未命中时尝试 Pexels Popular（`/v1/videos/popular`）。
-  - **Tier 2（免 Key 完整视频源，优先于 Coverr）**：**Wikimedia Commons**（`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
-  - **Tier 3**：总覆盖不足 `60s` 时继续以扩展主题与宽泛自然/城市关键词补齐完整源候选池，并按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）无缝覆盖 `60s`。
-  - **Tier 4（Coverr 末位兜底）**：仅当全部完整视频源与 Wikimedia 均无可用视频时才尝试 Coverr（过滤缩略图 URL 并优先排除 `still shot` 静帧描述）。
-  - **Tier 5（离线回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕（绝不使用静态图片拼接视频）。
+- **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 与 `server/app.py` 从内置 20 组纪录片主题（`DOCUMENTARY_SEED_THEMES`）随机抽取 2 组作为检索种子，执行四层自动降级（Vimeo / Europeana / Coverr 同时保留并均衡轮询，优先完整视频）：
+  - **Tier 1**：默认按 `PARTA_VIDEO_PROVIDER_ORDER`（`vimeo,europeana,pexels,pixabay,coverr`）过滤已配置源；当配置了 `Vimeo` 或 `Europeana`（且未显式覆盖顺序）时，将已配置的 **`Vimeo` / `Europeana` / `Coverr`** 一并纳入主力轮询池（`PARTA_VIDEO_PROVIDER_ROTATION=1` 默认开启，均衡使用、故障自动切换）；优先单段 `>= 60s`（上限 `600s`）已核实时长完整视频，其次估算完整与 `>= 45s`（`PARTA_MIN_CLIP_SEC`）近完整单段，若当前轮询源多段动态高清视频已覆盖目标时长亦直接选用。`Vimeo`（支持 Token 与 `VIMEO_CLIENT_ID`/`VIMEO_CLIENT_SECRET` OAuth 交换；遇 `filter=CC` 返回 `400` 或空结果时自动回退至 `filter=CC` 无 `filter_playable` 及 `filter=embeddable`；仅 `public` 只读权限无直链时输出合规 `kind: "vimeo_embed"` 播放器地址与封面图）、`Europeana`（`X-Api-Key`、`profile=rich`、多格式时长解析）、`Coverr`（过滤缩略图 URL 并优先排除 `still shot` 静帧描述）、`Pexels` / `Pixabay` 均支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After`、`X-RateLimit-Reset` 或默认 `300s` 冷却）。
+  - **Tier 1b / 2**：主力池均无可用视频时降级至备选完整源（Pexels / Pixabay）与 Pexels Popular（`/v1/videos/popular`），总覆盖不足 `60s` 时补齐候选池。
+  - **Tier 3（免 Key 兜底）**：**Wikimedia Commons**（`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
+  - **Tier 4（离线回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕（绝不使用静态图片拼接视频）。
   - **看画面写稿与打包**：将抓取片段的 `title` / `description` / `tags` / `duration_sec` 注入 Prompt 编写 95～115 词 `partA.text`，合成 `media/partA/audio.mp3`（58～62s）并组装 `partA.videoSource`（`mode: "clip_playlist"`，`hasAudioTrack: false`），显式移除 `videoAsset` 与 `videoUrl`，不向 `.zip` 打包 `.mp4`。
 - **无状态解析接口（`GET /api/video/resolve`）**：内存 LRU + TTL 缓存最多 500 条、零落盘、零视频字节代理——B站直链 15 分钟（`900s`，支持可选 `BILIBILI_SESSDATA`）、素材直链 30 分钟（`1800s`）、YouTube oEmbed 60 分钟（`3600s`）；旧端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`。
 - **内置 48 套真题（2016–2026）**：媒体归档位于 GitHub prerelease 标签 `media-2016-2026`，由 VPS `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 静态直出（主 `api.opencelst.cv`，备 `app.opencelst.cv`，`provider: "direct_url"`、`mode: "single_stream"`）。

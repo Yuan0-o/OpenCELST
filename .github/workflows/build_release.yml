@@ -1810,9 +1810,26 @@ jobs:
           assert st == 200, f"api health status={st}"
           health_data = json.loads(body)
           assert health_data.get("status") == "ok", f"api health body={body!r}"
-          video_resolvers = [str(p) for p in (health_data.get("video_resolvers") or [])]
-          assert "vimeo" in video_resolvers and "europeana" in video_resolvers, f"missing vimeo/europeana in video_resolvers: {video_resolvers!r}"
-          print(f"[video resolvers OK] resolvers={video_resolvers} source={health_data.get('stock_video_source')!r}")
+          video_resolvers = [str(p).strip().lower() for p in (health_data.get("video_resolvers") or [])]
+          missing_resolvers = {"coverr", "vimeo", "europeana"} - set(video_resolvers)
+          assert not missing_resolvers, f"missing expected video_resolvers={sorted(missing_resolvers)} in {video_resolvers!r}"
+          stock_src_str = str(health_data.get("stock_video_source") or "")
+          assert "coverr" in stock_src_str.lower(), f"expected coverr active in stock_video_source, got {stock_src_str!r}"
+          print(f"[video resolvers OK] resolvers={video_resolvers} source={stock_src_str!r}")
+          st_cov, _hdr_cov, body_cov = fetch("https://api.opencelst.cv/api/video/resolve?provider=coverr&query=ocean&count=1&min_duration=10")
+          assert st_cov == 200, f"coverr resolve status={st_cov}"
+          cov_data = json.loads(body_cov)
+          cov_clips = cov_data.get("clips") or []
+          assert cov_clips, f"coverr resolve returned empty clips: {cov_data!r}"
+          print(f"[coverr resolve OK] provider={cov_data.get('provider')} clips={len(cov_clips)}")
+          for _opt_prov in ("europeana", "vimeo"):
+              if _opt_prov in stock_src_str.lower():
+                  try:
+                      _st_op, _hdr_op, _body_op = fetch(f"https://api.opencelst.cv/api/video/resolve?provider={_opt_prov}&query=nature&count=1&min_duration=10")
+                      _op_data = json.loads(_body_op)
+                      print(f"[{_opt_prov} resolve probe] status={_st_op} provider={_op_data.get('provider')} clips={len(_op_data.get('clips') or [])}")
+                  except Exception as _op_exc:
+                      print(f"[{_opt_prov} resolve probe warn] {type(_op_exc).__name__}: {_op_exc}")
           sv_status = health_data.get("secret_vault") or {}
           assert sv_status.get("enabled") is True, f"secret_vault not enabled: {sv_status!r}"
           assert sv_status.get("oidc_required") is True, f"secret_vault oidc_required not True: {sv_status!r}"

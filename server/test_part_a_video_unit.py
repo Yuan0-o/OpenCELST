@@ -84,7 +84,7 @@ class PartAVideoUnitTests(unittest.TestCase):
             clear=True,
         ):
             src = pav.active_video_source()
-        self.assertEqual(src, "pexels x2 -> wikimedia_video_free -> coverr")
+        self.assertEqual(src, "pexels x2 -> coverr -> wikimedia_video_free")
         self.assertEqual(pav.DEFAULT_STOCK_PROVIDER_ORDER[-1], "coverr")
         self.assertEqual(
             pav.DEFAULT_STOCK_PROVIDER_ORDER,
@@ -300,7 +300,7 @@ class PartAVideoUnitTests(unittest.TestCase):
         self.assertIn("library", expanded)
         self.assertLessEqual(len(expanded), 5)
 
-    def test_prefetch_prefers_complete_source_and_wikimedia_over_coverr(self) -> None:
+    def test_prefetch_uses_active_coverr_and_falls_back_to_wikimedia(self) -> None:
         coverr_called = {"n": 0}
 
         async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=300.0):
@@ -311,7 +311,7 @@ class PartAVideoUnitTests(unittest.TestCase):
                     "kind": "video",
                     "source": "coverr",
                     "asset_id": "cov-1",
-                    "title": "Still shot",
+                    "title": "Ocean Waves",
                     "duration_sec": 60.0,
                     "width": 1920,
                     "height": 1080,
@@ -336,8 +336,17 @@ class PartAVideoUnitTests(unittest.TestCase):
         ):
             res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
 
-        self.assertEqual(res["video_source"], "wikimedia")
-        self.assertEqual(coverr_called["n"], 0)
+        self.assertEqual(res["video_source"], "coverr")
+        self.assertGreaterEqual(coverr_called["n"], 1)
+
+        with (
+            mock.patch.dict(os.environ, {"EUROPEANA_API_KEY": "eu-1", "COVERR_API_KEY": "c-1"}, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", new=mock.AsyncMock(return_value=[])),
+            mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=wiki_long)),
+        ):
+            res_wiki = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+
+        self.assertEqual(res_wiki["video_source"], "wikimedia")
 
     def test_fetch_coverr_candidates_filters_images_and_deprioritizes_still_shots(self) -> None:
         hits = [

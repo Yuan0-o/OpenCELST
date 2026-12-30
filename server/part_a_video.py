@@ -19,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -55,7 +56,7 @@ PARTA_MIN_HD_WIDTH = 1280
 PARTA_MIN_HD_HEIGHT = 720
 PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
 PLAYABLE_VIDEO_KINDS = frozenset({"video", "vimeo_embed"})
-AI_PAPER_PRIMARY_PROVIDERS = ("vimeo", "europeana")
+AI_PAPER_PRIMARY_PROVIDERS = ("vimeo", "europeana", "coverr")
 DEFAULT_STOCK_PROVIDER_ORDER = ("vimeo", "europeana", "pexels", "pixabay", "coverr")
 COMPLETE_VIDEO_PROVIDERS = ("vimeo", "europeana", "pexels", "pixabay")
 SHORT_LOOP_PROVIDERS = ("coverr",)
@@ -1026,6 +1027,47 @@ def _resolve_stock_provider_order(env: Optional[Mapping[str, str]] = None) -> li
     return picked or list(DEFAULT_STOCK_PROVIDER_ORDER)
 
 
+def configured_stock_providers(env: Optional[Mapping[str, str]] = None) -> list[str]:
+    """返回当前按 PARTA_VIDEO_PROVIDER_ORDER 排序且已配置凭证的全部视频素材源。"""
+    source = os.environ if env is None else env
+    return [
+        p for p in _resolve_stock_provider_order(source)
+        if (
+            (p == "vimeo" and has_vimeo_credentials(source))
+            or (p == "europeana" and resolve_europeana_keys(source))
+            or (p == "pexels" and resolve_pexels_keys(source))
+            or (p == "pixabay" and resolve_pixabay_keys(source))
+            or (p == "coverr" and resolve_coverr_keys(source))
+        )
+    ]
+
+
+def _is_provider_rotation_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
+    source = os.environ if env is None else env
+    raw = str(source.get("PARTA_VIDEO_PROVIDER_ROTATION", "1") or "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+_STOCK_PROVIDER_LOCK = threading.Lock()
+_STOCK_PROVIDER_CURSOR = 0
+
+
+def _rotate_stock_providers(
+    providers: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> list[str]:
+    """在所有已配置视频源之间轮询起始位置，保证 Vimeo / Europeana / Coverr 都被均衡使用。"""
+    global _STOCK_PROVIDER_CURSOR
+    items = list(providers)
+    if len(items) <= 1 or not _is_provider_rotation_enabled(env):
+        return items
+    with _STOCK_PROVIDER_LOCK:
+        start = _STOCK_PROVIDER_CURSOR % len(items)
+        _STOCK_PROVIDER_CURSOR += 1
+    return items[start:] + items[:start]
+
+
 def _get_rust_rotator():
     try:
         from server import rust_accel as _ra
@@ -1121,12 +1163,15 @@ def reset_vimeo_rotator() -> None:
 
 def reset_stock_rotators() -> None:
     """重置所有视频素材 API 供应商的轮询与冷却状态。"""
+    global _STOCK_PROVIDER_CURSOR
     _DEFAULT_COVERR_ROTATOR.reset()
     _DEFAULT_PEXELS_ROTATOR.reset()
     _DEFAULT_PIXABAY_ROTATOR.reset()
     _DEFAULT_VIMEO_ROTATOR.reset()
     _DEFAULT_EUROPEANA_ROTATOR.reset()
     _VIMEO_OAUTH_CACHE.update({"token": "", "expires_at": 0.0, "cred_key": ""})
+    with _STOCK_PROVIDER_LOCK:
+        _STOCK_PROVIDER_CURSOR = 0
 
 
 def _is_coverr_rate_limit(status_code: int, response: Any) -> bool:
@@ -1342,22 +1387,13 @@ def _resolve_ai_provider_tiers(
     """返回 AI 生卷视频供应商两级优先级：(primary, fallback)。
 
     当未显式指定 PARTA_VIDEO_PROVIDER_ORDER 且已配置 Vimeo 或 Europeana 时，
-    仅优先检索 Vimeo / Europeana（完整视频优先）；只有当二者均无可用视频时才降级到
-    Pexels / Pixabay / Coverr。
+    将已配置的 Vimeo / Europeana / Coverr 一并纳入主力轮询池（均衡使用、故障自动切换）；
+    只有当主力池均无可用视频时才降级到 Pexels / Pixabay 与免 Key Wikimedia Commons。
     """
     source = os.environ if env is None else env
-    configured = [
-        p for p in _resolve_stock_provider_order(source)
-        if (
-            (p == "vimeo" and has_vimeo_credentials(source))
-            or (p == "europeana" and resolve_europeana_keys(source))
-            or (p == "pexels" and resolve_pexels_keys(source))
-            or (p == "pixabay" and resolve_pixabay_keys(source))
-            or (p == "coverr" and resolve_coverr_keys(source))
-        )
-    ]
+    configured = configured_stock_providers(source)
     explicit_order = str(source.get("PARTA_VIDEO_PROVIDER_ORDER", "") or "").strip()
-    if not explicit_order and any(p in AI_PAPER_PRIMARY_PROVIDERS for p in configured):
+    if not explicit_order and any(p in ("vimeo", "europeana") for p in configured):
         primary = [p for p in configured if p in AI_PAPER_PRIMARY_PROVIDERS]
         fallback = [p for p in configured if p not in AI_PAPER_PRIMARY_PROVIDERS]
         return primary, fallback
@@ -1372,21 +1408,12 @@ def active_video_source() -> str:
         "vimeo": len(resolve_vimeo_tokens()) or (1 if resolve_vimeo_client_credentials() else 0),
         "europeana": len(resolve_europeana_keys()),
     }
-    order = _resolve_stock_provider_order()
     sources: list[str] = []
-    for name in order:
-        if name in SHORT_LOOP_PROVIDERS:
-            continue
+    for name in _resolve_stock_provider_order():
         count = provider_counts.get(name, 0)
         if count > 0:
             sources.append(name if count == 1 else f"{name} x{count}")
     sources.append("wikimedia_video_free")
-    for name in order:
-        if name not in SHORT_LOOP_PROVIDERS:
-            continue
-        count = provider_counts.get(name, 0)
-        if count > 0:
-            sources.append(name if count == 1 else f"{name} x{count}")
     return " -> ".join(sources)
 
 
@@ -2776,28 +2803,12 @@ async def prefetch_random_part_a_clips(
     on_progress: Optional[Callable[[float, str], None]] = None,
     target_duration_sec: float = PARTA_TARGET_CLIP_SEC,
 ) -> dict:
-    """随机选择纪录片视觉主题，按 Vimeo/Europeana 首选 -> 其他完整源 -> Wikimedia -> Coverr 兜底检索完整横屏高清视频（零 VPS 落盘）。"""
+    """随机选择纪录片视觉主题，在已配置主力视频源（Vimeo / Europeana / Coverr）间轮询均衡筛选高清视频直链，未命中降级 Pexels/Pixabay 与 Wikimedia（零 VPS 落盘）。"""
     del out_dir, clip_count
     min_long_sec = _resolve_min_long_clip_sec()
-    configured_providers = [
-        p_name for p_name in _resolve_stock_provider_order()
-        if (
-            (p_name == "vimeo" and has_vimeo_credentials())
-            or (p_name == "europeana" and resolve_europeana_keys())
-            or (p_name == "pexels" and resolve_pexels_keys())
-            or (p_name == "pixabay" and resolve_pixabay_keys())
-            or (p_name == "coverr" and resolve_coverr_keys())
-        )
-    ]
-    short_loop = [p_name for p_name in configured_providers if p_name in SHORT_LOOP_PROVIDERS]
-    non_short = [p_name for p_name in configured_providers if p_name not in SHORT_LOOP_PROVIDERS]
-    explicit_order = str(os.environ.get("PARTA_VIDEO_PROVIDER_ORDER", "") or "").strip()
-    if not explicit_order and any(p_name in AI_PAPER_PRIMARY_PROVIDERS for p_name in non_short):
-        ai_primary = [p_name for p_name in non_short if p_name in AI_PAPER_PRIMARY_PROVIDERS]
-        other_complete = [p_name for p_name in non_short if p_name not in AI_PAPER_PRIMARY_PROVIDERS]
-    else:
-        ai_primary = []
-        other_complete = non_short
+    primary_raw, fallback_raw = _resolve_ai_provider_tiers()
+    ai_primary = _rotate_stock_providers(primary_raw)
+    other_providers = _rotate_stock_providers(fallback_raw)
 
     themes = list(DOCUMENTARY_SEED_THEMES)
     random.shuffle(themes)
@@ -2852,7 +2863,8 @@ async def prefetch_random_part_a_clips(
             "keyframes_b64": [],
         }
 
-    # Stage 1: AI primary tier (Vimeo & Europeana when configured; never touch other tiers if any video found).
+    # Stage 1: Rotated active primary pool (Vimeo / Europeana / Coverr when Vimeo or Europeana configured;
+    # otherwise configured order across Pexels / Pixabay / Coverr).
     if ai_primary:
         collected_ai_primary: list[dict] = []
         total_steps = max(1, len(selected_themes) * max(1, len(ai_primary)))
@@ -2862,6 +2874,7 @@ async def prefetch_random_part_a_clips(
             random.shuffle(shuffled_q)
             search_queries = [shuffled_q[0], theme_name] if shuffled_q else [theme_name]
             for provider in ai_primary:
+                provider_valid_hd: list[dict] = []
                 for q in search_queries[:2]:
                     cands = await _collect_provider_candidates(
                         provider,
@@ -2875,6 +2888,7 @@ async def prefetch_random_part_a_clips(
                     if not valid_hd:
                         continue
                     collected_ai_primary.extend(valid_hd)
+                    provider_valid_hd.extend(valid_hd)
                     complete_ranked = _rank_long_candidates(
                         valid_hd,
                         target_sec=target_duration_sec,
@@ -2883,6 +2897,27 @@ async def prefetch_random_part_a_clips(
                     )
                     if complete_ranked:
                         return await _finalize_single(complete_ranked[0], theme_name)
+                # Fast Path B: allow the rotated primary provider's motion clips (e.g. Coverr 20-30s)
+                # to win its turn as soon as they cover target_duration_sec.
+                if provider_valid_hd and _covered_duration(provider_valid_hd) >= target_duration_sec:
+                    picked_prov = _select_cover_clips(
+                        provider_valid_hd,
+                        target_sec=target_duration_sec,
+                        max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+                    )
+                    if picked_prov:
+                        await _report_coverr_stats_for_clips(picked_prov, coverr_headers_by_asset)
+                        for item in picked_prov:
+                            aid = item.get("asset_id")
+                            used.add(f"{item['source']}:{aid}" if aid else item["url"])
+                            used.add(item["url"])
+                        _report_picked_meta(picked_prov, theme_name, on_progress)
+                        return {
+                            "theme": theme_name,
+                            "clips": picked_prov,
+                            "video_source": provider,
+                            "keyframes_b64": [],
+                        }
                 done_steps += 1
                 if on_progress is not None:
                     on_progress(
@@ -2890,7 +2925,7 @@ async def prefetch_random_part_a_clips(
                         f"正在筛选 {provider} 高清完整视频（{theme_name}）...",
                     )
 
-        # Up to 2 broad queries on Vimeo/Europeana looking for a complete single video.
+        # Up to 2 broad queries across ai_primary looking for a complete single video.
         broad_for_complete = ["nature", "ocean", "forest", "city", "mountain", "river"]
         random.shuffle(broad_for_complete)
         for q_broad in broad_for_complete[:2]:
@@ -2960,6 +2995,7 @@ async def prefetch_random_part_a_clips(
                 max_clips=PARTA_MAX_PLAYLIST_CLIPS,
             )
             if picked_ai:
+                await _report_coverr_stats_for_clips(picked_ai, coverr_headers_by_asset)
                 sources_used = sorted({str(c.get("source") or "stock") for c in picked_ai})
                 _report_picked_meta(picked_ai, primary_theme, on_progress)
                 return {
@@ -2969,16 +3005,16 @@ async def prefetch_random_part_a_clips(
                     "keyframes_b64": [],
                 }
 
-    # Stage 2: Other complete video providers (Pexels / Pixabay, or explicit non-Coverr order).
-    collected_complete_hd: list[dict] = []
-    if other_complete:
-        total_steps = max(1, len(selected_themes) * max(1, len(other_complete)))
+    # Stage 2: Secondary configured providers (e.g. Pexels / Pixabay when primary pool returned empty).
+    collected_secondary_hd: list[dict] = []
+    if other_providers:
+        total_steps = max(1, len(selected_themes) * max(1, len(other_providers)))
         done_steps = 0
         for theme_name, queries in selected_themes:
             shuffled_q = list(queries)
             random.shuffle(shuffled_q)
             search_queries = [shuffled_q[0], theme_name] if shuffled_q else [theme_name]
-            for provider in other_complete:
+            for provider in other_providers:
                 for q in search_queries[:2]:
                     cands = await _collect_provider_candidates(
                         provider,
@@ -2991,7 +3027,7 @@ async def prefetch_random_part_a_clips(
                     valid_hd = [c for c in cands if _is_valid_hd(c)]
                     if not valid_hd:
                         continue
-                    collected_complete_hd.extend(valid_hd)
+                    collected_secondary_hd.extend(valid_hd)
                     complete_ranked = _rank_long_candidates(
                         valid_hd,
                         target_sec=target_duration_sec,
@@ -3007,9 +3043,9 @@ async def prefetch_random_part_a_clips(
                         f"正在筛选 {provider} 高清长视频（{theme_name}）...",
                     )
 
-        if collected_complete_hd:
+        if collected_secondary_hd:
             near_full_ranked = _rank_long_candidates(
-                collected_complete_hd,
+                collected_secondary_hd,
                 target_sec=target_duration_sec,
                 min_duration=min_long_sec,
                 max_duration=PARTA_MAX_CLIP_SEC,
@@ -3017,7 +3053,7 @@ async def prefetch_random_part_a_clips(
             if near_full_ranked:
                 return await _finalize_single(near_full_ranked[0], primary_theme)
 
-        if "pexels" in other_complete:
+        if "pexels" in other_providers:
             pop_cands = await _fetch_pexels_candidates(
                 "popular",
                 used,
@@ -3035,7 +3071,7 @@ async def prefetch_random_part_a_clips(
                 chosen = pop_ranked[0]
                 return await _finalize_single(chosen, chosen.get("title") or primary_theme)
 
-    # Stage 3: Keyless Wikimedia Commons complete HD video (strictly BEFORE Coverr).
+    # Stage 3: Keyless Wikimedia Commons HD video fallback.
     if on_progress is not None:
         on_progress(0.62, "正在尝试 Wikimedia 完整高清视频源...")
     wiki_keywords: list[str] = []
@@ -3062,7 +3098,7 @@ async def prefetch_random_part_a_clips(
         )
         if not w_cands:
             continue
-        collected_complete_hd.extend(w_cands)
+        collected_secondary_hd.extend(w_cands)
         long_wiki = _rank_long_candidates(
             w_cands,
             target_sec=target_duration_sec,
@@ -3081,11 +3117,11 @@ async def prefetch_random_part_a_clips(
                 "keyframes_b64": [],
             }
 
-    if other_complete and _covered_duration(collected_complete_hd) < target_duration_sec:
+    if other_providers and _covered_duration(collected_secondary_hd) < target_duration_sec:
         for q_fill in _build_broad_fill_queries(limit=4):
-            if _covered_duration(collected_complete_hd) >= target_duration_sec:
+            if _covered_duration(collected_secondary_hd) >= target_duration_sec:
                 break
-            for provider in other_complete:
+            for provider in other_providers:
                 cands = await _collect_provider_candidates(
                     provider,
                     q_fill,
@@ -3097,7 +3133,7 @@ async def prefetch_random_part_a_clips(
                 valid_hd = [c for c in cands if _is_valid_hd(c)]
                 if not valid_hd:
                     continue
-                collected_complete_hd.extend(valid_hd)
+                collected_secondary_hd.extend(valid_hd)
                 long_ranked = _rank_long_candidates(
                     valid_hd,
                     target_sec=target_duration_sec,
@@ -3106,16 +3142,17 @@ async def prefetch_random_part_a_clips(
                 )
                 if long_ranked:
                     return await _finalize_single(long_ranked[0], primary_theme)
-                if _covered_duration(collected_complete_hd) >= target_duration_sec:
+                if _covered_duration(collected_secondary_hd) >= target_duration_sec:
                     break
 
-    if collected_complete_hd:
+    if collected_secondary_hd:
         picked = _select_cover_clips(
-            collected_complete_hd,
+            collected_secondary_hd,
             target_sec=target_duration_sec,
             max_clips=PARTA_MAX_PLAYLIST_CLIPS,
         )
         if picked:
+            await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
             sources_used = sorted({str(c.get("source") or "stock") for c in picked})
             _report_picked_meta(picked, primary_theme, on_progress)
             return {
@@ -3125,69 +3162,7 @@ async def prefetch_random_part_a_clips(
                 "keyframes_b64": [],
             }
 
-    # Stage 4: Coverr last-resort fallback (only when Stages 1-3 yielded zero videos).
-    collected_fallback_hd: list[dict] = []
-    if short_loop:
-        if on_progress is not None:
-            on_progress(0.80, "完整视频源暂无匹配，正在尝试 Coverr 备用视频...")
-        fb_queries: list[str] = []
-        seen_fq: set[str] = set()
-        for t_name, t_qs in themes[:5]:
-            for cand_q in ((list(t_qs[:1]) if t_qs else []) + [t_name]):
-                qk = cand_q.strip().lower()
-                if qk and qk not in seen_fq:
-                    seen_fq.add(qk)
-                    fb_queries.append(cand_q)
-        for q_fb in ["nature", "ocean", "forest", "mountain", "sunset", "city"]:
-            if q_fb not in seen_fq:
-                seen_fq.add(q_fb)
-                fb_queries.append(q_fb)
-
-        for q_fb in fb_queries[:6]:
-            if _covered_duration(collected_fallback_hd) >= target_duration_sec:
-                break
-            for provider in short_loop:
-                cands = await _collect_provider_candidates(
-                    provider,
-                    q_fb,
-                    used,
-                    coverr_headers_by_asset,
-                    min_duration=0.0,
-                    max_duration=PARTA_MAX_CLIP_SEC,
-                )
-                valid_hd = [c for c in cands if _is_valid_hd(c)]
-                if not valid_hd:
-                    continue
-                collected_fallback_hd.extend(valid_hd)
-                long_ranked = _rank_long_candidates(
-                    valid_hd,
-                    target_sec=target_duration_sec,
-                    min_duration=min_long_sec,
-                    max_duration=PARTA_MAX_CLIP_SEC,
-                )
-                if long_ranked:
-                    return await _finalize_single(long_ranked[0], primary_theme)
-                if _covered_duration(collected_fallback_hd) >= target_duration_sec:
-                    break
-
-        if collected_fallback_hd:
-            picked_fb = _select_cover_clips(
-                collected_fallback_hd,
-                target_sec=target_duration_sec,
-                max_clips=PARTA_MAX_PLAYLIST_CLIPS,
-            )
-            if picked_fb:
-                await _report_coverr_stats_for_clips(picked_fb, coverr_headers_by_asset)
-                sources_used = sorted({str(c.get("source") or "coverr") for c in picked_fb})
-                _report_picked_meta(picked_fb, primary_theme, on_progress)
-                return {
-                    "theme": primary_theme,
-                    "clips": picked_fb,
-                    "video_source": "+".join(sources_used),
-                    "keyframes_b64": [],
-                }
-
-    # Stage 5: Offline / all video APIs unavailable -> gradient fallback (never static images).
+    # Stage 4: Offline / all video APIs unavailable -> gradient fallback (never static images).
     _report_picked_meta([], primary_theme, on_progress)
     return {
         "theme": primary_theme,
@@ -3499,25 +3474,9 @@ async def build_part_a_video(
     if not candidate_queries:
         candidate_queries = ["nature park"]
 
-    configured_providers = [
-        p_name for p_name in _resolve_stock_provider_order()
-        if (
-            (p_name == "vimeo" and has_vimeo_credentials())
-            or (p_name == "europeana" and resolve_europeana_keys())
-            or (p_name == "pexels" and resolve_pexels_keys())
-            or (p_name == "pixabay" and resolve_pixabay_keys())
-            or (p_name == "coverr" and resolve_coverr_keys())
-        )
-    ]
-    short_loop = [p_name for p_name in configured_providers if p_name in SHORT_LOOP_PROVIDERS]
-    non_short = [p_name for p_name in configured_providers if p_name not in SHORT_LOOP_PROVIDERS]
-    explicit_order = str(os.environ.get("PARTA_VIDEO_PROVIDER_ORDER", "") or "").strip()
-    if not explicit_order and any(p_name in AI_PAPER_PRIMARY_PROVIDERS for p_name in non_short):
-        ai_primary = [p_name for p_name in non_short if p_name in AI_PAPER_PRIMARY_PROVIDERS]
-        other_complete = [p_name for p_name in non_short if p_name not in AI_PAPER_PRIMARY_PROVIDERS]
-    else:
-        ai_primary = []
-        other_complete = non_short
+    primary_raw, fallback_raw = _resolve_ai_provider_tiers()
+    ai_primary = _rotate_stock_providers(primary_raw)
+    other_providers = _rotate_stock_providers(fallback_raw)
 
     used: set[str] = set()
     coverr_headers_by_asset: dict[str, dict[str, str]] = {}
@@ -3528,12 +3487,21 @@ async def build_part_a_video(
         dur = _safe_float(c.get("duration_sec"), 0.0)
         return dur >= PARTA_FLOOR_MIN_CLIP_SEC or dur == 0.0
 
+    def _covered_duration(items: Sequence[dict]) -> float:
+        chosen_cov = _select_cover_clips(
+            items,
+            target_sec=PARTA_TARGET_CLIP_SEC,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
+        return sum(max(0.0, _safe_float(c.get("duration_sec"), 0.0)) for c in chosen_cov)
+
     async def _search_tier(providers: Sequence[str], *, allow_multi: bool) -> tuple[list[dict], set[str], list[dict]]:
         if not providers:
             return [], set(), []
         collected_tier: list[dict] = []
-        for q in candidate_queries[:3]:
-            for provider in providers:
+        for provider in providers:
+            provider_valid_hd: list[dict] = []
+            for q in candidate_queries[:3]:
                 cands = await _collect_provider_candidates(
                     provider,
                     q,
@@ -3546,6 +3514,7 @@ async def build_part_a_video(
                 if not valid_hd:
                     continue
                 collected_tier.extend(valid_hd)
+                provider_valid_hd.extend(valid_hd)
                 complete_ranked = _rank_long_candidates(
                     valid_hd,
                     target_sec=PARTA_TARGET_CLIP_SEC,
@@ -3556,6 +3525,15 @@ async def build_part_a_video(
                     chosen = complete_ranked[0]
                     await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
                     return [chosen], {str(chosen["source"])}, collected_tier
+            if provider_valid_hd and _covered_duration(provider_valid_hd) >= PARTA_TARGET_CLIP_SEC and allow_multi:
+                picked_prov = _select_cover_clips(
+                    provider_valid_hd,
+                    target_sec=PARTA_TARGET_CLIP_SEC,
+                    max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+                )
+                if picked_prov:
+                    await _report_coverr_stats_for_clips(picked_prov, coverr_headers_by_asset)
+                    return picked_prov, {str(c.get("source") or provider) for c in picked_prov}, collected_tier
 
         if collected_tier:
             near_full_ranked = _rank_long_candidates(
@@ -3579,15 +3557,14 @@ async def build_part_a_video(
                     return picked, {str(c.get("source") or "stock") for c in picked}, collected_tier
         return [], set(), collected_tier
 
-    # 1) AI primary tier (Vimeo / Europeana complete-first).
+    # 1) Rotated active primary pool (Vimeo / Europeana / Coverr when Vimeo or Europeana configured).
     clips, sources_used, _ = await _search_tier(ai_primary, allow_multi=True)
 
-    # 2) Other complete API providers (Pexels / Pixabay).
-    collected_other_complete: list[dict] = []
-    if not clips and other_complete:
-        clips, sources_used, collected_other_complete = await _search_tier(other_complete, allow_multi=False)
+    # 2) Secondary configured providers (e.g. Pexels / Pixabay).
+    if not clips and other_providers:
+        clips, sources_used, _ = await _search_tier(other_providers, allow_multi=True)
 
-    # 3) Keyless Wikimedia complete HD video (strictly BEFORE Coverr).
+    # 3) Keyless Wikimedia HD video fallback.
     if not clips:
         for q in candidate_queries[:2]:
             meta = await _fetch_wikimedia_video_meta(
@@ -3600,21 +3577,6 @@ async def build_part_a_video(
                 clips = [meta]
                 sources_used.add("wikimedia")
                 break
-
-    # 4) Multi-clip coverage from collected other complete providers.
-    if not clips and collected_other_complete:
-        picked = _select_cover_clips(
-            collected_other_complete,
-            target_sec=PARTA_TARGET_CLIP_SEC,
-            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
-        )
-        if picked:
-            clips = picked
-            sources_used.update(str(c.get("source") or "stock") for c in picked)
-
-    # 5) Coverr last-resort fallback.
-    if not clips and short_loop:
-        clips, sources_used, _ = await _search_tier(short_loop, allow_multi=True)
 
     if not clips:
         sources_used.add("gradient_fallback")

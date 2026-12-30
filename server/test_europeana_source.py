@@ -120,7 +120,7 @@ class EuropeanaKeyAndHealthTests(unittest.TestCase):
         ):
             self.assertEqual(
                 pav.active_video_source(),
-                "vimeo -> europeana -> wikimedia_video_free -> coverr",
+                "vimeo -> europeana -> coverr -> wikimedia_video_free",
             )
 
         with mock.patch.dict(

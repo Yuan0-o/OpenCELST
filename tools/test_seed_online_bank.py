@@ -167,10 +167,14 @@ class SeedOnlineBankTests(unittest.TestCase):
         ):
             r1 = asyncio.run(sob._pick_unique_video("trees", used))
             r2 = asyncio.run(sob._pick_unique_video("trees", used))
-        self.assertEqual(len(r1["clips"]), 2)
-        self.assertEqual(r1["video_url"], "https://v.example/1.mp4")
-        self.assertEqual(r1["video_source"], "stock_playlist")
-        self.assertEqual(r2["video_source"], "gradient_fallback")
+            r3 = asyncio.run(sob._pick_unique_video("trees", used))
+        self.assertEqual(len(r1["clips"]), 1)
+        self.assertEqual(r1["video_url"], "https://v.example/2.mp4")
+        self.assertEqual(r1["video_source"], "coverr")
+        self.assertEqual(len(r2["clips"]), 1)
+        self.assertEqual(r2["video_url"], "https://v.example/1.mp4")
+        self.assertEqual(r2["video_source"], "pexels")
+        self.assertEqual(r3["video_source"], "gradient_fallback")
 
         # Wikimedia Tier 3 fallback triggers when stock resolver fails
         wiki_clips = [
@@ -216,7 +220,8 @@ class SeedOnlineBankTests(unittest.TestCase):
             with zipfile.ZipFile(coverr_only_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
                 for k, v in data_map.items():
                     zout.writestr(k, v)
-            self.assertFalse(sob._is_pack_up_to_date(coverr_only_zip, "full"))
+            # Coverr is retained as an active first-class video source alongside Vimeo and Europeana
+            self.assertTrue(sob._is_pack_up_to_date(coverr_only_zip, "full"))
 
             empty_vid_zip = Path(td) / "empty_vid.zip"
             _write_valid_full_zip(empty_vid_zip, spec)
@@ -387,6 +392,79 @@ class SeedOnlineBankTests(unittest.TestCase):
             s3 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_on)
             self.assertEqual(s3, {"total": 16, "synced": 0, "r2_count": 16, "local_count": 0, "r2_configured": True})
             self.assertEqual(len(r2_on.uploaded), 16)
+
+    def test_seed_bank_rotates_preferred_provider_and_pick_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "bank"
+            seen_prefs: list[str | None] = []
+
+            async def _fake_pick(query, used_urls, preferred_provider=None):
+                seen_prefs.append(preferred_provider)
+                u = f"https://videos.example/{preferred_provider}-{len(used_urls) + 1}.mp4"
+                used_urls.add(u)
+                return {
+                    "clips": [],
+                    "video_source": preferred_provider or "stock",
+                    "video_url": u,
+                    "poster_url": "",
+                    "source_label": (preferred_provider or "stock").capitalize(),
+                }
+
+            async def _fake_part_a(part_a_text, out_dir, prefetched=None):
+                Path(out_dir).mkdir(parents=True, exist_ok=True)
+                audio = Path(out_dir) / "audio.mp3"
+                audio.write_bytes(b"\x42" * 2048)
+                return {
+                    "audio_path": str(audio),
+                    "video_source": {"provider": "stock_playlist", "mode": "clip_playlist", "hasAudioTrack": False, "durationMs": 58000, "clips": []},
+                    "subtitles": [{"startMs": 0, "endMs": 3000, "text": "Sample cue."}],
+                    "duration_sec": 58.0,
+                }
+
+            async def _fake_tts_pack(work_dir, staged_dir, topic):
+                m = json.loads((Path(work_dir) / "manifest.json").read_text(encoding="utf-8"))
+                zp = Path(staged_dir) / f"{m['id']}.zip"
+                spec = next(s for s in sob.SEED_SPECS if s["id"] == m["id"])
+                _write_valid_full_zip(zp, spec)
+                return zp
+
+            with (
+                mock.patch.object(sob.part_a_video, "configured_stock_providers", return_value=["vimeo", "europeana", "coverr"]),
+                mock.patch.object(sob, "_pick_unique_video", side_effect=_fake_pick),
+                mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=_fake_part_a),
+                mock.patch.object(sob, "_run_tts_pack", side_effect=_fake_tts_pack),
+            ):
+                asyncio.run(sob.seed_bank(out_dir, force=True))
+
+            self.assertEqual(seen_prefs, ["vimeo", "europeana", "coverr", "vimeo"])
+
+        calls: list[str | None] = []
+
+        async def _fake_resolve(query, count=8, min_duration=20.0, preferred_provider=None):
+            calls.append(preferred_provider)
+            if preferred_provider == "coverr":
+                return {
+                    "source": "coverr",
+                    "clips": [
+                        {"url": "https://v.example/c1.mp4", "provider": "coverr", "durationSec": 20, "width": 1920, "height": 1080}
+                    ],
+                }
+            return {
+                "source": "vimeo",
+                "clips": [
+                    {"url": "https://v.example/v1.mp4", "provider": "vimeo", "durationSec": 45, "width": 1920, "height": 1080}
+                ],
+            }
+
+        with (
+            mock.patch.object(sob.video_resolver, "resolve_stock_clips", side_effect=_fake_resolve),
+            mock.patch.object(sob.part_a_video, "_fetch_wikimedia_video_candidates", return_value=[]),
+        ):
+            picked = asyncio.run(sob._pick_unique_video("forest", set(), preferred_provider="coverr"))
+
+        self.assertEqual(calls, ["coverr", None])
+        self.assertEqual(picked["video_source"], "stock_playlist")
+        self.assertEqual(len(picked["clips"]), 2)
 
 
 if __name__ == "__main__":
