@@ -220,7 +220,7 @@ my-paper.zip
 完整流式架构与缓存矩阵详见 [`VIDEO_STREAMING_ARCHITECTURE.md`](VIDEO_STREAMING_ARCHITECTURE.md)：
 
 - **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 与 `server/app.py` 从内置 20 组纪录片主题（`DOCUMENTARY_SEED_THEMES`）随机抽取 2 组作为检索种子，执行四层自动降级：
-  - **Tier 1**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,coverr,vimeo,europeana`）检索横屏高清（`>= 1280×720`，优先 1080p）直链，优先单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，范围 `15～120s`，上限 `300s`）长视频；`Pexels` / `Pixabay` / `Coverr` 支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After` 或默认 `300s` 冷却），`Vimeo`（支持 `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS`）与 `Europeana` 为顺序故障切换。
+  - **Tier 1**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,coverr,vimeo,europeana`）检索横屏高清（`>= 1280×720`，优先 1080p）直链，优先单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，范围 `15～120s`，上限 `300s`）长视频；`Pexels` / `Pixabay` / `Coverr` / `Europeana` 均支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After` 或默认 `300s` 冷却；其中 Europeana 使用 `X-Api-Key` 请求头、`profile=rich`，优先 HTTPS MP4/M4V 并支持 WebM、排除 `.ogv`），`Vimeo`（支持 `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS`）为顺序故障切换。
   - **Tier 1b / 1c**：未命中长视频时先尝试 Pexels Popular（`/v1/videos/popular`），总覆盖不足 `60s` 时继续以扩展主题与宽泛自然/城市关键词补齐候选池。
   - **Tier 2**：按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）无缝覆盖 `60s`；若覆盖不足 `90%` 且未满 `6` 段，自动调用 Wikimedia Commons 补齐。
   - **Tier 3（免 Key 兜底）**：**Wikimedia Commons**（`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。

@@ -333,6 +333,8 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "PIXABAY_API_KEYS",
             "VIMEO_ACCESS_TOKEN",
             "EUROPEANA_API_KEY",
+            "EUROPEANA_API_KEY_2",
+            "EUROPEANA_API_KEYS",
             "BILIBILI_SESSDATA",
         ),
     ),

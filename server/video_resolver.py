@@ -409,12 +409,18 @@ async def resolve_stock_clips(
     query: str,
     count: int = 1,
     min_duration: float = 45.0,
+    preferred_provider: Optional[str] = None,
 ) -> dict[str, Any]:
-    """纯元数据检索 Pexels -> Pixabay -> Coverr -> Wikimedia 横屏高清长视频直链（零静态图、绝不下载视频字节）。"""
+    """纯元数据检索 Pexels -> Pixabay -> Coverr -> Vimeo -> Europeana -> Wikimedia 横屏高清长视频直链（零静态图、绝不下载视频字节）。"""
     q = (query or "").strip() or "nature park"
     safe_count = max(1, min(10, int(count or 1)))
     safe_min_dur = max(0.0, min(300.0, float(min_duration if min_duration is not None else 45.0)))
-    cache_key = f"stock:{q.lower()}:{safe_count}:{int(safe_min_dur)}"
+    pref = (preferred_provider or "").strip().lower()
+    if pref in ("", "stock", "stock_playlist"):
+        pref = ""
+        cache_key = f"stock:{q.lower()}:{safe_count}:{int(safe_min_dur)}"
+    else:
+        cache_key = f"stock:{pref}:{q.lower()}:{safe_count}:{int(safe_min_dur)}"
     cached = _resolve_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -423,16 +429,21 @@ async def resolve_stock_clips(
     clips: list[dict[str, Any]] = []
     sources_used: set[str] = set()
 
-    configured_providers = [
-        p for p in part_a_video._resolve_stock_provider_order()
-        if (
-            (p == "pexels" and part_a_video.resolve_pexels_keys())
-            or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
-            or (p == "coverr" and part_a_video.resolve_coverr_keys())
-            or (p == "vimeo" and part_a_video.resolve_vimeo_tokens())
-            or (p == "europeana" and part_a_video.resolve_europeana_keys())
-        )
-    ]
+    if pref == "wikimedia":
+        configured_providers: list[str] = []
+    else:
+        configured_providers = [
+            p for p in part_a_video._resolve_stock_provider_order()
+            if (
+                (p == "pexels" and part_a_video.resolve_pexels_keys())
+                or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
+                or (p == "coverr" and part_a_video.resolve_coverr_keys())
+                or (p == "vimeo" and part_a_video.resolve_vimeo_tokens())
+                or (p == "europeana" and part_a_video.resolve_europeana_keys())
+            )
+        ]
+        if pref and pref in configured_providers:
+            configured_providers = [pref] + [p for p in configured_providers if p != pref]
 
     thresholds: list[float] = [safe_min_dur]
     for fallback_t in (part_a_video.PARTA_RELAXED_MIN_CLIP_SEC, part_a_video.PARTA_FLOOR_MIN_CLIP_SEC):
@@ -481,6 +492,11 @@ async def resolve_stock_clips(
             )
             if cands:
                 candidate_pool.extend(cands)
+                if pref and provider == pref and any(
+                    part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+                    for c in cands
+                ):
+                    break
         if candidate_pool and any(
             part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
             for c in candidate_pool

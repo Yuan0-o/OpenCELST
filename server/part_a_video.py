@@ -235,6 +235,7 @@ async def _fetch_vimeo_candidates(
     if not tokens:
         return []
     results: list[dict] = []
+    seen_in_call: set[str] = set()
     for token in tokens:
         headers = {
             "Authorization": f"Bearer {token}",
@@ -315,7 +316,10 @@ async def _fetch_vimeo_candidates(
                     )
                     if pics_sorted:
                         poster = str(pics_sorted[0].get("link") or "")
-                used.add(dedup_key)
+                if dedup_key in used or best_url in used or dedup_key in seen_in_call or best_url in seen_in_call:
+                    continue
+                seen_in_call.add(dedup_key)
+                seen_in_call.add(best_url)
                 results.append(
                     {
                         "source": "vimeo",
@@ -345,81 +349,192 @@ async def _fetch_europeana_candidates(
     *,
     min_duration: float = 0.0,
     max_duration: float = PARTA_MAX_CLIP_SEC,
+    rotator: Optional["CoverrKeyRotator"] = None,
 ) -> list[dict]:
-    del min_duration, max_duration
     if httpx is None:
         return []
     keys = resolve_europeana_keys()
     if not keys:
         return []
-    results: list[dict] = []
-    for key in keys:
-        try:
-            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-                r = await client.get(
-                    "https://api.europeana.eu/record/v2/search.json",
-                    headers={"X-Api-Key": key, "Accept": "application/json"},
-                    params={
-                        "query": query,
-                        "qf": "TYPE:VIDEO",
-                        "reusability": "open",
-                        "media": "true",
-                        "rows": 30,
-                    },
-                )
-            if r.status_code != 200:
+    active_rotator = _DEFAULT_EUROPEANA_ROTATOR if rotator is None else rotator
+    attempt_keys = active_rotator.ordered_keys(keys)
+    if not attempt_keys:
+        return []
+
+    q_clean = query.strip()
+    queries = [q_clean] if q_clean else ["nature"]
+    first_word = q_clean.split()[0] if q_clean else ""
+    if first_word and first_word != q_clean:
+        queries.append(first_word)
+
+    def _as_text_list(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list):
+            return [str(x) for x in value if isinstance(x, str)]
+        return []
+
+    def _first_text(value: Any, fallback: str = "") -> str:
+        for entry in _as_text_list(value):
+            stripped = entry.strip()
+            if stripped:
+                return stripped
+        return fallback
+
+    def _extract_duration_sec(item: Mapping[str, Any]) -> float:
+        for field in ("edmDuration", "duration"):
+            raw = item.get(field)
+            if isinstance(raw, list):
+                raw = raw[0] if raw else None
+            if raw is None or isinstance(raw, bool):
                 continue
-            data = r.json()
-            for item in (data.get("items") or []):
-                if not isinstance(item, dict):
-                    continue
-                item_id = str(item.get("id") or "").strip()
-                dedup_key = f"europeana:{item_id}"
-                if not item_id or dedup_key in used:
-                    continue
-                media_candidates: list[str] = []
-                for field in ("edmIsShownBy", "edmHasView"):
-                    val = item.get(field)
-                    if isinstance(val, str):
-                        media_candidates.append(val)
-                    elif isinstance(val, list):
-                        media_candidates.extend(str(x) for x in val if isinstance(x, str))
-                video_url = ""
-                for u in media_candidates:
-                    low = u.lower().split("?", 1)[0]
-                    if u.startswith(("http://", "https://")) and low.endswith((".mp4", ".webm", ".m4v", ".ogv")):
-                        video_url = u
-                        break
-                if not video_url:
-                    continue
-                titles = item.get("title") or []
-                title = str(titles[0]).strip() if isinstance(titles, list) and titles else query
-                descs = item.get("dcDescription") or []
-                desc = str(descs[0]).strip()[:300] if isinstance(descs, list) and descs else ""
-                previews = item.get("edmPreview") or []
-                poster = str(previews[0]).strip() if isinstance(previews, list) and previews else ""
-                used.add(dedup_key)
-                results.append(
-                    {
-                        "source": "europeana",
-                        "asset_id": item_id,
-                        "url": video_url,
-                        "fallback_url": video_url,
-                        "poster_url": poster,
-                        "duration_sec": PARTA_TARGET_CLIP_SEC,
-                        "width": PARTA_MIN_HD_WIDTH,
-                        "height": PARTA_MIN_HD_HEIGHT,
-                        "title": title,
-                        "description": desc,
-                        "tags": [query],
-                        "kind": "video",
+            val = _safe_float(raw, 0.0)
+            if val > 0:
+                return val
+        return PARTA_TARGET_CLIP_SEC
+
+    failed_in_call: set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            for q in queries:
+                items: Optional[list[dict]] = None
+                for key in attempt_keys:
+                    if key in failed_in_call or active_rotator.is_cooling_down(key):
+                        continue
+                    headers = {
+                        "X-Api-Key": key,
+                        "Accept": "application/json",
+                        "User-Agent": "OpenCELST/1.0",
                     }
-                )
-            if results:
-                return results
-        except Exception:
-            continue
-    return results
+                    try:
+                        r = await client.get(
+                            "https://api.europeana.eu/record/v2/search.json",
+                            headers=headers,
+                            params={
+                                "query": q,
+                                "qf": "TYPE:VIDEO",
+                                "reusability": "open",
+                                "media": "true",
+                                "profile": "rich",
+                                "rows": 30,
+                            },
+                        )
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+
+                    status_code = int(getattr(r, "status_code", 200))
+                    if _is_coverr_rate_limit(status_code, r):
+                        active_rotator.mark_cooldown(key, cooldown_sec=_parse_retry_after_sec(r))
+                        failed_in_call.add(key)
+                        continue
+                    if status_code in (401, 403):
+                        active_rotator.mark_cooldown(key)
+                        failed_in_call.add(key)
+                        continue
+                    if status_code >= 400:
+                        failed_in_call.add(key)
+                        continue
+
+                    try:
+                        r.raise_for_status()
+                        payload = r.json()
+                    except Exception:
+                        failed_in_call.add(key)
+                        continue
+                    if not isinstance(payload, dict):
+                        failed_in_call.add(key)
+                        continue
+
+                    items = list(payload.get("items") or [])
+                    break
+
+                if items is None:
+                    if all(
+                        k in failed_in_call or active_rotator.is_cooling_down(k)
+                        for k in attempt_keys
+                    ):
+                        return []
+                    continue
+
+                candidates: list[dict] = []
+                seen_in_call: set[str] = set()
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    item_id = str(item.get("id") or "").strip()
+                    dedup_key = f"europeana:{item_id}"
+                    if not item_id or dedup_key in used or dedup_key in seen_in_call:
+                        continue
+
+                    dur = _extract_duration_sec(item)
+                    if max_duration > 0 and dur > max_duration:
+                        continue
+                    if min_duration > 0 and dur < min_duration:
+                        continue
+
+                    playable_raw: list[str] = []
+                    for field in ("edmIsShownBy", "edmHasView"):
+                        for raw_u in _as_text_list(item.get(field)):
+                            norm_u = _normalize_media_url(raw_u)
+                            if not norm_u.startswith(("http://", "https://")):
+                                continue
+                            path_only = norm_u.lower().split("#", 1)[0].split("?", 1)[0]
+                            if path_only.endswith((".mp4", ".m4v", ".webm")):
+                                playable_raw.append(norm_u)
+
+                    if not playable_raw:
+                        continue
+
+                    dedup_urls: list[str] = []
+                    seen_urls: set[str] = set()
+                    for u in playable_raw:
+                        if u not in seen_urls:
+                            seen_urls.add(u)
+                            dedup_urls.append(u)
+
+                    def _url_rank(u: str) -> tuple[int, int]:
+                        low = u.lower()
+                        path_only = low.split("#", 1)[0].split("?", 1)[0]
+                        is_https = 0 if low.startswith("https://") else 1
+                        ext_rank = 0 if path_only.endswith((".mp4", ".m4v")) else 1
+                        return (is_https, ext_rank)
+
+                    dedup_urls.sort(key=_url_rank)
+                    primary_url = dedup_urls[0]
+                    if primary_url in used or primary_url in seen_in_call:
+                        continue
+                    fallback_url = dedup_urls[1] if len(dedup_urls) > 1 else None
+
+                    title = _first_text(item.get("title"), q)
+                    desc = _first_text(item.get("dcDescription"), "")[:300]
+                    poster_raw = _first_text(item.get("edmPreview"), "")
+                    poster = _normalize_media_url(poster_raw) if poster_raw else None
+
+                    seen_in_call.add(dedup_key)
+                    seen_in_call.add(primary_url)
+                    candidates.append(
+                        {
+                            "source": "europeana",
+                            "asset_id": item_id,
+                            "url": primary_url,
+                            "fallback_url": fallback_url,
+                            "poster_url": poster,
+                            "duration_sec": round(dur, 2),
+                            "width": PARTA_MIN_HD_WIDTH,
+                            "height": PARTA_MIN_HD_HEIGHT,
+                            "title": title,
+                            "description": desc,
+                            "tags": [q],
+                            "query": q,
+                            "kind": "video",
+                        }
+                    )
+                if candidates:
+                    return candidates
+    except Exception:
+        return []
+    return []
 
 
 def _resolve_min_long_clip_sec(env: Optional[Mapping[str, str]] = None) -> float:
@@ -526,6 +641,7 @@ ApiKeyRotator = CoverrKeyRotator
 _DEFAULT_COVERR_ROTATOR = CoverrKeyRotator()
 _DEFAULT_PEXELS_ROTATOR = CoverrKeyRotator()
 _DEFAULT_PIXABAY_ROTATOR = CoverrKeyRotator()
+_DEFAULT_EUROPEANA_ROTATOR = CoverrKeyRotator()
 
 
 def reset_coverr_rotator() -> None:
@@ -538,6 +654,7 @@ def reset_stock_rotators() -> None:
     _DEFAULT_COVERR_ROTATOR.reset()
     _DEFAULT_PEXELS_ROTATOR.reset()
     _DEFAULT_PIXABAY_ROTATOR.reset()
+    _DEFAULT_EUROPEANA_ROTATOR.reset()
 
 
 def _is_coverr_rate_limit(status_code: int, response: Any) -> bool:
@@ -735,6 +852,8 @@ def active_video_source() -> str:
         "pexels": len(resolve_pexels_keys()),
         "pixabay": len(resolve_pixabay_keys()),
         "coverr": len(resolve_coverr_keys()),
+        "vimeo": len(resolve_vimeo_tokens()),
+        "europeana": len(resolve_europeana_keys()),
     }
     sources: list[str] = []
     for name in _resolve_stock_provider_order():
@@ -1319,7 +1438,7 @@ async def _fetch_pexels_candidates(
     *,
     min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
     max_duration: float = PARTA_MAX_CLIP_SEC,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
     use_popular: bool = False,
 ) -> list[dict]:
     keys = resolve_pexels_keys()
@@ -1479,7 +1598,7 @@ async def _fetch_pexels_meta(
     *,
     min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
     max_duration: float = PARTA_MAX_CLIP_SEC,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
     use_popular: bool = False,
 ) -> Optional[dict]:
     del out_path
@@ -1511,7 +1630,7 @@ async def _fetch_coverr_candidates(
     *,
     min_duration: float = 0.0,
     max_duration: float = PARTA_MAX_CLIP_SEC,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
 ) -> tuple[list[dict], Optional[dict[str, str]]]:
     keys = resolve_coverr_keys()
     if not keys or httpx is None:
@@ -1638,7 +1757,7 @@ async def _fetch_coverr_meta(
     used: set[str],
     out_path: Optional[Path] = None,  # 兼容旧签名，绝不写文件
     *,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
     min_duration: float = 0.0,
     max_duration: float = PARTA_MAX_CLIP_SEC,
 ) -> Optional[dict]:
@@ -1676,7 +1795,7 @@ async def _fetch_pixabay_candidates(
     *,
     min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
     max_duration: float = PARTA_MAX_CLIP_SEC,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
 ) -> list[dict]:
     keys = resolve_pixabay_keys()
     if not keys or httpx is None:
@@ -1831,7 +1950,7 @@ async def _fetch_pixabay_meta(
     *,
     min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
     max_duration: float = PARTA_MAX_CLIP_SEC,
-    rotator: Optional[CoverrKeyRotator] = None,
+    rotator: Optional["CoverrKeyRotator"] = None,
 ) -> Optional[dict]:
     del out_path
     candidates = await _fetch_pixabay_candidates(

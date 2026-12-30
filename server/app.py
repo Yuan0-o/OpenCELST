@@ -1111,7 +1111,7 @@ async def health():
         "part_a_voice_presets": part_a_video.PARTA_VOICES,
         "stock_video_source": part_a_video.active_video_source(),
         "vps_video_storage": False,
-        "video_resolvers": ["bilibili", "youtube", "pexels", "pixabay", "coverr", "wikimedia"],
+        "video_resolvers": ["bilibili", "youtube", "pexels", "pixabay", "coverr", "vimeo", "europeana", "wikimedia"],
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
         "xf_speech_proxy": bool(xf_proxy.resolve_xf_credentials()),
@@ -1170,7 +1170,7 @@ async def list_llm_models():
 
 @app.get("/api/video/resolve")
 async def resolve_video(
-    provider: str = Query(..., description="bilibili | youtube | pexels | pixabay | coverr | wikimedia"),
+    provider: str = Query(..., description="bilibili | youtube | pexels | pixabay | coverr | vimeo | europeana | wikimedia"),
     bvid: Optional[str] = Query(default=None),
     cid: Optional[int] = Query(default=None),
     page: int = Query(default=1, ge=1),
@@ -1197,6 +1197,7 @@ async def resolve_video(
                 query=query or "nature park",
                 count=count,
                 min_duration=min_duration,
+                preferred_provider=None if kind == "stock" else kind,
             )
         raise HTTPException(status_code=400, detail=f"不支持的视频平台: {provider}")
     except ValueError as e:

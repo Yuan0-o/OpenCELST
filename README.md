@@ -278,7 +278,7 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
    - **Tier 4（离线终极回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
 3. **看画面写稿与零存储打包**：将抓取片段的 `title`、`description`、`tags`、`duration_sec` 注入 Prompt，由模型据此编写 95～115 词 `partA.text`；再由 `edge-tts` + `ffmpeg` 合成 58～62 秒纯音频 `media/partA/audio.mp3` 与词级对齐毫秒字幕 `partA.subtitles`，将视频直链组装为 `partA.videoSource`（`mode: "clip_playlist"`）写入 `manifest.json`（显式移除 `videoAsset` 与 `videoUrl`，不向 `.zip` 内嵌 `.mp4`），并通过 `validate_pack` 校验。
 
-多 Key/Token 轮换与故障切换策略：`Pexels`、`Pixabay`、`Coverr` 支持带冷却的轮换（遇限流 / `401` / `403` 按响应头 `Retry-After` 或默认 `300s` 冷却并切换下一可用 Key）；`Vimeo` 与 `Europeana` 为多 Key/Token 顺序故障切换：
+多 Key/Token 轮换与故障切换策略：`Pexels`、`Pixabay`、`Coverr`、`Europeana` 均支持带冷却的轮换（遇限流 / `401` / `403` 按响应头 `Retry-After` 或默认 `300s` 冷却并切换下一可用 Key）；`Vimeo` 为多 Token 顺序故障切换：
 
 | 优先级 | 来源 | 抓取 API 端点 | 筛选规则与备注 | 环境变量 |
 | --- | --- | --- | --- | --- |
@@ -286,7 +286,7 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
 | 2 | **Pixabay** | `https://pixabay.com/api/videos/` | `video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720`；支持冷却轮换 | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
 | 3 | **Coverr** | `https://api.coverr.co/videos` | 仅横屏；仅对最终选中的素材轻量上报 `PATCH /videos/{id}/stats/downloads`；支持冷却轮换 | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
 | 4 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4；顺序故障切换 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS` |
-| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `qf=TYPE:VIDEO`、`reusability=open`，仅提取开放授权直链视频；顺序故障切换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
+| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `X-Api-Key` 请求头鉴权，`qf=TYPE:VIDEO`、`reusability=open`、`media=true`、`profile=rich`，优先 HTTPS MP4/M4V 并支持 WebM（排除 `.ogv`）；支持冷却轮换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
 | 6 (Tier 3) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 兜底**；`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
 
 - **客户端直连播放与链接刷新**：客户端直接从原平台 CDN 拉流（Native 端 250MB LRU 文件缓存 + 双槽预加载；Web 端浏览器 HTTP Range 缓存）。若带令牌直链（如 Coverr `?token=`）过期，可通过无状态接口 `GET /api/video/resolve` 重新获取（内存 LRU + TTL 缓存最多 500 条、零落盘、零视频字节代理：B站直链 15 分钟 / `900s`，素材直链 30 分钟 / `1800s`，YouTube oEmbed 60 分钟 / `3600s`）。旧端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`。
