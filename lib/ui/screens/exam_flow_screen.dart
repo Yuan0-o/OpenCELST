@@ -736,8 +736,6 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         }
       }),
     );
-    var last = DateTime.now();
-    var wasPaused = _isPaused;
     _beepWaitTimer = Timer.periodic(const Duration(milliseconds: 40), (t) {
       if (!mounted || epoch != _stageEpoch) {
         t.cancel();
@@ -747,25 +745,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         return;
       }
       if (!_isPaused && isWebDocumentHidden()) {
-        wasPaused = true;
         _handleExamFocusLost(fromInactiveOnly: false);
         return;
       }
-      final now = DateTime.now();
       if (_isPaused) {
-        wasPaused = true;
-        last = now;
         return;
       }
-      if (wasPaused) {
-        wasPaused = false;
-        last = now;
-        return;
-      }
-      final rawDt = now.difference(last).inMilliseconds;
-      last = now;
-      final dt = rawDt.clamp(40, 100);
-      elapsedMs += dt;
+      elapsedMs += 40;
       final doneByEvent =
           completedAtMs >= 0 && elapsedMs >= safeMin && elapsedMs >= completedAtMs + 60;
       if (doneByEvent || elapsedMs >= safeMax) {
