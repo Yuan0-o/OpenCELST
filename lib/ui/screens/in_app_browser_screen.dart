@@ -19,7 +19,7 @@ import '../theme/squircle.dart';
 import '../widgets/back_navigation_guard.dart';
 import '../widgets/in_app_web_view.dart';
 
-const String kBrowserHomeUrl = 'https://cn.bing.com';
+const String kBrowserHomeUrl = 'https://www.bing.com';
 
 @visibleForTesting
 bool isBingHomeUrl(String rawUrl) {

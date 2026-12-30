@@ -531,7 +531,7 @@ void main() {
       expect(normalizeBrowserInputUrl('opencelst.cv/download'), 'https://opencelst.cv/download');
       expect(
         normalizeBrowserInputUrl('OpenCELST 英语'),
-        startsWith('https://cn.bing.com/search?q='),
+        startsWith('https://www.bing.com/search?q='),
       );
       final decoded = decodeDataUrl('data:text/plain;base64,SGVsbG8=');
       expect(decoded, isNotNull);
@@ -1033,7 +1033,7 @@ void main() {
       await tester.tap(find.byKey(const Key('browser-home-search-submit')));
       await settleBounded(tester);
 
-      expect(requestedUrl, 'https://cn.bing.com/search?q=Gemini');
+      expect(requestedUrl, 'https://www.bing.com/search?q=Gemini');
       expect(find.text('搜索结果：Gemini'), findsOneWidget);
     });
   });
@@ -1303,6 +1303,90 @@ void main() {
         isBingRedirectBounce(
           'https://cn.bing.com/',
           'https://cn.bing.com/search?q=flutter&rdr=1',
+        ),
+        isFalse,
+      );
+    });
+
+    test('buildBingNoResultsRecoveryUrl and isBingSearchRecoveryTransition', () {
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&mkt=zh-CN',
+          hasCnSwitch: true,
+        ),
+        'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+        ),
+        'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://www.bing.com/search?q=flutter&setmkt=en-US&setlang=zh-Hans',
+        ),
+        isNull,
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://www.bing.com/search?q=flutter&setmkt=en-US&mkt=zh-CN',
+          hasCnSwitch: true,
+        ),
+        'https://www.bing.com/search?q=flutter&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://cn.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+          hasCnSwitch: true,
+        ),
+        'https://cn.bing.com/search?q=%E8%B0%B7%E6%AD%8C&ensearch=1&oc_recover=1',
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://cn.bing.com/search?q=%E8%B0%B7%E6%AD%8C&ensearch=1',
+          hasCnSwitch: true,
+        ),
+        isNull,
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl(
+          'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&oc_recover=1',
+          hasCnSwitch: true,
+        ),
+        isNull,
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl('https://www.bing.com/?mkt=zh-CN'),
+        isNull,
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl('https://www.bing.com/search?q='),
+        isNull,
+      );
+      expect(
+        buildBingNoResultsRecoveryUrl('https://example.com/search?q=flutter'),
+        isNull,
+      );
+
+      expect(
+        isBingSearchRecoveryTransition(
+          'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&mkt=zh-CN',
+          'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+        ),
+        isTrue,
+      );
+      expect(
+        isBingSearchRecoveryTransition(
+          'https://www.bing.com/search?q=a',
+          'https://www.bing.com/search?q=b&oc_recover=1',
+        ),
+        isFalse,
+      );
+      expect(
+        isBingSearchRecoveryTransition(
+          'https://www.bing.com/search?q=a&oc_recover=1',
+          'https://www.bing.com/search?q=a&oc_recover=1&rdr=1',
         ),
         isFalse,
       );

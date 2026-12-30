@@ -145,6 +145,10 @@ class InAppBrowserContractTest(unittest.TestCase):
         )
 
     def test_webview_io_cleans_bing_serp_ads(self) -> None:
+        dl_dart = (ROOT / "lib/core/browser/in_app_browser_download.dart").read_text(encoding="utf-8")
+        self.assertIn("https://www.bing.com/search?q=", dl_dart)
+        self.assertNotIn("https://cn.bing.com/search?q=", dl_dart)
+
         wv_io = (ROOT / "lib/ui/widgets/in_app_web_view_io.dart").read_text(encoding="utf-8")
         self.assertIn("_bingSerpCleanJs", wv_io)
         self.assertIn("oc-bing-clean-style", wv_io)
@@ -153,6 +157,10 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("#b_content", wv_io)
         self.assertIn("visibility: visible !important", wv_io)
         self.assertIn("isBingRedirectBounce", wv_io)
+        self.assertIn("buildBingNoResultsRecoveryUrl", wv_io)
+        self.assertIn("isBingSearchRecoveryTransition", wv_io)
+        self.assertIn("_bingNoResultsRecoveredQueries", wv_io)
+        self.assertIn("_EDGE_S", wv_io)
         self.assertGreaterEqual(
             wv_io.count("_applyBingSerpClean()"),
             3,
@@ -171,6 +179,9 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("progContPlaceHolder", bing_js)
         self.assertIn("snrjson", bing_js)
         self.assertIn("oc-bing-fallback-pag", bing_js)
+        self.assertIn("li.b_no", bing_js)
+        self.assertIn("bing-no-results-recover", bing_js)
+        self.assertIn("oc_recover", bing_js)
         self.assertNotIn("eval(", bing_js)
         self.assertNotIn("new Function", bing_js)
 
@@ -193,6 +204,147 @@ class InAppBrowserContractTest(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(proc.returncode, 0, msg=f"{label} syntax check failed: {proc.stderr}")
+
+            # Behavioral verification of Bing no-results auto-recovery guard.
+            harness = r"""
+const assert = require('assert');
+const vm = require('vm');
+const scriptSrc = process.argv[1];
+
+function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, withBridge = true }) {
+  const posted = [];
+  const replaced = [];
+  const store = new Map();
+  const parsed = new URL(href);
+  const resultsEl = {
+    style: {},
+    querySelectorAll(sel) {
+      if (sel === 'li.b_algo') return new Array(algoCount).fill({});
+      return [];
+    },
+    querySelector(sel) {
+      if (sel === 'li.b_no') return hasNoRes ? {} : null;
+      return null;
+    },
+  };
+  const elements = {
+    b_results: resultsEl,
+    est_switch: hasEstSwitch ? { textContent: '切换到国际版' } : null,
+    'oc-bing-clean-style': {},
+  };
+  const doc = {
+    readyState,
+    head: { appendChild() {} },
+    documentElement: {
+      getAttribute() { return null; },
+      appendChild() {},
+    },
+    body: null,
+    getElementById(id) { return elements[id] || null; },
+    querySelectorAll() { return []; },
+    createElement() { return { id: '', textContent: '', style: {} }; },
+  };
+  const location = {
+    href,
+    hostname: parsed.hostname,
+    pathname: parsed.pathname,
+    replace(u) { replaced.push(u); },
+  };
+  const ctx = {
+    URL,
+    location,
+    document: doc,
+    window: null,
+    sessionStorage: {
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { store.set(k, String(v)); },
+    },
+    encodeURIComponent,
+    setTimeout() { return 1; },
+    setInterval() { return 1; },
+    requestAnimationFrame() {},
+    addEventListener() {},
+  };
+  ctx.window = ctx;
+  if (withBridge) {
+    ctx.OpenCelstInAppBrowser = {
+      postMessage(msg) { posted.push(JSON.parse(msg)); },
+    };
+  }
+  vm.runInNewContext(scriptSrc, ctx);
+  // Re-run once more to confirm duplicate-fire guard.
+  vm.runInNewContext(scriptSrc, ctx);
+  return { posted, replaced };
+}
+
+// 1. Triggers exactly once on www.bing.com no-results page with #est_switch.
+const s1 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&mkt=zh-CN',
+  readyState: 'complete',
+  algoCount: 0,
+  hasNoRes: true,
+  hasEstSwitch: true,
+});
+assert.strictEqual(s1.posted.length, 1);
+assert.strictEqual(s1.posted[0].type, 'bing-no-results-recover');
+assert.strictEqual(s1.posted[0].hasCnSwitch, true);
+
+// 2. Does NOT trigger when li.b_algo results exist.
+const s2 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+  readyState: 'complete',
+  algoCount: 5,
+  hasNoRes: true,
+  hasEstSwitch: true,
+});
+assert.strictEqual(s2.posted.length, 0);
+
+// 3. Does NOT trigger when oc_recover=1 is already present (loop guard).
+const s3 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+  readyState: 'complete',
+  algoCount: 0,
+  hasNoRes: true,
+  hasEstSwitch: true,
+});
+assert.strictEqual(s3.posted.length, 0);
+
+// 4. Does NOT trigger while DOM is still loading.
+const s4 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+  readyState: 'loading',
+  algoCount: 0,
+  hasNoRes: true,
+  hasEstSwitch: true,
+});
+assert.strictEqual(s4.posted.length, 0);
+
+// 5. Fallback location.replace works when bridge is unavailable.
+const s5 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&mkt=zh-CN',
+  readyState: 'complete',
+  algoCount: 0,
+  hasNoRes: true,
+  hasEstSwitch: true,
+  withBridge: false,
+});
+assert.strictEqual(s5.replaced.length, 1);
+assert.strictEqual(
+  s5.replaced[0],
+  'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+);
+"""
+            proc = subprocess.run(
+                [node, "-e", harness, bing_js],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                msg=f"_bingSerpCleanJs no-results recovery behavior test failed: {proc.stderr or proc.stdout}",
+            )
 
     def test_landing_download_page_bridges_downloads_to_host(self) -> None:
         html = (ROOT / "landing/download.html").read_text(encoding="utf-8")

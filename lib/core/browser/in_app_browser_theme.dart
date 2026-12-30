@@ -28,6 +28,76 @@ bool isBingRedirectBounce(String previousUrl, String currentUrl) {
   return !prevHasRdr && curHasRdr;
 }
 
+/// Builds a conflict-free recovery URL when Bing returns a zero-result
+/// (`li.b_no`) SERP due to a `cn.bing.com` / `mkt=zh-CN` / `_EDGE_S` market
+/// mismatch (common under VPN or overseas IPs).
+///
+/// Returns `null` when recovery is not applicable or has already been attempted
+/// (`oc_recover=1`), preventing reload loops.
+String? buildBingNoResultsRecoveryUrl(
+  String currentUrl, {
+  bool hasCnSwitch = false,
+}) {
+  final uri = Uri.tryParse(currentUrl.trim());
+  if (uri == null) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+  final host = uri.host.toLowerCase();
+  if (host != 'bing.com' && !host.endsWith('.bing.com')) return null;
+  final path = uri.path.toLowerCase();
+  if (path != '/search' && path != '/search/') return null;
+
+  final q = (uri.queryParameters['q'] ?? '').trim();
+  if (q.isEmpty) return null;
+  if (uri.queryParameters['oc_recover'] == '1') return null;
+
+  if (host == 'cn.bing.com') {
+    if (uri.queryParameters['ensearch'] == '1') return null;
+    return Uri.https('cn.bing.com', '/search', {
+      'q': q,
+      'ensearch': '1',
+      'oc_recover': '1',
+    }).toString();
+  }
+
+  final setMkt = (uri.queryParameters['setmkt'] ?? '').toLowerCase();
+  final mkt = (uri.queryParameters['mkt'] ?? '').toLowerCase();
+  if (setMkt == 'en-us' && !hasCnSwitch && mkt != 'zh-cn') {
+    return null;
+  }
+
+  return Uri.https('www.bing.com', '/search', {
+    'q': q,
+    'setmkt': 'en-US',
+    'setlang': 'zh-Hans',
+    'oc_recover': '1',
+  }).toString();
+}
+
+/// Returns true when [currentUrl] is the in-place `oc_recover=1` recovery load
+/// for the exact same Bing search query in [previousUrl].
+bool isBingSearchRecoveryTransition(String previousUrl, String currentUrl) {
+  final prev = Uri.tryParse(previousUrl.trim());
+  final cur = Uri.tryParse(currentUrl.trim());
+  if (prev == null || cur == null) return false;
+  final prevHost = prev.host.toLowerCase();
+  final curHost = cur.host.toLowerCase();
+  final isPrevBing = prevHost == 'bing.com' || prevHost.endsWith('.bing.com');
+  final isCurBing = curHost == 'bing.com' || curHost.endsWith('.bing.com');
+  if (!isPrevBing || !isCurBing) return false;
+  final prevPath = prev.path.toLowerCase();
+  final curPath = cur.path.toLowerCase();
+  if ((prevPath != '/search' && prevPath != '/search/') ||
+      (curPath != '/search' && curPath != '/search/')) {
+    return false;
+  }
+  final prevQ = (prev.queryParameters['q'] ?? '').trim();
+  final curQ = (cur.queryParameters['q'] ?? '').trim();
+  if (prevQ.isEmpty || prevQ != curQ) return false;
+  return prev.queryParameters['oc_recover'] != '1' &&
+      cur.queryParameters['oc_recover'] == '1';
+}
+
 const String _browserThemeSyncBody = r'''
   try {
     var theme = isDark ? 'dark' : 'light';

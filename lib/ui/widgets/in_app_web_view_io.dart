@@ -248,9 +248,58 @@ const String _bingSerpCleanJs = r'''
         } catch (e) {}
       }, 80);
     };
+    var maybeRecoverNoResults = function() {
+      try {
+        if (!/^\/search\/?$/i.test(location.pathname || '')) return;
+        if (document.readyState === 'loading') return;
+        var curHref = String(location.href || '');
+        if (!curHref || window.__ocBingNoResRecoveredHref === curHref) return;
+        var u = new URL(curHref);
+        var q = (u.searchParams.get('q') || '').trim();
+        if (!q || u.searchParams.get('oc_recover') === '1') return;
+        var resultsEl = document.getElementById('b_results');
+        if (!resultsEl) return;
+        if (resultsEl.querySelectorAll('li.b_algo').length > 0) return;
+        if (!resultsEl.querySelector('li.b_no')) return;
+        var hasCnSwitch = Boolean(document.getElementById('est_switch'));
+        var isCnHost = /^cn\.bing\.com$/i.test(location.hostname || '');
+        var setMkt = (u.searchParams.get('setmkt') || '').toLowerCase();
+        var mkt = (u.searchParams.get('mkt') || '').toLowerCase();
+        if (isCnHost) {
+          if (u.searchParams.get('ensearch') === '1') return;
+        } else if (setMkt === 'en-us' && !hasCnSwitch && mkt !== 'zh-cn') {
+          return;
+        }
+        var qKey = q.toLowerCase();
+        try {
+          if (window.sessionStorage && window.sessionStorage.getItem('__oc_bing_nores_q') === qKey) {
+            return;
+          }
+          if (window.sessionStorage) {
+            window.sessionStorage.setItem('__oc_bing_nores_q', qKey);
+          }
+        } catch (storageErr) {}
+        window.__ocBingNoResRecoveredHref = curHref;
+        if (window.OpenCelstInAppBrowser && typeof window.OpenCelstInAppBrowser.postMessage === 'function') {
+          window.OpenCelstInAppBrowser.postMessage(JSON.stringify({
+            type: 'bing-no-results-recover',
+            url: curHref,
+            hasCnSwitch: hasCnSwitch
+          }));
+          return;
+        }
+        var fallbackUrl = isCnHost
+          ? ('https://cn.bing.com/search?q=' + encodeURIComponent(q) + '&ensearch=1&oc_recover=1')
+          : ('https://www.bing.com/search?q=' + encodeURIComponent(q) + '&setmkt=en-US&setlang=zh-Hans&oc_recover=1');
+        if (window.location && typeof window.location.replace === 'function') {
+          window.location.replace(fallbackUrl);
+        }
+      } catch (e) {}
+    };
     var cleanAndReveal = function() {
       hideAds();
       ensureResultsVisible();
+      maybeRecoverNoResults();
       scheduleDarkRefresh();
     };
     cleanAndReveal();
@@ -619,6 +668,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   String _currentPageUrl = '';
   final List<String> _navTrail = <String>[];
   final Set<String> _bingRdrBouncedUrls = <String>{};
+  final Set<String> _bingNoResultsRecoveredQueries = <String>{};
   DateTime? _suppressBingRdrUntil;
 
   bool get _isAtRootBingRdr =>
@@ -633,6 +683,12 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     }
     if (isBingRedirectBounce(_currentPageUrl, clean)) {
       _bingRdrBouncedUrls.add(clean);
+      if (_navTrail.isNotEmpty) {
+        _navTrail[_navTrail.length - 1] = clean;
+      } else {
+        _navTrail.add(clean);
+      }
+    } else if (isBingSearchRecoveryTransition(_currentPageUrl, clean)) {
       if (_navTrail.isNotEmpty) {
         _navTrail[_navTrail.length - 1] = clean;
       } else {
@@ -670,6 +726,50 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     try {
       await _controller.runJavaScript(buildBrowserThemeSyncJs(isDark: _isDark));
     } catch (_) {}
+  }
+
+  Future<void> _recoverBingNoResults(
+    String sourceUrl, {
+    required bool hasCnSwitch,
+  }) async {
+    final recoveryUrl = buildBingNoResultsRecoveryUrl(
+      sourceUrl,
+      hasCnSwitch: hasCnSwitch,
+    );
+    if (recoveryUrl == null) return;
+    final qKey = (Uri.tryParse(sourceUrl)?.queryParameters['q'] ?? '')
+        .trim()
+        .toLowerCase();
+    if (qKey.isEmpty || _bingNoResultsRecoveredQueries.contains(qKey)) return;
+    _bingNoResultsRecoveredQueries.add(qKey);
+    if (_bingNoResultsRecoveredQueries.length > 64) {
+      _bingNoResultsRecoveredQueries
+          .remove(_bingNoResultsRecoveredQueries.first);
+    }
+    final cookieManager = WebViewCookieManager();
+    for (final domain in const ['bing.com', 'www.bing.com']) {
+      try {
+        await cookieManager.setCookie(
+          WebViewCookie(
+            name: '_EDGE_S',
+            value: '',
+            domain: domain,
+            path: '/',
+          ),
+        );
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    try {
+      await _controller.runJavaScript(
+        'window.location.replace(${jsonEncode(recoveryUrl)});',
+      );
+    } catch (_) {
+      final uri = Uri.tryParse(recoveryUrl);
+      if (uri != null) {
+        await _controller.loadRequest(uri);
+      }
+    }
   }
 
   bool _maybeIntercept(String rawUrl) {
@@ -746,6 +846,15 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
 
           if (type == 'return-app') {
             _maybeIntercept(url);
+            return;
+          }
+          if (type == 'bing-no-results-recover') {
+            unawaited(
+              _recoverBingNoResults(
+                url,
+                hasCnSwitch: decoded['hasCnSwitch'] == true,
+              ),
+            );
             return;
           }
           if (type == 'download' || type == 'download-data') {

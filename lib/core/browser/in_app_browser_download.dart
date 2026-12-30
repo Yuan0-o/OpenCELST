@@ -485,7 +485,7 @@ String normalizeBrowserInputUrl(String input) {
   }
 
   final encoded = Uri.encodeQueryComponent(trimmed);
-  return 'https://cn.bing.com/search?q=$encoded';
+  return 'https://www.bing.com/search?q=$encoded';
 }
 
 ({String mimeType, Uint8List bytes})? decodeDataUrl(String dataUrl) {
