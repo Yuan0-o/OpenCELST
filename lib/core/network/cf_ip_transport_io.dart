@@ -302,6 +302,6 @@ Future<String> _readResponseHeaders(
   try {
     return await completer.future.timeout(timeout);
   } finally {
-    await sub?.cancel();
+    await sub.cancel();
   }
 }
